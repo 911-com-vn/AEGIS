@@ -1,0 +1,27 @@
+{
+  "name": "aegis-node-daemon",
+  "version": "0.1.0-f1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "main": "daemon.mjs",
+  "bin": {
+    "aegis-node": "./daemon.mjs"
+  },
+  "scripts": {
+    "start": "node daemon.mjs",
+    "dev": "node --watch daemon.mjs",
+    "test": "node --test tests/"
+  },
+  "dependencies": {
+    "@nats-io/jetstream": "^3.4.0",
+    "@nats-io/nats-core": "^3.4.0",
+    "minimist": "^1.2.8",
+    "ws": "^8.16.0"
+  },
+  "devDependencies": {
+    "supertest": "^7.0.0"
+  }
+}
