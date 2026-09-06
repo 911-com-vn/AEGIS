@@ -1,0 +1,58 @@
+// node-daemon/container.mjs — Docker spawn with all arch §11.2 flags
+//
+// Responsibilities:
+//   - Build the exact `docker run` argument vector from arch §11.2
+//   - Spawn the container and stream stdout/stderr
+//   - Send SIGINT on interrupt, reap on exit
+//
+// Real container spawning is done in Task 9 (Tini + tty) via
+// child_process.spawn('docker', [...args]). This module exports the
+// arg builder + a spawnContainer() helper.
+
+/**
+ * Default security flags from arch §11.2 (verbatim).
+ * Order matters for `docker run`: tini-as-PID1 is set via image ENTRYPOINT.
+ */
+export const DEFAULT_FLAGS = Object.freeze([
+  '--cpus=3.5',
+  '--memory=6g',
+  '--memory-swap=6g',
+  '--pids-limit=512',
+  '--user=10001:10001',
+  '--cap-drop=ALL',
+  '--security-opt',
+  'no-new-privileges',
+  '--read-only',
+  '--tmpfs=/tmp:rw,noexec,nosuid,size=512m',
+]);
+
+/**
+ * Build the full `docker run` argument list.
+ * @param {{name: string, image: string, workspaceMount: string, sessionMount: string, network?: string, extra?: string[]}} opts
+ * @returns {string[]}
+ */
+export function buildDockerArgs(opts) {
+  const network = opts.network ?? 'bridge';
+  const args = [
+    'run', '-d', '--rm',
+    `--name=${opts.name}`,
+    ...DEFAULT_FLAGS,
+    `--network=${network}`,
+    `-v=${opts.workspaceMount}:rw`,
+    `-v=${opts.sessionMount}:rw`,
+    opts.image,
+  ];
+  if (opts.extra) args.push(...opts.extra);
+  return args;
+}
+
+/**
+ * Spawn a container. Returns a child handle with stdout/stderr streams.
+ * Real lifecycle (SIGINT, reap) wired in Task 9.
+ * @param {string[]} dockerArgs
+ * @returns {object}  Node child_process handle
+ */
+export async function spawnContainer(dockerArgs) {
+  const { spawn } = await import('node:child_process');
+  return spawn('docker', dockerArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+}
