@@ -15,9 +15,11 @@ test: test-unit test-integration  ## Run all tests
 
 test-unit:  ## Run unit tests
 	$(GO) test -race -count=1 ./internal/...
+	node --test "node-daemon/test-fixtures/*_test.mjs"
 
 test-integration:  ## Run integration tests (envelope forward-compat, schema round-trip)
 	$(GO) test -race -count=1 ./tests/integration/...
+	node --test "tests/integration/*_test.mjs"
 
 lint: lint-no-org-names  ## Run all linters
 
