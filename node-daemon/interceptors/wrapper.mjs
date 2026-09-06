@@ -98,4 +98,17 @@ export function streamWrapperEvents(child, onEvent) {
       else if (line) onEvent({ kind: 'raw_stdout', line });
     }
   });
+  child.stdout.on('end', () => {
+    // Flush any remaining partial line that did not have a trailing newline.
+    if (buf.length > 0) {
+      const ev = parseTurnEvent(buf);
+      if (ev) onEvent({ kind: 'turn_event', event: ev });
+      else onEvent({ kind: 'raw_stdout', line: buf });
+      buf = '';
+    }
+    onEvent({ kind: 'eof' });
+  });
+  child.stdout.on('error', (err) => {
+    onEvent({ kind: 'error', error: err.message });
+  });
 }

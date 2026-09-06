@@ -31,6 +31,9 @@ jobs:
       - name: T9 lint
         run: make lint-no-org-names
 
+      - name: S1 lint (no dangerous agent flags)
+        run: make lint-no-dangerous-flags
+
       - name: Go tests
         run: go test -race -count=1 ./...
 

@@ -38,8 +38,8 @@ export function buildDockerArgs(opts) {
     `--name=${opts.name}`,
     ...DEFAULT_FLAGS,
     `--network=${network}`,
-    `-v=${opts.workspaceMount}:rw`,
-    `-v=${opts.sessionMount}:rw`,
+    `-v=${opts.workspaceMount}`,
+    `-v=${opts.sessionMount}`,
     opts.image,
   ];
   if (opts.extra) args.push(...opts.extra);

@@ -41,6 +41,19 @@ export async function createEventBuffer(opts) {
   }
   await openWriteStream();
 
+  // Scan dir for highest existing rotated index so we don't overwrite
+  // previously rotated files on restart.
+  try {
+    const existing = await fs.readdir(dir);
+    const indices = existing
+      .filter((f) => f.startsWith(fileName + '.') && f !== fileName)
+      .map((f) => Number(f.split('.').pop()))
+      .filter((n) => Number.isFinite(n));
+    rotateIndex = indices.length === 0 ? 0 : Math.max(...indices) + 1;
+  } catch {
+    // dir already ensured via mkdir above; ignore
+  }
+
   async function rotate() {
     if (writeStream) {
       await new Promise((res) => writeStream.end(res));
@@ -71,11 +84,15 @@ export async function createEventBuffer(opts) {
      * Flush pending writes. Await this before replay() for accurate results.
      */
     async flush() {
-      if (writeStream) {
-        await new Promise((res) => {
-          writeStream.write('', () => res());
-        });
-      }
+      if (!writeStream) return;
+      // End the stream (flushes pending writes) and reopen in append mode so
+      // future appends still work. end()'s callback fires only after all
+      // queued writes are drained to disk.
+      await new Promise((res) => {
+        writeStream.end(res);
+      });
+      writeStream = null;
+      await openWriteStream();
     },
 
     /**

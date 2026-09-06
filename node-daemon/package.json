@@ -21,8 +21,5 @@
     "@nats-io/transport-node": "^3.4.0",
     "minimist": "^1.2.8",
     "ws": "^8.16.0"
-  },
-  "devDependencies": {
-    "supertest": "^7.0.0"
   }
 }

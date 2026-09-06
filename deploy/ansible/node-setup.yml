@@ -80,7 +80,7 @@
           ExecStart=/usr/bin/node node-daemon/daemon.mjs
               --node-id=${AEGIS_NODE_ID}
               --gateway-url=${AEGIS_GATEWAY_WSS_URL}
-              --workspace-mount={{ aegis_workspace }}:/app/workspaces:rw
+              --workspace-mount={{ aegis_workspace }}:/app/workspaces
           Restart=on-failure
           RestartSec=5s
 

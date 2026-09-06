@@ -22,7 +22,7 @@ const argv = minimist(process.argv.slice(2), {
   default: {
     'node-id': 'node_local_01',
     'gateway-url': 'ws://localhost:8443/aegis/v1/tunnel',
-    'workspace-mount': '/var/data/workspaces:/app/workspaces:rw',
+    'workspace-mount': '/var/data/workspaces:/app/workspaces',
   },
 });
 

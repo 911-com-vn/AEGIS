@@ -13,6 +13,15 @@ cd "$REPO_ROOT"
 
 NATS_PORT=4222
 STARTED_NATS=0
+START_NATS=1
+
+# Parse args (currently only --no-nats).
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --no-nats) START_NATS=0; shift ;;
+    *) shift ;;
+  esac
+done
 
 cleanup() {
   if [[ "$STARTED_NATS" -eq 1 ]]; then
@@ -22,10 +31,10 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-if ! docker ps --format '{{.Names}}' | grep -q '^aegis-nats-dev$'; then
+if [[ "$START_NATS" -eq 1 ]] && ! docker ps --format '{{.Names}}' | grep -q '^aegis-nats-dev$'; then
   echo "starting aegis-nats-dev on port $NATS_PORT"
   docker run -d --name aegis-nats-dev -p "$NATS_PORT:4222" nats:2.10 -js >/dev/null
-  STARTED_NATS=1
+  STARTED_NATS=$START_NATS
   sleep 2
 fi
 
