@@ -1,0 +1,27 @@
+# Baseline: Prompt Cache Hit Rate
+
+**Why this matters:** Spec §14.1 mandates injecting Step 0 context at the *end*
+of the last user message to preserve prompt cache. A regression here silently
+inflates token cost 5–10×. This baseline gives us the number to compare
+against after F7 introduces proxy/hook interceptors.
+
+**When measured:** F7 (Proxy/Hook Interceptor).
+
+**Target:** No regression vs this baseline within ±5% statistical noise.
+Hard alert on >20% drop (§1.4 of spec).
+
+## Current measurement
+
+To be filled in F7.
+
+| Engine | Cache hit rate | Sample size | Date |
+|---|---|---|---|
+| TBD | TBD | TBD | TBD |
+
+## Measurement procedure (for F7)
+
+1. Run 100 Profile B tasks against each enabled engine (claude-code, codex, deepseek).
+2. Count `cache_read_input_tokens / total_input_tokens` per task.
+4. Aggregate; report p50 + p95.
+5. Re-run after enabling Proxy/Hook interceptor.
+6. Alert if drop > 20%.
