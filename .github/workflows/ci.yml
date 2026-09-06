@@ -10,14 +10,12 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Lint + Test
+  fast-checks:
+    name: Lint + Go tests + Node unit
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-
+    timeout-minutes: 10
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -25,20 +23,57 @@ jobs:
           go-version: '1.27.1'
           cache: true
 
-      - name: Show tool versions
-        run: |
-          go version
-          make --version | head -1
-          jq --version
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
-      - name: T9 — No org names in core (must run before tests)
+      - name: T9 lint
         run: make lint-no-org-names
 
-      - name: Download dependencies
-        run: go mod download
+      - name: Go tests
+        run: go test -race -count=1 ./...
 
-      - name: Run tests
-        run: make test
+      - name: Go vet + build
+        run: |
+          go vet ./...
+          go build ./...
 
-      - name: Verify build
-        run: go build ./...
+      - name: Node daemon deps + unit tests
+        working-directory: node-daemon
+        run: |
+          npm ci --no-audit --no-fund
+          cd ..
+          node --test node-daemon/test-fixtures/
+
+  container-tests:
+    name: Container isolation tests (docker:dind)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: fast-checks
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Start docker:dind
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y docker.io
+          sudo service docker start
+          sudo docker info
+
+      - name: Build aegis-worker image
+        run: docker build -f docker/Dockerfile.aegis-worker -t company/aegis-worker:v1.0 .
+
+      - name: Run container isolation tests
+        run: |
+          node --test tests/integration/container_isolation_test.mjs
+          node --test tests/integration/no_root_user_test.mjs
+          node --test tests/integration/readonly_filesystem_test.mjs
+
+      - name: Run T2 partial test
+        run: node --test tests/integration/gateway_kill_test.mjs
