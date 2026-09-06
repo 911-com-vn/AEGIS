@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "aegis_version": "0.1",
+  "title": "AegisPrincipal",
+  "description": "Identity of every subject who can act on the system (arch §3.1). usr_ for humans, agt_ for agents.",
+  "type": "object",
+  "required": ["principal_id", "kind", "tenant_id", "status"],
+  "additionalProperties": false,
+  "properties": {
+    "principal_id": {
+      "type": "string",
+      "pattern": "^(usr|agt)_[a-z0-9_]+$"
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["human", "agent"]
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^tnt_[a-z0-9_]+$"
+    },
+    "dept_id": {
+      "type": "string",
+      "pattern": "^dpt_[a-z0-9_]+$"
+    },
+    "workspaces": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^ws_[a-z0-9_]+$"}
+    },
+    "status": {
+      "type": "string",
+      "enum": ["active", "suspended", "retired"]
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "email": {
+      "type": "string",
+      "format": "email"
+    }
+  }
+}
