@@ -1,0 +1,107 @@
+---
+# AEGIS Node provisioning playbook (arch §24.2)
+# Usage:  ansible-playbook -i <host>, deploy/ansible/node-setup.yml \
+#           --extra-vars "aegis_node_id=node_sg_01 aegis_workspace=/var/data/workspaces aegis_gateway_wss=wss://gateway.internal/aegis/v1/tunnel"
+#
+# Requires: Ansible 2.14+, target host with sudo, Docker engine pre-installed.
+
+- name: Provision AEGIS Node
+  hosts: aegis_nodes
+  become: true
+  vars:
+    aegis_user: aegis
+    aegis_install_dir: /opt/aegis
+    aegis_workspace: /var/data/workspaces
+    aegis_session_dir: /var/data/agent_sessions
+    aegis_gateway_wss: "ws://localhost:8443/aegis/v1/tunnel"
+    aegis_nats_url: "nats://localhost:4222"
+    aegis_repo_url: "https://github.com/aegis/aegis.git"
+    aegis_repo_branch: "main"
+  tasks:
+    - name: Ensure aegis user exists
+      ansible.builtin.user:
+        name: "{{ aegis_user }}"
+        uid: 10001
+        shell: /bin/bash
+        create_home: true
+
+    - name: Ensure install dir exists
+      ansible.builtin.file:
+        path: "{{ aegis_install_dir }}"
+        state: directory
+        owner: "{{ aegis_user }}"
+        group: "{{ aegis_user }}"
+        mode: '0755'
+
+    - name: Ensure workspace + session dirs exist
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "10001"
+        group: "10001"
+        mode: '0755'
+      loop:
+        - "{{ aegis_workspace }}"
+        - "{{ aegis_session_dir }}"
+
+    - name: Clone AEGIS repo (shallow)
+      ansible.builtin.git:
+        repo: "{{ aegis_repo_url }}"
+        dest: "{{ aegis_install_dir }}/repo"
+        version: "{{ aegis_repo_branch }}"
+        depth: 1
+      become_user: "{{ aegis_user }}"
+
+    - name: Install Node daemon deps
+      ansible.builtin.command:
+        cmd: npm ci --omit=dev --no-audit --no-fund
+        chdir: "{{ aegis_install_dir }}/repo/node-daemon"
+      become_user: "{{ aegis_user }}"
+
+    - name: Install systemd unit for aegis-node
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/aegis-node.service
+        owner: root
+        group: root
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=AEGIS Node Daemon
+          After=network-online.target docker.service
+          Wants=network-online.target
+
+          [Service]
+          Type=simple
+          User={{ aegis_user }}
+          Environment=AEGIS_NATS_URL={{ aegis_nats_url }}
+          Environment=AEGIS_GATEWAY_WSS_URL={{ aegis_gateway_wss }}
+          Environment=AEGIS_NODE_ID={{ aegis_node_id | default('node_local_01') }}
+          WorkingDirectory={{ aegis_install_dir }}/repo
+          ExecStart=/usr/bin/node node-daemon/daemon.mjs
+              --node-id=${AEGIS_NODE_ID}
+              --gateway-url=${AEGIS_GATEWAY_WSS_URL}
+              --workspace-mount={{ aegis_workspace }}:/app/workspaces:rw
+          Restart=on-failure
+          RestartSec=5s
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: reload systemd
+
+    - name: Enable and start aegis-node
+      ansible.builtin.systemd:
+        name: aegis-node
+        enabled: true
+        state: started
+
+    - name: Open egress TCP 4222 (NATS) outbound only
+      ansible.builtin.iptables:
+        chain: OUTPUT
+        protocol: tcp
+        destination_port: "4222"
+        jump: ACCEPT
+        comment: "Allow AEGIS node to reach NATS"
+
+  handlers:
+    - name: reload systemd
+      ansible.builtin.command: systemctl daemon-reload
