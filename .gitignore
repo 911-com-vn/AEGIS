@@ -21,3 +21,6 @@
 # Build artifacts
 /bin/
 /dist/
+
+# Superpowers SDD workspace (local working files, not for commit)
+/.superpowers/

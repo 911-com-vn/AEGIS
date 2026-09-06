@@ -277,7 +277,7 @@ from existing operations for the metrics in §1.4.
 - [ ] **T8 enforced in CI**: `tests/integration/envelope_v1_v2_test.go` passes
 - [ ] **T9 enforced in CI**: `tests/lint/no_org_names_in_core.sh` returns 0
 - [ ] All 4 cross-cutting JSON Schemas in `schemas/`
-- [ ] Generated Go types in `schemas/gen/go/`; sample unit test uses them
+- [ ] Go types in `internal/schemagen/` (hand-written per ADR-0001); sample unit test uses them
 - [ ] `make test` green
 - [ ] Baseline doc: `docs/baselines/{prompt_cache,tokens_per_task,approval_latency}.md`
 

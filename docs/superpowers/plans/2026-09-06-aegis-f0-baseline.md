@@ -808,7 +808,7 @@ File: `schemas/identity/principal.v1.json`
     },
     "display_name": {
       "type": "string",
-      "minmax": 1,
+      "minLength": 1,
       "maxLength": 256
     },
     "email": {

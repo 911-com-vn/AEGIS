@@ -22,6 +22,7 @@ To be filled in F7.
 
 1. Run 100 Profile B tasks against each enabled engine (claude-code, codex, deepseek).
 2. Count `cache_read_input_tokens / total_input_tokens` per task.
-4. Aggregate; report p50 + p95.
-5. Re-run after enabling Proxy/Hook interceptor.
-6. Alert if drop > 20%.
+3. Aggregate; report p50 + p95.
+4. Re-run after enabling Proxy/Hook interceptor.
+5. Alert if drop > 20%.
+6. Update this document with new numbers + date.
