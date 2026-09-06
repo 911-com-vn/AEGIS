@@ -1,0 +1,23 @@
+# Go
+/coverage.out
+*.test
+*.out
+
+# Generated schema types (per spec §1.2; regenerated on every build)
+/schemas/gen/go/*
+/schemas/gen/ts/*
+/schemas/gen/dart/*
+!/schemas/gen/go/.gitkeep
+!/schemas/gen/ts/.gitkeep
+!/schemas/gen/dart/.gitkeep
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+
+# Build artifacts
+/bin/
+/dist/
