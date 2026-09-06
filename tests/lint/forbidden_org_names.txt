@@ -1,0 +1,14 @@
+# AEGIS T9 forbidden tokens — extend as new org-specific leaks are discovered.
+# This list is reviewed each phase. Never remove entries; mark deprecated with # deprecated YYYY-MM-DD.
+# One token per line. Match is exact substring (case-sensitive).
+super_app
+911sd
+sd911
+crm_orders
+hrm
+salaries
+agent_gateway_sdk
+qoder_bridge
+feature_flags.mjs
+tool_registry.mjs
+executors.mjs
