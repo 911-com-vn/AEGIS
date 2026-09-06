@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "aegis_version": "0.1",
+  "title": "AegisEventEnvelope",
+  "description": "Common event envelope carried by every AEGIS event on the bus (arch §5.1). schema_version is required; consumers of unknown major versions MUST log and skip without crashing.",
+  "type": "object",
+  "required": ["schema_version", "event_id", "seq", "occurred_at", "tenant_id", "workspace_id", "type"],
+  "additionalProperties": true,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "description": "Major.minor. Consumer MUST log + ignore on unknown major.",
+      "pattern": "^[0-9]+\\.[0-9]+$"
+    },
+    "event_id": {
+      "type": "string",
+      "description": "ULID with prefix evt_",
+      "pattern": "^evt_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "seq": {
+      "type": "integer",
+      "description": "Monotonic per run_id. Basis for resume (arch §8.2).",
+      "minimum": 0
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC3339 with millisecond precision and Z suffix."
+    },
+    "tenant_id": {
+      "type": "string",
+      "pattern": "^tnt_[a-z0-9_]+$"
+    },
+    "workspace_id": {
+      "type": "string",
+      "pattern": "^ws_[a-z0-9_]+$"
+    },
+    "task_id": {
+      "type": "string",
+      "pattern": "^tsk_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^run_[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "node_id": {
+      "type": "string",
+      "pattern": "^node_[a-z0-9_]+$"
+    },
+    "type": {
+      "type": "string",
+      "description": "Dotted event type, e.g. run.output.delta",
+      "pattern": "^[a-z_]+\\.[a-z_]+(\\.[a-z_]+)*$"
+    },
+    "data": {
+      "type": "object",
+      "description": "Event-type-specific payload. Free-form; consumers validate per type.",
+      "additionalProperties": true
+    }
+  }
+}
