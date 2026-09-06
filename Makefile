@@ -1,0 +1,33 @@
+# AEGIS Makefile — single entry point for test/lint/schema-gen
+# Spec: docs/superpowers/specs/2026-09-06-aegis-implementation-spec.md §F0
+
+.PHONY: help test test-unit test-integration lint lint-no-org-names schema-gen all clean
+
+GO            ?= go
+SCHEMAS_DIR   := schemas
+SCHEMA_GEN    := $(SCHEMAS_DIR)/gen
+LINT_DIR      := tests/lint
+
+help:  ## Show this help
+	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  %-20s %s\n", $$1, $$2}'
+
+test: test-unit test-integration  ## Run all tests
+
+test-unit:  ## Run unit tests
+	$(GO) test -race -count=1 ./internal/...
+
+test-integration:  ## Run integration tests (envelope forward-compat, schema round-trip)
+	$(GO) test -race -count=1 ./tests/integration/...
+
+lint: lint-no-org-names  ## Run all linters
+
+lint-no-org-names:  ## T9: fail if any forbidden org-specific token appears in core code
+	@bash $(LINT_DIR)/no_org_names_in_core.sh
+
+schema-gen:  ## (Placeholder for F+) Regenerate Go/TS/Dart types from JSON Schemas
+	@echo "schema-gen deferred to F+ per ADR-0001"
+
+all: lint test  ## Run everything (default CI target)
+
+clean:  ## Remove build artifacts
+	$(GO) clean -testcache
