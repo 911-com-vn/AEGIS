@@ -4,6 +4,7 @@ import http from 'node:http';
 import { startProxy } from '../../node-daemon/interceptors/proxy.mjs';
 import { handleUserPromptSubmit, handleStop } from '../../node-daemon/interceptors/hook.mjs';
 import { parseTurnEvent } from '../../node-daemon/interceptors/wrapper.mjs';
+import { selectInterceptor } from '../../node-daemon/interceptors/select.mjs';
 
 function listenCapture() {
   return new Promise((resolve) => {
@@ -108,4 +109,16 @@ test('matrix wrapper still parses JSONL', () => {
   const ev = parseTurnEvent(line);
   assert.equal(ev.engine, 'mock-inline');
   assert.equal(ev.can_inject, false);
+});
+
+test('selectInterceptor table', () => {
+  assert.equal(selectInterceptor('claude').strategy, 'hook');
+  assert.equal(selectInterceptor('claude').can_block, false);
+  assert.equal(selectInterceptor('codex').strategy, 'proxy');
+  assert.equal(selectInterceptor('codex').flavor, 'openai');
+  assert.equal(selectInterceptor('qodercli').flavor, 'openai');
+  assert.equal(selectInterceptor('opencode').flavor, 'openai');
+  assert.equal(selectInterceptor('anthropic-apikey').flavor, 'anthropic');
+  assert.equal(selectInterceptor('mock-inline').strategy, 'wrapper');
+  assert.equal(selectInterceptor('unknown-engine').strategy, 'wrapper');
 });
