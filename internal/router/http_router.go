@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/queue"
@@ -19,7 +20,7 @@ import (
 //
 // F2 wires only the routing structure + placeholder auth. Full request
 // handling (validation, Asynq enqueue, response shapes) is in F2 task 12+.
-func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched *queue.Scheduler, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, allowlist []string) {
+func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched *queue.Scheduler, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string) {
 	// Anonymous: /healthz
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 
@@ -126,6 +127,10 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched *queue.Scheduler, ide
 
 	// Bearer auth: validates Authorization header via idp and stores Principal in ctx.
 	auth.RequireBearer(api, idp, allowlist)
+
+	// Audit: record every authenticated request to the ledger. Installed
+	// after RequireBearer so the principal is populated in the request context.
+	audit.RecordMiddleware(api, ledger)
 }
 
 // newULID returns a fresh 26-char Crockford base32 ULID.

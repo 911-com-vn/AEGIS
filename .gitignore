@@ -24,3 +24,6 @@
 
 # Superpowers SDD workspace (local working files, not for commit)
 /.superpowers/
+
+# Git worktrees (isolated feature checkouts)
+.worktrees/
