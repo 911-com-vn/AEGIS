@@ -1,0 +1,153 @@
+// Package router wires HTTP endpoints for the Gateway.
+package router
+
+import (
+	"crypto/rand"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/aegis/aegis/internal/idempotency"
+	"github.com/aegis/aegis/internal/queue"
+	"github.com/aegis/aegis/internal/stream"
+	"github.com/gofiber/fiber/v3"
+	"github.com/gofiber/fiber/v3/middleware/adaptor"
+)
+
+// RegisterRoutes attaches all headless API endpoints to the Fiber app.
+//
+// F2 wires only the routing structure + placeholder auth. Full request
+// handling (validation, Asynq enqueue, response shapes) is in F2 task 12+.
+func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched *queue.Scheduler, idem *idempotency.InMemoryStore) {
+	// Anonymous: /healthz
+	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
+
+	// Authenticated API
+	api := app.Group("/api/v1", RequireBearerToken())
+
+	// POST /api/v1/runs — dispatch a new run
+	api.Post("/runs", func(c fiber.Ctx) error {
+		var body struct {
+			WorkspaceID    string         `json:"workspace_id"`
+			PrincipalID    string         `json:"principal_id"`
+			Prompt         string         `json:"prompt"`
+			Profile        string         `json:"profile"`
+			Context        map[string]any `json:"context,omitempty"`
+			IdempotencyKey string         `json:"idempotency_key,omitempty"`
+			NodeID         string         `json:"node_id,omitempty"`
+			CallbackURL    string         `json:"callback_url,omitempty"`
+		}
+		if err := c.Bind().Body(&body); err != nil {
+			return c.Status(fiber.StatusBadRequest).SendString(`{"error":"invalid body"}`)
+		}
+		// Idempotency check
+		if body.IdempotencyKey != "" {
+			if existing, ok := idem.Get(body.WorkspaceID, body.IdempotencyKey); ok {
+				return c.Status(fiber.StatusOK).JSON(fiber.Map{
+					"run_id":            existing,
+					"status":            "QUEUED",
+					"delivery":          "webhook",
+					"idempotent_replay": true,
+				})
+			}
+		}
+		// Lane classifier (Task 2)
+		lane := ClassifyLane(body.Prompt, LoadLaneKeywords())
+		// Generate run_id (ULID)
+		runID := "run_" + newULID()
+		// Idempotency record
+		if body.IdempotencyKey != "" {
+			if _, err := idem.Put(body.WorkspaceID, body.IdempotencyKey, runID); err != nil {
+				log.Printf("idempotency put: %v", err)
+			}
+		}
+		// Enqueue (Task 3)
+		task := queue.DispatchTask{
+			WorkspaceID: body.WorkspaceID,
+			PrincipalID: body.PrincipalID,
+			RunID:       runID,
+			Lane:        string(lane),
+			Prompt:      body.Prompt,
+			Context:     body.Context,
+		}
+		if _, err := sched.Enqueue(c.Context(), task); err != nil {
+			return c.Status(fiber.StatusInternalServerError).SendString(`{"error":"enqueue failed"}`)
+		}
+		return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
+			"run_id":   runID,
+			"task_id":  "tsk_" + newULID(),
+			"status":   "QUEUED",
+			"delivery": "webhook",
+			"lane":     string(lane),
+		})
+	})
+
+	// GET /api/v1/runs/:id — run state
+	api.Get("/runs/:id", func(c fiber.Ctx) error {
+		// Stub: return minimal metadata. Full impl in F2 task 12.
+		return c.JSON(fiber.Map{"run_id": c.Params("id"), "status": "UNKNOWN"})
+	})
+
+	// POST /api/v1/runs/:id/await — block until done
+	api.Post("/runs/:id/await", func(c fiber.Ctx) error {
+		return c.Status(fiber.StatusNotImplemented).SendString(`{"error":"await not yet implemented"}`)
+	})
+
+	// POST /api/v1/runs/:id/interrupt — SIGINT
+	api.Post("/runs/:id/interrupt", func(c fiber.Ctx) error {
+		return c.Status(fiber.StatusNotImplemented).SendString(`{"error":"interrupt not yet implemented"}`)
+	})
+
+	// GET /api/v1/runs/:id/events — SSE stream
+	api.Get("/runs/:id/events", func(c fiber.Ctx) error {
+		runID := c.Params("id")
+		lastEventID := c.Get("Last-Event-ID")
+		h := stream.NewHandler(hub)
+		// Bridge fiber.Ctx to net/http via adaptor.HTTPHandler so we can
+		// delegate to the existing stream.Handler.ServeSSE (net/http).
+		return adaptor.HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = h.ServeSSE(w, r, runID, lastEventID)
+		}))(c)
+	})
+
+	// GET /api/v1/tasks/:id — run tree + budget spent
+	api.Get("/tasks/:id", func(c fiber.Ctx) error {
+		return c.Status(fiber.StatusNotImplemented).SendString(`{"error":"tasks not yet implemented"}`)
+	})
+
+	// POST /api/v1/tasks/:id/cancel — cancel run tree
+	api.Post("/tasks/:id/cancel", func(c fiber.Ctx) error {
+		return c.Status(fiber.StatusNotImplemented).SendString(`{"error":"cancel not yet implemented"}`)
+	})
+}
+
+// RequireBearerToken is a placeholder auth middleware for F2.
+// Accepts any non-empty Bearer token. Real OIDC validation comes in F3.
+func RequireBearerToken() fiber.Handler {
+	return func(c fiber.Ctx) error {
+		auth := c.Get("Authorization")
+		if auth == "" || len(auth) < 8 || auth[:7] != "Bearer " {
+			return c.Status(fiber.StatusUnauthorized).SendString(`{"error":"missing bearer token"}`)
+		}
+		// Token is non-empty; F3 will validate signature/expiry.
+		c.Locals("auth.token", auth[7:])
+		return c.Next()
+	}
+}
+
+// newULID returns a fresh 26-char Crockford base32 ULID.
+func newULID() string {
+	const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	out := make([]byte, 26)
+	ts := time.Now().UnixMilli()
+	for i := 9; i >= 0; i-- {
+		out[i] = alphabet[ts&0x1f]
+		ts >>= 5
+	}
+	for i := 10; i < 26; i++ {
+		var b [1]byte
+		_, _ = rand.Read(b[:])
+		out[i] = alphabet[int(b[0])&0x1f]
+	}
+	return string(out)
+}

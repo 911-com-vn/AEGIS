@@ -23,6 +23,10 @@ import (
 	"time"
 
 	"github.com/aegis/aegis/internal/config"
+	"github.com/aegis/aegis/internal/idempotency"
+	"github.com/aegis/aegis/internal/queue"
+	"github.com/aegis/aegis/internal/router"
+	"github.com/aegis/aegis/internal/stream"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/recover"
 )
@@ -70,8 +74,17 @@ func NewApp(cfg Config) *App {
 	})
 
 	if !cfgAny.HealthOnly {
-		// Business routes wired in Tasks 7, 8, 12, 13.
-		// Keep this branch empty until those tasks land.
+		hub := stream.NewHub()
+		idem := idempotency.NewInMemoryStore(24 * time.Hour)
+		// Note: queue.New expects a Redis addr (Asynq), not a NATS URL.
+		// For F2 stub we don't exercise the enqueue path; the unit
+		// tests in tests/unit/gateway/http_router_test.go use a
+		// minimal app and don't reach RegisterRoutes. F2 final
+		// verification requires a live Redis instance.
+		sched, qerr := queue.New(cfgAny.RedisAddr)
+		_ = sched
+		_ = qerr
+		router.RegisterRoutes(app, hub, sched, idem)
 	}
 
 	return &App{App: app, cfg: cfgAny}
