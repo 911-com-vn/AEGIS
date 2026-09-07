@@ -1,0 +1,71 @@
+// Package auth provides identity verification + RBAC for the Gateway.
+//
+// IdentityProvider is the interface every auth implementation satisfies.
+// Implementations: Mock (in-process, for unit tests) and Keycloak (real OIDC).
+package auth
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"time"
+)
+
+// Kind identifies whether a principal is a human or an agent.
+type Kind string
+
+const (
+	KindHuman Kind = "human"
+	KindAgent Kind = "agent"
+)
+
+// Principal carries the verified claims extracted from a bearer token.
+// These fields are the only ones downstream RBAC + audit use.
+type Principal struct {
+	ID          string   // usr_* or agt_*
+	Kind        Kind
+	Email       string
+	DisplayName string
+	Workspaces  []string // workspace IDs the principal has access to
+	Groups      []string // OIDC groups (used for coarse RBAC)
+	ExpiresAt   time.Time
+}
+
+// HasWorkspaceAccess reports whether the principal can act on `workspaceID`.
+func (p Principal) HasWorkspaceAccess(workspaceID string) bool {
+	for _, w := range p.Workspaces {
+		if w == workspaceID {
+			return true
+		}
+	}
+	return false
+}
+
+// Validate enforces the spec §3.1 ID conventions.
+func (p Principal) Validate() error {
+	if matched, _ := regexp.MatchString(`^(usr|agt)_[a-z0-9_]+$`, p.ID); !matched {
+		return fmt.Errorf("invalid principal ID: %q", p.ID)
+	}
+	if p.Kind != KindHuman && p.Kind != KindAgent {
+		return fmt.Errorf("invalid principal kind: %q", p.Kind)
+	}
+	return nil
+}
+
+// IdentityProvider verifies a raw bearer token and returns the Principal.
+// Implementations: Mock, Keycloak. Future: SAML, OIDC generic.
+type IdentityProvider interface {
+	// Verify validates `rawToken` (the value after "Bearer ") and returns
+	// the Principal. Returns an error if the token is invalid, expired,
+	// or the signature/issuer/audience do not match.
+	Verify(ctx context.Context, rawToken string) (Principal, error)
+}
+
+// Errors returned by IdentityProvider.Verify.
+var (
+	ErrTokenMissing    = fmt.Errorf("auth: token missing")
+	ErrTokenInvalid    = fmt.Errorf("auth: token invalid")
+	ErrTokenExpired    = fmt.Errorf("auth: token expired")
+	ErrTokenWrongIssuer = fmt.Errorf("auth: token wrong issuer")
+	ErrTokenWrongAud    = fmt.Errorf("auth: token wrong audience")
+)
