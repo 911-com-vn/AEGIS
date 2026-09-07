@@ -2,6 +2,10 @@ import http from 'node:http';
 import { appendContext } from './append_context.mjs';
 import { newTurnEvent } from './wrapper.mjs';
 
+const PROXY_PREFIX = '/proxy';
+const DEFAULT_UPSTREAM_TIMEOUT_MS = 10_000;
+const FORWARD_HEADERS = ['authorization', 'x-api-key', 'anthropic-version'];
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -11,19 +15,44 @@ function readBody(req) {
   });
 }
 
-function forwardPost(upstream, raw, headers) {
+function parseIncoming(reqUrl) {
+  return new URL(reqUrl || '/', 'http://127.0.0.1');
+}
+
+function isProxyPath(pathname) {
+  return pathname === PROXY_PREFIX || pathname.startsWith(`${PROXY_PREFIX}/`);
+}
+
+function remainderPathAndQuery(incoming) {
+  const rest = incoming.pathname.length === PROXY_PREFIX.length
+    ? '/'
+    : incoming.pathname.slice(PROXY_PREFIX.length);
+  return rest + incoming.search;
+}
+
+function outgoingHeaders(headers, raw) {
+  const out = {
+    'content-type': headers['content-type'] || 'application/json',
+    'content-length': Buffer.byteLength(raw),
+  };
+  for (const name of FORWARD_HEADERS) {
+    const v = headers[name];
+    if (v) out[name] = v;
+  }
+  return out;
+}
+
+function forwardPost(upstream, raw, headers, extra = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(upstream);
+    const timeoutMs = extra.timeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS;
     const req = http.request({
       hostname: u.hostname,
       port: u.port || 80,
-      path: u.pathname || '/',
+      path: extra.path || u.pathname || '/',
       method: 'POST',
-      headers: {
-        'content-type': headers['content-type'] || 'application/json',
-        'content-length': Buffer.byteLength(raw),
-        ...(headers.authorization ? { authorization: headers.authorization } : {}),
-      },
+      timeout: timeoutMs,
+      headers: outgoingHeaders(headers, raw),
     }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
@@ -32,6 +61,9 @@ function forwardPost(upstream, raw, headers) {
         headers: res.headers,
         body: Buffer.concat(chunks),
       }));
+    });
+    req.on('timeout', () => {
+      req.destroy(new Error('timeout'));
     });
     req.on('error', reject);
     req.write(raw);
@@ -51,8 +83,16 @@ export function startProxy(opts) {
     engine: opts.engine ?? 'proxy-test',
   };
 
+  const upstreamTimeoutMs = opts.upstreamTimeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS;
+
   const server = http.createServer(async (req, res) => {
     try {
+      const incoming = parseIncoming(req.url);
+      if (!isProxyPath(incoming.pathname)) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
       if (req.method !== 'POST') {
         res.writeHead(405);
         res.end();
@@ -89,7 +129,10 @@ export function startProxy(opts) {
       onEvent({ kind: 'turn_event', event: reqEv });
       let up;
       try {
-        up = await forwardPost(opts.upstream, rewritten, req.headers);
+        up = await forwardPost(opts.upstream, rewritten, req.headers, {
+          path: remainderPathAndQuery(incoming),
+          timeoutMs: upstreamTimeoutMs,
+        });
       } catch (err) {
         const resEv = newTurnEvent({
           runId: meta.runId, taskId: meta.taskId, workspaceId: meta.workspaceId,
