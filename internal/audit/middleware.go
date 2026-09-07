@@ -21,6 +21,10 @@ func RecordMiddleware(router fiber.Router, l Ledger) {
 		// underlying fasthttp.RequestCtx after the handler returns, so
 		// reading c.Context() from a goroutine races with that release.
 		ctx := c.Context()
+		outcome := "ok"
+		if err != nil {
+			outcome = "error"
+		}
 		ev := Event{
 			OccurredAt:     timeNow(),
 			TenantID:       "tnt_" + extractSuffix(p.ID, 0), // simplified; F3.5+ uses OIDC tenant claim
@@ -28,7 +32,7 @@ func RecordMiddleware(router fiber.Router, l Ledger) {
 			PrincipalID:    p.ID,
 			AuthorityChain: p.Groups, // simplified; real impl threads full chain
 			Action:         c.Method() + " " + c.FullPath(),
-			Outcome:        "ok",
+			Outcome:        outcome,
 		}
 		// Best-effort async append; do not block request path.
 		go func(ev Event) {
