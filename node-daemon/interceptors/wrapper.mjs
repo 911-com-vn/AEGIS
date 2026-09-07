@@ -4,8 +4,7 @@
 // for closed CLIs). Parse its stdout as JSONL TurnEvent lines. Other lines
 // are passed through as raw stdout events.
 //
-// Only interceptor shipped in F1. Proxy (OPENAI_BASE_URL) and Hook
-// (UserPromptSubmit / Stop) come in F7.
+// Only interceptor shipped in F1. Proxy: `proxy.mjs`. Hook: `hook.mjs`. Factory: `select.mjs`.
 
 import { randomBytes } from 'node:crypto';
 
