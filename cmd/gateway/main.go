@@ -21,6 +21,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/config"
 	"github.com/aegis/aegis/internal/idempotency"
@@ -50,6 +51,10 @@ type Config struct {
 	HealthOnly      bool
 	OIDCIssuer      string
 	OIDCAudience    string
+	// AuditLedger is the append-only audit log backend. When nil, a
+	// no-op in-memory stub is used; F3 production wires the real
+	// PostgreSQL ledger via audit.NewPostgresLedger.
+	AuditLedger audit.Ledger
 }
 
 // NewApp constructs the Gateway HTTP application.
@@ -101,7 +106,15 @@ func NewApp(cfg Config) *App {
 			idp = auth.NewMockProvider([]byte("dev-only-do-not-use-in-prod-32b!"), cfg.OIDCIssuer, cfg.OIDCAudience)
 		}
 
-		router.RegisterRoutes(app, hub, sched, idem, idp, nil)
+		// F3: audit ledger. Real PostgreSQL backend wired in production via
+		// cfg.AuditLedger; otherwise a no-op stub so RecordMiddleware's
+		// Append call never panics on a nil interface.
+		ledger := cfg.AuditLedger
+		if ledger == nil {
+			ledger = audit.NoopLedger{}
+		}
+
+		router.RegisterRoutes(app, hub, sched, idem, idp, ledger, nil)
 
 		// Wire MCP WebSocket surface (Task 11).
 		router.RegisterMCPRoutes(app, hub, idp, nil)

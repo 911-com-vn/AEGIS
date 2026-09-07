@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/queue"
@@ -23,7 +24,7 @@ func newTestApp(t *testing.T) (*fiber.App, *queue.Scheduler) {
 	idem := idempotency.NewInMemoryStore(24 * 60 * 60 * 1e9) // 24h in ns
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
 	app := fiber.New()
-	router.RegisterRoutes(app, hub, nil, idem, idp, nil)
+	router.RegisterRoutes(app, hub, nil, idem, idp, audit.NoopLedger{}, nil)
 	return app, nil
 }
 
