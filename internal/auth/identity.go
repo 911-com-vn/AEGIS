@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"regexp"
 	"time"
+
+	"github.com/gofiber/fiber/v3"
 )
 
 // Kind identifies whether a principal is a human or an agent.
@@ -69,3 +71,16 @@ var (
 	ErrTokenWrongIssuer = fmt.Errorf("auth: token wrong issuer")
 	ErrTokenWrongAud    = fmt.Errorf("auth: token wrong audience")
 )
+
+const principalKey = "auth.principal"
+
+// PrincipalFrom retrieves the verified Principal from a Fiber request context.
+// Returns the Principal and true if the auth middleware set it.
+func PrincipalFrom(c fiber.Ctx) (Principal, bool) {
+	v := c.Locals(principalKey)
+	if v == nil {
+		return Principal{}, false
+	}
+	p, ok := v.(Principal)
+	return p, ok
+}

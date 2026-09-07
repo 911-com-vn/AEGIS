@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
@@ -12,12 +13,12 @@ import (
 
 // RegisterMCPRoutes attaches the MCP WebSocket surface.
 // F2 ships the routing structure + auth; F6 expands with full tool surface.
-func RegisterMCPRoutes(app *fiber.App, hub *stream.Hub) {
+func RegisterMCPRoutes(app *fiber.App, hub *stream.Hub, idp auth.IdentityProvider, allowlist []string) {
 	upgrader := websocket.Upgrader{
 		CheckOrigin: func(r *http.Request) bool { return true },
 	}
 
-	app.Use("/mcp", RequireBearerToken())
+	auth.RequireBearer(app, idp, allowlist)
 	app.Get("/mcp", func(c fiber.Ctx) error {
 		// F2: only auth + upgrade scaffold. Full JSON-RPC surface in F6.
 		// Bridge fiber.Ctx to net/http via adaptor.HTTPHandler so we can

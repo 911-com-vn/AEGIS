@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/stream"
@@ -18,12 +19,12 @@ import (
 //
 // F2 wires only the routing structure + placeholder auth. Full request
 // handling (validation, Asynq enqueue, response shapes) is in F2 task 12+.
-func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched *queue.Scheduler, idem *idempotency.InMemoryStore) {
+func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched *queue.Scheduler, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, allowlist []string) {
 	// Anonymous: /healthz
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 
 	// Authenticated API
-	api := app.Group("/api/v1", RequireBearerToken())
+	api := app.Group("/api/v1")
 
 	// POST /api/v1/runs — dispatch a new run
 	api.Post("/runs", func(c fiber.Ctx) error {
@@ -122,20 +123,9 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched *queue.Scheduler, ide
 	api.Post("/tasks/:id/cancel", func(c fiber.Ctx) error {
 		return c.Status(fiber.StatusNotImplemented).SendString(`{"error":"cancel not yet implemented"}`)
 	})
-}
 
-// RequireBearerToken is a placeholder auth middleware for F2.
-// Accepts any non-empty Bearer token. Real OIDC validation comes in F3.
-func RequireBearerToken() fiber.Handler {
-	return func(c fiber.Ctx) error {
-		auth := c.Get("Authorization")
-		if auth == "" || len(auth) < 8 || auth[:7] != "Bearer " {
-			return c.Status(fiber.StatusUnauthorized).SendString(`{"error":"missing bearer token"}`)
-		}
-		// Token is non-empty; F3 will validate signature/expiry.
-		c.Locals("auth.token", auth[7:])
-		return c.Next()
-	}
+	// Bearer auth: validates Authorization header via idp and stores Principal in ctx.
+	auth.RequireBearer(api, idp, allowlist)
 }
 
 // newULID returns a fresh 26-char Crockford base32 ULID.

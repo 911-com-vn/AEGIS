@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/router"
@@ -20,8 +21,9 @@ func newTestApp(t *testing.T) (*fiber.App, *queue.Scheduler) {
 	t.Helper()
 	hub := stream.NewHub()
 	idem := idempotency.NewInMemoryStore(24 * 60 * 60 * 1e9) // 24h in ns
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
 	app := fiber.New()
-	router.RegisterRoutes(app, hub, nil, idem)
+	router.RegisterRoutes(app, hub, nil, idem, idp, nil)
 	return app, nil
 }
 
@@ -53,6 +55,8 @@ func TestProtectedEndpointRejectsNoAuth(t *testing.T) {
 
 func TestProtectedEndpointAcceptsBearer(t *testing.T) {
 	app, _ := newTestApp(t)
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
+	tok := testToken(t, idp)
 	body, _ := json.Marshal(map[string]any{
 		"workspace_id": "ws_x",
 		"prompt":       "hello",
@@ -60,7 +64,7 @@ func TestProtectedEndpointAcceptsBearer(t *testing.T) {
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer test-token")
+	req.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := app.Test(req)
 	if err != nil {
 		t.Fatalf("app.Test: %v", err)
@@ -74,14 +78,31 @@ func TestProtectedEndpointAcceptsBearer(t *testing.T) {
 	}
 }
 
+// testToken mints a Bearer token accepted by the mock IDP used in newTestApp.
+func testToken(t *testing.T, idp *auth.MockProvider) string {
+	t.Helper()
+	tok, err := idp.Issue(auth.Principal{
+		ID:          "usr_test",
+		Kind:        auth.KindHuman,
+		Workspaces:  []string{"ws_x", "ws_dispatch"},
+		DisplayName: "tester",
+	})
+	if err != nil {
+		t.Fatalf("issue token: %v", err)
+	}
+	return tok
+}
+
 func TestDispatchRunsEnqueued(t *testing.T) {
 	app, _ := newTestApp(t)
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
+	tok := testToken(t, idp)
 	payload := []byte(`{"workspace_id":"ws_dispatch","principal_id":"usr_dispatch","prompt":"hello","idempotency_key":"key_dispatch"}`)
 	post := func() *http.Response {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer test-token")
+		req.Header.Set("Authorization", "Bearer "+tok)
 		resp, err := app.Test(req)
 		if err != nil {
 			t.Fatalf("app.Test: %v", err)
@@ -126,6 +147,8 @@ func TestDispatchRunsEnqueued(t *testing.T) {
 func TestAPIVersioningPrefix(t *testing.T) {
 	// All routes must be under /api/v1 per spec §6.
 	app, _ := newTestApp(t)
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
+	tok := testToken(t, idp)
 	for _, path := range []string{"/healthz", "/api/v1/runs", "/api/v1/runs/x/events"} {
 		method := http.MethodGet
 		if strings.HasSuffix(path, "/events") {
@@ -134,7 +157,7 @@ func TestAPIVersioningPrefix(t *testing.T) {
 			method = http.MethodPost
 		}
 		req := httptest.NewRequest(method, path, nil)
-		req.Header.Set("Authorization", "Bearer test")
+		req.Header.Set("Authorization", "Bearer "+tok)
 		resp, err := app.Test(req)
 		if err != nil {
 			t.Fatalf("app.Test(%s): %v", path, err)

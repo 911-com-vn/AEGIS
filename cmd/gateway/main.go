@@ -21,6 +21,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/config"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/queue"
@@ -47,6 +48,8 @@ type Config struct {
 	WorkspaceMount  string
 	ShutdownTimeout time.Duration
 	HealthOnly      bool
+	OIDCIssuer      string
+	OIDCAudience    string
 }
 
 // NewApp constructs the Gateway HTTP application.
@@ -82,10 +85,26 @@ func NewApp(cfg Config) *App {
 			log.Printf("aegis-gateway: queue init failed: %v (dispatch will return 503)", err)
 			sched = nil
 		}
-		router.RegisterRoutes(app, hub, sched, idem)
+
+		// F3: build IdentityProvider. Real Keycloak first, fall back to in-process
+		// mock for dev/test if no issuer is configured or OIDC discovery fails.
+		var idp auth.IdentityProvider
+		if cfg.OIDCIssuer != "" {
+			real, err := auth.NewKeycloakProvider(context.Background(), cfg.OIDCIssuer, cfg.OIDCAudience)
+			if err != nil {
+				log.Printf("aegis-gateway: OIDC init failed: %v (falling back to mock)", err)
+			} else {
+				idp = real
+			}
+		}
+		if idp == nil {
+			idp = auth.NewMockProvider([]byte("dev-only-do-not-use-in-prod-32b!"), cfg.OIDCIssuer, cfg.OIDCAudience)
+		}
+
+		router.RegisterRoutes(app, hub, sched, idem, idp, nil)
 
 		// Wire MCP WebSocket surface (Task 11).
-		router.RegisterMCPRoutes(app, hub)
+		router.RegisterMCPRoutes(app, hub, idp, nil)
 
 		// Wire NATS subscription consumer (Task 8). Keep the consumer on App so
 		// it remains live after NewApp returns and can be closed on shutdown.
