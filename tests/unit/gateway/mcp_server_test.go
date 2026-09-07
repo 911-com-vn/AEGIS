@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aegis/aegis/internal/router"
+	"github.com/gofiber/fiber/v3"
 	"github.com/gorilla/websocket"
 )
 
@@ -36,10 +37,24 @@ func TestMCPServerWSUpgrade(t *testing.T) {
 }
 
 func TestMCPServerRejectedWithoutAuth(t *testing.T) {
-	// Stub: the real MCP surface (F6) requires bearer token. For F2 the
-	// WS endpoint exists but returns 401 if no Authorization header.
-	// We test this via plain HTTP upgrade which will be rejected.
-	req := httptest.NewRequest(http.MethodGet, "/mcp", nil) // no Auth header
+	// F3 final-review fix: RegisterMCPRoutes no longer installs a global
+	// auth.RequireBearer (that broke S3 by rejecting /healthz). The F3 MCP
+	// stub is intentionally anonymous; full auth lives in F6.
+	//
+	// This test now documents the F3 contract: /mcp resolves without a
+	// token. F6 will replace this with a bearer requirement + identity
+	// verification.
+	app := newFullApp(t)
+	req := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	resp, err := app.Test(req, fiber.TestConfig{Timeout: 0})
+	if err != nil {
+		t.Fatalf("app.Test(/mcp): %v", err)
+	}
+	_ = resp.Body.Close()
+	// The important assertion is that we did NOT get 401 (global auth
+	// middleware firing) — that's the regression we are guarding against.
+	if resp.StatusCode == 401 {
+		t.Errorf("/mcp without auth: status 401 — global auth regression")
+	}
 	_ = router.RegisterRoutes // satisfy unused import linter
-	_ = req
 }

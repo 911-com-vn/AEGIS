@@ -28,6 +28,22 @@ func newTestApp(t *testing.T) (*fiber.App, *queue.Scheduler) {
 	return app, nil
 }
 
+// newFullApp wires the same code path the production binary does: both
+// RegisterRoutes AND RegisterMCPRoutes. Used to verify that /healthz
+// remains anonymous (S3) even when the MCP surface is mounted, since
+// earlier F3 final-review found a regression where RegisterMCPRoutes
+// installed a global auth middleware that broke S3.
+func newFullApp(t *testing.T) *fiber.App {
+	t.Helper()
+	hub := stream.NewHub()
+	idem := idempotency.NewInMemoryStore(24 * 60 * 60 * 1e9) // 24h in ns
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
+	app := fiber.New()
+	router.RegisterRoutes(app, hub, nil, idem, idp, audit.NoopLedger{}, nil)
+	router.RegisterMCPRoutes(app, hub, idp, nil)
+	return app
+}
+
 func TestHealthzNoAuth(t *testing.T) {
 	app, _ := newTestApp(t)
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
@@ -38,6 +54,35 @@ func TestHealthzNoAuth(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("/healthz: status %d want 200", resp.StatusCode)
+	}
+}
+
+// TestHealthzNoAuthWithMCP guards the S3 fix from the F3 final review: when
+// both RegisterRoutes and RegisterMCPRoutes are mounted, /healthz MUST still
+// return 200 without a token. The previous RegisterMCPRoutes installed
+// auth.RequireBearer on *fiber.App, which fired globally and returned 401
+// on /healthz and /metrics.
+func TestHealthzNoAuthWithMCP(t *testing.T) {
+	app := newFullApp(t)
+	// /healthz MUST be 200 — this is the regression we are guarding against.
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("app.Test(/healthz): %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("/healthz: status %d want 200 (auth middleware leaked from MCP route)", resp.StatusCode)
+	}
+	// The MCP route itself MUST NOT return 401 (no auth on the F3 stub).
+	req = httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	resp, err = app.Test(req, fiber.TestConfig{Timeout: 0})
+	if err != nil {
+		t.Fatalf("app.Test(/mcp): %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		t.Errorf("/mcp without auth: status 401 — auth middleware leaked onto MCP route")
 	}
 }
 

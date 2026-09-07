@@ -11,6 +11,12 @@ import (
 	"time"
 )
 
+// RefreshInterval is the recommended CertLoader refresh cadence for the
+// production Gateway. 5 minutes keeps the cert in lockstep with the
+// Kubernetes Secret update cycle (and short enough that a leaked key is
+// replaced quickly) while staying well clear of file-watcher thrash.
+const RefreshInterval = 5 * time.Minute
+
 // CertLoader loads a TLS cert from PEM files and atomically refreshes
 // the cached snapshot on a fixed interval. Use Snapshot() to read the
 // current cert for `tls.Config.Certificates`.

@@ -55,6 +55,11 @@ type Config struct {
 	// no-op in-memory stub is used; F3 production wires the real
 	// PostgreSQL ledger via audit.NewPostgresLedger.
 	AuditLedger audit.Ledger
+	// TLSCertFile / TLSKeyFile enable mTLS via the configured cert loader.
+	// Currently informational on this struct; cmd/gatewayd is responsible
+	// for building the actual *tls.Config and calling Listen with it.
+	TLSCertFile string
+	TLSKeyFile  string
 }
 
 // NewApp constructs the Gateway HTTP application.
@@ -134,11 +139,21 @@ func NewApp(cfg Config) *App {
 	return gatewayApp
 }
 
-// Listen starts the HTTP server on the given address.
-// Fiber v3 exposes startup-message control on ListenConfig, so keep it here
-// rather than in fiber.Config.
-func (a *App) Listen(addr string) error {
-	return a.App.Listen(addr, fiber.ListenConfig{DisableStartupMessage: true})
+// Listen starts the HTTP/HTTPS server on the given address.
+//
+// Fiber v3 exposes startup-message + TLS configuration on ListenConfig, so
+// keep it here rather than in fiber.Config. The optional ListenConfig is
+// merged with safe defaults (DisableStartupMessage=true); the caller can
+// supply TLSConfig to enable mTLS (production) or omit it for plain HTTP
+// (dev mode).
+func (a *App) Listen(addr string, cfg ...fiber.ListenConfig) error {
+	base := fiber.ListenConfig{DisableStartupMessage: true}
+	if len(cfg) > 0 {
+		c := cfg[0]
+		c.DisableStartupMessage = true // always silent; callers cannot override
+		base = c
+	}
+	return a.App.Listen(addr, base)
 }
 
 // Shutdown gracefully stops the server, waiting up to ShutdownTimeout
