@@ -1,9 +1,9 @@
 {
-  "_comment": "Lane classifier keywords per spec §7.1. MatchScore is BINARY: 1 if any keyword in the lane appears (case-insensitive substring) in the prompt, 0 otherwise. Threshold >= 0.78 with binary score means 'at least 1 keyword in this lane matched'. Tiebreak prefers slower lane (conservative). Edit conservatively; wrong keywords cause misclassification.",
+  "_comment": "Lane classifier keywords per spec §7.1. Score = matched_keywords / total_keywords_for_lane using case-insensitive substring matching. Threshold >= 0.78. Tiebreak prefers the slower lane (conservative). Edit conservatively; wrong keywords cause misclassification.",
   "fast": [
     "hello", "hi", "what is", "explain", "describe", "summarize",
     "find", "lookup", "search", "list", "show", "get",
-    "explain", "describe", "tell me", "how does", "what does"
+    "tell me", "how does", "what does"
   ],
   "ops": [
     "report", "báo cáo", "xuất", "summary", "tổng",

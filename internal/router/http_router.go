@@ -70,6 +70,9 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched *queue.Scheduler, ide
 			Prompt:      body.Prompt,
 			Context:     body.Context,
 		}
+		if sched == nil {
+			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"scheduler not configured"}`)
+		}
 		if _, err := sched.Enqueue(c.Context(), task); err != nil {
 			return c.Status(fiber.StatusInternalServerError).SendString(`{"error":"enqueue failed"}`)
 		}

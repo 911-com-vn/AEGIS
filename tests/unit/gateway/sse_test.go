@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -122,20 +121,30 @@ func TestSSEBackpressureCollapse(t *testing.T) {
 func TestSSEHandlerHTTP(t *testing.T) {
 	hub := stream.NewHub()
 	runID := "run_http"
-	go hub.Publish(stream.Event{RunID: runID, Seq: 1, Type: "x", Data: []byte(`{"a":1}`)})
-	time.Sleep(50 * time.Millisecond)
 
-	handler := stream.NewHandler(hub)
+	// Subscribe before publishing so the test does not race the event producer.
+	sub, cancel := hub.Subscribe(runID, "", 100)
+	hub.Publish(stream.Event{RunID: runID, Seq: 1, Type: "x", Data: []byte(`{"a":1}`)})
+	select {
+	case ev := <-sub:
+		if ev.Seq != 1 {
+			t.Fatalf("published event: seq got %d want 1", ev.Seq)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for published event")
+	}
+	cancel()
+
+	// ServeSSE subscribes after the event was published and therefore receives
+	// it from the hub's retained ring. A synthetic httptest request has no
+	// disconnect signal, so use a short explicit drain timeout.
+	handler := stream.NewHandlerWithTimeout(hub, 50*time.Millisecond)
+	handler.Heartbeat = 0
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/runs/"+runID+"/events", nil)
 	rec := httptest.NewRecorder()
-
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		handler.ServeSSE(rec, req, runID, "")
-	}()
-	wg.Wait()
+	if err := handler.ServeSSE(rec, req, runID, ""); err != nil {
+		t.Fatalf("ServeSSE: %v", err)
+	}
 
 	body := rec.Body.String()
 	if !strings.Contains(body, "id: 1") {

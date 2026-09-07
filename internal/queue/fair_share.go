@@ -11,10 +11,10 @@ import (
 
 // FairShareConfig controls the 3-level fair-share scheduler.
 type FairShareConfig struct {
-	DeptWeight              map[string]int      // weight per dept_id (default 1)
-	WorkspacesPerDept       map[string][]string // dept -> ordered workspaces
-	PrincipalsPerWorkspace  map[string][]string // workspace -> ordered principals
-	AntiStarvationAfter     time.Duration       // bump priority if (dept,ws,principal) waits longer
+	DeptWeight             map[string]int      // weight per dept_id (default 1)
+	WorkspacesPerDept      map[string][]string // dept -> ordered workspaces
+	PrincipalsPerWorkspace map[string][]string // workspace -> ordered principals
+	AntiStarvationAfter    time.Duration       // bump priority if (dept,ws,principal) waits longer
 }
 
 // FairShare maintains weighted RR (level 1) + RR (levels 2/3) state.
@@ -54,12 +54,17 @@ func NewFairShare(cfg FairShareConfig) *FairShare {
 	}
 }
 
-// Pick returns the WRR-selected dept for the lane (per docstring).
+// Pick returns the next lane key from the scheduler's configured state.
+// The request's identity (dept, ws, principal) is used ONLY for the
+// anti-starvation fast path (same (dept, ws, principal) waiting longer
+// than AntiStarvationAfter). The main selection cycles through configured
+// depts/workspaces/principals independently of who is asking — this is
+// "fair-share across the cluster", not "per-request fair-service".
+//
 // The chosen tuple (dept, workspace, principal) is fully computed internally;
 // this method exposes only the dept for callers that want one key.
 //
-// Input args identify the requester (who is asking); the return is what
-// the scheduler actually selects. Per spec §7.3 / F2 design D6:
+// Selection order per spec §7.3 / F2 design D6:
 //
 //  1. Anti-starvation: if (dept, ws, principal) is already in lastSeen
 //     and waited longer than AntiStarvationAfter, force that pick.

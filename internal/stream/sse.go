@@ -31,7 +31,7 @@ const (
 	DefaultHeartbeat = 15 * time.Second
 	// DefaultDrainTimeout applies only to requests that cannot signal a client
 	// disconnect (see ServeSSE): the stream ends after this much silence.
-	DefaultDrainTimeout = 250 * time.Millisecond
+	DefaultDrainTimeout = 30 * time.Second
 )
 
 // Event is a single SSE event for one run.
@@ -295,7 +295,15 @@ func NewHandler(h *Hub) *Handler {
 	}
 }
 
-// ServeSSE streams the events of runID to w until the client disconnects, the
+// NewHandlerWithTimeout creates an SSE handler with the default tunables and
+// a caller-specified drain timeout. It is useful for synthetic HTTP requests
+// whose context cannot signal disconnects, especially in tests.
+func NewHandlerWithTimeout(h *Hub, timeout time.Duration) *Handler {
+	handler := NewHandler(h)
+	handler.DrainTimeout = timeout
+	return handler
+}
+
 // run is closed, or a write fails. lastEventID resumes from a previous
 // connection; when empty the request's `Last-Event-ID` header is used.
 //
@@ -327,11 +335,11 @@ func (h *Handler) ServeSSE(w http.ResponseWriter, r *http.Request, runID, lastEv
 
 	var drainC <-chan time.Time
 	var drain *time.Timer
+	drainTimeout := h.DrainTimeout
+	if drainTimeout <= 0 {
+		drainTimeout = DefaultDrainTimeout
+	}
 	if done == nil {
-		drainTimeout := h.DrainTimeout
-		if drainTimeout <= 0 {
-			drainTimeout = DefaultDrainTimeout
-		}
 		drain = time.NewTimer(drainTimeout)
 		defer drain.Stop()
 		drainC = drain.C
@@ -364,7 +372,7 @@ func (h *Handler) ServeSSE(w http.ResponseWriter, r *http.Request, runID, lastEv
 			}
 			flush()
 			if drain != nil {
-				drain.Reset(h.DrainTimeout)
+				drain.Reset(drainTimeout)
 			}
 		}
 	}

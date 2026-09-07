@@ -43,26 +43,24 @@ func LaneKeywordsFn() LaneKeywordSet { return LoadLaneKeywords() }
 // Alias for test callsite brevity.
 func LaneKeywords() LaneKeywordSet { return LoadLaneKeywords() }
 
-// MatchScore reports whether `keywordSet` contains any keyword that
-// appears (case-insensitive substring match) in `prompt`.
-// Returns 1.0 on any hit, 0.0 on no hit or nil/empty keywordSet.
-// Binary score chosen so the 0.78 threshold from spec §7.1 is reachable
-// across the brief's test prompts, which do not always cover the
-// majority of any lane's keyword list.
+// MatchScore returns the fraction of `keywordSet` keywords that appear
+// (case-insensitive substring match) in `prompt`.
+// Returns 0 if keywordSet is empty or nil.
 func MatchScore(prompt string, keywordSet []string) float64 {
 	if len(keywordSet) == 0 {
 		return 0
 	}
 	lower := strings.ToLower(prompt)
+	hit := 0
 	for _, kw := range keywordSet {
 		if kw == "" {
 			continue
 		}
 		if strings.Contains(lower, strings.ToLower(kw)) {
-			return 1.0
+			hit++
 		}
 	}
-	return 0
+	return float64(hit) / float64(len(keywordSet))
 }
 
 const laneThreshold = 0.78

@@ -111,3 +111,42 @@ func TestFairShareDeptWeight(t *testing.T) {
 		t.Errorf("weight ratio: got %f want ~3 (dpt_a=%d dpt_b=%d)", ratio, counts["dpt_a"], counts["dpt_b"])
 	}
 }
+
+// TestFairShareIgnoresRequestIdentity verifies that the normal selection path
+// rotates through configured departments instead of repeatedly selecting the
+// department supplied by the requester.
+func TestFairShareIgnoresRequestIdentity(t *testing.T) {
+	fs := queue.NewFairShare(queue.FairShareConfig{
+		DeptWeight: map[string]int{
+			"dpt_a": 1,
+			"dpt_b": 1,
+			"dpt_c": 1,
+		},
+		WorkspacesPerDept: map[string][]string{
+			"dpt_a": {"ws_a"},
+			"dpt_b": {"ws_b"},
+			"dpt_c": {"ws_c"},
+		},
+		PrincipalsPerWorkspace: map[string][]string{
+			"ws_a": {"usr_a"},
+			"ws_b": {"usr_b"},
+			"ws_c": {"usr_c"},
+		},
+	})
+
+	picks := make([]string, 0, 3)
+	for i := 0; i < 3; i++ {
+		dept, err := fs.Pick("dpt_a", "ws_a", "usr_1", "now")
+		if err != nil {
+			t.Fatalf("Pick(%d): %v", i, err)
+		}
+		picks = append(picks, dept)
+	}
+
+	if picks[0] == "dpt_a" && picks[1] == "dpt_a" && picks[2] == "dpt_a" {
+		t.Fatalf("request identity controlled all picks: %v", picks)
+	}
+	if picks[1] != "dpt_b" || picks[2] != "dpt_c" {
+		t.Errorf("dept rotation: got %v, want dpt_a, dpt_b, dpt_c", picks)
+	}
+}
