@@ -15,6 +15,13 @@ type Config struct {
 	WorkspaceMount  string        // bind mount for node daemon volumes
 	ShutdownTimeout time.Duration // graceful shutdown budget
 	HealthOnly      bool          // test flag: only register /healthz (no business routes)
+
+	// mTLS: when both files are set, the gateway serves HTTPS with a
+	// GetCertificate callback backed by tls.CertLoader. When either is
+	// empty, the gateway falls back to plain HTTP (dev mode). See
+	// cmd/gatewayd/main.go.
+	TLSCertFile string
+	TLSKeyFile  string
 }
 
 // FromEnv builds a Config from environment variables with sensible defaults.
@@ -25,6 +32,8 @@ func FromEnv() Config {
 		RedisAddr:       envOr("AEGIS_REDIS_ADDR", "localhost:6379"),
 		WorkspaceMount:  envOr("AEGIS_WORKSPACE_MOUNT", "/var/data/workspaces:/app/workspaces"),
 		ShutdownTimeout: envDuration("AEGIS_SHUTDOWN_TIMEOUT", 15*time.Second),
+		TLSCertFile:     os.Getenv("AEGIS_TLS_CERT_FILE"),
+		TLSKeyFile:      os.Getenv("AEGIS_TLS_KEY_FILE"),
 	}
 }
 
