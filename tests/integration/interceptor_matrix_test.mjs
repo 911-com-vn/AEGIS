@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { startProxy } from '../../node-daemon/interceptors/proxy.mjs';
+import { handleUserPromptSubmit, handleStop } from '../../node-daemon/interceptors/hook.mjs';
+import { parseTurnEvent } from '../../node-daemon/interceptors/wrapper.mjs';
 
 function listenCapture() {
   return new Promise((resolve) => {
@@ -86,4 +88,24 @@ test('matrix proxy anthropic: inject last user, leave body.system', async (t) =>
     system: 'sys-anthropic',
     messages: [{ role: 'user', content: 'hello' }],
   });
+});
+
+test('matrix hook UserPromptSubmit + Stop', () => {
+  const r = handleUserPromptSubmit({ prompt: 'hello' }, { dossier: 'live-f7-probe' });
+  assert.equal(r.injected, true);
+  assert.ok(r.messages[0].content.endsWith('</aegis-context>'));
+  const events = [];
+  handleStop({ hook_event_name: 'Stop' }, { onEvent: (e) => events.push(e), engine: 'claude' });
+  assert.equal(events[0].event.direction, 'response');
+  assert.equal(events[0].event.can_inject, true);
+  assert.equal(events[0].event.can_block, false);
+});
+
+test('matrix wrapper still parses JSONL', () => {
+  const line = JSON.stringify({
+    engine: 'mock-inline', direction: 'response', messages: [], files_touched: [], can_inject: false,
+  });
+  const ev = parseTurnEvent(line);
+  assert.equal(ev.engine, 'mock-inline');
+  assert.equal(ev.can_inject, false);
 });
