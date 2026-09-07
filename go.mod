@@ -4,6 +4,7 @@ go 1.27.1
 
 require (
 	github.com/gofiber/fiber/v3 v3.5.0
+	github.com/gorilla/websocket v1.5.3
 	github.com/hibiken/asynq v0.26.0
 	github.com/kaptinlin/jsonschema v0.9.9
 	github.com/nats-io/nats-server/v2 v2.14.6
