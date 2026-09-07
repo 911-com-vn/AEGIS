@@ -12,11 +12,12 @@ Hard alert on >20% drop (§1.4 of spec).
 
 ## Current measurement
 
-To be filled in F7.
+F7 slice (2026-09-07): live probe only — **N=1, not the F7.2 100-task campaign**.
+Numeric no-regression gate stays F8+.
 
 | Engine | Cache hit rate | Sample size | Date |
 |---|---|---|---|
-| TBD | TBD | TBD | TBD |
+| claude (OAuth / HookInterceptor) | not measured (probe N=1) | 1 | 2026-09-07 |
 
 ## Measurement procedure (for F7)
 
