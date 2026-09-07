@@ -43,11 +43,10 @@ jobs:
           go build ./...
 
       - name: Node daemon deps + unit tests
-        working-directory: node-daemon
         run: |
-          npm ci --no-audit --no-fund
-          cd ..
-          node --test node-daemon/test-fixtures/
+          npm ci --no-audit --no-fund --prefix node-daemon
+          node --test node-daemon/test-fixtures/*_test.mjs
+          node --test tests/integration/prompt_cache_invariant_test.mjs tests/integration/interceptor_matrix_test.mjs tests/integration/live_claude_hook_test.mjs
 
   container-tests:
     name: Container isolation tests (docker:dind)
