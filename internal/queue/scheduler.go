@@ -46,13 +46,11 @@ type Scheduler struct {
 	client *asynq.Client
 }
 
-// New creates a Scheduler connected to the given Redis address.
+// New creates a Scheduler for the given Redis address without opening a
+// connection. Connectivity is checked lazily on Enqueue or explicitly via
+// Scheduler.Ping, so an unavailable Redis instance cannot block Gateway startup.
 func New(redisAddr string) (*Scheduler, error) {
 	c := asynq.NewClient(asynq.RedisClientOpt{Addr: redisAddr})
-	// Eager ping: if Redis isn't up, fail fast.
-	if err := Ping(c); err != nil {
-		return nil, fmt.Errorf("redis ping: %w", err)
-	}
 	return &Scheduler{client: c}, nil
 }
 
@@ -62,10 +60,33 @@ func NewSchedulerForTest(opt asynq.RedisClientOpt) *Scheduler {
 	return &Scheduler{client: asynq.NewClient(opt)}
 }
 
+// Ping checks Redis connectivity while honoring context cancellation. Asynq's
+// Client.Ping does not accept a context, so run it asynchronously and return as
+// soon as either the probe completes or ctx is canceled.
+func (s *Scheduler) Ping(ctx context.Context) error {
+	if s == nil || s.client == nil {
+		return errors.New("scheduler not configured")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	errCh := make(chan error, 1)
+	go func() { errCh <- s.client.Ping() }()
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // Ping checks Redis connectivity by issuing a PING command against
-// the underlying connection. Adapted from the brief's original
-// `GetQueueInfo("default")` probe — `Client.Ping` exists in asynq v0.26
-// and works without any queue being registered.
+// the underlying connection. It is kept as a compatibility helper for callers
+// that already own an Asynq client; new Scheduler callers should use its method.
 func Ping(c *asynq.Client) error {
 	return c.Ping()
 }

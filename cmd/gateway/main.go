@@ -1,25 +1,24 @@
 // Package gateway is the AEGIS Gateway library.
 //
-// The Gateway binary is built incrementally across F2. This file (and any
-// future siblings in cmd/gateway/) declares `package gateway` rather than
-// `package main` so unit tests in tests/unit/gateway can import the package
-// directly (Go forbids importing `main` packages). A thin `package main`
-// wrapper in a separate directory will translate CLI args and call into this
-// library in a later task.
+// The Gateway binary is built incrementally across F2. This package declares
+// `package gateway` so unit tests can import it directly (Go forbids importing
+// `main` packages). The runnable entrypoint lives in cmd/gatewayd/ and is a
+// thin wrapper around this library.
 //
 // Responsibilities (built incrementally across F2):
-//   1. HTTP API + SSE stream (this task)
-//   2. Asynq queue + fair-share (Task 4, 5)
-//   3. Node registry + dispatcher (Task 6)
-//   4. Idempotency (Task 10)
-//   5. NATS subscriber + fan-out (Task 11)
-//   6. Headless endpoints (Task 12)
-//   7. MCP server surface (Task 13)
-//   8. Metrics (Task 14)
+//  1. HTTP API + SSE stream (this task)
+//  2. Asynq queue + fair-share (Task 4, 5)
+//  3. Node registry + dispatcher (Task 6)
+//  4. Idempotency (Task 10)
+//  5. NATS subscriber + fan-out (Task 11)
+//  6. Headless endpoints (Task 12)
+//  7. MCP server surface (Task 13)
+//  8. Metrics (Task 14)
 package gateway
 
 import (
 	"context"
+	"log"
 	"time"
 
 	"github.com/aegis/aegis/internal/config"
@@ -35,7 +34,8 @@ import (
 // construct a minimal app without spinning up queues/NATS.
 type App struct {
 	*fiber.App
-	cfg config.Config
+	cfg          config.Config
+	natsConsumer *NatsConsumer
 }
 
 // Config is a subset of config.Config that NewApp reads.
@@ -73,32 +73,48 @@ func NewApp(cfg Config) *App {
 		return c.SendString("ok")
 	})
 
+	gatewayApp := &App{App: app, cfg: cfgAny}
 	if !cfgAny.HealthOnly {
 		hub := stream.NewHub()
 		idem := idempotency.NewInMemoryStore(24 * time.Hour)
-		// Note: queue.New expects a Redis addr (Asynq), not a NATS URL.
-		// For F2 stub we don't exercise the enqueue path; the unit
-		// tests in tests/unit/gateway/http_router_test.go use a
-		// minimal app and don't reach RegisterRoutes. F2 final
-		// verification requires a live Redis instance.
-		sched, qerr := queue.New(cfgAny.RedisAddr)
-		_ = sched
-		_ = qerr
+		sched, err := queue.New(cfgAny.RedisAddr)
+		if err != nil {
+			log.Printf("aegis-gateway: queue init failed: %v (dispatch will return 503)", err)
+			sched = nil
+		}
 		router.RegisterRoutes(app, hub, sched, idem)
+
+		// Wire MCP WebSocket surface (Task 11).
+		router.RegisterMCPRoutes(app, hub)
+
+		// Wire NATS subscription consumer (Task 8). Keep the consumer on App so
+		// it remains live after NewApp returns and can be closed on shutdown.
+		if cfgAny.NATSURL != "" {
+			cons, err := StartNatsConsumer(cfgAny.NATSURL, hub)
+			if err != nil {
+				log.Printf("aegis-gateway: NATS consumer failed to start: %v (continuing without it)", err)
+			} else {
+				gatewayApp.natsConsumer = cons
+			}
+		}
 	}
 
-	return &App{App: app, cfg: cfgAny}
+	return gatewayApp
 }
 
 // Listen starts the HTTP server on the given address.
-// Returns immediately; errors are logged from a goroutine.
+// Fiber v3 exposes startup-message control on ListenConfig, so keep it here
+// rather than in fiber.Config.
 func (a *App) Listen(addr string) error {
-	return a.App.Listen(addr)
+	return a.App.Listen(addr, fiber.ListenConfig{DisableStartupMessage: true})
 }
 
 // Shutdown gracefully stops the server, waiting up to ShutdownTimeout
 // for in-flight requests to complete.
 func (a *App) Shutdown() error {
+	if a.natsConsumer != nil {
+		a.natsConsumer.Close()
+	}
 	if a.cfg.ShutdownTimeout <= 0 {
 		return a.App.Shutdown()
 	}

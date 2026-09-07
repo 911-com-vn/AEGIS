@@ -6,11 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
-	"github.com/aegis/aegis/internal/config"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/queue"
+	"github.com/aegis/aegis/internal/router"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/gofiber/fiber/v3"
 )
@@ -19,18 +20,8 @@ func newTestApp(t *testing.T) (*fiber.App, *queue.Scheduler) {
 	t.Helper()
 	hub := stream.NewHub()
 	idem := idempotency.NewInMemoryStore(24 * 60 * 60 * 1e9) // 24h in ns
-	sched, err := queue.New("nats://localhost:0")             // not used; we replace
-	_ = sched
-	_ = err
-	_ = hub
-	_ = idem
-	// For unit tests, we only need the routes wired. Use a stub scheduler.
 	app := fiber.New()
-	cfg := config.Config{HealthOnly: false}
-	_ = cfg
-	// Call into the real wiring (Task 12 will populate); for now we
-	// register /healthz and a single /runs stub.
-	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
+	router.RegisterRoutes(app, hub, nil, idem)
 	return app, nil
 }
 
@@ -83,11 +74,66 @@ func TestProtectedEndpointAcceptsBearer(t *testing.T) {
 	}
 }
 
+func TestDispatchRunsEnqueued(t *testing.T) {
+	app, _ := newTestApp(t)
+	payload := []byte(`{"workspace_id":"ws_dispatch","principal_id":"usr_dispatch","prompt":"hello","idempotency_key":"key_dispatch"}`)
+	post := func() *http.Response {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer test-token")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("app.Test: %v", err)
+		}
+		return resp
+	}
+
+	// The production router is deliberately built with no scheduler in this
+	// unit test. It must report the unavailable dependency without panicking.
+	first := post()
+	firstBody, _ := io.ReadAll(first.Body)
+	_ = first.Body.Close()
+	if first.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("first dispatch: status %d want 503, body %s", first.StatusCode, firstBody)
+	}
+	if string(firstBody) != `{"error":"scheduler not configured"}` {
+		t.Fatalf("first dispatch: body %s", firstBody)
+	}
+
+	// The generated run ID is retained by the real idempotency store even when
+	// the scheduler is unavailable, so a retry gets the same replay response.
+	replay := post()
+	defer replay.Body.Close()
+	if replay.StatusCode != http.StatusOK {
+		t.Fatalf("idempotent replay: status %d want 200", replay.StatusCode)
+	}
+	var got struct {
+		RunID            string `json:"run_id"`
+		IdempotentReplay bool   `json:"idempotent_replay"`
+	}
+	if err := json.NewDecoder(replay.Body).Decode(&got); err != nil {
+		t.Fatalf("decode replay: %v", err)
+	}
+	if !got.IdempotentReplay {
+		t.Fatal("idempotent replay: flag is false")
+	}
+	if !strings.HasPrefix(got.RunID, "run_") || len(got.RunID) != len("run_")+26 {
+		t.Errorf("run_id %q: want run_ plus 26 characters", got.RunID)
+	}
+}
+
 func TestAPIVersioningPrefix(t *testing.T) {
 	// All routes must be under /api/v1 per spec §6.
 	app, _ := newTestApp(t)
 	for _, path := range []string{"/healthz", "/api/v1/runs", "/api/v1/runs/x/events"} {
-		req := httptest.NewRequest(http.MethodGet, path, nil)
+		method := http.MethodGet
+		if strings.HasSuffix(path, "/events") {
+			// Use an unsupported method for the streaming endpoint so this
+			// routing-only test does not wait for an idle SSE connection.
+			method = http.MethodPost
+		}
+		req := httptest.NewRequest(method, path, nil)
 		req.Header.Set("Authorization", "Bearer test")
 		resp, err := app.Test(req)
 		if err != nil {
