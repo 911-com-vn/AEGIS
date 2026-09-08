@@ -120,16 +120,8 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 	})
 }
 
-// emitRunCancel posts a F7-compatible cancellation event. F7 already
-// subscribes to aegis.v1.<ws>.run.>; we just publish on the same subject.
-// Implementation: in this task, just log; F5 will own the actual NATS producer.
-func emitRunCancel(ctx context.Context, workspaceID, runID string) error {
-	_ = ctx
-	_ = workspaceID
-	_ = runID
-	// Future: NATS publish to aegis.v1.<workspaceID>.run.<runID>.cancel
-	return nil
-}
+// emitRunCancel is defined in approve.go (F4 Task 11 — real NATS publish
+// via WireNATSCancel).
 
 // auditEventFor is a stub; F3's audit middleware (passed in via Capability/AuditSink) handles real records.
 func auditEventFor(a capability.Approval, action, principalID string) audit.Event {

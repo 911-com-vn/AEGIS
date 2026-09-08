@@ -17,6 +17,7 @@ import (
 
 	"github.com/aegis/aegis/cmd/gateway"
 	"github.com/aegis/aegis/internal/config"
+	"github.com/aegis/aegis/internal/router"
 	tlspkg "github.com/aegis/aegis/internal/tls"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
@@ -25,6 +26,19 @@ import (
 
 func main() {
 	cfg := config.FromEnv()
+
+	// F4 Task 11: wire the F7 NATS run.cancel subject. Per F4 design D4,
+	// when an approval is denied the gateway publishes a run.cancel event
+	// to aegis.v1.<workspace_id>.run.cancel so existing F7 interceptors
+	// stop the running agent. Failure is non-fatal — without NATS the
+	// cancel hook degrades to a no-op (dev mode).
+	if cfg.NATSURL != "" {
+		if err := router.WireNATSCancel(cfg.NATSURL); err != nil {
+			log.Printf("aegis-gateway: cancel wire failed (will run in dev mode without NATS): %v", err)
+		} else {
+			log.Printf("aegis-gateway: F7 cancel channel wired to %s", cfg.NATSURL)
+		}
+	}
 
 	app := gateway.NewApp(gateway.Config{
 		HTTPAddr:        cfg.HTTPAddr,

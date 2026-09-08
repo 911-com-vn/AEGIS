@@ -1,0 +1,70 @@
+// approve.go owns the F7 NATS cancellation channel for approval rejections.
+//
+// Per F4 design D4, when an approval is denied, the Gateway publishes a
+// run.cancel event on the F7 NATS subject aegis.v1.<workspace_id>.run.cancel
+// so the existing F7 interceptors (node-daemon/interceptors/) stop the
+// running agent. F7 already subscribes; this file is the producer side.
+//
+// WireNATSCancel is called from cmd/gatewayd/main.go at startup. emitRunCancel
+// is called from internal/router/approval.go on the deny branch. The two
+// paths share one package-level natsCancelClient.
+package router
+
+import (
+	"context"
+
+	"github.com/nats-io/nats.go"
+)
+
+// NatsCancelClient is the minimal publisher surface used by emitRunCancel.
+// Production wires a real *nats.Conn (see WireNATSCancel); tests inject a
+// stub via EmitRunCancelWith.
+type NatsCancelClient interface {
+	Publish(subject string, payload []byte) error
+}
+
+// natsCancelClient is the package-level active client. If nil, emitRunCancel
+// is a no-op (dev mode — useful when running gateway without NATS).
+var natsCancelClient NatsCancelClient
+
+// natsConnAdapter wraps *nats.Conn so it satisfies NatsCancelClient. We
+// don't use *nats.Conn directly so the test seam doesn't have to depend on
+// the nats library.
+type natsConnAdapter struct {
+	conn *nats.Conn
+}
+
+func (a *natsConnAdapter) Publish(subject string, payload []byte) error {
+	return a.conn.Publish(subject, payload)
+}
+
+// WireNATSCancel connects to NATS at the given URL and installs the
+// package client for emitRunCancel. Called from cmd/gatewayd/main.go at
+// startup. On error, natsCancelClient is left unset and emitRunCancel
+// stays a no-op (safe dev-mode behavior).
+func WireNATSCancel(url string) error {
+	conn, err := nats.Connect(url)
+	if err != nil {
+		return err
+	}
+	natsCancelClient = &natsConnAdapter{conn: conn}
+	return nil
+}
+
+// emitRunCancel publishes a run.cancel event to F7's NATS subject. If no
+// client is wired (dev mode), the call is a no-op.
+//
+// Called from internal/router/approval.go on the deny branch.
+func emitRunCancel(ctx context.Context, workspaceID, runID string) error {
+	return EmitRunCancelWith(ctx, natsCancelClient, workspaceID, runID)
+}
+
+// EmitRunCancelWith is the test seam: tests pass their own NatsCancelClient.
+// If c is nil, the call is a no-op (dev mode).
+func EmitRunCancelWith(_ context.Context, c NatsCancelClient, workspaceID, runID string) error {
+	if c == nil {
+		return nil
+	}
+	subject := "aegis.v1." + workspaceID + ".run.cancel"
+	return c.Publish(subject, []byte(runID))
+}
