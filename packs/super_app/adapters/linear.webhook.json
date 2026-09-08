@@ -1,0 +1,25 @@
+{
+  "id": "linear",
+  "display_name": "Linear",
+  "version": "1.0.0",
+  "webhook": {
+    "secret_env": "AEGIS_LINEAR_WEBHOOK_SECRET",
+    "signature_header": "X-Linear-Signature",
+    "algorithm": "hmac-sha256-v1"
+  },
+  "priority_threshold_for_plan_approval": [0, 1],
+  "actions": {
+    "Issue.created": "profile_b.dispatch",
+    "Issue.updated": "profile_b.sync",
+    "Issue.assignedToYou": "profile_b.dispatch"
+  },
+  "ticket_id_field": "issue.identifier",
+  "title_field": "issue.title",
+  "body_field": "issue.description",
+  "priority_field": "issue.priority",
+  "base_branch_field": "issue.branch",
+  "url_field": "issue.url",
+  "selector": {
+    "issue.state.type": { "in": ["unstarted", "backlog"] }
+  }
+}
