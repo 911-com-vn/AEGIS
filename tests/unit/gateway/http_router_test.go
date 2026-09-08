@@ -293,3 +293,43 @@ func TestDispatchAttachesGrounding(t *testing.T) {
 		t.Fatalf("deadline %s want 150ms", stub.last.Deadline)
 	}
 }
+
+func TestDispatchStripsClientGroundingOnEmptyRetrieve(t *testing.T) {
+	hub := stream.NewHub()
+	idem := idempotency.NewInMemoryStore(24 * time.Hour)
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
+	rec := &enqueueRecorder{}
+	app := fiber.New()
+	router.RegisterRoutes(app, hub, rec, idem, idp, audit.NoopLedger{}, nil, nil)
+
+	tok := testToken(t, idp)
+	body, _ := json.Marshal(map[string]any{
+		"workspace_id": "ws_x",
+		"principal_id": "usr_test",
+		"prompt":       "hello",
+		"context": map[string]any{
+			"keep":      "me",
+			"grounding": "client-injected-dossier",
+		},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("status %d want 202", resp.StatusCode)
+	}
+	if len(rec.tasks) != 1 {
+		t.Fatalf("enqueued %d", len(rec.tasks))
+	}
+	if rec.tasks[0].Context["keep"] != "me" {
+		t.Fatalf("lost existing context: %+v", rec.tasks[0].Context)
+	}
+	if _, ok := rec.tasks[0].Context["grounding"]; ok {
+		t.Fatalf("client grounding leaked: %+v", rec.tasks[0].Context)
+	}
+}

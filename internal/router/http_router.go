@@ -68,14 +68,7 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 			}
 		}
 		// Enqueue (Task 3)
-		task := queue.DispatchTask{
-			WorkspaceID: body.WorkspaceID,
-			PrincipalID: body.PrincipalID,
-			RunID:       runID,
-			Lane:        string(lane),
-			Prompt:      body.Prompt,
-			Context:     body.Context,
-		}
+		ctxMap := cloneContext(body.Context)
 		dl := 150 * time.Millisecond
 		if lane == LaneSlow {
 			dl = 400 * time.Millisecond
@@ -86,10 +79,20 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 			Deadline:    dl,
 		})
 		if g := knowledge.JoinGrounding(snippets); g != "" {
-			if task.Context == nil {
-				task.Context = map[string]any{}
+			if ctxMap == nil {
+				ctxMap = map[string]any{}
 			}
-			task.Context["grounding"] = g
+			ctxMap["grounding"] = g
+		} else {
+			delete(ctxMap, "grounding")
+		}
+		task := queue.DispatchTask{
+			WorkspaceID: body.WorkspaceID,
+			PrincipalID: body.PrincipalID,
+			RunID:       runID,
+			Lane:        string(lane),
+			Prompt:      body.Prompt,
+			Context:     ctxMap,
 		}
 		if sched == nil {
 			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"scheduler not configured"}`)
@@ -150,6 +153,17 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 	// Audit: record every authenticated request to the ledger. Installed
 	// after RequireBearer so the principal is populated in the request context.
 	audit.RecordMiddleware(api, ledger)
+}
+
+func cloneContext(in map[string]any) map[string]any {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 // newULID returns a fresh 26-char Crockford base32 ULID.
