@@ -2,11 +2,13 @@
 package router
 
 import (
+	"context"
 	"crypto/rand"
 	"log"
 	"net/http"
 	"time"
 
+	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/idempotency"
@@ -21,7 +23,11 @@ import (
 //
 // F2 wires only the routing structure + placeholder auth. Full request
 // handling (validation, Asynq enqueue, response shapes) is in F2 task 12+.
-func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider) {
+//
+// F5 augments the approval endpoint via the optional approvalDeps:
+// when supplied, the F5 variant (RegisterApprovalRoutesWithDeps) replaces
+// the F4 baseline so create-time notification + idempotency are wired.
+func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider, approvalDeps *ApprovalDeps) {
 	if prov == nil {
 		prov = knowledge.Noop{}
 	}
@@ -153,6 +159,36 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 	// Audit: record every authenticated request to the ledger. Installed
 	// after RequireBearer so the principal is populated in the request context.
 	audit.RecordMiddleware(api, ledger)
+
+	// F5: when approval deps are supplied, mount the F5 approval variant
+	// (idempotency + notify on create) instead of the F4 baseline.
+	if approvalDeps != nil && approvalDeps.Store != nil {
+		RegisterApprovalRoutesWithDeps(api, approvalDeps.Store, approvalDeps.Idem, approvalDeps.Notifier, approvalDeps.Routing, ledger)
+	}
+
+	// F5: webhook receiver (POST /api/v1/webhooks/approvals) for external
+	// deciders — HMAC verify + Idempotency-Key cache + dispatch to the
+	// approval state machine. Nil-tolerant.
+	if approvalDeps != nil && approvalDeps.WebhookVerifier != nil {
+		approval.RegisterWebhookReceiver(app, approvalDeps.WebhookVerifier, approvalDeps.Idem, ledger, approvalDeps.WebhookDispatch)
+	}
+}
+
+// ApprovalDeps carries the F5 approval dependencies for the RegisterRoutes
+// call. When fully configured (at minimum Store is non-nil), the F5 variant
+// of the approval endpoints replaces the F4 baseline so that create-time
+// notifications + idempotency are wired.
+type ApprovalDeps struct {
+	Store    ApprovalStore
+	Idem     approval.IdempotencyStore
+	Notifier approval.Notifier
+	Routing  *approval.RoutingConfig
+
+	// Webhook receiver: when configured, also mounts
+	// POST /api/v1/webhooks/approvals. Verifier required; Dispatch/Idem
+	// optional.
+	WebhookVerifier *approval.WebhookVerifier
+	WebhookDispatch func(ctx context.Context, body []byte) error
 }
 
 func cloneContext(in map[string]any) map[string]any {

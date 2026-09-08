@@ -21,6 +21,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/config"
@@ -61,6 +62,20 @@ type Config struct {
 	// for building the actual *tls.Config and calling Listen with it.
 	TLSCertFile string
 	TLSKeyFile  string
+
+	// F5 approval deps (optional). When ApprovalNotifier/ApprovalIdem/
+	// ApprovalRouting are all set, the gateway uses the F5 variant of
+	// the approval endpoints which integrates routing + notifier +
+	// idempotency on create. When nil, F4 baseline is used.
+	ApprovalNotifier approval.Notifier
+	ApprovalIdem     approval.IdempotencyStore
+	ApprovalRouting  *approval.RoutingConfig
+	// ApprovalStore is required when F5 deps are configured; nil falls back to F4.
+	ApprovalStore router.ApprovalStore
+	// ApprovalWebhook is the HMAC verifier for the F5 webhook receiver
+	// (POST /api/v1/webhooks/approvals). Optional; nil means the route
+	// is not mounted.
+	ApprovalWebhook *approval.WebhookVerifier
 }
 
 // NewApp constructs the Gateway HTTP application.
@@ -125,7 +140,21 @@ func NewApp(cfg Config) *App {
 			enq = sched
 		}
 		prov := knowledge.NewFromEnv()
-		router.RegisterRoutes(app, hub, enq, idem, idp, ledger, nil, prov)
+
+		// F5 approval deps — wired when any of the F5 fields are supplied.
+		// nil ApprovalStore keeps the F4 baseline; non-nil switches to F5.
+		var approvalDeps *router.ApprovalDeps
+		if cfg.ApprovalStore != nil {
+			approvalDeps = &router.ApprovalDeps{
+				Store:           cfg.ApprovalStore,
+				Idem:            cfg.ApprovalIdem,
+				Notifier:        cfg.ApprovalNotifier,
+				Routing:         cfg.ApprovalRouting,
+				WebhookVerifier: cfg.ApprovalWebhook,
+			}
+		}
+
+		router.RegisterRoutes(app, hub, enq, idem, idp, ledger, nil, prov, approvalDeps)
 
 		// Wire MCP WebSocket surface (Task 11).
 		router.RegisterMCPRoutes(app, hub, idp, nil)

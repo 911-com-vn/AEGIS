@@ -12,10 +12,14 @@ import (
 	"context"
 	"crypto/tls"
 	"log"
+	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/aegis/aegis/cmd/gateway"
+	"github.com/aegis/aegis/internal/approval"
+	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/config"
 	"github.com/aegis/aegis/internal/router"
 	tlspkg "github.com/aegis/aegis/internal/tls"
@@ -23,6 +27,55 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
+
+// approvalStoreAdapter is the no-op ApprovalStore used by F5 so the F5 deps
+// (idempotency / notifier / routing / webhook receiver) can be wired into
+// the gateway without requiring the F5.1 PostgreSQL-backed store. It satisfies
+// router.ApprovalStore via Create/Get/List.
+type approvalStoreAdapter struct{}
+
+func (approvalStoreAdapter) Create(_ context.Context, _ capability.Approval) error { return nil }
+func (approvalStoreAdapter) Get(_ context.Context, id string) (capability.Approval, error) {
+	return capability.Approval{}, fiber.NewError(404, "approval "+id+" not found (F5 stub; F5.1 wires PostgreSQL store)")
+}
+func (approvalStoreAdapter) List(_ context.Context, _ capability.ApprovalState, _ string) ([]capability.Approval, error) {
+	return nil, nil
+}
+
+// sharedSecret reads an env var or returns the dev-mode default. Used for
+// the F5 webhook HMAC secret.
+func sharedSecret(envKey string) []byte {
+	if v := os.Getenv(envKey); v != "" {
+		return []byte(v)
+	}
+	return []byte("dev-only-change-me-32bytes!")
+}
+
+// fanOutNotifier fans a Send out across both Email and Webhook channels
+// (F5 design D1). Either field may be nil; the non-nil one receives the
+// call. Failure of either is logged but neither aborts the other.
+type fanOutNotifier struct {
+	email, webhook approval.Notifier
+}
+
+func newFanOutNotifier(email, webhook approval.Notifier) approval.Notifier {
+	return &fanOutNotifier{email: email, webhook: webhook}
+}
+
+func (c *fanOutNotifier) Send(ctx context.Context, wsID, event string, body []byte) error {
+	if c.email != nil {
+		if err := c.email.Send(ctx, wsID, event, body); err != nil {
+			log.Printf("fan-out-notifier: email: %v", err)
+		}
+	}
+	if c.webhook != nil {
+		if err := c.webhook.Send(ctx, wsID, event, body); err != nil {
+			log.Printf("fan-out-notifier: webhook: %v", err)
+			return err
+		}
+	}
+	return nil
+}
 
 func main() {
 	cfg := config.FromEnv()
@@ -40,12 +93,58 @@ func main() {
 		}
 	}
 
+	// F5: load aegis_routing.yaml (per-workspace approvers/on_call +
+	// optional webhook URL + signing key). Path configurable via env.
+	routingPath := os.Getenv("AEGIS_ROUTING_CONFIG")
+	if routingPath == "" {
+		routingPath = "aegis_routing.yaml"
+	}
+	var routingCfg *approval.RoutingConfig
+	if rc, err := approval.LoadRoutingConfig(routingPath); err != nil {
+		log.Printf("aegis-gateway: F5 routing config not loaded (%v) — running without per-workspace routing", err)
+	} else {
+		routingCfg = rc
+		log.Printf("aegis-gateway: F5 routing config loaded from %s (%d route(s))", routingPath, len(rc.Routes))
+	}
+
+	// F5: build the idempotency store (24h Redis primary, in-memory
+	// fallback per design D6). Real Redis would replace this with
+	// approval.NewRedisStore(redisURL, 24h).
+	idem := approval.NewInMemoryStore(24 * time.Hour)
+
+	// F5: build the notifier (Email dev-mode no-op + Webhook HMAC).
+	emailNotifier := approval.NewEmailNotifier(os.Getenv("AEGIS_SMTP_URL"))
+	var webhookNotifier approval.Notifier
+	var webhookVerifier *approval.WebhookVerifier
+	if routingCfg != nil {
+		webhookNotifier = approval.NewWebhookNotifier(sharedSecret("AEGIS_WEBHOOK_SECRET"), routingCfg.WebhookURLs())
+		// The receiver uses the FIRST workspace's signing key for dev-mode
+		// (one shared secret); production uses per-workspace keys.
+		keys := routingCfg.SigningKeys()
+		var firstKey []byte
+		for _, k := range keys {
+			firstKey = k
+			break
+		}
+		if firstKey == nil {
+			firstKey = sharedSecret("AEGIS_WEBHOOK_SECRET")
+		}
+		webhookVerifier = approval.NewWebhookVerifier(firstKey)
+	}
+
 	app := gateway.NewApp(gateway.Config{
 		HTTPAddr:        cfg.HTTPAddr,
 		NATSURL:         cfg.NATSURL,
 		RedisAddr:       cfg.RedisAddr,
 		WorkspaceMount:  cfg.WorkspaceMount,
 		ShutdownTimeout: cfg.ShutdownTimeout,
+		// F5 approval deps — when ApprovalStore is non-nil, the F5
+		// variant of the approval endpoints is mounted.
+		ApprovalNotifier: newFanOutNotifier(emailNotifier, webhookNotifier),
+		ApprovalIdem:     idem,
+		ApprovalRouting:  routingCfg,
+		ApprovalStore:    approvalStoreAdapter{},
+		ApprovalWebhook:  webhookVerifier,
 	})
 
 	// Expose Prometheus /metrics using the default registry. The endpoint is

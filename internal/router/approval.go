@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"log"
 	"time"
 
+	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/gofiber/fiber/v3"
@@ -133,6 +135,144 @@ func auditEventFor(a capability.Approval, action, principalID string) audit.Even
 		Outcome:     "ok",
 		ApprovalID:  a.ID,
 	}
+}
+
+// RegisterApprovalRoutesWithDeps is the F5 variant of RegisterApprovalRoutes
+// that adds three concerns on top of the F4 baseline:
+//
+//  1. Routing — looks up the workspace's approvers via RoutingConfig and
+//     attaches the lead approver to the approval record.
+//  2. Notification — after a successful create, fans out an "approval.pending"
+//     event through the supplied Notifier (Email + Webhook).
+//  3. Idempotency — the inbound Idempotency-Key is cached against the
+//     response so re-posts replay the 201.
+//
+// idem/notifier/routing may all be nil for dev mode (no-op side effects).
+func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem approval.IdempotencyStore, notifier approval.Notifier, routing *approval.RoutingConfig, ledger audit.Ledger) {
+	api.Post("/approvals", func(c fiber.Ctx) error {
+		key := c.Get("Idempotency-Key")
+		if key != "" && idem != nil {
+			if body, status, ok := idem.Get(c.Context(), key); ok {
+				return c.Status(status).Send(body)
+			}
+		}
+		var req CreateApprovalRequest
+		if err := json.Unmarshal(c.Body(), &req); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad json"})
+		}
+		if !req.RiskClass.Valid() {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid risk_class"})
+		}
+		ttl := time.Duration(req.TTLSeconds) * time.Second
+		if ttl <= 0 {
+			ttl = 1 * time.Hour
+		}
+		// F5 routing: pick the lead approver from the static config. If
+		// no route is configured, fall back to "" (caller decides).
+		approver := ""
+		if routing != nil {
+			if r := routing.Lookup(req.WorkspaceID); r != nil {
+				if len(r.Approvers) > 0 {
+					approver = r.Approvers[0]
+				}
+			}
+		}
+		a := capability.Approval{
+			ID:          fmt.Sprintf("apr_%d", time.Now().UnixNano()),
+			TaskID:      req.TaskID,
+			RunID:       req.RunID,
+			PrincipalID: req.PrincipalID,
+			WorkspaceID: req.WorkspaceID,
+			Action:      req.Action,
+			RiskClass:   req.RiskClass,
+			Payload:     req.Payload,
+			State:       capability.ApprovalPending,
+			ExpiresAt:   time.Now().Add(ttl),
+			CreatedAt:   time.Now(),
+		}
+		// The approval record itself has no ApproverID field (F4 added
+		// "no delegation"); we carry the lead approver via the embedded
+		// Payload map so the audit + notifier can read it.
+		if approver != "" {
+			if a.Payload == nil {
+				a.Payload = map[string]any{}
+			}
+			a.Payload["approver"] = approver
+		}
+		if err := store.Create(c.Context(), a); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		if ledger != nil {
+			_, _ = ledger.Append(c.Context(), auditEventFor(a, "approval.create", a.PrincipalID))
+		}
+		// F5: fan-out notification (non-blocking — failure is logged).
+		if notifier != nil {
+			evtBody, _ := json.Marshal(map[string]any{
+				"approval_id":  a.ID,
+				"workspace_id": a.WorkspaceID,
+				"action":       a.Action,
+				"risk_class":   a.RiskClass,
+				"approver":     approver,
+				"event":        "approval.pending",
+			})
+			if err := notifier.Send(c.Context(), a.WorkspaceID, "approval.pending", evtBody); err != nil {
+				log.Printf("approval: notifier.Send: %v", err)
+			}
+		}
+		body, _ := json.Marshal(a)
+		if key != "" && idem != nil {
+			_ = idem.Put(c.Context(), key, body, fiber.StatusCreated)
+		}
+		return c.Status(fiber.StatusCreated).Send(body)
+	})
+
+	// Decision endpoint mirrors F4 (no F5 additions — denial still
+	// cascades to F7 NATS run.cancel via emitRunCancel).
+	api.Post("/approvals/:id/decision", func(c fiber.Ctx) error {
+		id := c.Params("id")
+		var req DecisionRequest
+		if err := json.Unmarshal(c.Body(), &req); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad json"})
+		}
+		a, err := store.Get(c.Context(), id)
+		if err != nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+		}
+		a.MarkExpiredIfDue()
+		var action string
+		switch req.Decision {
+		case "approve":
+			if err := a.Approve("usr_webhook", req.Reason, c.Context()); err != nil {
+				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+			}
+			action = "approval.approve"
+		case "deny":
+			if err := a.Deny("usr_webhook", req.Reason, c.Context()); err != nil {
+				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+			}
+			action = "approval.deny"
+			if a.RunID != "" {
+				_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
+			}
+		default:
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "decision must be approve|deny"})
+		}
+		if ledger != nil {
+			_, _ = ledger.Append(c.Context(), auditEventFor(a, action, a.DecisionBy))
+		}
+		return c.JSON(a)
+	})
+
+	// List endpoint unchanged from F4.
+	api.Get("/approvals", func(c fiber.Ctx) error {
+		ws := c.Query("workspace_id")
+		state := capability.ApprovalState(c.Query("state"))
+		items, err := store.List(c.Context(), state, ws)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.JSON(fiber.Map{"items": items})
+	})
 }
 
 // approvalListTmpl renders the /admin/approvals page using html/template

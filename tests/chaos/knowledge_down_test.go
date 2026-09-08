@@ -54,7 +54,7 @@ func TestKnowledgeDownStillAccepted(t *testing.T) {
 	}
 	rec := &enqueueRecorder{}
 	app := fiber.New()
-	router.RegisterRoutes(app, stream.NewHub(), rec, idempotency.NewInMemoryStore(24*time.Hour), idp, audit.NoopLedger{}, nil, boom{})
+	router.RegisterRoutes(app, stream.NewHub(), rec, idempotency.NewInMemoryStore(24*time.Hour), idp, audit.NoopLedger{}, nil, boom{}, nil)
 
 	body, _ := json.Marshal(map[string]any{
 		"workspace_id": "ws_x",

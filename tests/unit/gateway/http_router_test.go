@@ -28,7 +28,7 @@ func newTestApp(t *testing.T) (*fiber.App, *queue.Scheduler) {
 	idem := idempotency.NewInMemoryStore(24 * 60 * 60 * 1e9) // 24h in ns
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
 	app := fiber.New()
-	router.RegisterRoutes(app, hub, nil, idem, idp, audit.NoopLedger{}, nil, nil)
+	router.RegisterRoutes(app, hub, nil, idem, idp, audit.NoopLedger{}, nil, nil, nil)
 	return app, nil
 }
 
@@ -43,7 +43,7 @@ func newFullApp(t *testing.T) *fiber.App {
 	idem := idempotency.NewInMemoryStore(24 * 60 * 60 * 1e9) // 24h in ns
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
 	app := fiber.New()
-	router.RegisterRoutes(app, hub, nil, idem, idp, audit.NoopLedger{}, nil, nil)
+	router.RegisterRoutes(app, hub, nil, idem, idp, audit.NoopLedger{}, nil, nil, nil)
 	router.RegisterMCPRoutes(app, hub, idp, nil)
 	return app
 }
@@ -257,7 +257,7 @@ func TestDispatchAttachesGrounding(t *testing.T) {
 	rec := &enqueueRecorder{}
 	stub := &groundingStub{}
 	app := fiber.New()
-	router.RegisterRoutes(app, hub, rec, idem, idp, audit.NoopLedger{}, nil, stub)
+	router.RegisterRoutes(app, hub, rec, idem, idp, audit.NoopLedger{}, nil, stub, nil)
 
 	tok := testToken(t, idp)
 	body, _ := json.Marshal(map[string]any{
@@ -300,7 +300,7 @@ func TestDispatchStripsClientGroundingOnEmptyRetrieve(t *testing.T) {
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
 	rec := &enqueueRecorder{}
 	app := fiber.New()
-	router.RegisterRoutes(app, hub, rec, idem, idp, audit.NoopLedger{}, nil, nil)
+	router.RegisterRoutes(app, hub, rec, idem, idp, audit.NoopLedger{}, nil, nil, nil)
 
 	tok := testToken(t, idp)
 	body, _ := json.Marshal(map[string]any{
