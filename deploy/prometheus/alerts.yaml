@@ -1,0 +1,72 @@
+# deploy/prometheus/alerts.yaml — AEGIS SLO alert rules (F11.2 / §22.2)
+#
+# Five rules per spec §22.2. Each rule links to a runbook at
+# docs/runbooks/<name>.md. Lint these via the F11 Task 5 CI job.
+
+groups:
+  - name: aegis-slo
+    interval: 30s
+    rules:
+      - alert: AEGISLaneSLOViolated
+        expr: |
+          max by (lane) (
+            histogram_quantile(0.95,
+              sum by (le, lane) (rate(aegis_lane_duration_seconds_bucket[5m]))
+            )
+          ) > on(lane) (
+            label_replace(vector(5), "lane", "fast", "", "") or
+            label_replace(vector(8), "lane", "ops", "", "") or
+            label_replace(vector(1200), "lane", "slow", "", "")
+          )
+        for: 15m
+        labels:
+          severity: page
+          team: platform
+        annotations:
+          summary: "AEGIS lane {{ $labels.lane }} p95 breached SLO for 15m"
+          description: "Lane {{ $labels.lane }} p95 = {{ $value }}s exceeds {{ $labels.lane }} SLO."
+          runbook_url: "https://github.com/aegis/aegis/blob/main/docs/runbooks/lane_slo.md"
+
+      - alert: AEGISPromptCacheRegression
+        expr: aegis_prompt_cache_hit_rate < (avg_over_time(aegis_prompt_cache_hit_rate[1h] offset 1h) * 0.8)
+        for: 15m
+        labels:
+          severity: warn
+          team: platform
+        annotations:
+          summary: "prompt_cache.hit_rate dropped > 20% from rolling baseline"
+          description: "Current hit_rate {{ $value }} — 80% of the previous-hour baseline."
+          runbook_url: "https://github.com/aegis/aegis/blob/main/docs/runbooks/prompt_cache.md"
+
+      - alert: AEGISOrphanRateHigh
+        expr: aegis_run_orphan_rate > 0.05
+        for: 10m
+        labels:
+          severity: page
+          team: platform
+        annotations:
+          summary: "run.orphan_rate > 5% (10m sustained)"
+          description: "Current orphan rate {{ $value | humanizePercentage }}."
+          runbook_url: "https://github.com/aegis/aegis/blob/main/docs/runbooks/orphan_rate.md"
+
+      - alert: AEGISDeptBudgetExceeded
+        expr: aegis_dept_budget_consumed_ratio > 0.9
+        for: 30m
+        labels:
+          severity: warn
+          team: finance
+        annotations:
+          summary: "dept {{ $labels.dept }} consumed > 90% of monthly budget"
+          description: "Consumed ratio {{ $value | humanizePercentage }}."
+          runbook_url: "https://github.com/aegis/aegis/blob/main/docs/runbooks/dept_budget.md"
+
+      - alert: AEGISAuditLedgerNotWriting
+        expr: (time() - aegis_audit_last_event_timestamp_seconds) > 300
+        for: 5m
+        labels:
+          severity: page
+          team: security
+        annotations:
+          summary: "audit ledger gap > 5m"
+          description: "Last audit event was {{ $value | humanizeDuration }} ago."
+          runbook_url: "https://github.com/aegis/aegis/blob/main/docs/runbooks/audit_ledger.md"
