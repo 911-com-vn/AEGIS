@@ -1,8 +1,44 @@
+import { createBrowserRouter, RouterProvider } from 'react-router-dom';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { queryClient } from '~/lib/queryClient';
+import { AuthProvider } from '~/auth/AuthProvider';
+import { AppShell } from '~/components/AppShell';
+import Approvals from '~/screens/Approvals';
+import Runs from '~/screens/Runs';
+import RunDetail from '~/screens/RunDetail';
+import Principals from '~/screens/Principals';
+import Workspaces from '~/screens/Workspaces';
+import Nodes from '~/screens/Nodes';
+import Audit from '~/screens/Audit';
+import Login from '~/screens/Login';
+import LoginCallback from '~/screens/LoginCallback';
+
+const router = createBrowserRouter([
+  { path: '/admin/login', element: <Login /> },
+  { path: '/admin/login/callback', element: <LoginCallback /> },
+  { path: '/admin/login/silent', element: <LoginCallback /> },
+  {
+    path: '/admin',
+    element: <AppShell />,
+    children: [
+      { index: true, element: <Approvals /> },
+      { path: 'approvals', element: <Approvals /> },
+      { path: 'runs', element: <Runs /> },
+      { path: 'runs/:id', element: <RunDetail /> },
+      { path: 'principals', element: <Principals /> },
+      { path: 'workspaces', element: <Workspaces /> },
+      { path: 'nodes', element: <Nodes /> },
+      { path: 'audit', element: <Audit /> },
+    ],
+  },
+]);
+
 export default function App() {
   return (
-    <main className="p-8">
-      <h1 className="text-3xl font-semibold">AEGIS Admin Console</h1>
-      <p className="text-muted-foreground mt-2">Hello, world.</p>
-    </main>
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <RouterProvider router={router} />
+      </AuthProvider>
+    </QueryClientProvider>
   );
 }
