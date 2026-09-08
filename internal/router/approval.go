@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"time"
 
 	"github.com/aegis/aegis/internal/audit"
@@ -140,4 +141,74 @@ func auditEventFor(a capability.Approval, action, principalID string) audit.Even
 		Outcome:     "ok",
 		ApprovalID:  a.ID,
 	}
+}
+
+// approvalListTmpl renders the /admin/approvals page using html/template
+// (stdlib, no JS framework) per F4 design D3. The template is intentionally
+// minimal — a single table with per-row Approve / Deny form buttons.
+var approvalListTmpl = template.Must(template.New("approvals").Parse(`<!doctype html>
+<html><head><title>Pending approvals</title></head>
+<body>
+<h1>Pending approvals</h1>
+{{if not .Items}}<p>None.</p>{{else}}
+<table border="1">
+<tr><th>ID</th><th>State</th><th>Risk</th><th>Action</th><th>Workspace</th><th>Principal</th><th>Decision</th></tr>
+{{range .Items}}
+<tr>
+  <td><code>{{.ID}}</code></td>
+  <td>{{.State}}</td>
+  <td>{{.RiskClass}}</td>
+  <td>{{.Action}}</td>
+  <td>{{.WorkspaceID}}</td>
+  <td>{{.PrincipalID}}</td>
+  <td>
+    <form method="post" action="/admin/approvals/{{.ID}}/decide" style="display:inline">
+      <button name="decision" value="approve">Approve</button>
+    </form>
+    <form method="post" action="/admin/approvals/{{.ID}}/decide" style="display:inline">
+      <button name="decision" value="deny">Deny</button>
+    </form>
+  </td>
+</tr>
+{{end}}
+</table>
+{{end}}
+</body></html>
+`))
+
+// RegisterApprovalRoutesUI attaches the /admin/approvals HTML UI on the
+// supplied Fiber app. This is intentionally anonymous (no auth) per F3.5
+// / F4 design D3 — internal admin only. Production deployment must be
+// behind a VPN / SSO gateway.
+func RegisterApprovalRoutesUI(app *fiber.App, store ApprovalStore) {
+	app.Get("/admin/approvals", func(c fiber.Ctx) error {
+		ws := c.Query("workspace_id")
+		state := capability.ApprovalState(c.Query("state"))
+		items, err := store.List(c.Context(), state, ws)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).SendString(err.Error())
+		}
+		c.Type("html")
+		return approvalListTmpl.Execute(c, fiber.Map{"Items": items})
+	})
+
+	app.Post("/admin/approvals/:id/decide", func(c fiber.Ctx) error {
+		id := c.Params("id")
+		decision := c.FormValue("decision")
+		reason := c.FormValue("reason")
+		a, err := store.Get(c.Context(), id)
+		if err != nil {
+			return c.Status(fiber.StatusNotFound).SendString(err.Error())
+		}
+		if decision == "approve" {
+			_ = a.Approve("usr_webui", reason, c.Context())
+		} else {
+			_ = a.Deny("usr_webui", reason, c.Context())
+			// F4 design D4: rejection propagates as run.cancel via F7 NATS subject.
+			if a.RunID != "" {
+				_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
+			}
+		}
+		return c.Redirect().To("/admin/approvals")
+	})
 }
