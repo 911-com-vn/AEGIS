@@ -1,0 +1,74 @@
+// API types mirroring the AEGIS JSON Schemas (F0 schema lock + ADR-0001
+// deferred codegen — these are hand-written).
+
+export type RiskClass = 'read' | 'write.isolated' | 'write.shared' | 'destructive';
+export type ApprovalState = 'pending' | 'approved' | 'denied' | 'expired';
+export type PrincipalKind = 'human' | 'agent';
+export type RunStatus = 'PENDING' | 'QUEUED' | 'RUNNING' | 'DONE' | 'ERROR' | 'CANCELLED';
+export type NodeStatus = 'active' | 'standby' | 'offline';
+
+export interface Approval {
+  id: string;
+  workspace_id: string;
+  principal_id: string;
+  action: string;
+  risk_class: RiskClass;
+  state: ApprovalState;
+  authority_chain: string[];
+  payload: Record<string, unknown>;
+  created_at: string;
+  expires_at: string;
+  decision_by?: string;
+  decision_reason?: string;
+}
+
+export interface RunSummary {
+  id: string;
+  workspace_id: string;
+  status: RunStatus;
+  lane: string;
+  prompt_preview: string;
+  created_at: string;
+}
+
+export interface RunEvent {
+  type: string;
+  ts: string;
+  data: unknown;
+}
+
+export interface Principal {
+  id: string;
+  kind: PrincipalKind;
+  display_name: string;
+  flags: string[];
+  suspended: boolean;
+}
+
+export interface Workspace {
+  id: string;
+  display_name: string;
+  datasource_id: string;
+}
+
+export interface NodeInfo {
+  id: string;
+  status: NodeStatus;
+  region: string;
+  last_heartbeat_at: string;
+  active_runs: number;
+}
+
+export interface AuditEvent {
+  id: string;
+  ts: string;
+  principal_id: string;
+  workspace_id: string;
+  action: string;
+  outcome: 'ok' | 'deny' | 'error';
+  detail?: string;
+}
+
+export interface ListResponse<T> {
+  items: T[];
+}
