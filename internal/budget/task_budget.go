@@ -16,7 +16,17 @@ import (
 // ErrBudgetExceeded is returned when TryCharge would push spending
 // above the limit. The caller MUST respond 429; running tasks are
 // allowed to finish per spec §F6.2.
-var ErrBudgetExceeded = errors.New("budget: exceeded limit")
+var (
+	ErrBudgetExceeded = errors.New("budget: exceeded limit")
+	errChargeTooLarge = errors.New("budget: charge amount too large")
+)
+
+// maxCharge is a sanity bound on a single TryCharge amount. Anything
+// over this in a single call is treated as a programming error
+// (spending is denominated in tenths-of-cents; 1e9 ≈ $100,000 — well
+// over any realistic per-call charge). This blocks integer-overflow
+// bypass of the limit (audit #reflog-20007).
+const maxCharge = 1 << 30
 
 // TaskBudget tracks per-task spending. Implementations MUST be safe
 // for concurrent use; the in-memory impl uses a sync.Mutex per call.
@@ -70,12 +80,21 @@ func (b *inMemBudget) OnWarn(cb func(string, int)) {
 }
 
 func (b *inMemBudget) TryCharge(_ context.Context, id string, amount int) error {
+	if amount < 0 {
+		return errors.New("budget: negative charge")
+	}
+	if amount > maxCharge {
+		return errChargeTooLarge
+	}
 	b.mu.Lock()
 	limit, ok := b.limits[id]
 	if !ok {
 		b.mu.Unlock()
 		return errors.New("budget: no limit for task " + id)
 	}
+	// Guard against integer overflow on the running sum. With
+	// maxCharge capped at 2^30 and a 32-bit int limit (2^31-1), the
+	// sum cannot wrap for any reasonable limit value.
 	cur := b.spent[id] + amount
 	if cur > limit {
 		b.mu.Unlock()

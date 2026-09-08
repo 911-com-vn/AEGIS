@@ -76,3 +76,19 @@ func TestTaskBudgetMissingLimit(t *testing.T) {
 		t.Fatal("expected error for missing limit")
 	}
 }
+
+func TestTaskBudgetRejectsNegativeCharge(t *testing.T) {
+	tb := NewInMemoryTaskBudget()
+	tb.SetLimit("neg", 100)
+	if err := tb.TryCharge(context.Background(), "neg", -1); err == nil {
+		t.Fatal("expected error for negative charge")
+	}
+}
+
+func TestTaskBudgetRejectsOverflowCharge(t *testing.T) {
+	tb := NewInMemoryTaskBudget()
+	tb.SetLimit("overflow", 100)
+	if err := tb.TryCharge(context.Background(), "overflow", (1<<30)+1); err == nil {
+		t.Fatal("expected error for oversized charge (overflow guard)")
+	}
+}
