@@ -11,6 +11,8 @@ import (
 	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
+	"github.com/aegis/aegis/internal/console"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/aegis/aegis/internal/queue"
@@ -172,6 +174,12 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 	if approvalDeps != nil && approvalDeps.WebhookVerifier != nil {
 		approval.RegisterWebhookReceiver(app, approvalDeps.WebhookVerifier, approvalDeps.Idem, ledger, approvalDeps.WebhookDispatch)
 	}
+
+	// F5b: Admin Console SPA. Every /admin* path requires the
+	// agent.admin.console claim in the bearer JWT (authz.RequireAdminFlag).
+	// The SPA is embedded via go:embed in internal/console.
+	app.Use("/admin", authz.RequireAdminFlag)
+	console.Mount(app, "/admin")
 }
 
 // ApprovalDeps carries the F5 approval dependencies for the RegisterRoutes
