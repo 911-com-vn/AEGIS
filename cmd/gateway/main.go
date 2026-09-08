@@ -119,7 +119,11 @@ func NewApp(cfg Config) *App {
 			ledger = audit.NoopLedger{}
 		}
 
-		router.RegisterRoutes(app, hub, sched, idem, idp, ledger, nil)
+		var enq queue.Enqueuer
+		if sched != nil {
+			enq = sched
+		}
+		router.RegisterRoutes(app, hub, enq, idem, idp, ledger, nil, nil)
 
 		// Wire MCP WebSocket surface (Task 11).
 		router.RegisterMCPRoutes(app, hub, idp, nil)

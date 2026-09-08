@@ -10,6 +10,7 @@ import (
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/idempotency"
+	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/gofiber/fiber/v3"
@@ -20,7 +21,10 @@ import (
 //
 // F2 wires only the routing structure + placeholder auth. Full request
 // handling (validation, Asynq enqueue, response shapes) is in F2 task 12+.
-func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched *queue.Scheduler, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string) {
+func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider) {
+	if prov == nil {
+		prov = knowledge.Noop{}
+	}
 	// Anonymous: /healthz
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 
@@ -71,6 +75,21 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched *queue.Scheduler, ide
 			Lane:        string(lane),
 			Prompt:      body.Prompt,
 			Context:     body.Context,
+		}
+		dl := 150 * time.Millisecond
+		if lane == LaneSlow {
+			dl = 400 * time.Millisecond
+		}
+		snippets, _ := prov.Retrieve(c.Context(), knowledge.RetrieveQuery{
+			WorkspaceID: body.WorkspaceID,
+			Query:       body.Prompt,
+			Deadline:    dl,
+		})
+		if g := knowledge.JoinGrounding(snippets); g != "" {
+			if task.Context == nil {
+				task.Context = map[string]any{}
+			}
+			task.Context["grounding"] = g
 		}
 		if sched == nil {
 			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"scheduler not configured"}`)
