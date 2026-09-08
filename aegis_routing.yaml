@@ -1,0 +1,8 @@
+# AEGIS approval routing config (F5 design D5).
+# Each route maps a workspace to one or more approvers and an on-call contact.
+# Missing routes fall back to OnCall (single shared value).
+
+routes:
+  - workspace_id: ws_default
+    approvers: [usr_default_approver]
+    on_call: usr_oncall
