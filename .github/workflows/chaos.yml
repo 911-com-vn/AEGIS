@@ -1,0 +1,62 @@
+name: chaos
+
+on:
+  push:
+    paths:
+      - 'tests/chaos/**'
+      - 'internal/cluster/**'
+      - 'internal/budget/**'
+      - 'internal/capability/**'
+      - 'deploy/prometheus/**'
+  pull_request:
+    paths:
+      - 'tests/chaos/**'
+      - 'internal/cluster/**'
+      - 'internal/budget/**'
+      - 'internal/capability/**'
+      - 'deploy/prometheus/**'
+
+jobs:
+  alerts-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate alerts YAML has required alert names + runbook_url
+        run: |
+          set -e
+          node -e '
+            const yaml = require("fs").readFileSync("deploy/prometheus/alerts.yaml", "utf8");
+            const required = [
+              /AEGISLaneSLOViolated/,
+              /AEGISPromptCacheRegression/,
+              /AEGISOrphanRateHigh/,
+              /AEGISDeptBudgetExceeded/,
+              /AEGISAuditLedgerNotWriting/,
+              /runbook_url:/,
+              /aegis-slo/,
+            ];
+            for (const r of required) {
+              if (!r.test(yaml)) { console.error("alerts.yaml missing:", r); process.exit(1); }
+            }
+            console.log("alerts.yaml OK");
+          '
+      - name: Validate Grafana dashboard JSON
+        run: |
+          node -e 'JSON.parse(require("fs").readFileSync("deploy/grafana/aegis-slo.json", "utf8")); console.log("OK")'
+      - name: Runbooks present (>= 5 files)
+        run: |
+          test "$(ls docs/runbooks/ | wc -l)" -ge 5 || (echo "missing runbooks"; exit 1)
+      - name: T9 grep — no org-names in chaos dir
+        run: |
+          ! grep -rEn 'cuongtranhung|github.com/cuongtranhung|aegis-company' tests/chaos/ || (echo "T9 fail"; exit 1)
+
+  chaos-suite:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: true
+      - name: Run F11 chaos tests
+        run: go test -race -count=1 -v ./tests/chaos/...
