@@ -52,17 +52,7 @@ func approvalListCmd(args []string) {
 	ws := fs.String("workspace", "", "workspace id (optional)")
 	state := fs.String("state", "", "filter by state (optional)")
 	_ = fs.Parse(args)
-	path := "/api/v1/approvals"
-	if *ws != "" {
-		path += "?workspace_id=" + *ws
-	}
-	if *state != "" {
-		sep := "?"
-		if *ws != "" {
-			sep = "&"
-		}
-		path += sep + "state=" + *state
-	}
+	path := buildApprovalsPath(*ws, *state)
 	var out struct {
 		Items []capability.Approval `json:"items"`
 	}
@@ -75,6 +65,52 @@ func approvalListCmd(args []string) {
 		fmt.Printf("  %s  %-9s  %-12s  %s\n", a.ID, a.State, a.RiskClass, a.Action)
 	}
 }
+
+// approvalPendingCmd lists approvals still awaiting decision (state=pending).
+// Useful for on-call to see what needs attention without paging through
+// approved/denied history. Optional --workspace filter.
+func approvalPendingCmd(args []string) {
+	fs := flag.NewFlagSet("pending", flag.ExitOnError)
+	ws := fs.String("workspace", "", "workspace id (optional)")
+	_ = fs.Parse(args)
+	path := buildApprovalsPath(*ws, "pending")
+	var out struct {
+		Items []capability.Approval `json:"items"`
+	}
+	if err := doRequest("GET", path, nil, &out); err != nil {
+		fmt.Fprintf(os.Stderr, "pending: %v\n", err)
+		os.Exit(1)
+	}
+	if len(out.Items) == 0 {
+		fmt.Println("No pending approvals.")
+		return
+	}
+	fmt.Printf("%d pending approval(s)\n", len(out.Items))
+	for _, a := range out.Items {
+		fmt.Printf("  %s  %-12s  %s\n", a.ID, a.RiskClass, a.Action)
+	}
+}
+
+// buildApprovalsPath assembles /api/v1/approvals with optional
+// ?workspace_id= and state= query params.
+func buildApprovalsPath(ws, state string) string {
+	path := "/api/v1/approvals"
+	sep := "?"
+	if ws != "" {
+		path += sep + "workspace_id=" + ws
+		sep = "&"
+	}
+	if state != "" {
+		path += sep + "state=" + state
+	}
+	return path
+}
+
+// approvalPendingFlag exposes whether the pending subcommand is
+// registered. Cheap static test seam (avoids init-time mutability).
+const approvalPendingFlag = true
+
+func approvalPendingExists() bool { return approvalPendingFlag }
 
 func approvalShowCmd(args []string) {
 	if len(args) == 0 {

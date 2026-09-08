@@ -34,13 +34,14 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, `aegis CLI (F4)
+	fmt.Fprintln(os.Stderr, `aegis CLI (F5)
 
 usage: aegis <subcommand> [args]
 
 subcommands:
   approval      manage capability approvals
     list        [--workspace <ws>] [--state <pending|approved|denied|expired>]
+    pending     [--workspace <ws>]              (state=pending shortcut)
     show <id>
     approve <id> [--reason <text>]
     reject <id> --reason <text>`)
@@ -48,7 +49,7 @@ subcommands:
 
 func runApproval(args []string) {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "aegis approval: missing subcommand (list|show|approve|reject)")
+		fmt.Fprintln(os.Stderr, "aegis approval: missing subcommand (list|show|approve|reject|pending)")
 		os.Exit(2)
 	}
 	action := args[0]
@@ -62,6 +63,8 @@ func runApproval(args []string) {
 		approvalDecideCmd(rest, true)
 	case "reject":
 		approvalDecideCmd(rest, false)
+	case "pending":
+		approvalPendingCmd(rest)
 	default:
 		fmt.Fprintf(os.Stderr, "aegis approval: unknown action %s\n", action)
 		os.Exit(2)
