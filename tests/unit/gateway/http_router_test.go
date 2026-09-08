@@ -2,16 +2,20 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/idempotency"
+	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/router"
 	"github.com/aegis/aegis/internal/stream"
@@ -24,7 +28,7 @@ func newTestApp(t *testing.T) (*fiber.App, *queue.Scheduler) {
 	idem := idempotency.NewInMemoryStore(24 * 60 * 60 * 1e9) // 24h in ns
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
 	app := fiber.New()
-	router.RegisterRoutes(app, hub, nil, idem, idp, audit.NoopLedger{}, nil)
+	router.RegisterRoutes(app, hub, nil, idem, idp, audit.NoopLedger{}, nil, nil)
 	return app, nil
 }
 
@@ -39,7 +43,7 @@ func newFullApp(t *testing.T) *fiber.App {
 	idem := idempotency.NewInMemoryStore(24 * 60 * 60 * 1e9) // 24h in ns
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
 	app := fiber.New()
-	router.RegisterRoutes(app, hub, nil, idem, idp, audit.NoopLedger{}, nil)
+	router.RegisterRoutes(app, hub, nil, idem, idp, audit.NoopLedger{}, nil, nil)
 	router.RegisterMCPRoutes(app, hub, idp, nil)
 	return app
 }
@@ -220,5 +224,112 @@ func TestAPIVersioningPrefix(t *testing.T) {
 		if resp.StatusCode == 404 && path == "/healthz" {
 			t.Errorf("route %s: 404 (not registered)", path)
 		}
+	}
+}
+
+type enqueueRecorder struct {
+	mu    sync.Mutex
+	tasks []queue.DispatchTask
+}
+
+func (r *enqueueRecorder) Enqueue(_ context.Context, t queue.DispatchTask) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.tasks = append(r.tasks, t)
+	return t.RunID, nil
+}
+
+type groundingStub struct {
+	last knowledge.RetrieveQuery
+}
+
+func (s *groundingStub) Retrieve(_ context.Context, q knowledge.RetrieveQuery) ([]knowledge.Snippet, error) {
+	s.last = q
+	return []knowledge.Snippet{{Text: "lesson-one", Vault: "wiki", Source: "t", Confidence: 1, Tokens: 2}}, nil
+}
+func (s *groundingStub) Ingest(context.Context, knowledge.Record) error { return nil }
+func (s *groundingStub) Health(context.Context) knowledge.Health        { return knowledge.Health{OK: true} }
+
+func TestDispatchAttachesGrounding(t *testing.T) {
+	hub := stream.NewHub()
+	idem := idempotency.NewInMemoryStore(24 * time.Hour)
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
+	rec := &enqueueRecorder{}
+	stub := &groundingStub{}
+	app := fiber.New()
+	router.RegisterRoutes(app, hub, rec, idem, idp, audit.NoopLedger{}, nil, stub)
+
+	tok := testToken(t, idp)
+	body, _ := json.Marshal(map[string]any{
+		"workspace_id": "ws_x",
+		"principal_id": "usr_test",
+		"prompt":       "hello",
+		"context":      map[string]any{"keep": "me"},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("status %d want 202", resp.StatusCode)
+	}
+	if len(rec.tasks) != 1 {
+		t.Fatalf("enqueued %d", len(rec.tasks))
+	}
+	if rec.tasks[0].Context["keep"] != "me" {
+		t.Fatalf("lost existing context: %+v", rec.tasks[0].Context)
+	}
+	if rec.tasks[0].Context["grounding"] != "lesson-one" {
+		t.Fatalf("grounding=%v", rec.tasks[0].Context["grounding"])
+	}
+	if stub.last.WorkspaceID != "ws_x" || stub.last.Query != "hello" {
+		t.Fatalf("query %+v", stub.last)
+	}
+	if stub.last.Deadline != 150*time.Millisecond {
+		t.Fatalf("deadline %s want 150ms", stub.last.Deadline)
+	}
+}
+
+func TestDispatchStripsClientGroundingOnEmptyRetrieve(t *testing.T) {
+	hub := stream.NewHub()
+	idem := idempotency.NewInMemoryStore(24 * time.Hour)
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
+	rec := &enqueueRecorder{}
+	app := fiber.New()
+	router.RegisterRoutes(app, hub, rec, idem, idp, audit.NoopLedger{}, nil, nil)
+
+	tok := testToken(t, idp)
+	body, _ := json.Marshal(map[string]any{
+		"workspace_id": "ws_x",
+		"principal_id": "usr_test",
+		"prompt":       "hello",
+		"context": map[string]any{
+			"keep":      "me",
+			"grounding": "client-injected-dossier",
+		},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("status %d want 202", resp.StatusCode)
+	}
+	if len(rec.tasks) != 1 {
+		t.Fatalf("enqueued %d", len(rec.tasks))
+	}
+	if rec.tasks[0].Context["keep"] != "me" {
+		t.Fatalf("lost existing context: %+v", rec.tasks[0].Context)
+	}
+	if _, ok := rec.tasks[0].Context["grounding"]; ok {
+		t.Fatalf("client grounding leaked: %+v", rec.tasks[0].Context)
 	}
 }

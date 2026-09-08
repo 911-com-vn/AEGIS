@@ -38,6 +38,12 @@ type DispatchTask struct {
 	Context     map[string]any `json:"context,omitempty"`
 }
 
+// Enqueuer is the dispatch enqueue surface. *Scheduler implements it.
+// RegisterRoutes takes Enqueuer so chaos tests can record without Redis.
+type Enqueuer interface {
+	Enqueue(ctx context.Context, t DispatchTask) (string, error)
+}
+
 // TypeName is the Asynq task type discriminator.
 const TypeName = "dispatch:run"
 

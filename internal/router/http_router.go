@@ -10,6 +10,7 @@ import (
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/idempotency"
+	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/gofiber/fiber/v3"
@@ -20,7 +21,10 @@ import (
 //
 // F2 wires only the routing structure + placeholder auth. Full request
 // handling (validation, Asynq enqueue, response shapes) is in F2 task 12+.
-func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched *queue.Scheduler, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string) {
+func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider) {
+	if prov == nil {
+		prov = knowledge.Noop{}
+	}
 	// Anonymous: /healthz
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 
@@ -64,13 +68,31 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched *queue.Scheduler, ide
 			}
 		}
 		// Enqueue (Task 3)
+		ctxMap := cloneContext(body.Context)
+		dl := 150 * time.Millisecond
+		if lane == LaneSlow {
+			dl = 400 * time.Millisecond
+		}
+		snippets, _ := prov.Retrieve(c.Context(), knowledge.RetrieveQuery{
+			WorkspaceID: body.WorkspaceID,
+			Query:       body.Prompt,
+			Deadline:    dl,
+		})
+		if g := knowledge.JoinGrounding(snippets); g != "" {
+			if ctxMap == nil {
+				ctxMap = map[string]any{}
+			}
+			ctxMap["grounding"] = g
+		} else {
+			delete(ctxMap, "grounding")
+		}
 		task := queue.DispatchTask{
 			WorkspaceID: body.WorkspaceID,
 			PrincipalID: body.PrincipalID,
 			RunID:       runID,
 			Lane:        string(lane),
 			Prompt:      body.Prompt,
-			Context:     body.Context,
+			Context:     ctxMap,
 		}
 		if sched == nil {
 			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"scheduler not configured"}`)
@@ -131,6 +153,17 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched *queue.Scheduler, ide
 	// Audit: record every authenticated request to the ledger. Installed
 	// after RequireBearer so the principal is populated in the request context.
 	audit.RecordMiddleware(api, ledger)
+}
+
+func cloneContext(in map[string]any) map[string]any {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]any, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
 }
 
 // newULID returns a fresh 26-char Crockford base32 ULID.

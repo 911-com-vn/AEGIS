@@ -25,6 +25,7 @@ import (
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/config"
 	"github.com/aegis/aegis/internal/idempotency"
+	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/router"
 	"github.com/aegis/aegis/internal/stream"
@@ -119,7 +120,12 @@ func NewApp(cfg Config) *App {
 			ledger = audit.NoopLedger{}
 		}
 
-		router.RegisterRoutes(app, hub, sched, idem, idp, ledger, nil)
+		var enq queue.Enqueuer
+		if sched != nil {
+			enq = sched
+		}
+		prov := knowledge.NewFromEnv()
+		router.RegisterRoutes(app, hub, enq, idem, idp, ledger, nil, prov)
 
 		// Wire MCP WebSocket surface (Task 11).
 		router.RegisterMCPRoutes(app, hub, idp, nil)
