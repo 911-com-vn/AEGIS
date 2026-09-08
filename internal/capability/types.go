@@ -43,6 +43,11 @@ type Claims struct {
     AuthorityChain []string   `json:"authority_chain"`
     IssuedAt       time.Time `json:"iat"`
     ExpiresAt      time.Time `json:"exp"`
+
+    // BudgetID — F6 D3. Empty for F4-only tokens; F6 issuance
+    // propagates parent's BudgetID unchanged so all nodes of the
+    // agent tree draw from the same TaskBudget.
+    BudgetID string `json:"budget_id,omitempty"`
 }
 
 var (
