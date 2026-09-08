@@ -16,7 +16,7 @@
 
 import { LeaseConflict } from '../lease.mjs';
 import { createWorktree } from '../worktree.mjs';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -133,17 +133,63 @@ export async function plan(ticket, deps, worktreePath) {
 
 export class PlanGateDenied extends Error {}
 
-export async function blastRadius(_ticket, _deps, _worktreePath) {
+// Stage 2 (Task 7): BlastRadius — read .codegraph/blast_radius.json if
+// present; otherwise return empty (F8.1 will populate .codegraph via
+// the gitnexus connector; F8 ships a graceful no-op).
+export async function blastRadius(_ticket, deps, worktreePath) {
+  const candidates = [
+    join(worktreePath, '.codegraph', 'blast_radius.json'),
+    join(worktreePath, '..', '.codegraph', 'blast_radius.json'),
+  ];
+  for (const f of candidates) {
+    if (existsSync(f)) {
+      try {
+        const data = JSON.parse(readFileSync(f, 'utf8'));
+        deps.event?.({ type: 'blast.read', source: f });
+        return { files: data.files ?? [], symbols: data.symbols ?? [] };
+      } catch (err) {
+        deps.event?.({ type: 'blast.bad', error: String(err), source: f });
+        return { files: [], symbols: [] };
+      }
+    }
+  }
+  deps.event?.({ type: 'blast.empty', worktreePath });
   return { files: [], symbols: [] };
 }
-export async function code(_ticket, _deps, _worktreePath) {
-  return { outcome: 'green', iterations: 1 };
+
+// MAX_ITERATIONS — arch §13.2: coding loop stops at 3 iterations; 4th+ rejected.
+const MAX_ITERATIONS = 3;
+
+// Stage 3 (Task 8): Code with 3-iteration cap. Calls
+// deps.codingAgent in a loop; returns 'exceeded_iteration_cap' once
+// iterations hit the cap without going green. Wired through deps so
+// tests can stub a deterministic outcome (red, red, red → cap).
+export async function code(ticket, deps, worktreePath) {
+  let iterations = 0;
+  while (iterations < MAX_ITERATIONS) {
+    iterations += 1;
+    const out = await deps.codingAgent({
+      ticket,
+      worktreePath,
+      iteration: iterations,
+    });
+    deps.event?.({ type: 'code.iteration', ticket: ticket.id, iteration: iterations, status: out.outcome });
+    if (out.outcome === 'green') return { outcome: 'green', iterations };
+  }
+  return { outcome: 'exceeded_iteration_cap', iterations: MAX_ITERATIONS };
 }
-export async function testStage(_ticket, _deps, _worktreePath) {
-  return { green: true };
+
+// Stage 4 (Task 9): Test — invoke the test runner inside the worktree.
+export async function testStage(_ticket, deps, worktreePath) {
+  const out = await deps.testRunner({ worktreePath });
+  return { green: !!out.green };
 }
-export async function pr(_ticket, _deps, _worktreePath) {
-  return { outcome: 'pr_created', url: 'https://example/pr/1' };
+
+// Stage 5 (Task 9): PR — creates the PR via the injected prMaker.
+export async function pr(ticket, deps, worktreePath) {
+  const out = await deps.prMaker({ ticket, worktreePath });
+  deps.event?.({ type: 'pr.created', ticket: ticket.id, url: out.url });
+  return { outcome: 'pr_created', url: out.url };
 }
 
 export { LeaseConflict };
