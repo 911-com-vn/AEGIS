@@ -159,6 +159,10 @@ func NewApp(cfg Config) *App {
 		// Wire MCP WebSocket surface (Task 11).
 		router.RegisterMCPRoutes(app, hub, idp, nil)
 
+		// F6: HTTP+SSE MCP tool surface (8 tools, 3 hidden per S11).
+		// Mounted alongside the existing /mcp WS scaffold.
+		router.RegisterMCPToolRoutes(app, router.NewF6MCPRegistry())
+
 		// Wire NATS subscription consumer (Task 8). Keep the consumer on App so
 		// it remains live after NewApp returns and can be closed on shutdown.
 		if cfgAny.NATSURL != "" {
