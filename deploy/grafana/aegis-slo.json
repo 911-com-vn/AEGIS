@@ -1,0 +1,158 @@
+{
+  "title": "AEGIS SLO Dashboard",
+  "schemaVersion": 39,
+  "version": 1,
+  "tags": ["aegis", "slo"],
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "lane",
+        "type": "constant",
+        "current": { "value": "All" },
+        "options": [
+          { "value": "All", "text": "All", "selected": true },
+          { "value": "fast", "text": "fast" },
+          { "value": "ops", "text": "ops" },
+          { "value": "slow", "text": "slow" }
+        ]
+      }
+    ]
+  },
+  "panels": [
+    {
+      "title": "Lane p95 latency",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, lane) (rate(aegis_lane_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{lane}} p95"
+        }
+      ],
+      "description": "Spec §22.1: fast < 5s, ops < 8s, slow < 20m. Source: §22.1 metric #1-3."
+    },
+    {
+      "title": "Dispatch latency p95",
+      "type": "stat",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(aegis_dispatch_latency_seconds_bucket[5m])))", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "thresholds": { "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 0.5 }] } } },
+      "description": "Spec §22.1: < 500ms target. Source: §22.1 metric #4."
+    },
+    {
+      "title": "Stream first token p95",
+      "type": "stat",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(aegis_stream_first_token_seconds_bucket[5m])))", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s", "thresholds": { "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 2 }] } } },
+      "description": "Spec §22.1: TTFT < 2s. Source: §22.1 metric #5."
+    },
+    {
+      "title": "prompt_cache.hit_rate (NO regression vs baseline)",
+      "type": "stat",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+      "targets": [
+        { "expr": "aegis_prompt_cache_hit_rate", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "thresholds": { "steps": [{ "color": "red", "value": null }, { "color": "yellow", "value": 0.7 }, { "color": "green", "value": 0.8 }] } } },
+      "description": "Spec §22.1: the cost-regression sentinel. Source: §22.1 metric #6."
+    },
+    {
+      "title": "tokens_per_task",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
+      "targets": [
+        { "expr": "avg_over_time(aegis_tokens_per_task[1h])", "legendFormat": "rolling 1h" }
+      ],
+      "description": "Should trend down. Source: §22.1 metric #7."
+    },
+    {
+      "title": "Knowledge retrieve p95 + injection used rate",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 8 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(aegis_knowledge_retrieve_duration_seconds_bucket[5m])))", "legendFormat": "retrieve p95" },
+        { "expr": "aegis_knowledge_injection_used_rate", "legendFormat": "injection used" }
+      ],
+      "description": "Source: §22.1 metrics #8-9. Targets: retrieve < 150ms; injection used > 30%."
+    },
+    {
+      "title": "Approval decision time p50 + requests per task p95",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 8 },
+      "targets": [
+        { "expr": "histogram_quantile(0.5, sum by (le) (rate(aegis_approval_decision_seconds_bucket[1h])))", "legendFormat": "decision p50" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(aegis_approval_requests_per_task_bucket[1h])))", "legendFormat": "requests/task p95" }
+      ],
+      "description": "Targets: decision < 5m; requests/task < 5. Source: §22.1 metrics #10-11."
+    },
+    {
+      "title": "Orphan rate + delegation depth",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 16 },
+      "targets": [
+        { "expr": "aegis_run_orphan_rate", "legendFormat": "orphan rate" },
+        { "expr": "aegis_delegation_depth_max", "legendFormat": "depth max" }
+      ],
+      "description": "Targets: orphan < 1%, depth ≤ 3. Source: §22.1 metrics #12-13."
+    },
+    {
+      "title": "Delegation rejected rate",
+      "type": "stat",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 16 },
+      "targets": [
+        { "expr": "aegis_delegation_rejected_rate", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "thresholds": { "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 0.05 }] } } },
+      "description": "Target: < 5%. Source: §22.1 metric #14."
+    },
+    {
+      "title": "Task cost USD p95",
+      "type": "stat",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 16 },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(aegis_task_cost_usd_bucket[1h])))", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "currencyUSD" } },
+      "description": "Source: §22.1 metric #15. Budget caps per workspace."
+    },
+    {
+      "title": "fair-share wait_time p99 by dept",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 16 },
+      "targets": [
+        { "expr": "histogram_quantile(0.99, sum by (le, dept) (rate(aegis_fairshare_wait_seconds_bucket[5m])))", "legendFormat": "{{dept}}" }
+      ],
+      "description": "Target: < 15m per dept (F9). Source: §22.1 metric #16."
+    },
+    {
+      "title": "node active_ratio + symbolic compression",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 24 },
+      "targets": [
+        { "expr": "aegis_node_active_ratio", "legendFormat": "active_ratio" },
+        { "expr": "aegis_symbolic_compression_ratio", "legendFormat": "symbolic compression" }
+      ],
+      "description": "active_ratio verifies standby tiering is effective (F9). Source: §22.1 metrics #17-18."
+    }
+  ]
+}
