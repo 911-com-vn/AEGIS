@@ -22,6 +22,14 @@
 /bin/
 /dist/
 
+# Admin Console SPA build output (Task 13: go:embed picks this up)
+/admin-console/dist/
+/admin-console/node_modules/
+/admin-console/playwright-report/
+/admin-console/test-results/
+/admin-console/*.tsbuildinfo
+/internal/console/dist/
+
 # Superpowers SDD workspace (local working files, not for commit)
 /.superpowers/
 
