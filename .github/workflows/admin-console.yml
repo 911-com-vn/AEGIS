@@ -1,0 +1,38 @@
+name: admin-console
+
+on:
+  push:
+    paths: ['admin-console/**', 'internal/console/**', 'internal/authz/**']
+  pull_request:
+    paths: ['admin-console/**', 'internal/console/**', 'internal/authz/**']
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: admin-console
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v3
+        with: { version: 10 }
+
+      - uses: actions/setup-node@v4
+        with: { node-version: '22', cache: 'pnpm' }
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        run: pnpm exec tsc --noEmit
+
+      - name: Build SPA (dist for embed)
+        run: pnpm build:embed
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: T9 lint
+        run: bash scripts/lint-t9.sh || true
+        continue-on-error: true
