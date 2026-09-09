@@ -22,6 +22,7 @@ import { createTunnel } from './tunnel.mjs';
 import { createNatsClient } from './nats_client.mjs';
 import { createEventBuffer } from './event_buffer.mjs';
 import { buildDockerArgs, spawnContainer } from './container.mjs';
+import { streamWrapperEvents } from './interceptors/wrapper.mjs';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -99,7 +100,7 @@ const initPromise = (async () => {
         // Subject MUST be aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch
         // (F1 D1 schema: aegis.v1.<ws>.<domain>.<node_id>.<run_id>.<type>).
         if (!/^aegis\.v1\.[a-z0-9_-]+\.run\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.dispatch$/.test(subject)) return;
-        const { run_id, prompt } = JSON.parse(payload.toString());
+        const { workspace_id, run_id, prompt } = JSON.parse(payload.toString());
         const workDir = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-run-'));
         const dockerArgs = buildDockerArgs({
           name: `aegis-${run_id}`,
@@ -109,6 +110,19 @@ const initPromise = (async () => {
         });
         const child = await spawnContainer(dockerArgs);
         console.log(`aegis-node: spawned ${run_id} pid=${child.pid}`);
+        // Stream container stdout as events and publish to NATS so the
+        // gateway's subscriber fans them out to SSE/WS clients.
+        const nodeId = argv['node-id'];
+        streamWrapperEvents(child, (e) => {
+          if (e.kind === 'turn_event' || e.kind === 'raw_stdout') {
+            const type = e.kind === 'turn_event' ? 'turn' : 'stdout';
+            const evSubject = `aegis.v1.${workspace_id}.run.${nodeId}.${run_id}.${type}`;
+            const evPayload = JSON.stringify({ run_id, type, ...(e.event ?? { line: e.line }) });
+            nats?.publish(evSubject, evPayload).catch((err) => {
+              console.warn('aegis-node: event publish failed:', err?.message ?? err);
+            });
+          }
+        });
       },
     });
   } catch (err) {
