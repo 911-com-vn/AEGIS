@@ -55,7 +55,12 @@ var (
     reWS      = regexp.MustCompile(`^ws_[a-z0-9_]+$`)
 )
 
-// Validate enforces the spec §F4.3 ID + risk class contracts.
+// Validate enforces the spec §F4.3 ID + risk-class contracts.
+// It does NOT check ExpiresAt vs now — that's the verifier's job
+// (a token may be issued with an already-expired expires_at for
+// test fixtures; minting a token with expires_at <= issued_at is
+// the issuer's separate "expires_at must be after issued_at" check,
+// not Validate's).
 func (c *Claims) Validate() error {
     if !reSubject.MatchString(c.Subject) {
         return fmt.Errorf("invalid subject id: %q", c.Subject)
@@ -71,9 +76,6 @@ func (c *Claims) Validate() error {
     }
     if c.Depth < 0 || c.Depth > c.MaxDepth {
         return errors.New("depth must be in [0, max_depth]")
-    }
-    if c.ExpiresAt.Before(time.Now()) {
-        return errors.New("token already expired")
     }
     return nil
 }

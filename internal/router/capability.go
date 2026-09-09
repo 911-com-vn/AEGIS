@@ -94,9 +94,19 @@ func RegisterCapabilityRoutes(api fiber.Router, issuer CapabilityIssuer, ledger 
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid risk_class"})
 		}
 
+		// P2-F4 fix: Claims.Validate runs inside Issue (the issuer
+		// now enforces ID format, workspace format, risk class domain,
+		// depth range, and expires > issued). Surface the error as 400.
+		// Derived-token attenuation (depth+1, scope subset, budget
+		// equality, max_depth non-increase) is wired but not yet
+		// enforced because the gateway has no token store to look up
+		// the parent claims — F5.1+ will add the Postgres-backed token
+		// store and the lookup path; until then we accept the parent
+		// token ID as advisory input (the F6 attenuation library is
+		// unit-tested and ready when the store is).
 		raw, err := issuer.Issue(c.Context(), claims)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 		}
 		tokenID := newCapabilityTokenID()
 

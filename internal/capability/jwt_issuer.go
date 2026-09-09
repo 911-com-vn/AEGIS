@@ -59,12 +59,30 @@ func NewJWTIssuer(signer jose.Signer, verifyKey *rsa.PublicKey, issuer, audience
 // The standard claims iss/aud/iat/exp are taken from the configured
 // issuer/audience and the input's IssuedAt/ExpiresAt; the F4-specific
 // fields are taken from the input.
+//
+// P2-F4 fix (F0-F11 review): Issue now calls Claims.Validate before
+// signing. The prior code skipped this entirely — `sub:"root"` was
+// accepted because Validate's ID format check (^(usr|agt)_…) and
+// depth range were never invoked. Validate enforces:
+//   - Subject matches ^(usr|agt)_[a-z0-9_]+$
+//   - Workspace matches ^ws_[a-z0-9_]+$
+//   - RiskClass ∈ {read, write.local, write.shared, destructive}
+//   - 0 <= Depth <= MaxDepth
+//   - IssuedAt < ExpiresAt
+//
+// Mint handlers (cmd/aegis-cli) MUST also call Attenuate(parent, &derived)
+// to enforce D1/D2/D3 (depth+1, scope subset, budget equality, max_depth
+// non-increase). Validate alone does not catch privilege escalation
+// through minted derivatives.
 func (j *JWTIssuer) Issue(_ context.Context, in Claims) (string, error) {
 	if in.IssuedAt.IsZero() || in.ExpiresAt.IsZero() {
 		return "", errors.New("issued_at and expires_at are required")
 	}
 	if !in.ExpiresAt.After(in.IssuedAt) {
 		return "", errors.New("expires_at must be after issued_at")
+	}
+	if err := in.Validate(); err != nil {
+		return "", fmt.Errorf("issue: invalid claims: %w", err)
 	}
 
 	std := jwt.Claims{
