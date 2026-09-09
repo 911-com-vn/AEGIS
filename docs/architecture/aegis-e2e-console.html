@@ -229,9 +229,9 @@ function setStage(name, state) {
   if (state) el.classList.add(state);
 }
 function resetFlow() {
+  // Chỉ reset các stage của pipeline, GIỮ NGUYÊN eventCount (cộng dồn
+  // trong session). Counter chỉ reset khi bấm "Clear Log".
   STAGES.forEach(s => setStage(s, null));
-  eventCount = 0;
-  document.getElementById('statEvents').textContent = '0';
 }
 function advanceFlow(stage) {
   const idx = STAGES.indexOf(stage);
@@ -325,6 +325,8 @@ async function dispatch() {
       streamSSE(data.run_id);
       return;
     }
+    // Tự sinh idempotency key mới để lần bấm sau tạo run mới (tránh replay).
+    document.getElementById('idemKey').value = 'e2e-' + Date.now();
     advanceFlow('queue');
     setStage('worker','active');
     // Worker + daemon + container progress (daemon spawns container)
@@ -385,6 +387,8 @@ document.getElementById('dispatchBtn').addEventListener('click', dispatch);
 document.getElementById('clearBtn').addEventListener('click', () => {
   document.getElementById('log').innerHTML = '';
   resetFlow();
+  eventCount = 0;
+  document.getElementById('statEvents').textContent = '0';
 });
 document.getElementById('idemKey').value = 'e2e-' + Date.now();
 generateToken();
