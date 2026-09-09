@@ -1,0 +1,15 @@
+# AEGIS interceptor policy (F12 D7). Single source of truth distributed
+# to every node on connect via NATS aegis.v1.<ws>.interceptor.policy.
+# Hook is a VETTED id resolved against the node allowlist — NEVER a
+# free-form command string (ADR-0003 anti-principle).
+version: 1
+hooks:
+  - id: block-secret
+    event: PreToolUse
+    hook: scan-secret
+  - id: record-tool
+    event: PostToolUse
+    hook: record-tool
+  - id: cancel-on-deny
+    event: RunEnd
+    hook: cancel-on-deny
