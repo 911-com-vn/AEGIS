@@ -36,8 +36,13 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 	// Anonymous: /healthz
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 
-	// Authenticated API
-	api := app.Group("/api/v1")
+	// Authenticated API.
+	// P0-C1 fix (F0-F11 review): auth + audit middlewares MUST be attached
+	// to the group BEFORE any route is registered. In Fiber v3, a
+	// middleware attached via Router.Use after a concrete route does
+	// not run for that route; passing the middlewares to app.Group()
+	// ensures they cover every /api/v1 path.
+	api := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger))
 
 	// POST /api/v1/runs — dispatch a new run
 	api.Post("/runs", func(c fiber.Ctx) error {
@@ -154,13 +159,6 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 	api.Post("/tasks/:id/cancel", func(c fiber.Ctx) error {
 		return c.Status(fiber.StatusNotImplemented).SendString(`{"error":"cancel not yet implemented"}`)
 	})
-
-	// Bearer auth: validates Authorization header via idp and stores Principal in ctx.
-	auth.RequireBearer(api, idp, allowlist)
-
-	// Audit: record every authenticated request to the ledger. Installed
-	// after RequireBearer so the principal is populated in the request context.
-	audit.RecordMiddleware(api, ledger)
 
 	// F5: when approval deps are supplied, mount the F5 approval variant
 	// (idempotency + notify on create) instead of the F4 baseline.

@@ -7,11 +7,17 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// RecordMiddleware is Fiber middleware that records every authenticated
-// request to the Ledger. MUST be installed after the auth middleware so
+// RecordMiddlewareFor returns a Fiber handler that records every
+// authenticated request to the Ledger. The handler is suitable for
+// registering as middleware on a Fiber group via app.Group(prefix, ...)
+// BEFORE any route is registered, so the middleware covers every path
+// mounted under that prefix (Fiber v3 ordering: a Use after a route
+// does not apply to that route).
+//
+// MUST be installed AFTER auth.RequireBearerHandler so
 // `auth.PrincipalFrom(c)` returns a non-zero principal.
-func RecordMiddleware(router fiber.Router, l Ledger) {
-	router.Use(func(c fiber.Ctx) error {
+func RecordMiddlewareFor(l Ledger) fiber.Handler {
+	return func(c fiber.Ctx) error {
 		err := c.Next() // run downstream first so c.Route() resolves to the matched route
 		p, ok := auth.PrincipalFrom(c)
 		if !ok {
@@ -50,7 +56,15 @@ func RecordMiddleware(router fiber.Router, l Ledger) {
 			_, _ = l.Append(ctx, ev)
 		}(ev)
 		return err
-	})
+	}
+}
+
+// RecordMiddleware is the legacy form kept for backward compatibility
+// with prior callers (tests, scripts). New code should use
+// RecordMiddlewareFor(l) and register the returned handler on a group
+// BEFORE any route is registered.
+func RecordMiddleware(router fiber.Router, l Ledger) {
+	router.Use(RecordMiddlewareFor(l))
 }
 
 // shims so the file compiles standalone
