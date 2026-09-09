@@ -228,14 +228,23 @@ function setStage(name, state) {
   el.classList.remove('active','done','error');
   if (state) el.classList.add(state);
 }
+let maxStageIdx = -1;
 function resetFlow() {
-  // Chỉ reset các stage của pipeline, GIỮ NGUYÊN eventCount (cộng dồn
-  // trong session). Counter chỉ reset khi bấm "Clear Log".
+  // Reset pipeline về đầu; eventCount cộng dồn trong session (chỉ
+  // "Clear Log" mới reset). maxStageIdx là stage xa nhất đã tới —
+  // đảm bảo advanceFlow KHÔNG BAO GIỜ quay lùi (monotonic).
+  maxStageIdx = -1;
   STAGES.forEach(s => setStage(s, null));
 }
 function advanceFlow(stage) {
   const idx = STAGES.indexOf(stage);
-  STAGES.forEach((s,i) => setStage(s, i < idx ? 'done' : (i === idx ? 'active' : null)));
+  if (idx < 0) return;
+  if (idx > maxStageIdx) maxStageIdx = idx;
+  STAGES.forEach((s,i) => setStage(s, i < maxStageIdx ? 'done' : (i === maxStageIdx ? 'active' : null)));
+}
+function pipelineComplete() {
+  maxStageIdx = STAGES.length - 1;
+  STAGES.forEach(s => setStage(s, 'done'));
 }
 
 // ===== SSE stream (fetch streaming, supports Authorization) =====
@@ -289,11 +298,6 @@ function parseSSEBlock(block) {
     setStage('events', 'done');
     setStage('sse', 'done');
   }
-}
-
-// Đánh dấu toàn bộ pipeline hoàn tất (tất cả stage xanh lá).
-function pipelineComplete() {
-  STAGES.forEach(s => setStage(s, 'done'));
 }
 
 // ===== Dispatch =====
