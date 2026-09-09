@@ -121,6 +121,19 @@ func main() {
 		log.Printf("aegis-gateway: F5 routing config loaded from %s (%d route(s))", routingPath, len(rc.Routes))
 	}
 
+	// F12 D7: load aegis_interceptors.yaml (centralized interceptor
+	// policy). Path configurable via env. The policy is validated at
+	// startup; distribution to nodes via NATS is wired in F12.1+.
+	interceptorPath := os.Getenv("AEGIS_INTERCEPTOR_CONFIG")
+	if interceptorPath == "" {
+		interceptorPath = "aegis_interceptors.yaml"
+	}
+	if pol, err := router.LoadInterceptorPolicy(interceptorPath); err != nil {
+		log.Printf("aegis-gateway: F12 interceptor policy not loaded (%v) — running without centralized policy", err)
+	} else {
+		log.Printf("aegis-gateway: F12 interceptor policy loaded from %s (%d hook(s))", interceptorPath, len(pol.Hooks))
+	}
+
 	// F5: build the idempotency store (24h Redis primary, in-memory
 	// fallback per design D6). Real Redis would replace this with
 	// approval.NewRedisStore(redisURL, 24h).

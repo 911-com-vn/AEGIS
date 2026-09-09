@@ -12,6 +12,9 @@ var (
 	ErrAttenuateScope   = errors.New("attenuate: derived scope must be subset of parent")
 	ErrAttenuateBudget  = errors.New("attenuate: derived budget_id must equal parent's")
 	ErrAttenuateMaxDepth = errors.New("attenuate: derived max_depth cannot exceed parent's")
+	// F12 D3: derived roles/tags must be a subset of the parent's.
+	ErrAttenuateRole = errors.New("attenuate: derived roles must be subset of parent")
+	ErrAttenuateTag  = errors.New("attenuate: derived tags must be subset of parent")
 )
 
 // Attenuate returns the derived Claims with three F6 invariants:
@@ -36,6 +39,14 @@ func Attenuate(parent, derived *Claims) error {
 	}
 	if derived.BudgetID != parent.BudgetID {
 		return fmt.Errorf("%w: derived=%q parent=%q", ErrAttenuateBudget, derived.BudgetID, parent.BudgetID)
+	}
+	// F12 D3: derived roles/tags must be a subset of the parent's. An
+	// empty derived list inherits the parent's (AttenuateStrings).
+	if _, err := AttenuateStrings(parent.Roles, derived.Roles); err != nil {
+		return fmt.Errorf("%w: %v", ErrAttenuateRole, err)
+	}
+	if _, err := AttenuateStrings(parent.Tags, derived.Tags); err != nil {
+		return fmt.Errorf("%w: %v", ErrAttenuateTag, err)
 	}
 	return nil
 }
