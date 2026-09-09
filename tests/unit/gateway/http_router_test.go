@@ -260,10 +260,12 @@ func TestDispatchAttachesGrounding(t *testing.T) {
 	router.RegisterRoutes(app, hub, rec, idem, idp, audit.NoopLedger{}, nil, stub, nil)
 
 	tok := testToken(t, idp)
+	// F12 D6: prompt must be >= GroundingMinLen (40) for grounding to run.
+	prompt := "Please analyze the customer churn data and produce a detailed report with recommendations"
 	body, _ := json.Marshal(map[string]any{
 		"workspace_id": "ws_x",
 		"principal_id": "usr_test",
-		"prompt":       "hello",
+		"prompt":       prompt,
 		"context":      map[string]any{"keep": "me"},
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(body))
@@ -286,7 +288,7 @@ func TestDispatchAttachesGrounding(t *testing.T) {
 	if rec.tasks[0].Context["grounding"] != "lesson-one" {
 		t.Fatalf("grounding=%v", rec.tasks[0].Context["grounding"])
 	}
-	if stub.last.WorkspaceID != "ws_x" || stub.last.Query != "hello" {
+	if stub.last.WorkspaceID != "ws_x" || stub.last.Query != prompt {
 		t.Fatalf("query %+v", stub.last)
 	}
 	if stub.last.Deadline != 150*time.Millisecond {
