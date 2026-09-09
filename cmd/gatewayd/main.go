@@ -162,6 +162,10 @@ func main() {
 		webhookVerifier = approval.NewWebhookVerifier(firstKey)
 	}
 
+	// F2 Task 7: node registry shared by the tunnel endpoint (node
+	// registration + heartbeat) and the dispatch worker (PickNode).
+	reg := cluster.NewRegistry()
+
 	app := gateway.NewApp(gateway.Config{
 		HTTPAddr:        cfg.HTTPAddr,
 		NATSURL:         cfg.NATSURL,
@@ -176,6 +180,10 @@ func main() {
 		ApprovalStore:    approvalStoreAdapter{},
 		ApprovalWebhook:  webhookVerifier,
 	})
+
+	// F1 Task 3 / F2 Task 7: node tunnel WSS endpoint. Node daemons
+	// connect outbound and register via identity/heartbeat messages.
+	router.RegisterTunnelRoute(app.App, reg)
 
 	// P1-F5: wire the EscalationWorker. P1-C4 made the decision endpoint
 	// actually persist; the worker can now read pending approvals and
@@ -255,7 +263,6 @@ func main() {
 	// Disabled when Redis or NATS is unavailable (dev mode).
 	var dispatchSrv *asynq.Server
 	if cfg.RedisAddr != "" && cfg.NATSURL != "" {
-		reg := cluster.NewRegistry()
 		disp := cluster.NewDispatcher(reg)
 		pub, err := queue.NewNatsDispatchPublisher(cfg.NATSURL)
 		if err != nil {
