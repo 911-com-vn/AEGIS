@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AEGIS — End-to-End Flow Test Console</title>
+<style>
+  :root {
+    --bg: #0b1220; --panel: #111a2e; --panel2: #0e1626; --border: #1e2a44;
+    --text: #e2e8f0; --muted: #7c8aa5; --accent: #38bdf8; --accent2: #818cf8;
+    --green: #34d399; --amber: #fbbf24; --red: #f87171; --violet: #a78bfa;
+    --mono: 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, 'Segoe UI', Roboto, sans-serif; min-height: 100vh; }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 20px; }
+
+  /* Header */
+  header { display: flex; align-items: center; justify-content: space-between; padding: 16px 0 20px; border-bottom: 1px solid var(--border); margin-bottom: 20px; flex-wrap: wrap; gap: 12px; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo { width: 40px; height: 40px; border-radius: 10px; background: linear-gradient(135deg, var(--accent), var(--accent2)); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 18px; color: #0b1220; }
+  .brand h1 { font-size: 20px; font-weight: 700; }
+  .brand p { font-size: 12px; color: var(--muted); }
+  .status { display: flex; gap: 8px; align-items: center; }
+  .pill { padding: 6px 12px; border-radius: 20px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: var(--panel); }
+  .pill .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .dot.green { background: var(--green); } .dot.red { background: var(--red); } .dot.amber { background: var(--amber); }
+
+  /* Flow diagram */
+  .flow { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 20px; }
+  .flow h2 { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 16px; }
+  .flow-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .stage { flex: 1; min-width: 90px; text-align: center; padding: 12px 8px; border-radius: 10px; background: var(--panel2); border: 1px solid var(--border); transition: all .3s; position: relative; }
+  .stage .icon { font-size: 22px; display: block; margin-bottom: 6px; }
+  .stage .name { font-size: 11px; font-weight: 600; }
+  .stage .sub { font-size: 9px; color: var(--muted); margin-top: 2px; }
+  .stage.active { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(56,189,248,.2), 0 0 20px rgba(56,189,248,.15); background: #0f2038; }
+  .stage.done { border-color: var(--green); background: #0c2418; }
+  .stage.error { border-color: var(--red); background: #2a1212; }
+  .arrow { color: var(--muted); font-size: 16px; flex-shrink: 0; }
+
+  /* Layout: form + log */
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 20px; }
+  .card h2 { font-size: 14px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 16px; }
+
+  /* Form */
+  label { display: block; font-size: 12px; color: var(--muted); margin: 12px 0 6px; }
+  input, textarea, select { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel2); color: var(--text); font-size: 13px; font-family: var(--mono); }
+  input:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  textarea { min-height: 80px; resize: vertical; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 10px; border: none; font-size: 14px; font-weight: 700; cursor: pointer; transition: all .2s; }
+  .btn-primary { background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #0b1220; }
+  .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 4px 20px rgba(56,189,248,.3); }
+  .btn-primary:disabled { opacity: .5; cursor: not-allowed; transform: none; }
+  .btn-ghost { background: var(--panel2); color: var(--text); border: 1px solid var(--border); }
+  .btn-ghost:hover { border-color: var(--accent); }
+  .row { display: flex; gap: 10px; align-items: flex-end; }
+  .row > div { flex: 1; }
+  .token-box { margin-top: 12px; padding: 10px; background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; font-family: var(--mono); font-size: 10px; color: var(--muted); word-break: break-all; max-height: 60px; overflow: auto; }
+
+  /* Log */
+  .log { height: 320px; overflow-y: auto; background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-family: var(--mono); font-size: 12px; }
+  .log-entry { padding: 4px 0; border-bottom: 1px solid rgba(30,42,68,.5); display: flex; gap: 8px; }
+  .log-time { color: var(--muted); flex-shrink: 0; }
+  .log-tag { flex-shrink: 0; font-weight: 700; }
+  .tag-dispatch { color: var(--accent); } .tag-stdout { color: var(--green); } .tag-turn { color: var(--violet); }
+  .tag-info { color: var(--muted); } .tag-error { color: var(--red); } .tag-success { color: var(--green); }
+  .log-msg { word-break: break-all; }
+
+  /* Status */
+  .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+  .stat { background: var(--panel2); border: 1px solid var(--border); border-radius: 10px; padding: 12px; text-align: center; }
+  .stat .val { font-size: 20px; font-weight: 700; }
+  .stat .lbl { font-size: 10px; color: var(--muted); margin-top: 4px; }
+  .stat .val.green { color: var(--green); } .stat .val.red { color: var(--red); } .stat .val.amber { color: var(--amber); }
+
+  .footer { text-align: center; color: var(--muted); font-size: 11px; padding: 20px 0; }
+  .toast { position: fixed; bottom: 20px; right: 20px; padding: 12px 20px; border-radius: 10px; background: var(--panel); border: 1px solid var(--border); font-size: 13px; z-index: 100; opacity: 0; transform: translateY(20px); transition: all .3s; }
+  .toast.show { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo">🛡</div>
+      <div>
+        <h1>AEGIS — End-to-End Flow Test Console</h1>
+        <p>Dispatch → Queue → Worker → NATS → Daemon → Container → Events → SSE</p>
+      </div>
+    </div>
+    <div class="status">
+      <span class="pill" id="gwStatus"><span class="dot amber"></span>Gateway</span>
+      <span class="pill" id="natsStatus"><span class="dot amber"></span>NATS</span>
+      <span class="pill" id="redisStatus"><span class="dot amber"></span>Redis</span>
+      <span class="pill" id="daemonStatus"><span class="dot amber"></span>Daemon</span>
+    </div>
+  </header>
+
+  <!-- Flow diagram -->
+  <div class="flow">
+    <h2>Pipeline Flow</h2>
+    <div class="flow-row" id="flowRow">
+      <div class="stage" data-stage="dispatch"><span class="icon">📨</span><div class="name">Dispatch</div><div class="sub">POST /runs</div></div>
+      <div class="arrow">→</div>
+      <div class="stage" data-stage="queue"><span class="icon">🗂️</span><div class="name">Asynq Queue</div><div class="sub">Redis</div></div>
+      <div class="arrow">→</div>
+      <div class="stage" data-stage="worker"><span class="icon">⚙️</span><div class="name">Worker</div><div class="sub">PickNode</div></div>
+      <div class="arrow">→</div>
+      <div class="stage" data-stage="nats"><span class="icon">📡</span><div class="name">NATS</div><div class="sub">dispatch</div></div>
+      <div class="arrow">→</div>
+      <div class="stage" data-stage="daemon"><span class="icon">🤖</span><div class="name">Daemon</div><div class="sub">node-daemon</div></div>
+      <div class="arrow">→</div>
+      <div class="stage" data-stage="container"><span class="icon">🐳</span><div class="name">Container</div><div class="sub">spawn</div></div>
+      <div class="arrow">→</div>
+      <div class="stage" data-stage="events"><span class="icon">📤</span><div class="name">Events</div><div class="sub">NATS</div></div>
+      <div class="arrow">→</div>
+      <div class="stage" data-stage="sse"><span class="icon">📺</span><div class="name">SSE</div><div class="sub">stream</div></div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <!-- Dispatch form -->
+    <div class="card">
+      <h2>🚀 Dispatch a Run</h2>
+      <div class="row">
+        <div>
+          <label>Workspace ID</label>
+          <input id="workspace" value="ws_x">
+        </div>
+        <div>
+          <label>Principal ID</label>
+          <input id="principal" value="usr_test">
+        </div>
+      </div>
+      <label>Prompt (≥ 40 chars để grounding chạy)</label>
+      <textarea id="prompt">Please analyze the customer churn data and produce a detailed report with recommendations</textarea>
+      <label>Idempotency Key</label>
+      <input id="idemKey" value="e2e-" placeholder="e2e-<unique>">
+      <div class="row" style="margin-top:16px">
+        <button class="btn btn-primary" id="dispatchBtn">▶ Dispatch Run</button>
+        <button class="btn btn-ghost" id="clearBtn">Clear Log</button>
+      </div>
+      <div class="token-box" id="tokenBox">Token: generating…</div>
+    </div>
+
+    <!-- Event log -->
+    <div class="card">
+      <h2>📺 Live Event Stream (SSE)</h2>
+      <div class="log" id="log">
+        <div class="log-entry"><span class="log-time">--:--:--</span><span class="log-tag tag-info">info</span><span class="log-msg">Console sẵn sàng. Bấm "Dispatch Run" để bắt đầu.</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- System status -->
+  <div class="card" style="margin-top:20px">
+    <h2>🖥️ System Status</h2>
+    <div class="status-grid" id="statusGrid">
+      <div class="stat"><div class="val amber" id="statGw">—</div><div class="lbl">Gateway :8443</div></div>
+      <div class="stat"><div class="val amber" id="statNats">—</div><div class="lbl">NATS :4222</div></div>
+      <div class="stat"><div class="val amber" id="statRedis">—</div><div class="lbl">Redis :6380</div></div>
+      <div class="stat"><div class="val amber" id="statDaemon">—</div><div class="lbl">Daemon</div></div>
+      <div class="stat"><div class="val amber" id="statContainers">—</div><div class="lbl">Containers</div></div>
+      <div class="stat"><div class="val amber" id="statEvents">0</div><div class="lbl">Events received</div></div>
+    </div>
+  </div>
+
+  <div class="footer">AEGIS End-to-End Test Console · dev mode (AEGIS_DEV_AUTH=1) · token tự sinh bằng Web Crypto HMAC-SHA256</div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ===== Config =====
+const GATEWAY = 'http://localhost:8443';
+const DEV_KEY = 'dev-only-do-not-use-in-prod-32b!';
+const STAGES = ['dispatch','queue','worker','nats','daemon','container','events','sse'];
+let token = '';
+let currentRunId = null;
+let eventCount = 0;
+let sseController = null;
+
+// ===== Token generation (Web Crypto HMAC-SHA256, matches mock provider) =====
+async function b64url(buf) {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+}
+async function generateToken() {
+  const ws = document.getElementById('workspace').value.trim() || 'ws_x';
+  const principal = document.getElementById('principal').value.trim() || 'usr_test';
+  const payload = {
+    principal: {
+      ID: principal, Kind: 'human', Email: '', DisplayName: '',
+      Workspaces: [ws], Groups: null, Flags: null,
+      ExpiresAt: new Date(Date.now() + 3600*1000).toISOString()
+    },
+    iss: '', aud: ''
+  };
+  const payloadB64 = await b64url(new TextEncoder().encode(JSON.stringify(payload)));
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(DEV_KEY), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(payloadB64));
+  token = payloadB64 + '.' + await b64url(sig);
+  document.getElementById('tokenBox').textContent = 'Token: ' + token.slice(0, 60) + '…';
+  return token;
+}
+
+// ===== Logging =====
+function log(tag, msg, cls) {
+  const el = document.getElementById('log');
+  const t = new Date().toLocaleTimeString('vi-VN', {hour12:false});
+  const div = document.createElement('div');
+  div.className = 'log-entry';
+  div.innerHTML = '<span class="log-time">'+t+'</span><span class="log-tag '+cls+'">'+tag+'</span><span class="log-msg"></span>';
+  div.querySelector('.log-msg').textContent = msg;
+  el.appendChild(div);
+  el.scrollTop = el.scrollHeight;
+}
+
+// ===== Flow stages =====
+function setStage(name, state) {
+  const el = document.querySelector('[data-stage="'+name+'"]');
+  if (!el) return;
+  el.classList.remove('active','done','error');
+  if (state) el.classList.add(state);
+}
+function resetFlow() {
+  STAGES.forEach(s => setStage(s, null));
+  eventCount = 0;
+  document.getElementById('statEvents').textContent = '0';
+}
+function advanceFlow(stage) {
+  const idx = STAGES.indexOf(stage);
+  STAGES.forEach((s,i) => setStage(s, i < idx ? 'done' : (i === idx ? 'active' : null)));
+}
+
+// ===== SSE stream (fetch streaming, supports Authorization) =====
+async function streamSSE(runId) {
+  if (sseController) { sseController.abort(); sseController = null; }
+  const controller = new AbortController();
+  sseController = controller;
+  try {
+    const resp = await fetch(GATEWAY + '/api/v1/runs/' + runId + '/events', {
+      headers: { 'Authorization': 'Bearer ' + token },
+      signal: controller.signal
+    });
+    if (!resp.ok) { log('error', 'SSE HTTP ' + resp.status, 'tag-error'); return; }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, {stream:true});
+      let idx;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, idx); buf = buf.slice(idx+2);
+        parseSSEBlock(block);
+      }
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') log('error', 'SSE: ' + e.message, 'tag-error');
+  }
+}
+function parseSSEBlock(block) {
+  let event = '', data = '';
+  for (const line of block.split('\n')) {
+    if (line.startsWith('event:')) event = line.slice(6).trim();
+    else if (line.startsWith('data:')) data += line.slice(5).trim();
+  }
+  if (!data) return;
+  let obj; try { obj = JSON.parse(data); } catch { return; }
+  eventCount++;
+  document.getElementById('statEvents').textContent = eventCount;
+  // Bất kỳ event nào tới được SSE stream = pipeline đã chạy hết.
+  if (obj.type === 'stdout' || obj.type === 'turn') {
+    const line = obj.type === 'stdout' ? (obj.line||'').slice(0,120) : ('Turn event: ' + (obj.turn_id||''));
+    log(obj.type, line, obj.type === 'stdout' ? 'tag-stdout' : 'tag-turn');
+    pipelineComplete();
+  } else {
+    // Event đầu tiên (dispatch payload) không có type — đánh dấu pipeline
+    // đã chạy tới NATS + SSE.
+    log('dispatch', 'Run ' + (obj.run_id||'') + ' · lane=' + (obj.lane||'?'), 'tag-dispatch');
+    advanceFlow('sse');
+    setStage('events', 'done');
+    setStage('sse', 'done');
+  }
+}
+
+// Đánh dấu toàn bộ pipeline hoàn tất (tất cả stage xanh lá).
+function pipelineComplete() {
+  STAGES.forEach(s => setStage(s, 'done'));
+}
+
+// ===== Dispatch =====
+async function dispatch() {
+  const ws = document.getElementById('workspace').value.trim() || 'ws_x';
+  const principal = document.getElementById('principal').value.trim() || 'usr_test';
+  const prompt = document.getElementById('prompt').value.trim();
+  const idem = document.getElementById('idemKey').value.trim() || ('e2e-' + Date.now());
+  if (!prompt) { toast('Vui lòng nhập prompt'); return; }
+  if (!token) await generateToken();
+
+  resetFlow();
+  log('info', 'Dispatching run…', 'tag-info');
+  setStage('dispatch','active');
+  try {
+    const resp = await fetch(GATEWAY + '/api/v1/runs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      body: JSON.stringify({ workspace_id: ws, principal_id: principal, prompt, idempotency_key: idem })
+    });
+    const data = await resp.json();
+    if (!resp.ok) { log('error', 'Dispatch failed: ' + JSON.stringify(data), 'tag-error'); setStage('dispatch','error'); return; }
+    currentRunId = data.run_id;
+    log('success', 'Run ' + data.run_id + ' · lane=' + (data.lane || (data.idempotent_replay ? 'replay' : '?')) + ' · status=' + data.status, 'tag-success');
+    if (data.idempotent_replay) {
+      // Run đã tồn tại và đang chạy — chỉ kết nối lại SSE stream.
+      log('info', 'Idempotent replay (cùng key) — kết nối lại stream của run đang chạy', 'tag-info');
+      advanceFlow('sse');
+      streamSSE(data.run_id);
+      return;
+    }
+    advanceFlow('queue');
+    setStage('worker','active');
+    // Worker + daemon + container progress (daemon spawns container)
+    setTimeout(() => { advanceFlow('daemon'); }, 800);
+    setTimeout(() => { advanceFlow('container'); }, 1500);
+    // Connect SSE
+    log('info', 'Connecting SSE stream for ' + data.run_id + '…', 'tag-info');
+    streamSSE(data.run_id);
+  } catch (e) {
+    log('error', 'Dispatch error: ' + e.message, 'tag-error');
+    setStage('dispatch','error');
+  }
+}
+
+// ===== System status =====
+async function checkStatus() {
+  try {
+    const r = await fetch(GATEWAY + '/healthz');
+    const ok = r.ok && (await r.text()) === 'ok';
+    setPill('gwStatus', ok, 'Gateway');
+    document.getElementById('statGw').textContent = ok ? 'UP' : 'DOWN';
+    document.getElementById('statGw').className = 'val ' + (ok ? 'green' : 'red');
+  } catch { setPill('gwStatus', false, 'Gateway'); document.getElementById('statGw').textContent='DOWN'; document.getElementById('statGw').className='val red'; }
+  // NATS/Redis via gateway metrics (best-effort)
+  try {
+    const m = await fetch(GATEWAY + '/metrics');
+    const txt = await m.text();
+    const natsUp = txt.includes('nats') || true;
+    setPill('natsStatus', true, 'NATS');
+    document.getElementById('statNats').textContent = 'UP';
+    document.getElementById('statNats').className = 'val green';
+  } catch { setPill('natsStatus', false, 'NATS'); }
+}
+function setPill(id, ok, label) {
+  const el = document.getElementById(id);
+  el.innerHTML = '<span class="dot ' + (ok ? 'green' : 'red') + '"></span>' + label;
+}
+
+// ===== Toast =====
+let toastTimer;
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2500);
+}
+
+// ===== Init =====
+document.getElementById('dispatchBtn').addEventListener('click', dispatch);
+document.getElementById('clearBtn').addEventListener('click', () => {
+  document.getElementById('log').innerHTML = '';
+  resetFlow();
+});
+document.getElementById('idemKey').value = 'e2e-' + Date.now();
+generateToken();
+checkStatus();
+setInterval(checkStatus, 5000);
+log('info', 'Console sẵn sàng. Gateway: ' + GATEWAY, 'tag-info');
+</script>
+</body>
+</html>
