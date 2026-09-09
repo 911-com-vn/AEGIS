@@ -41,6 +41,9 @@ type App struct {
 	*fiber.App
 	cfg          config.Config
 	natsConsumer *NatsConsumer
+	// IDP is the identity provider, exposed so the binary can guard
+	// non-API routes (e.g. /status) with the same auth middleware (S3).
+	IDP auth.IdentityProvider
 }
 
 // Config is a subset of config.Config that NewApp reads.
@@ -146,6 +149,7 @@ func NewApp(cfg Config) *App {
 				idp = real
 			}
 		}
+		gatewayApp.IDP = idp
 
 		// F3: audit ledger. Real PostgreSQL backend wired in production via
 		// cfg.AuditLedger; otherwise a no-op stub so RecordMiddleware's

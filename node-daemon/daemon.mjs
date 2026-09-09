@@ -25,6 +25,18 @@ import { buildDockerArgs, spawnContainer } from './container.mjs';
 import { streamWrapperEvents } from './interceptors/wrapper.mjs';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+
+// Crockford base32 ULID alphabet for envelope event_id (arch §5.1).
+const ULID_ALPH = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+function makeUlid() {
+  let ts = Date.now();
+  let s = '';
+  for (let i = 0; i < 10; i++) { s = ULID_ALPH[ts % 32] + s; ts = Math.floor(ts / 32); }
+  const bytes = randomBytes(16);
+  for (const b of bytes) { s += ULID_ALPH[b % 32]; if (s.length === 26) break; }
+  return s;
+}
 
 const argv = minimist(process.argv.slice(2), {
   string: ['gateway-url', 'node-id', 'workspace-mount', 'nats-url'],
@@ -100,7 +112,10 @@ const initPromise = (async () => {
         // Subject MUST be aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch
         // (F1 D1 schema: aegis.v1.<ws>.<domain>.<node_id>.<run_id>.<type>).
         if (!/^aegis\.v1\.[a-z0-9_-]+\.run\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.dispatch$/.test(subject)) return;
-        const { workspace_id, run_id, prompt } = JSON.parse(payload.toString());
+        const d = JSON.parse(payload.toString());
+        const { workspace_id, run_id, prompt } = d;
+        const taskId = d.task_id || ('tsk_' + makeUlid());
+        const tenantId = d.tenant_id || 'tnt_default';
         const workDir = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-run-'));
         const dockerArgs = buildDockerArgs({
           name: `aegis-${run_id}`,
@@ -110,15 +125,29 @@ const initPromise = (async () => {
         });
         const child = await spawnContainer(dockerArgs);
         console.log(`aegis-node: spawned ${run_id} pid=${child.pid}`);
-        // Stream container stdout as events and publish to NATS so the
-        // gateway's subscriber fans them out to SSE/WS clients.
+        // Stream container stdout as envelope events (arch §5.1) and
+        // publish to NATS so the gateway fans them out to SSE/WS. Each
+        // event carries a monotonic per-run seq — the SSE resume basis.
         const nodeId = argv['node-id'];
+        let seq = 0;
         streamWrapperEvents(child, (e) => {
           if (e.kind === 'turn_event' || e.kind === 'raw_stdout') {
             const type = e.kind === 'turn_event' ? 'turn' : 'stdout';
+            seq += 1;
             const evSubject = `aegis.v1.${workspace_id}.run.${nodeId}.${run_id}.${type}`;
-            const evPayload = JSON.stringify({ run_id, type, ...(e.event ?? { line: e.line }) });
-            nats?.publish(evSubject, evPayload).catch((err) => {
+            const envelope = {
+              schema_version: '1.0',
+              event_id: 'evt_' + makeUlid(),
+              seq,
+              occurred_at: new Date().toISOString(),
+              tenant_id: tenantId,
+              workspace_id,
+              task_id: taskId,
+              run_id,
+              type,
+              ...(e.event ?? { line: e.line }),
+            };
+            nats?.publish(evSubject, JSON.stringify(envelope)).catch((err) => {
               console.warn('aegis-node: event publish failed:', err?.message ?? err);
             });
           }

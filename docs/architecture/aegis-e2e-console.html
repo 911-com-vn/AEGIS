@@ -348,8 +348,9 @@ async function dispatch() {
 // ===== System status =====
 async function checkStatus() {
   try {
-    // Poll /status: gateway/redis/nats/nodes do thực tế.
-    const r = await fetch(GATEWAY + '/status');
+    // Poll /status (S3-compliant: gửi Bearer token). gateway/redis/nats/nodes.
+    if (!token) await generateToken();
+    const r = await fetch(GATEWAY + '/status', { headers: { 'Authorization': 'Bearer ' + token } });
     const d = await r.json();
     setVal('gwStatus', 'Gateway', d.gateway === 'up', 'statGw', 'UP', 'DOWN');
     setVal('natsStatus', 'NATS', !!d.nats, 'statNats', 'UP', 'DOWN');

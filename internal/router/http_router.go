@@ -121,13 +121,17 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 		} else {
 			delete(ctxMap, "grounding")
 		}
+		taskID := "tsk_" + newULID()
 		task := queue.DispatchTask{
 			WorkspaceID: body.WorkspaceID,
 			PrincipalID: body.PrincipalID,
-			RunID:       runID,
-			Lane:        string(lane),
-			Prompt:      body.Prompt,
-			Context:     ctxMap,
+			TaskID:      taskID,
+			// Tenant placeholder; F3.5 replaces with the real OIDC tenant claim.
+			TenantID: "tnt_default",
+			RunID:    runID,
+			Lane:     string(lane),
+			Prompt:   body.Prompt,
+			Context:  ctxMap,
 		}
 		if sched == nil {
 			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"scheduler not configured"}`)
@@ -137,7 +141,7 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 		}
 		return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
 			"run_id":   runID,
-			"task_id":  "tsk_" + newULID(),
+			"task_id":  taskID,
 			"status":   "QUEUED",
 			"delivery": "webhook",
 			"lane":     string(lane),

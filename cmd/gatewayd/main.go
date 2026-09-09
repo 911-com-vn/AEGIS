@@ -20,6 +20,7 @@ import (
 	"github.com/aegis/aegis/cmd/gateway"
 	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/config"
@@ -186,10 +187,10 @@ func main() {
 	// connect outbound and register via identity/heartbeat messages.
 	router.RegisterTunnelRoute(app.App, reg)
 
-	// Status endpoint for the end-to-end test console (anonymous, NOT
-	// under the /api/v1 auth group). Reports live gateway/redis/nats/node
-	// status by pinging each backend on demand.
-	app.App.Get("/status", func(c fiber.Ctx) error {
+	// Status endpoint for the end-to-end test console. S3-compliant:
+	// requires a Bearer token via the same auth middleware as /api/v1.
+	// Reports live gateway/redis/nats/node status by pinging each backend.
+	app.App.Get("/status", auth.RequireBearerHandler(app.IDP), func(c fiber.Ctx) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 

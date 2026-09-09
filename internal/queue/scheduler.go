@@ -32,6 +32,8 @@ func LaneToPriority(lane string) int {
 type DispatchTask struct {
 	WorkspaceID string         `json:"workspace_id"`
 	PrincipalID string         `json:"principal_id"`
+	TaskID      string         `json:"task_id"`
+	TenantID    string         `json:"tenant_id"`
 	RunID       string         `json:"run_id"`
 	Lane        string         `json:"lane"` // "fast" | "ops" | "slow"
 	Prompt      string         `json:"prompt"`
