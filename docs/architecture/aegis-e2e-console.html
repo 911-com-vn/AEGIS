@@ -137,6 +137,12 @@
       </div>
       <label>Prompt (≥ 40 chars để grounding chạy)</label>
       <textarea id="prompt">Please analyze the customer churn data and produce a detailed report with recommendations</textarea>
+      <label>Coding Agent (engine)</label>
+      <select id="engine">
+        <option value="claude">Claude Code</option>
+        <option value="codex" selected>Codex</option>
+        <option value="agy">AGY</option>
+      </select>
       <label>Idempotency Key</label>
       <input id="idemKey" value="e2e-" placeholder="e2e-<unique>">
       <div class="row" style="margin-top:16px">
@@ -317,6 +323,7 @@ async function dispatch() {
   const principal = document.getElementById('principal').value.trim() || 'usr_test';
   const prompt = document.getElementById('prompt').value.trim();
   const idem = document.getElementById('idemKey').value.trim() || ('e2e-' + Date.now());
+  const engine = document.getElementById('engine').value || 'claude';
   if (!prompt) { toast('Vui lòng nhập prompt'); return; }
   if (!token) await generateToken();
 
@@ -327,7 +334,7 @@ async function dispatch() {
     const resp = await authFetch(GATEWAY + '/api/v1/runs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workspace_id: ws, principal_id: principal, prompt, idempotency_key: idem })
+      body: JSON.stringify({ workspace_id: ws, principal_id: principal, prompt, engine, idempotency_key: idem })
     });
     const data = await resp.json();
     if (!resp.ok) { log('error', 'Dispatch failed: ' + JSON.stringify(data), 'tag-error'); setStage('dispatch','error'); return; }
