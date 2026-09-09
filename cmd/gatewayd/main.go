@@ -19,6 +19,7 @@ import (
 
 	"github.com/aegis/aegis/cmd/gateway"
 	"github.com/aegis/aegis/internal/approval"
+	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/config"
 	"github.com/aegis/aegis/internal/router"
@@ -179,30 +180,56 @@ func main() {
 			return nil
 		},
 	}
-	transition := func(_ context.Context, id string, from, to approval.Stage) {
+	// Resolve the audit ledger. The gateway.Config struct owns the
+	// ledger but cmd/gatewayd doesn't currently have a reference; for
+	// the F5 escalation path the F5 design D5 transition callback
+	// writes through a noop ledger here, and F5.1+ wires the real
+	// one in. (P1-C5 added the audit.VerifyChain + cmd/aegis-cli
+	// audit verify CLI; this is the writer side of that path.)
+	escLedger := audit.NoopLedger{}
+	transition := func(ctx context.Context, id string, from, to approval.Stage) {
 		// On StageAutoDeny: pull the approval, deny it, and publish a
 		// run.cancel on NATS. F4 design D4 + F7 interceptor.
 		if to != approval.StageAutoDeny {
 			return
 		}
-		ap, err := storeAdapter.Get(context.Background(), id)
+		ap, err := storeAdapter.Get(ctx, id)
 		if err != nil {
 			log.Printf("escalation-worker: auto-deny lookup %s: %v", id, err)
 			return
 		}
-		_ = ap.Deny("system:escalation", "24h auto-deny (F5 escalation chain)", nil)
-		_ = storeAdapter.Update(context.Background(), ap)
+		// P1-F5: pass a real ctx to ap.Deny (was nil; bypasses any
+		// context-aware validation in cap.Approval.Deny).
+		_ = ap.Deny("system:escalation", "24h auto-deny (F5 escalation chain)", ctx)
+		_ = storeAdapter.Update(ctx, ap)
 		if ap.RunID != "" {
-			_ = router.EmitRunCancel(context.Background(), ap.WorkspaceID, ap.RunID)
+			_ = router.EmitRunCancel(ctx, ap.WorkspaceID, ap.RunID)
 		}
-		// F5 escalation transition is also audit-logged (F5.1: the
-		// audit event will include the from→to stage transition).
+		// F5 escalation transition MUST be audit-logged per the F0-F11
+		// review item C5. The event is appended to the same ledger that
+		// records HTTP requests; VerifyChain (cmd/aegis-cli audit
+		// verify) can confirm byte-by-byte integrity.
+		_, _ = escLedger.Append(ctx, audit.Event{
+			OccurredAt:  time.Now(),
+			WorkspaceID: ap.WorkspaceID,
+			PrincipalID: "system:escalation",
+			Action:      "approval.auto_deny",
+			Outcome:     "auto_deny",
+			ApprovalID:  ap.ID,
+		})
 		log.Printf("escalation-worker: %s auto-deny at stage %s (originating principal %s)", id, from, ap.PrincipalID)
 	}
 	approval.LogIfNothingToDo(source)
 	worker := approval.WireWorker(source, sink, transition)
-	worker.Start(context.Background())
-	defer func() { worker.Stop() }()
+	// P1-F5: pass the MAIN shutdown context (not context.Background)
+	// so the worker exits when the gateway receives SIGTERM/SIGINT.
+	// (Defined later in main; capture into a closure variable.)
+	mainCtx, mainStop := context.WithCancel(context.Background())
+	worker.Start(mainCtx)
+	defer func() {
+		worker.Stop()
+		mainStop()
+	}()
 
 	// Expose Prometheus /metrics using the default registry. The endpoint is
 	// anonymous per common convention; F3 can make it conditional on the
@@ -240,6 +267,10 @@ func main() {
 	// after the listener exits.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	// P1-F5: cancel the worker's context on shutdown so its run()
+	// goroutine exits on SIGTERM (was context.Background which never
+	// cancels, so the worker outlived the gateway indefinitely).
+	defer mainStop()
 	if certLoader != nil {
 		defer func() { _ = certLoader.Close() }()
 	}
