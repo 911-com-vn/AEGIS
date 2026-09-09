@@ -21,11 +21,14 @@ import (
 	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/capability"
+	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/config"
+	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/router"
 	tlspkg "github.com/aegis/aegis/internal/tls"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
+	"github.com/hibiken/asynq"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -242,6 +245,46 @@ func main() {
 	defer func() {
 		worker.Stop()
 		mainStop()
+	}()
+
+	// F2 Task 4/5: dispatch worker. Processes dispatch:run Asynq tasks:
+	// picks the least-loaded online node (Dispatcher) and publishes the
+	// dispatch to it over NATS
+	// (aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch). The node daemon
+	// subscribes to that subject and spawns a container for the run.
+	// Disabled when Redis or NATS is unavailable (dev mode).
+	var dispatchSrv *asynq.Server
+	if cfg.RedisAddr != "" && cfg.NATSURL != "" {
+		reg := cluster.NewRegistry()
+		disp := cluster.NewDispatcher(reg)
+		pub, err := queue.NewNatsDispatchPublisher(cfg.NATSURL)
+		if err != nil {
+			log.Printf("aegis-gateway: dispatch publisher failed (%v) — dispatch worker disabled", err)
+		} else {
+			handler := queue.NewDispatchHandler(disp, pub)
+			dispatchSrv = asynq.NewServer(
+				asynq.RedisClientOpt{Addr: cfg.RedisAddr},
+				asynq.Config{
+					Concurrency: 10,
+					Queues: map[string]int{
+						"fast": 5, "ops": 3, "slow": 1,
+					},
+				},
+			)
+			mux := asynq.NewServeMux()
+			mux.Handle(queue.TypeName, handler)
+			if err := dispatchSrv.Start(mux); err != nil {
+				log.Printf("aegis-gateway: dispatch worker start failed: %v", err)
+				dispatchSrv = nil
+			} else {
+				log.Printf("aegis-gateway: dispatch worker started (Redis=%s, NATS=%s)", cfg.RedisAddr, cfg.NATSURL)
+			}
+		}
+	}
+	defer func() {
+		if dispatchSrv != nil {
+			dispatchSrv.Shutdown()
+		}
 	}()
 
 	// Expose Prometheus /metrics using the default registry. The endpoint is

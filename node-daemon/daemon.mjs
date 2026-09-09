@@ -96,13 +96,14 @@ const initPromise = (async () => {
     nats = await createNatsClient({
       url: argv['nats-url'],
       onMessage: async (subject, payload) => {
-        // Subject MUST be aegis.v1.<ws>.run.<run_id>.<type>
-        // (locked F1 design D1); reject anything else.
-        if (!/^aegis\.v1\.[a-z0-9_-]+\.run\.[a-zA-Z0-9_-]+\.[a-z]+$/.test(subject)) return;
-        const { run_id, image, prompt } = JSON.parse(payload.toString());
+        // Subject MUST be aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch
+        // (F1 D1 schema: aegis.v1.<ws>.<domain>.<node_id>.<run_id>.<type>).
+        if (!/^aegis\.v1\.[a-z0-9_-]+\.run\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.dispatch$/.test(subject)) return;
+        const { run_id, prompt } = JSON.parse(payload.toString());
         const workDir = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-run-'));
         const child = await spawnContainer({
-          image, workDir,
+          image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v1.0',
+          workDir,
           mounts: [argv['workspace-mount']],
           env: { AEGIS_RUN_ID: run_id, AEGIS_PROMPT: prompt },
         });
