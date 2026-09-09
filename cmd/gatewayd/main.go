@@ -29,6 +29,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/hibiken/asynq"
+	"github.com/nats-io/nats.go"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -184,6 +185,31 @@ func main() {
 	// F1 Task 3 / F2 Task 7: node tunnel WSS endpoint. Node daemons
 	// connect outbound and register via identity/heartbeat messages.
 	router.RegisterTunnelRoute(app.App, reg)
+
+	// Status endpoint for the end-to-end test console (anonymous, NOT
+	// under the /api/v1 auth group). Reports live gateway/redis/nats/node
+	// status by pinging each backend on demand.
+	app.App.Get("/status", func(c fiber.Ctx) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+
+		redisUp := false
+		if q, err := queue.New(cfg.RedisAddr); err == nil {
+			redisUp = q.Ping(ctx) == nil
+		}
+		natsUp := false
+		if nc, err := nats.Connect(cfg.NATSURL); err == nil {
+			natsUp = nc.Flush() == nil
+			nc.Close()
+		}
+		nodes := reg.Online()
+		return c.JSON(fiber.Map{
+			"gateway": "up",
+			"nats":    natsUp,
+			"redis":   redisUp,
+			"nodes":   len(nodes),
+		})
+	})
 
 	// P1-F5: wire the EscalationWorker. P1-C4 made the decision endpoint
 	// actually persist; the worker can now read pending approvals and

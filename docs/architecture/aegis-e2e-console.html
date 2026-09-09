@@ -342,25 +342,34 @@ async function dispatch() {
 // ===== System status =====
 async function checkStatus() {
   try {
-    const r = await fetch(GATEWAY + '/healthz');
-    const ok = r.ok && (await r.text()) === 'ok';
-    setPill('gwStatus', ok, 'Gateway');
-    document.getElementById('statGw').textContent = ok ? 'UP' : 'DOWN';
-    document.getElementById('statGw').className = 'val ' + (ok ? 'green' : 'red');
-  } catch { setPill('gwStatus', false, 'Gateway'); document.getElementById('statGw').textContent='DOWN'; document.getElementById('statGw').className='val red'; }
-  // NATS/Redis via gateway metrics (best-effort)
-  try {
-    const m = await fetch(GATEWAY + '/metrics');
-    const txt = await m.text();
-    const natsUp = txt.includes('nats') || true;
-    setPill('natsStatus', true, 'NATS');
-    document.getElementById('statNats').textContent = 'UP';
-    document.getElementById('statNats').className = 'val green';
-  } catch { setPill('natsStatus', false, 'NATS'); }
+    // Poll /status: gateway/redis/nats/nodes do thực tế.
+    const r = await fetch(GATEWAY + '/status');
+    const d = await r.json();
+    setVal('gwStatus', 'Gateway', d.gateway === 'up', 'statGw', 'UP', 'DOWN');
+    setVal('natsStatus', 'NATS', !!d.nats, 'statNats', 'UP', 'DOWN');
+    setVal('redisStatus', 'Redis', !!d.redis, 'statRedis', 'UP', 'DOWN');
+    // Daemon = số node online đã đăng ký qua tunnel.
+    setPill('daemonStatus', d.nodes > 0, 'Daemon');
+    document.getElementById('statDaemon').textContent = d.nodes + (d.nodes === 1 ? ' node' : ' nodes');
+    document.getElementById('statDaemon').className = 'val ' + (d.nodes > 0 ? 'green' : 'amber');
+    // Containers ~ số node online (mỗi node spawn 1 container/run).
+    document.getElementById('statContainers').textContent = d.nodes;
+    document.getElementById('statContainers').className = 'val ' + (d.nodes > 0 ? 'green' : 'amber');
+  } catch {
+    setPill('gwStatus', false, 'Gateway');
+    setPill('natsStatus', false, 'NATS');
+    setPill('redisStatus', false, 'Redis');
+    document.getElementById('statGw').textContent='DOWN'; document.getElementById('statGw').className='val red';
+  }
 }
 function setPill(id, ok, label) {
   const el = document.getElementById(id);
   el.innerHTML = '<span class="dot ' + (ok ? 'green' : 'red') + '"></span>' + label;
+}
+function setVal(pillId, label, ok, statId, upText, downText) {
+  const dv = document.getElementById(statId);
+  if (dv) { dv.textContent = ok ? upText : downText; dv.className = 'val ' + (ok ? 'green' : 'red'); }
+  setPill(pillId, ok, label);
 }
 
 // ===== Toast =====
