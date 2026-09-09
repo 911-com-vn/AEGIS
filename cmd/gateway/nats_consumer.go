@@ -94,30 +94,54 @@ func (c *NatsConsumer) tryJetStream(nc *nats.Conn) (*nats.Subscription, error) {
 	if err != nil {
 		return nil, fmt.Errorf("jetstream not available: %w", err)
 	}
+	// 1. Look up our stream by name. If it exists with our subject
+	//    filter, use it; if it exists with a different subject filter,
+	//    that's a misconfig — fall back to core NATS with a loud log.
 	streamInfo, err := js.StreamInfo(runEventsStream)
 	if err != nil && !errors.Is(err, nats.ErrStreamNotFound) {
 		return nil, fmt.Errorf("stream info: %w", err)
 	}
-	if streamInfo == nil {
-		// Create the stream bound to the wildcard subject. Subjects
-		// are persisted to disk by the server (default FileStorage).
-		_, err = js.AddStream(&nats.StreamConfig{
-			Name:     runEventsStream,
-			Subjects: []string{runEventsSubjects},
-			Storage:  nats.FileStorage,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("add stream: %w", err)
+	if streamInfo != nil {
+		if !subjectsMatch(streamInfo.Config.Subjects, runEventsSubjects) {
+			return nil, fmt.Errorf("stream %q exists with subjects %v (need %q)", runEventsStream, streamInfo.Config.Subjects, runEventsSubjects)
 		}
-		log.Printf("nats_consumer: created JetStream stream %q subjects=%q", runEventsStream, runEventsSubjects)
+	} else {
+		// 2. Our named stream doesn't exist. Look for ANY stream that
+		//    covers our subject; if found, attach to it (this is what
+		//    the F2 test fixture relies on — it pre-creates AEGIS_RUNS).
+		var attached bool
+		for name := range js.StreamNames() {
+			if name == runEventsStream {
+				continue
+			}
+			si, serr := js.StreamInfo(name)
+			if serr != nil {
+				continue
+			}
+			if subjectsMatch(si.Config.Subjects, runEventsSubjects) {
+				log.Printf("nats_consumer: using existing stream %q (covers %q)", name, runEventsSubjects)
+				attached = true
+				break
+			}
+		}
+		if !attached {
+			// 3. Create the stream bound to the wildcard subject.
+			_, err = js.AddStream(&nats.StreamConfig{
+				Name:     runEventsStream,
+				Subjects: []string{runEventsSubjects},
+				Storage:  nats.FileStorage,
+			})
+			if err != nil {
+				return nil, fmt.Errorf("add stream: %w", err)
+			}
+			log.Printf("nats_consumer: created JetStream stream %q subjects=%q", runEventsStream, runEventsSubjects)
+		}
 	}
-	// Durable consumer named gateway_run_consumer. The server persists
-	// the per-subject sequence; on restart the next Fetch resumes from
-	// where the last successful ack stopped — that's the T2 guarantee.
+	// 4. Durable consumer. The server persists the per-subject
+	//    sequence; on restart the next Fetch resumes from where the
+	//    last successful ack stopped — that's the T2 guarantee.
 	sub, err := js.PullSubscribe(runEventsSubjects, runEventsConsumer, nats.PullMaxWaiting(1))
 	if err != nil {
-		// If the consumer already exists with different params, try a
-		// plain durable subscribe (the simpler form).
 		sub, err = js.Subscribe(runEventsSubjects, func(msg *nats.Msg) {
 			c.publishToHub(msg.Data)
 			_ = msg.Ack()
@@ -128,6 +152,18 @@ func (c *NatsConsumer) tryJetStream(nc *nats.Conn) (*nats.Subscription, error) {
 	}
 	log.Printf("nats_consumer: durable consumer %q ready (stream=%q)", runEventsConsumer, runEventsStream)
 	return sub, nil
+}
+
+// subjectsMatch returns true if the configured stream subjects cover
+// the required subject. Wildcards ('>') are not unwound; a stream
+// configured with the same wildcard as the consumer is sufficient.
+func subjectsMatch(configured []string, required string) bool {
+	for _, s := range configured {
+		if s == required || s == ">" || s == "*" {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *NatsConsumer) run(nc *nats.Conn) {
