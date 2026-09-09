@@ -21,7 +21,7 @@ import minimist from 'minimist';
 import { createTunnel } from './tunnel.mjs';
 import { createNatsClient } from './nats_client.mjs';
 import { createEventBuffer } from './event_buffer.mjs';
-import { spawnContainer } from './container.mjs';
+import { buildDockerArgs, spawnContainer } from './container.mjs';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -101,12 +101,13 @@ const initPromise = (async () => {
         if (!/^aegis\.v1\.[a-z0-9_-]+\.run\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.dispatch$/.test(subject)) return;
         const { run_id, prompt } = JSON.parse(payload.toString());
         const workDir = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-run-'));
-        const child = await spawnContainer({
+        const dockerArgs = buildDockerArgs({
+          name: `aegis-${run_id}`,
           image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v1.0',
-          workDir,
-          mounts: [argv['workspace-mount']],
-          env: { AEGIS_RUN_ID: run_id, AEGIS_PROMPT: prompt },
+          workspaceMount: argv['workspace-mount'],
+          sessionMount: `${workDir}:/app/session`,
         });
+        const child = await spawnContainer(dockerArgs);
         console.log(`aegis-node: spawned ${run_id} pid=${child.pid}`);
       },
     });

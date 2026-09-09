@@ -63,6 +63,21 @@ export async function createNatsClient(opts = {}) {
 
   const js = jetstream(nc);
 
+  // Subscribe to inbound dispatch subjects
+  // (aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch). The onMessage
+  // callback is invoked with (subject, payload) for each dispatch.
+  const onMessage = opts.onMessage;
+  if (typeof onMessage === 'function') {
+    nc.subscribe('aegis.v1.*.run.*.*.dispatch', {
+      callback: (err, msg) => {
+        if (err) return;
+        onMessage(msg.subject, msg.data).catch((e) => {
+          console.warn('aegis-node: dispatch handler error:', e?.message ?? e);
+        });
+      },
+    });
+  }
+
   return {
     nc,
     js,
