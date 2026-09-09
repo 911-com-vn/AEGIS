@@ -151,7 +151,7 @@ const initPromise = (async () => {
           } else if (e.kind === 'error') {
             emitEnv('failed', { status: 'FAILED', error: e.error || '' });
           }
-        }, {});
+        }, { sessionId: d.session_id });
       },
     });
   } catch (err) {

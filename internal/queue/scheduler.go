@@ -41,6 +41,7 @@ type DispatchTask struct {
 	// "agy". Empty default is resolved by the daemon (env AEGIS_ENGINE,
 	// then "claude").
 	Engine  string         `json:"engine,omitempty"`
+	SessionID string       `json:"session_id,omitempty"`
 	Context map[string]any `json:"context,omitempty"`
 }
 

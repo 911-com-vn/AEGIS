@@ -1,27 +1,43 @@
 // node-daemon/executors/coding_agent.mjs — invoke a real coding agent CLI
 // (Claude Code / Codex / AGY) non-interactively and stream its output as
-// envelope events. The CLIs run on the HOST (the node daemon's machine),
-// so we can connect to the agents already installed here without needing
-// them inside the worker container.
+// envelope events. The CLIs run on the HOST (the node daemon's machine).
+//
+// Session continuity (arch §15.3 resume + §3.1 session_id): consecutive
+// prompts in the SAME session must CONTINUE the agent's native session, not
+// start a fresh one. We use ---resume / ---continue / ---conversation.
 
 import { spawn } from 'node:child_process';
 
-// engine -> [binary, ...staticArgs]. The prompt is appended as the final arg.
-const ENGINE_CMD = {
-  claude: ['claude', '-p'],
-  codex: ['codex', 'exec'],
-  agy: ['agy', '-p'],
-};
-
-/**
- * Spawn a coding agent CLI for the given engine and prompt.
- * @param {string} engine - 'claude' | 'codex' | 'agy'
- * @param {string} prompt - the user's prompt
- * @returns {{spawnProcess: () => object, command:string}} */
-
-export function buildCodingAgentCommand(engine, prompt) {
-  const base = ENGINE_CMD[engine] || ENGINE_CMD.claude;
-  return { command: base[0], args: [...base.slice(1), prompt] };
+// Build the CLI args for an engine + optional sessionId.
+//   claude: claude -p (--resume <id> | --continue) <prompt>
+//   codex:  codex exec (resume <id> | --continue) <prompt>
+//   agy:    agy (--conversation <id> | --continue) -p <prompt>
+export function buildCodingAgentCommand(engine, prompt, sessionId) {
+  switch (engine) {
+    case 'claude':
+      return {
+        command: 'claude',
+        args: sessionId
+          ? ['-p', '--resume', sessionId, prompt]
+          : ['-p', '--continue', prompt],
+      };
+    case 'codex':
+      return {
+        command: 'codex',
+        args: sessionId
+          ? ['exec', 'resume', sessionId, prompt]
+          : ['exec', 'resume', '--last', prompt],
+      };
+    case 'agy':
+      return {
+        command: 'agy',
+        args: sessionId
+          ? ['--conversation', sessionId, '-p', prompt]
+          : ['--continue', '-p', prompt],
+      };
+    default:
+      return { command: 'claude', args: ['-p', '--continue', prompt] };
+  }
 }
 
 /**
@@ -29,14 +45,9 @@ export function buildCodingAgentCommand(engine, prompt) {
  *   {kind:'stdout', line}  for each output line
  *   {kind:'eof', code}     when the process exits
  *   {kind:'error', error}  on spawn error
- * @param {string} engine - 'claude' | 'codex' | 'agy'
- * @param {string} prompt - the user's prompt
- * @param {(e: object) => void} onEvent
- * @param {{cwd?:string, env?:object}} opts
- * @returns {object} child handle
  */
 export function runCodingAgent(engine, prompt, onEvent, opts = {}) {
-  const { command, args } = buildCodingAgentCommand(engine, prompt);
+  const { command, args } = buildCodingAgentCommand(engine, prompt, opts.sessionId);
   let child;
   try {
     child = spawn(command, args, {
