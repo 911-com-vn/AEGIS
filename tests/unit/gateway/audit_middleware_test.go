@@ -34,6 +34,7 @@ func (r *recordingLedger) Append(_ context.Context, ev audit.Event) (int64, erro
 	return n, nil
 }
 func (r *recordingLedger) Replay(_ context.Context, _ int64, _ int) ([]audit.Event, error) { return nil, nil }
+func (r *recordingLedger) ReplayChain(_ context.Context, _ int64, _ int) ([]audit.ChainRow, error) { return nil, nil }
 func (r *recordingLedger) Close() error { return nil }
 
 // wait blocks until at least n events have been recorded.

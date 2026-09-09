@@ -24,11 +24,32 @@ func main() {
 	switch sub {
 	case "approval":
 		runApproval(os.Args[2:])
+	case "audit":
+		runAudit(os.Args[2:])
 	case "-h", "--help", "help":
 		usage()
 	default:
 		fmt.Fprintf(os.Stderr, "unknown subcommand: %s\n", sub)
 		usage()
+		os.Exit(2)
+	}
+}
+
+func runAudit(args []string) {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprintln(os.Stderr, `aegis audit <subcommand>
+
+subcommands:
+  verify     [--dsn <postgres://...>] [--from-seq N] [--limit N]
+             Walk the audit_ledger chain end-to-end and verify each
+             row_hash = SHA-256(prev_hash || canonical_event). P1-C5.`)
+		os.Exit(2)
+	}
+	switch args[0] {
+	case "verify":
+		runAuditVerify(args[1:])
+	default:
+		fmt.Fprintf(os.Stderr, "aegis audit: unknown subcommand %s\n", args[0])
 		os.Exit(2)
 	}
 }
@@ -44,7 +65,9 @@ subcommands:
     pending     [--workspace <ws>]              (state=pending shortcut)
     show <id>
     approve <id> [--reason <text>]
-    reject <id> --reason <text>`)
+    reject <id> --reason <text>
+  audit         verify the audit_ledger hash chain (P1-C5)
+    verify     [--dsn <postgres://...>] [--from-seq N] [--limit N]`)
 }
 
 func runApproval(args []string) {

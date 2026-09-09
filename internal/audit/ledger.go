@@ -31,9 +31,14 @@ type Event struct {
 }
 
 // Ledger is the interface for the audit log.
+//
+// P1-C5: ReplayChain and VerifyChain give callers the prev/row hashes
+// so the chain can be validated end-to-end. VerifyChain is pure
+// (no I/O); ReplayChain is the read counterpart of Append.
 type Ledger interface {
 	Append(ctx context.Context, ev Event) (int64, error) // returns ledger_seq
 	Replay(ctx context.Context, afterSeq int64, limit int) ([]Event, error)
+	ReplayChain(ctx context.Context, afterSeq int64, limit int) ([]ChainRow, error)
 	Close() error
 }
 

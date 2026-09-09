@@ -11,4 +11,7 @@ func (NoopLedger) Append(_ context.Context, _ Event) (int64, error) { return 0, 
 func (NoopLedger) Replay(_ context.Context, _ int64, _ int) ([]Event, error) {
 	return nil, nil
 }
+func (NoopLedger) ReplayChain(_ context.Context, _ int64, _ int) ([]ChainRow, error) {
+	return nil, nil
+}
 func (NoopLedger) Close() error { return nil }
