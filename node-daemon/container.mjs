@@ -52,6 +52,33 @@ export function buildDockerArgs(opts) {
  * @param {string[]} dockerArgs
  * @returns {object}  Node child_process handle
  */
+/**
+ * Build the docker-run args for §15.3 agent execution: FOREGROUND (no -d)
+ * so the daemon captures the coding agent output, with the agent sessions
+ * volume mounted so sessions persist across container restarts, plus the
+ * run env (AEGIS_ENGINE/AEGIS_PROMPT/AEGIS_SESSION_ID + API keys), running
+ * the in-container agent-run entry point.
+ * @param {{name, image, workspaceMount, agentSessionsMount, env, network}} opts
+ * @returns {string[]}
+ */
+export function buildAgentRunArgs(opts) {
+  const network = opts.network ?? 'bridge';
+  const envArgs = opts.env
+    ? Object.entries(opts.env).map(([k, v]) => `-e=${k}=${v}`)
+    : [];
+  return [
+    'run', '--rm',
+    `--name=${opts.name}`,
+    ...DEFAULT_FLAGS,
+    `--network=${network}`,
+    `-v=${opts.workspaceMount}`,
+    `-v=${opts.agentSessionsMount}`,
+    ...envArgs,
+    opts.image,
+    'node', '/app/agent-run.mjs',
+  ];
+}
+
 export async function spawnContainer(dockerArgs) {
   const { spawn } = await import('node:child_process');
   return spawn('docker', dockerArgs, { stdio: ['ignore', 'pipe', 'pipe'] });

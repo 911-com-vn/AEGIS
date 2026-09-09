@@ -21,7 +21,8 @@ import minimist from 'minimist';
 import { createTunnel } from './tunnel.mjs';
 import { createNatsClient } from './nats_client.mjs';
 import { createEventBuffer } from './event_buffer.mjs';
-import { runCodingAgent } from './executors/coding_agent.mjs';
+import { buildAgentRunArgs, spawnContainer } from './container.mjs';
+import { streamWrapperEvents } from './interceptors/wrapper.mjs';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -142,16 +143,34 @@ const initPromise = (async () => {
         // then emit run.completed on process exit. Each event carries a
         // monotonic per-run seq — the SSE resume basis.
         console.log(`aegis-node: run ${run_id} engine=${engine}`);
-        runCodingAgent(engine, prompt, (e) => {
-          if (e.kind === 'stdout') {
-            emitEnv('stdout', { line: e.line });
+        // §15.3: spawn the worker container running agent-run, with the
+        // agent sessions volume mounted so the session persists across restarts.
+        const workDir = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-run-'));
+        const agentArgs = buildAgentRunArgs({
+          name: `aegis-${run_id}`,
+          image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v1.0',
+          workspaceMount: argv['workspace-mount'],
+          agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
+          network: 'bridge',
+          env: Object.assign({
+            AEGIS_ENGINE: engine,
+            AEGIS_PROMPT: prompt,
+            AEGIS_SESSION_ID: d.session_id || '',
+          }, process.env.ANTHROPIC_API_KEY ? { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY } : {},
+             process.env.OPENAI_API_KEY ? { OPENAI_API_KEY: process.env.OPENAI_API_KEY } : {}),
+        });
+        const child = await spawnContainer(agentArgs);
+        console.log(`aegis-node: spawned container ${run_id} engine=${engine}`);
+        streamWrapperEvents(child, (e) => {
+          if (e.kind === 'turn_event' || e.kind === 'raw_stdout') {
+            emitEnv('stdout', e.event ?? { line: e.line });
           } else if (e.kind === 'eof') {
-            emitEnv('completed', { status: 'COMPLETED', exit_code: e.code ?? 0 });
+            emitEnv('completed', { status: 'COMPLETED', exit_code: 0 });
             console.log(`aegis-node: run ${run_id} completed (engine=${engine}, seq=${seq})`);
           } else if (e.kind === 'error') {
-            emitEnv('failed', { status: 'FAILED', error: e.error || '' });
+            emitEnv('failed', { status: 'FAILED', error: e.error });
           }
-        }, { sessionId: d.session_id });
+        });
       },
     });
   } catch (err) {
