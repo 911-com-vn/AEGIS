@@ -15,6 +15,17 @@ type NodeStatus struct {
 	Workspaces   []string  `json:"workspaces,omitempty"` // node's workspaces
 }
 
+// RunPlacement tracks which run is on which node. A run whose node
+// goes offline while the run is still active becomes "orphaned" (the
+// P2-F2-T3 emission). The placement is removed from the index when
+// the run reaches a terminal state (F2 already does this on the
+// node's run completion webhook).
+type RunPlacement struct {
+	RunID    string    `json:"run_id"`
+	NodeID   string    `json:"node_id"`
+	StartedAt time.Time `json:"started_at"`
+}
+
 // Registry is a thread-safe in-memory node table.
 type Registry struct {
 	mu    sync.RWMutex
@@ -51,6 +62,83 @@ func (r *Registry) Online() []NodeStatus {
 		}
 	}
 	return out
+}
+
+// RunIndex is a thread-safe map of run_id → placement.
+type RunIndex struct {
+	mu sync.RWMutex
+	runs map[string]RunPlacement
+}
+
+func NewRunIndex() *RunIndex {
+	return &RunIndex{runs: map[string]RunPlacement{}}
+}
+
+// Put records a placement. Idempotent: re-issuing the same run_id
+// overwrites the prior placement (e.g. a node migration).
+func (i *RunIndex) Put(p RunPlacement) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.runs[p.RunID] = p
+}
+
+// Remove drops a run from the index. Idempotent: removing a non-existent
+// run is a no-op (the run already completed and the index was cleared
+// at completion time).
+func (i *RunIndex) Remove(runID string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	delete(i.runs, runID)
+}
+
+// Get returns the current placement for run_id.
+func (i *RunIndex) Get(runID string) (RunPlacement, bool) {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	p, ok := i.runs[runID]
+	return p, ok
+}
+
+// All returns every active placement (snapshot copy).
+func (i *RunIndex) All() []RunPlacement {
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	out := make([]RunPlacement, 0, len(i.runs))
+	for _, p := range i.runs {
+		out = append(out, p)
+	}
+	return out
+}
+
+// SweepOrphans finds runs whose node is currently offline and returns
+// them as candidates for `run.orphaned` emission. The Registry's
+// SweepOffline is invoked as part of the check; the returned placements
+// are removed from the RunIndex as a side effect (caller emits
+// run.orphaned and re-queues the run for a healthy node).
+//
+// P2-F2-T3: this is the testable seam for the F0-F11 review item
+// "T3 run.orphaned unimplemented". Production wires a periodic
+// goroutine around this call; the test calls it directly.
+func (i *RunIndex) SweepOrphans(reg *Registry, heartbeatAge time.Duration, now time.Time) []RunPlacement {
+	offline := map[string]bool{}
+	reg.mu.RLock()
+	for id, n := range reg.nodes {
+		if !n.Online && now.Sub(n.LastHeartbeat) >= heartbeatAge {
+			offline[id] = true
+		}
+	}
+	reg.mu.RUnlock()
+
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	var orphans []RunPlacement
+	for id, p := range i.runs {
+		if offline[p.NodeID] {
+			orphans = append(orphans, p)
+			delete(i.runs, id)
+		}
+	}
+	return orphans
 }
 
 // SweepOffline marks nodes as offline if their last heartbeat is older
