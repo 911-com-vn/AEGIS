@@ -96,7 +96,21 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 				Query:       body.Prompt,
 				Deadline:    dl,
 			})
-			if g := knowledge.JoinGrounding(snippets); g != "" {
+			// F12 D2: when a codegraph provider is configured, resolve
+			// precise source references and append a "Sources:" section
+			// to the grounding block. Nil provider degrades to the
+			// existing JoinGrounding (N3 fail-open for auxiliary).
+			var g string
+			if approvalDeps != nil && approvalDeps.Codegraph != nil {
+				refs, _ := approvalDeps.Codegraph.Resolve(c.Context(), knowledge.RetrieveQuery{
+					WorkspaceID: body.WorkspaceID,
+					Query:       body.Prompt,
+				})
+				g = knowledge.JoinGroundingWithSources(snippets, refs)
+			} else {
+				g = knowledge.JoinGrounding(snippets)
+			}
+			if g != "" {
 				if ctxMap == nil {
 					ctxMap = map[string]any{}
 				}
@@ -213,6 +227,11 @@ type ApprovalDeps struct {
 	// optional.
 	WebhookVerifier *approval.WebhookVerifier
 	WebhookDispatch func(ctx context.Context, body []byte) error
+
+	// Codegraph (F12 D2): optional codebase-graph provider. When set, the
+	// Step-0 grounding block appends a "Sources:" section with precise
+	// file references. Nil degrades to the existing JoinGrounding (N3).
+	Codegraph knowledge.CodegraphProvider
 }
 
 func cloneContext(in map[string]any) map[string]any {
