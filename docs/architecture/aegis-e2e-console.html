@@ -209,6 +209,18 @@ async function generateToken() {
   return token;
 }
 
+// fetch có gắn Bearer token; nếu 401 (token hết hạn sau 1h) tự sinh lại + thử lại.
+async function authFetch(url, opts = {}) {
+  let headers = Object.assign({ 'Authorization': 'Bearer ' + token }, opts.headers || {});
+  let r = await fetch(url, Object.assign({}, opts, { headers }));
+  if (r.status === 401) {
+    await generateToken();
+    headers = Object.assign({ 'Authorization': 'Bearer ' + token }, opts.headers || {});
+    r = await fetch(url, Object.assign({}, opts, { headers }));
+  }
+  return r;
+}
+
 // ===== Logging =====
 function log(tag, msg, cls) {
   const el = document.getElementById('log');
@@ -253,8 +265,7 @@ async function streamSSE(runId) {
   const controller = new AbortController();
   sseController = controller;
   try {
-    const resp = await fetch(GATEWAY + '/api/v1/runs/' + runId + '/events', {
-      headers: { 'Authorization': 'Bearer ' + token },
+    const resp = await authFetch(GATEWAY + '/api/v1/runs/' + runId + '/events', {
       signal: controller.signal
     });
     if (!resp.ok) { log('error', 'SSE HTTP ' + resp.status, 'tag-error'); return; }
@@ -313,9 +324,9 @@ async function dispatch() {
   log('info', 'Dispatching run…', 'tag-info');
   setStage('dispatch','active');
   try {
-    const resp = await fetch(GATEWAY + '/api/v1/runs', {
+    const resp = await authFetch(GATEWAY + '/api/v1/runs', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ workspace_id: ws, principal_id: principal, prompt, idempotency_key: idem })
     });
     const data = await resp.json();
@@ -350,7 +361,7 @@ async function checkStatus() {
   try {
     // Poll /status (S3-compliant: gửi Bearer token). gateway/redis/nats/nodes.
     if (!token) await generateToken();
-    const r = await fetch(GATEWAY + '/status', { headers: { 'Authorization': 'Bearer ' + token } });
+    const r = await authFetch(GATEWAY + '/status');
     const d = await r.json();
     setVal('gwStatus', 'Gateway', d.gateway === 'up', 'statGw', 'UP', 'DOWN');
     setVal('natsStatus', 'NATS', !!d.nats, 'statNats', 'UP', 'DOWN');
@@ -396,9 +407,17 @@ document.getElementById('clearBtn').addEventListener('click', () => {
   document.getElementById('statEvents').textContent = '0';
 });
 document.getElementById('idemKey').value = 'e2e-' + Date.now();
-generateToken();
-checkStatus();
-setInterval(checkStatus, 5000);
+(async () => {
+  // Đợi token sinh xong trước khi poll status (tránh race: trước đây
+  // checkStatus() chạy trước khi token sẵn sàng -> báo lỗi token).
+  try {
+    await generateToken();
+  } catch (e) {
+    log('error', 'Không tạo được token (crypto.subtle không khả dụng?): ' + e.message, 'tag-error');
+  }
+  checkStatus();
+  setInterval(checkStatus, 5000);
+})();
 log('info', 'Console sẵn sàng. Gateway: ' + GATEWAY, 'tag-info');
 </script>
 </body>
