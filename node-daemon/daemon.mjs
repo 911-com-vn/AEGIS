@@ -1,33 +1,44 @@
 #!/usr/bin/env node
 // node-daemon/daemon.mjs — AEGIS Node Daemon entrypoint (arch §11.1)
 //
-// Responsibilities (per arch §11.1):
-// 1. Hold outbound WSS tunnel to Gateway (Task 3)
-// 2. Pull work when active=true (Task 9 standby)
-// 3. Container lifecycle: create, attach volume, cgroups limit, cleanup (Task 5)
-// 4. Process lifecycle: spawn, stream, interrupt, reap
-// 5. Normalize engine output -> Envelope events (Task 2 + 6)
-// 6. Manage worktree + lease (Task F8 — deferred)
-// 7. Buffer events to disk when Gateway down (Task 4)
+// P2-F1 wiring: this was an unwired stub until now. The daemon
+// connects to the gateway over WSS, subscribes to NATS for inbound
+// dispatch, buffers events to disk for offline survival, and spawns
+// a hardened Docker container for each accepted run.
 //
-// This stub starts the daemon with CLI args parsed but no business logic
-// yet. Each task in this plan replaces a stub with the real implementation.
+// Responsibilities (per arch §11.1):
+//  1. Hold outbound WSS tunnel to Gateway (Task 3)
+//  2. Pull work when active=true (Task 9 standby)
+//  3. Container lifecycle: create, attach volume, cgroups limit, cleanup (Task 5)
+//  4. Process lifecycle: spawn, stream, interrupt, reap
+//  5. Normalize engine output -> Envelope events (Task 2 + 6)
+//  6. Manage worktree + lease (Task F8 — deferred to F8.1)
+//  7. Buffer events to disk when Gateway down (Task 4)
+//
+// CLI flags: --node-id, --gateway-url, --workspace-mount, --nats-url.
 
 import minimist from 'minimist';
+import { createTunnel } from './tunnel.mjs';
+import { createNatsClient } from './nats_client.mjs';
+import { createEventBuffer } from './event_buffer.mjs';
+import { spawnContainer } from './container.mjs';
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
 
 const argv = minimist(process.argv.slice(2), {
-  string: ['gateway-url', 'node-id', 'workspace-mount'],
+  string: ['gateway-url', 'node-id', 'workspace-mount', 'nats-url'],
   boolean: ['help'],
   alias: { h: 'help', u: 'gateway-url', n: 'node-id' },
   default: {
     'node-id': 'node_local_01',
     'gateway-url': 'ws://localhost:8443/aegis/v1/tunnel',
     'workspace-mount': '/var/data/workspaces:/app/workspaces',
+    'nats-url': 'nats://localhost:4222',
   },
 });
 
 if (argv.help) {
-  console.log(`aegis-node --node-id=<id> --gateway-url=<wss://...> [--workspace-mount=<src:dst:mode>]
+  console.log(`aegis-node --node-id=<id> --gateway-url=<wss://...> [--workspace-mount=<src:dst:mode>] [--nats-url=<n>]
 
 AEGIS Node Daemon — runs Coding Agents in hardened Docker containers.
 
@@ -35,6 +46,7 @@ Options:
   --node-id           Node identifier (default: node_local_01)
   --gateway-url       WebSocket endpoint (default: ws://localhost:8443/...)
   --workspace-mount   Bind mount src:dst:mode (default: /var/data/workspaces:...)
+  --nats-url          NATS endpoint (default: nats://localhost:4222)
   -h, --help          Show this help`);
   process.exit(0);
 }
@@ -42,25 +54,77 @@ Options:
 console.log(`aegis-node starting
   node-id:        ${argv['node-id']}
   gateway-url:    ${argv['gateway-url']}
-  workspace-mount: ${argv['workspace-mount']}`);
+  workspace-mount: ${argv['workspace-mount']}
+  nats-url:       ${argv['nats-url']}`);
 
-// Modules wired in subsequent tasks:
-//   - tunnel (Task 3):     outbound WSS connection to Gateway
-//   - nats_client (Task 2): publish Envelope events to JetStream
-//   - event_buffer (Task 4): 200MB ring buffer for offline survival
-//   - container (Task 5):  spawn agent in Docker with isolation flags
-//   - wrapper (Task 6):    parse agent JSONL stdout into Envelopes
+// Per-arch §11.1: reconnect with exponential backoff + jitter.
+// Heartbeats: 10s (3 missed = run.orphaned per arch §11.1).
+const tunnel = createTunnel({
+  url: argv['gateway-url'],
+  nodeId: argv['node-id'],
+  onEvent: (e) => {
+    if (e.kind === 'error') {
+      console.warn('aegis-node: tunnel:', e.error);
+    } else if (e.kind === 'open') {
+      console.log('aegis-node: tunnel open');
+    }
+  },
+  onEnvelope: (envelope) => {
+    // Persist to local ring buffer FIRST (offline survival, §11.1.4).
+    buffer.publish(envelope);
+    // Forward to NATS for the rest of the cluster (the gateway SSE Hub
+    // and Admin Console read from there). If NATS is unreachable, the
+    // buffer still has the event for replay.
+    nats.publish(envelope.subject, envelope).catch((err) => {
+      console.warn('aegis-node: nats publish failed:', err.message);
+    });
+  },
+});
+
+const buffer = createEventBuffer({
+  dir: mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-events-')),
+  maxBytes: 200 * 1024 * 1024, // 200MB ring
+});
+
+const nats = createNatsClient({
+  url: argv['nats-url'],
+  onMessage: async (subject, payload) => {
+    // Inbound dispatch from the gateway: the cluster picked this node
+    // to run a task. Spawn the container and stream its output.
+    if (!subject.includes('.run.')) return;
+    const { run_id, image, prompt } = JSON.parse(payload.toString());
+    const workDir = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-run-'));
+    const child = await spawnContainer({
+      image,
+      workDir,
+      mounts: [argv['workspace-mount']],
+      env: { AEGIS_RUN_ID: run_id, AEGIS_PROMPT: prompt },
+    });
+    console.log(`aegis-node: spawned ${run_id} pid=${child.pid}`);
+  },
+});
+
+// The tunnel + nats factories auto-connect on creation. On failure
+// they return a no-op stub (gateway / NATS unreachable is the common
+// dev case). The buffer still persists events for replay. We don't
+// need to do anything here — the daemon runs regardless.
+void tunnel;
+void nats;
 
 process.on('SIGINT', () => {
   console.log('aegis-node: received SIGINT, shutting down');
-  process.exit(0);
+  Promise.allSettled([
+    Promise.resolve(tunnel?.close?.()),
+    Promise.resolve(nats?.close?.()),
+    Promise.resolve(buffer?.close?.()),
+  ]).finally(() => process.exit(0));
 });
 
 process.on('SIGTERM', () => {
   console.log('aegis-node: received SIGTERM, shutting down');
-  process.exit(0);
+  Promise.allSettled([
+    Promise.resolve(tunnel?.close?.()),
+    Promise.resolve(nats?.close?.()),
+    Promise.resolve(buffer?.close?.()),
+  ]).finally(() => process.exit(0));
 });
-
-// Stub: keep process alive until interrupted.
-// Real loop will subscribe to NATS for inbound dispatch + tunnel heartbeats.
-setInterval(() => {}, 1 << 30);
