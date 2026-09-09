@@ -10,6 +10,7 @@ import (
 
 	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/gofiber/fiber/v3"
 )
@@ -86,20 +87,35 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
 		}
 		a.MarkExpiredIfDue()
+		// P0-C3 fix: derive the decider from the verified principal
+		// and run a typed authorization check (S7, N4, workspace scoping)
+		// BEFORE letting the decision through. Replaces the prior
+		// hardcoded "usr_webhook" / "usr_webui".
+		principal, _ := auth.PrincipalFrom(c)
+		if err := AuthorizeDecision(principal, a); err != nil {
+			if de, ok := err.(*DecisionAuthError); ok {
+				return c.Status(de.StatusCode).JSON(fiber.Map{
+					"error": de.Message,
+					"code":  de.Code,
+				})
+			}
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
 		// F6 S7: agent principal cannot approve risk ≥ write.shared
 		// unless the bearer carries `agent.approve.write.shared`.
 		if req.Decision == "approve" && isAgentApprover(c, a) && !hasAgentApproveFlag(c) && a.RiskClass >= capability.RiskWriteShared {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "S7: agent cannot approve risk >= write.shared"})
 		}
 		var action string
+		decidedBy := principal.ID
 		switch req.Decision {
 		case "approve":
-			if err := a.Approve("usr_webhook", req.Reason, c.Context()); err != nil {
+			if err := a.Approve(decidedBy, req.Reason, c.Context()); err != nil {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 			}
 			action = "approval.approve"
 		case "deny":
-			if err := a.Deny("usr_webhook", req.Reason, c.Context()); err != nil {
+			if err := a.Deny(decidedBy, req.Reason, c.Context()); err != nil {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 			}
 			action = "approval.deny"
@@ -111,7 +127,7 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "decision must be approve|deny"})
 		}
 		if ledger != nil {
-			_, _ = ledger.Append(c.Context(), auditEventFor(a, action, a.DecisionBy))
+			_, _ = ledger.Append(c.Context(), auditEventFor(a, action, decidedBy))
 		}
 		return c.JSON(a)
 	})
@@ -292,20 +308,32 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
 		}
 		a.MarkExpiredIfDue()
+		// P0-C3 fix (F5 deps variant): same authz path as the F4 baseline.
+		principal, _ := auth.PrincipalFrom(c)
+		if err := AuthorizeDecision(principal, a); err != nil {
+			if de, ok := err.(*DecisionAuthError); ok {
+				return c.Status(de.StatusCode).JSON(fiber.Map{
+					"error": de.Message,
+					"code":  de.Code,
+				})
+			}
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
 		// F6 S7: agent principal cannot approve risk ≥ write.shared
 		// unless the bearer carries `agent.approve.write.shared`.
 		if req.Decision == "approve" && isAgentApprover(c, a) && !hasAgentApproveFlag(c) && a.RiskClass >= capability.RiskWriteShared {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "S7: agent cannot approve risk >= write.shared"})
 		}
 		var action string
+		decidedBy := principal.ID
 		switch req.Decision {
 		case "approve":
-			if err := a.Approve("usr_webhook", req.Reason, c.Context()); err != nil {
+			if err := a.Approve(decidedBy, req.Reason, c.Context()); err != nil {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 			}
 			action = "approval.approve"
 		case "deny":
-			if err := a.Deny("usr_webhook", req.Reason, c.Context()); err != nil {
+			if err := a.Deny(decidedBy, req.Reason, c.Context()); err != nil {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 			}
 			action = "approval.deny"
@@ -316,7 +344,7 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "decision must be approve|deny"})
 		}
 		if ledger != nil {
-			_, _ = ledger.Append(c.Context(), auditEventFor(a, action, a.DecisionBy))
+			_, _ = ledger.Append(c.Context(), auditEventFor(a, action, decidedBy))
 		}
 		return c.JSON(a)
 	})
@@ -390,10 +418,20 @@ func RegisterApprovalRoutesUI(app *fiber.App, store ApprovalStore) {
 		if err != nil {
 			return c.Status(fiber.StatusNotFound).SendString(err.Error())
 		}
+		// P0-C3 fix (UI path): same authz check; on failure redirect
+		// back to the list (UI cannot render JSON error). The redirect
+		// carries an error query param for human display.
+		principal, _ := auth.PrincipalFrom(c)
+		if err := AuthorizeDecision(principal, a); err != nil {
+			if de, ok := err.(*DecisionAuthError); ok {
+				return c.Redirect().To("/admin/approvals?err=" + de.Code)
+			}
+			return c.Redirect().To("/admin/approvals?err=unknown")
+		}
 		if decision == "approve" {
-			_ = a.Approve("usr_webui", reason, c.Context())
+			_ = a.Approve(principal.ID, reason, c.Context())
 		} else {
-			_ = a.Deny("usr_webui", reason, c.Context())
+			_ = a.Deny(principal.ID, reason, c.Context())
 			// F4 design D4: rejection propagates as run.cancel via F7 NATS subject.
 			if a.RunID != "" {
 				_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
