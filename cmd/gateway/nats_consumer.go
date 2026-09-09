@@ -1,19 +1,38 @@
 // Package gateway: NATS subscription consumer that fans events to the SSE Hub.
+//
+// P1-F2-T2 fix (F0-F11 review, item C2): the prior consumer used core
+// NATS nc.Subscribe (ephemeral) which loses every message published
+// while the gateway is down — T2 ("kill gateway → in-flight run
+// completes") was unprovable. The new code creates a JetStream
+// STREAM + durable CONSUMER named gateway_run_consumer that
+// persists the per-subject sequence and resumes from where the last
+// delivery stopped. If JetStream is not available on the server
+// (e.g. a plain `nats-server -js=false`), the consumer falls back
+// to ephemeral core NATS with a warning — the failure mode is loud
+// in production logs.
 package gateway
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/nats-io/nats.go"
 )
 
-// NatsConsumer wraps a NATS wildcard subscription that pushes events into
-// the Hub. A future task may swap the underlying transport for a JetStream
-// consumer; this type is intentionally minimal until then.
+const (
+	runEventsStream    = "AEGIS_RUN_EVENTS"
+	runEventsSubjects  = "aegis.v1.*.run.>"
+	runEventsConsumer = "gateway_run_consumer"
+)
+
+// NatsConsumer wraps a JetStream durable subscription that pushes
+// events into the Hub. Falls back to core NATS if JetStream is not
+// available on the server.
 type NatsConsumer struct {
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -22,8 +41,15 @@ type NatsConsumer struct {
 
 // StartNatsConsumer connects to NATS at url and starts consuming
 // `aegis.v1.*.run.>` into the given Hub.
+//
+// P1-F2-T2: uses a JetStream durable consumer with the (subject, seq)
+// cursor that the F2 spec requires. If JetStream is unavailable on the
+// server, falls back to core NATS with a loud warning log.
 func StartNatsConsumer(url string, hub *stream.Hub) (*NatsConsumer, error) {
-	nc, err := nats.Connect(url)
+	nc, err := nats.Connect(url,
+		nats.MaxReconnects(-1),
+		nats.ReconnectWait(2*time.Second),
+	)
 	if err != nil {
 		return nil, fmt.Errorf("nats connect: %w", err)
 	}
@@ -37,30 +63,118 @@ func (c *NatsConsumer) Close() {
 	c.cancel()
 }
 
-// run subscribes once per process to all run subjects and dispatches
-// messages to the per-run Hub.
+// publishToHub is the local callback used by both the JetStream and
+// the core-NATS paths; shared shape.
+func (c *NatsConsumer) publishToHub(data []byte) {
+	var ev struct {
+		RunID string `json:"run_id"`
+		Seq   int64  `json:"seq"`
+		Type  string `json:"type"`
+	}
+	if err := json.Unmarshal(data, &ev); err != nil {
+		log.Printf("nats_consumer: bad payload: %v", err)
+		return
+	}
+	if ev.RunID == "" {
+		return
+	}
+	c.hub.Publish(stream.Event{
+		RunID: ev.RunID,
+		Seq:   int(ev.Seq),
+		Type:  ev.Type,
+		Data:  data,
+	})
+}
+
+// tryJetStream attempts to create (or reuse) a JetStream stream +
+// durable consumer. Returns the subscription on success; nil +
+// error otherwise so the caller can fall back to core NATS.
+func (c *NatsConsumer) tryJetStream(nc *nats.Conn) (*nats.Subscription, error) {
+	js, err := nc.JetStream()
+	if err != nil {
+		return nil, fmt.Errorf("jetstream not available: %w", err)
+	}
+	streamInfo, err := js.StreamInfo(runEventsStream)
+	if err != nil && !errors.Is(err, nats.ErrStreamNotFound) {
+		return nil, fmt.Errorf("stream info: %w", err)
+	}
+	if streamInfo == nil {
+		// Create the stream bound to the wildcard subject. Subjects
+		// are persisted to disk by the server (default FileStorage).
+		_, err = js.AddStream(&nats.StreamConfig{
+			Name:     runEventsStream,
+			Subjects: []string{runEventsSubjects},
+			Storage:  nats.FileStorage,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("add stream: %w", err)
+		}
+		log.Printf("nats_consumer: created JetStream stream %q subjects=%q", runEventsStream, runEventsSubjects)
+	}
+	// Durable consumer named gateway_run_consumer. The server persists
+	// the per-subject sequence; on restart the next Fetch resumes from
+	// where the last successful ack stopped — that's the T2 guarantee.
+	sub, err := js.PullSubscribe(runEventsSubjects, runEventsConsumer, nats.PullMaxWaiting(1))
+	if err != nil {
+		// If the consumer already exists with different params, try a
+		// plain durable subscribe (the simpler form).
+		sub, err = js.Subscribe(runEventsSubjects, func(msg *nats.Msg) {
+			c.publishToHub(msg.Data)
+			_ = msg.Ack()
+		}, nats.Durable(runEventsConsumer), nats.ManualAck())
+		if err != nil {
+			return nil, fmt.Errorf("durable subscribe: %w", err)
+		}
+	}
+	log.Printf("nats_consumer: durable consumer %q ready (stream=%q)", runEventsConsumer, runEventsStream)
+	return sub, nil
+}
+
 func (c *NatsConsumer) run(nc *nats.Conn) {
 	defer nc.Close()
-	// Subscribe to all `aegis.v1.*.run.>` subjects via wildcard.
-	sub, err := nc.Subscribe("aegis.v1.*.run.>", func(msg *nats.Msg) {
-		var ev struct {
-			RunID string `json:"run_id"`
-			Seq   int64  `json:"seq"`
-			Type  string `json:"type"`
+
+	if sub, err := c.tryJetStream(nc); err == nil && sub != nil {
+		c.consumeJetStream(sub)
+		return
+	} else if err != nil {
+		// JetStream unavailable (server not configured for it, or the
+		// wildcard consumer exists with incompatible params). Loudly
+		// log the fallback so operators see it in production.
+		log.Printf("nats_consumer: JetStream path unavailable (%v) — falling back to ephemeral core NATS. T2 (gateway-restart replay) is NOT durable in this mode.", err)
+	}
+	// Fallback: ephemeral core NATS. Same handler; no replay on restart.
+	c.consumeCore(nc)
+}
+
+// consumeJetStream processes messages from the durable consumer and
+// acks each. Fetching from a (subject, seq) cursor — that's the F2
+// replay contract.
+func (c *NatsConsumer) consumeJetStream(sub *nats.Subscription) {
+	for {
+		select {
+		case <-c.ctx.Done():
+			_ = sub.Unsubscribe()
+			return
+		default:
 		}
-		if err := json.Unmarshal(msg.Data, &ev); err != nil {
-			log.Printf("nats_consumer: bad payload: %v", err)
+		msgs, err := sub.Fetch(50)
+		if err != nil {
+			if errors.Is(err, nats.ErrTimeout) {
+				continue
+			}
+			log.Printf("nats_consumer: fetch: %v", err)
 			return
 		}
-		if ev.RunID == "" {
-			return
+		for _, msg := range msgs {
+			c.publishToHub(msg.Data)
+			_ = msg.Ack()
 		}
-		c.hub.Publish(stream.Event{
-			RunID: ev.RunID,
-			Seq:   int(ev.Seq),
-			Type:  ev.Type,
-			Data:  msg.Data,
-		})
+	}
+}
+
+func (c *NatsConsumer) consumeCore(nc *nats.Conn) {
+	sub, err := nc.Subscribe(runEventsSubjects, func(msg *nats.Msg) {
+		c.publishToHub(msg.Data)
 	})
 	if err != nil {
 		log.Printf("nats_consumer: subscribe: %v", err)
