@@ -86,16 +86,24 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 		if lane == LaneSlow {
 			dl = 400 * time.Millisecond
 		}
-		snippets, _ := prov.Retrieve(c.Context(), knowledge.RetrieveQuery{
-			WorkspaceID: body.WorkspaceID,
-			Query:       body.Prompt,
-			Deadline:    dl,
-		})
-		if g := knowledge.JoinGrounding(snippets); g != "" {
-			if ctxMap == nil {
-				ctxMap = map[string]any{}
+		// F12 D6: relevance precheck — skip Step-0 grounding retrieval for
+		// short prompts or workspaces without knowledge, saving tokens/cost
+		// (Budget, N3). wsHasKnowledge defaults to true until the F12.1+
+		// per-workspace cache lands.
+		if knowledge.NeedsGrounding(body.Prompt, string(lane), true) {
+			snippets, _ := prov.Retrieve(c.Context(), knowledge.RetrieveQuery{
+				WorkspaceID: body.WorkspaceID,
+				Query:       body.Prompt,
+				Deadline:    dl,
+			})
+			if g := knowledge.JoinGrounding(snippets); g != "" {
+				if ctxMap == nil {
+					ctxMap = map[string]any{}
+				}
+				ctxMap["grounding"] = g
+			} else {
+				delete(ctxMap, "grounding")
 			}
-			ctxMap["grounding"] = g
 		} else {
 			delete(ctxMap, "grounding")
 		}
