@@ -68,3 +68,13 @@ func EmitRunCancelWith(_ context.Context, c NatsCancelClient, workspaceID, runID
 	subject := "aegis.v1." + workspaceID + ".run.cancel"
 	return c.Publish(subject, []byte(runID))
 }
+
+// EmitRunCancel publishes a run.cancel on the package's NATS client
+// (wired by WireNATSCancel). P1-F5 uses this from the F5 escalation
+// worker: when an approval transitions to StageAutoDeny (24h
+// no-decision), the worker publishes here so the F7 interceptor
+// stops the running agent. If no NATS client is wired (dev mode),
+// the call is a no-op.
+func EmitRunCancel(ctx context.Context, workspaceID, runID string) error {
+	return EmitRunCancelWith(ctx, natsCancelClient, workspaceID, runID)
+}

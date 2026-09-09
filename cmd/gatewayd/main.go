@@ -47,6 +47,14 @@ func (approvalStoreAdapter) List(_ context.Context, _ capability.ApprovalState, 
 // persisted. F5.1 will swap this for a real Postgres-backed impl.
 func (approvalStoreAdapter) Update(_ context.Context, _ capability.Approval) error { return nil }
 
+// PendingIDs (P1-F5) lets the EscalationWorker scan pending approvals.
+// The F5 stub returns no pending IDs — meaning the F5 escalation
+// chain has nothing to operate on in dev. F5.1+ will swap for a
+// real Postgres-backed impl that lists pending rows.
+func (approvalStoreAdapter) PendingIDs(_ context.Context) ([]string, error) {
+	return nil, nil
+}
+
 // sharedSecret reads an env var or returns the dev-mode default. Used for
 // the F5 webhook HMAC secret.
 func sharedSecret(envKey string) []byte {
@@ -151,6 +159,50 @@ func main() {
 		ApprovalStore:    approvalStoreAdapter{},
 		ApprovalWebhook:  webhookVerifier,
 	})
+
+	// P1-F5: wire the EscalationWorker. P1-C4 made the decision endpoint
+	// actually persist; the worker can now read pending approvals and
+	// push them through the 1h→4h→24h chain. The current F5 stub store
+	// returns no PendingIDs, so the worker logs a one-time "no source"
+	// note and exits — F5.1+ replaces the stub with a real Postgres-backed
+	// store that lists pending rows.
+	stageStore := approval.NewStageStore()
+	storeAdapter := approvalStoreAdapter{}
+	source := &approval.SourceFromStore{
+		Store:  storeAdapter,
+		Stages: stageStore,
+		BaseTime: func(string) time.Time { return time.Now() },
+	}
+	sink := &approval.SinkFromCallback{
+		Set: func(_ context.Context, id string, st approval.Stage) error {
+			stageStore.Set(id, st)
+			return nil
+		},
+	}
+	transition := func(_ context.Context, id string, from, to approval.Stage) {
+		// On StageAutoDeny: pull the approval, deny it, and publish a
+		// run.cancel on NATS. F4 design D4 + F7 interceptor.
+		if to != approval.StageAutoDeny {
+			return
+		}
+		ap, err := storeAdapter.Get(context.Background(), id)
+		if err != nil {
+			log.Printf("escalation-worker: auto-deny lookup %s: %v", id, err)
+			return
+		}
+		_ = ap.Deny("system:escalation", "24h auto-deny (F5 escalation chain)", nil)
+		_ = storeAdapter.Update(context.Background(), ap)
+		if ap.RunID != "" {
+			_ = router.EmitRunCancel(context.Background(), ap.WorkspaceID, ap.RunID)
+		}
+		// F5 escalation transition is also audit-logged (F5.1: the
+		// audit event will include the from→to stage transition).
+		log.Printf("escalation-worker: %s auto-deny at stage %s (originating principal %s)", id, from, ap.PrincipalID)
+	}
+	approval.LogIfNothingToDo(source)
+	worker := approval.WireWorker(source, sink, transition)
+	worker.Start(context.Background())
+	defer func() { worker.Stop() }()
 
 	// Expose Prometheus /metrics using the default registry. The endpoint is
 	// anonymous per common convention; F3 can make it conditional on the
