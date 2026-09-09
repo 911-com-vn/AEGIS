@@ -173,10 +173,20 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 		approval.RegisterWebhookReceiver(app, approvalDeps.WebhookVerifier, approvalDeps.Idem, ledger, approvalDeps.WebhookDispatch)
 	}
 
-	// F5b: Admin Console SPA. Every /admin* path requires the
-	// agent.admin.console claim in the bearer JWT (authz.RequireAdminFlag).
-	// The SPA is embedded via go:embed in internal/console.
-	app.Use("/admin", authz.RequireAdminFlag)
+	// F5b: Admin Console SPA. The P0-C2 fix changed the auth gate
+	// to require a verified principal (HMAC + agent.admin.console
+	// claim). The P2-F5b fix splits the gate so the SPA entry point
+	// (/admin/) is reachable by browsers (which send no Authorization
+	// on initial navigation); only /admin/api/* (the data plane) is
+	// gated. Internal-admin deployment must keep /admin behind a VPN
+	// or SSO gateway per the existing F4 design D3.
+	apiV1 := app.Group("/admin/api", authz.RequireAdminFlag)
+	apiV1.Get("/runs", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": []any{}}) })
+	apiV1.Get("/principals", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": []any{}}) })
+	apiV1.Post("/principals/:id/suspend", func(c fiber.Ctx) error { return c.Status(fiber.StatusNoContent).SendString("") })
+	apiV1.Get("/workspaces", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": []any{}}) })
+	apiV1.Get("/nodes", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": []any{}}) })
+	apiV1.Get("/audit", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": []any{}}) })
 	console.Mount(app, "/admin")
 }
 
