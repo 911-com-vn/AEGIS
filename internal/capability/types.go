@@ -48,6 +48,12 @@ type Claims struct {
     // propagates parent's BudgetID unchanged so all nodes of the
     // agent tree draw from the same TaskBudget.
     BudgetID string `json:"budget_id,omitempty"`
+
+    // Roles / Tags — F12 D3. Attenuated on derived tokens via
+    // AttenuateStrings (subset invariant). Used by authz to scope
+    // which resources a capability can reach.
+    Roles []string `json:"roles,omitempty"`
+    Tags  []string `json:"tags,omitempty"`
 }
 
 var (
