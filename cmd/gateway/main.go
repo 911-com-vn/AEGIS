@@ -97,6 +97,9 @@ func NewApp(cfg Config) *App {
 		WriteTimeout: 0, // SSE streams; no write timeout
 	})
 	app.Use(recover.New())
+	// F3.2 S2: CORS. Empty allowlist = allow all origins (dev mode), so a
+	// locally-opened test console (file:// origin) can reach the gateway.
+	auth.CORS(app, nil)
 
 	// /healthz — anonymous per arch §20.2 S3
 	app.Get("/healthz", func(c fiber.Ctx) error {
