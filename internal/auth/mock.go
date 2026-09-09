@@ -36,6 +36,14 @@ func NewMockProvider(key []byte, issuer, audience string) *MockProvider {
 	return &MockProvider{key: key, issuer: issuer, audience: audience}
 }
 
+// IssueWithFlags is like Issue but additionally bakes the principal's
+// Flags into the signed payload. New callers should prefer this; the
+// zero-flag default of Issue is preserved for backward compat.
+func (m *MockProvider) IssueWithFlags(p Principal, flags []string) (string, error) {
+	p.Flags = append([]string(nil), flags...)
+	return m.Issue(p)
+}
+
 // Issue produces a token for the given Principal. Sets ExpiresAt to now+1h
 // if zero.
 func (m *MockProvider) Issue(p Principal) (string, error) {

@@ -1,50 +1,40 @@
-// Package authz contains authorization middleware for the AEGIS Gateway.
-// F5b: RequireAdminFlag enforces the `agent.admin.console` JWT claim on
-// any path mounted under the Admin Console SPA. 401 on missing/malformed
-// bearer; 403 on valid token whose claims lack the flag.
+// Package authz (admin_gate.go) — F5b Admin Console gate.
+//
+// P0-C2 fix (F0-F11 review): the prior implementation base64-decoded
+// the bearer payload directly and trusted the `flags` claim. Any
+// unsigned token of the form `Bearer x.<base64url({"flags":["agent.admin.console"]})>.y`
+// passed. The fix: rely on the IdentityProvider-verified principal
+// (stored on ctx by auth.RequireBearerHandler) and check the principal's
+// flags. This is the only secure path — the JWT signature must be
+// verified before any claim is trusted.
+//
+// The gate MUST be registered AFTER auth.RequireBearerHandler(idp) on
+// the same group. Anon/unverified requests get 401 from the auth
+// middleware; valid tokens with the missing flag get 403 here.
 package authz
 
 import (
-	"encoding/base64"
-	"encoding/json"
-	"strings"
-
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/gofiber/fiber/v3"
 )
 
-// AdminFlag is the JWT claim required to access the Admin Console.
-// Per F5b design D2, the flag is carried in the ID-token issued by F3
-// IdentityProvider.
+// AdminFlag is the flag the principal must carry to access the Admin
+// Console (per F5b design D2 + arch §F5b).
 const AdminFlag = "agent.admin.console"
 
-// RequireAdminFlag is a Fiber middleware. It inspects
-// `Authorization: Bearer <jwt>`; returns 401 on missing/malformed bearer
-// or undecodable claims; 403 when the token is valid but lacks the flag;
-// c.Next() when the flag is present.
+// RequireAdminFlag is a Fiber handler that requires the verified
+// principal on ctx to carry the AdminFlag. Returns 401 if no verified
+// principal is present (which means auth.RequireBearerHandler did not
+// run or rejected the token — in either case the request is not
+// authorized to reach the admin console). Returns 403 if the principal
+// is verified but lacks the flag.
 func RequireAdminFlag(c fiber.Ctx) error {
-	h := c.Get("Authorization")
-	if !strings.HasPrefix(h, "Bearer ") {
+	p, ok := auth.PrincipalFrom(c)
+	if !ok {
 		return c.Status(fiber.StatusUnauthorized).
-			JSON(fiber.Map{"error": "missing bearer"})
+			JSON(fiber.Map{"error": "missing verified principal (auth middleware must run before this gate)"})
 	}
-	parts := strings.Split(strings.TrimPrefix(h, "Bearer "), ".")
-	if len(parts) != 3 {
-		return c.Status(fiber.StatusUnauthorized).
-			JSON(fiber.Map{"error": "malformed jwt"})
-	}
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return c.Status(fiber.StatusUnauthorized).
-			JSON(fiber.Map{"error": "undecodable jwt"})
-	}
-	var claims struct {
-		Flags []string `json:"flags"`
-	}
-	if err := json.Unmarshal(payload, &claims); err != nil {
-		return c.Status(fiber.StatusUnauthorized).
-			JSON(fiber.Map{"error": "undecodable jwt"})
-	}
-	for _, f := range claims.Flags {
+	for _, f := range p.Flags {
 		if f == AdminFlag {
 			return c.Next()
 		}

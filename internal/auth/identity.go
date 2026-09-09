@@ -30,6 +30,11 @@ type Principal struct {
 	DisplayName string
 	Workspaces  []string // workspace IDs the principal has access to
 	Groups      []string // OIDC groups (used for coarse RBAC)
+	// Flags are coarse-grained capability tokens: e.g., "agent.admin.console",
+	// "agent.approve.write.shared". The admin gate reads these; the
+	// approval decision endpoint also gates agent bearers on Flags
+	// per spec §F5 S7 + §F6 D0.
+	Flags       []string
 	ExpiresAt   time.Time
 }
 
