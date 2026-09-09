@@ -42,6 +42,11 @@ func (approvalStoreAdapter) List(_ context.Context, _ capability.ApprovalState, 
 	return nil, nil
 }
 
+// Update (P1-C4): no-op stub. The decision endpoint now calls Update
+// after every Approve/Deny so the state transition is durably
+// persisted. F5.1 will swap this for a real Postgres-backed impl.
+func (approvalStoreAdapter) Update(_ context.Context, _ capability.Approval) error { return nil }
+
 // sharedSecret reads an env var or returns the dev-mode default. Used for
 // the F5 webhook HMAC secret.
 func sharedSecret(envKey string) []byte {

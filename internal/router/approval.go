@@ -35,10 +35,18 @@ type DecisionRequest struct {
 
 // RegisterApprovalRoutes attaches /api/v1/approvals.
 // store is the persistence layer (interface so tests can inject in-memory).
+//
+// P1-C4: Update is required so the P0-C3 decision endpoint can persist
+// state transitions (pending → approved/denied/expired). The pre-fix
+// interface only had Create/Get/List, so every Approve/Deny mutated a
+// local copy that was discarded. The migration
+// db/migrations/0008_drop_immutable_triggers.sql drops the BEFORE
+// UPDATE triggers that previously made this impossible.
 type ApprovalStore interface {
 	Create(ctx context.Context, a capability.Approval) error
 	Get(ctx context.Context, id string) (capability.Approval, error)
 	List(ctx context.Context, state capability.ApprovalState, workspace string) ([]capability.Approval, error)
+	Update(ctx context.Context, a capability.Approval) error
 }
 
 func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.Ledger) {
@@ -113,10 +121,20 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 			if err := a.Approve(decidedBy, req.Reason, c.Context()); err != nil {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 			}
+			// P1-C4: persist the state transition. Without this, the
+			// decision existed only in the local copy `a` and was discarded
+			// at function return. Migration 0008 removes the BEFORE UPDATE
+			// trigger that previously blocked this.
+			if err := store.Update(c.Context(), a); err != nil {
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "persist: " + err.Error()})
+			}
 			action = "approval.approve"
 		case "deny":
 			if err := a.Deny(decidedBy, req.Reason, c.Context()); err != nil {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+			}
+			if err := store.Update(c.Context(), a); err != nil {
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "persist: " + err.Error()})
 			}
 			action = "approval.deny"
 			// F4 design D4: rejection propagates as run.cancel via F7 NATS subject.
@@ -331,10 +349,17 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 			if err := a.Approve(decidedBy, req.Reason, c.Context()); err != nil {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 			}
+			// P1-C4: persist the state transition.
+			if err := store.Update(c.Context(), a); err != nil {
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "persist: " + err.Error()})
+			}
 			action = "approval.approve"
 		case "deny":
 			if err := a.Deny(decidedBy, req.Reason, c.Context()); err != nil {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+			}
+			if err := store.Update(c.Context(), a); err != nil {
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "persist: " + err.Error()})
 			}
 			action = "approval.deny"
 			if a.RunID != "" {
@@ -437,6 +462,8 @@ func RegisterApprovalRoutesUI(app *fiber.App, store ApprovalStore) {
 				_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
 			}
 		}
+		// P1-C4: persist the UI-side decision too.
+		_ = store.Update(c.Context(), a)
 		return c.Redirect().To("/admin/approvals")
 	})
 }

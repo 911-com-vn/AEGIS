@@ -29,6 +29,12 @@ func (s *s7Store) List(_ context.Context, _ capability.ApprovalState, _ string) 
 	return nil, nil
 }
 
+// P1-C4: in-memory Update for tests.
+func (s *s7Store) Update(_ context.Context, a capability.Approval) error {
+	s.items[a.ID] = a
+	return nil
+}
+
 func seedS7Approval() *s7Store {
 	st := &s7Store{items: map[string]capability.Approval{}}
 	ap := capability.Approval{

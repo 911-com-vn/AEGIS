@@ -55,6 +55,17 @@ func (s *inMemoryApprovalStore) List(_ context.Context, state capability.Approva
 	return out, nil
 }
 
+// Update is the P1-C4 addition: persist a state transition (pending →
+// approved/denied/expired). The interface requires it; without it the
+// approval's transition is lost on function return.
+func (s *inMemoryApprovalStore) Update(_ context.Context, a capability.Approval) error {
+	if _, ok := s.items[a.ID]; !ok {
+		return fiber.NewError(http.StatusNotFound, "approval not found")
+	}
+	s.items[a.ID] = a
+	return nil
+}
+
 // TestCreateApprovalEndpoint exercises POST /api/v1/approvals end-to-end
 // in-process: builds a Fiber app, mounts RegisterApprovalRoutes, POSTs a
 // minimal valid body, and asserts the 201 response carries a synthesized
