@@ -37,10 +37,7 @@ RUN chmod +x /usr/local/bin/mock-agent
 # Heavy; each is a large npm package. API keys are passed at runtime.
 RUN npm install -g --no-audit --no-fund \ 
     @anthropic-ai/claude-code \ 
-    @openai/codex \ 
-    agy \ 
-  || echo "warning: one or more coding agents failed to install"
-
+    @openai/codex
 USER agent
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "agent-run.mjs"]
