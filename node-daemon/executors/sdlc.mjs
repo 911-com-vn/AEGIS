@@ -25,7 +25,7 @@ import { join } from 'node:path';
  * @param {object} ticket from parseLinearWebhook(...)
  * @param {object} deps
  *   - nodeId (string): identifier of this node-daemon (for lease ownership)
- *   - repoDir (string): absolute path to the AEGIS super_app git repo
+ *   - repoDir (string): absolute path to the target git repository
  *   - lease: Lease instance (memory or nats)
  *   - worktree: ({repoDir, workspaceId, slug}) → {path, parentOfWorktree}
  *   - event (fn): pushes RunEvent-like records; subscribed by Admin Console
