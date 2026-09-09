@@ -59,57 +59,62 @@ console.log(`aegis-node starting
 
 // Per-arch §11.1: reconnect with exponential backoff + jitter.
 // Heartbeats: 10s (3 missed = run.orphaned per arch §11.1).
-const tunnel = createTunnel({
-  url: argv['gateway-url'],
-  nodeId: argv['node-id'],
-  onEvent: (e) => {
-    if (e.kind === 'error') {
-      console.warn('aegis-node: tunnel:', e.error);
-    } else if (e.kind === 'open') {
-      console.log('aegis-node: tunnel open');
-    }
-  },
-  onEnvelope: (envelope) => {
-    // Persist to local ring buffer FIRST (offline survival, §11.1.4).
-    buffer.publish(envelope);
-    // Forward to NATS for the rest of the cluster (the gateway SSE Hub
-    // and Admin Console read from there). If NATS is unreachable, the
-    // buffer still has the event for replay.
-    nats.publish(envelope.subject, envelope).catch((err) => {
-      console.warn('aegis-node: nats publish failed:', err.message);
-    });
-  },
-});
-
 const buffer = createEventBuffer({
   dir: mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-events-')),
   maxBytes: 200 * 1024 * 1024, // 200MB ring
 });
 
-const nats = createNatsClient({
-  url: argv['nats-url'],
-  onMessage: async (subject, payload) => {
-    // Inbound dispatch from the gateway: the cluster picked this node
-    // to run a task. Spawn the container and stream its output.
-    if (!subject.includes('.run.')) return;
-    const { run_id, image, prompt } = JSON.parse(payload.toString());
-    const workDir = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-run-'));
-    const child = await spawnContainer({
-      image,
-      workDir,
-      mounts: [argv['workspace-mount']],
-      env: { AEGIS_RUN_ID: run_id, AEGIS_PROMPT: prompt },
+// createTunnel is synchronous; createNatsClient is async — wrap init
+// in an IIFE so the rest of the module sees resolved values, not
+// Promises. The factories return a no-op stub on connection failure,
+// so the daemon runs in dev (no gateway, no NATS) without crashing.
+let tunnel;
+let nats;
+const initPromise = (async () => {
+  tunnel = createTunnel({
+    url: argv['gateway-url'],
+    nodeId: argv['node-id'],
+    onEvent: (e) => {
+      if (e.kind === 'error') {
+        console.warn('aegis-node: tunnel:', e.error);
+      } else if (e.kind === 'open') {
+        console.log('aegis-node: tunnel open');
+      }
+    },
+    onEnvelope: (envelope) => {
+      // Persist to local ring buffer FIRST (offline survival, §11.1.4).
+      buffer.publish(envelope);
+      // Forward to NATS for the rest of the cluster.
+      if (nats?.publish) {
+        nats.publish(envelope.subject, envelope).catch((err) => {
+          console.warn('aegis-node: nats publish failed:', err.message);
+        });
+      }
+    },
+  });
+  try {
+    nats = await createNatsClient({
+      url: argv['nats-url'],
+      onMessage: async (subject, payload) => {
+        // Subject MUST be aegis.v1.<ws>.run.<run_id>.<type>
+        // (locked F1 design D1); reject anything else.
+        if (!/^aegis\.v1\.[a-z0-9_-]+\.run\.[a-zA-Z0-9_-]+\.[a-z]+$/.test(subject)) return;
+        const { run_id, image, prompt } = JSON.parse(payload.toString());
+        const workDir = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-run-'));
+        const child = await spawnContainer({
+          image, workDir,
+          mounts: [argv['workspace-mount']],
+          env: { AEGIS_RUN_ID: run_id, AEGIS_PROMPT: prompt },
+        });
+        console.log(`aegis-node: spawned ${run_id} pid=${child.pid}`);
+      },
     });
-    console.log(`aegis-node: spawned ${run_id} pid=${child.pid}`);
-  },
-});
-
-// The tunnel + nats factories auto-connect on creation. On failure
-// they return a no-op stub (gateway / NATS unreachable is the common
-// dev case). The buffer still persists events for replay. We don't
-// need to do anything here — the daemon runs regardless.
-void tunnel;
-void nats;
+  } catch (err) {
+    console.warn('aegis-node: nats init failed:', err?.message ?? err);
+  }
+})();
+// Surface init errors but don't block startup.
+initPromise.catch(() => {});
 
 process.on('SIGINT', () => {
   console.log('aegis-node: received SIGINT, shutting down');
