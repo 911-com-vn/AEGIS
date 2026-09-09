@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aegis/aegis/cmd/gateway"
+	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
@@ -25,7 +26,7 @@ func TestNatsConsumerFanout(t *testing.T) {
 	defer stop()
 
 	hub := stream.NewHub()
-	cons, err := gateway.StartNatsConsumer(ns.ClientURL, hub)
+	cons, err := gateway.StartNatsConsumer(ns.ClientURL, hub, cluster.NewRunStateStore())
 	if err != nil {
 		t.Fatalf("StartNatsConsumer: %v", err)
 	}

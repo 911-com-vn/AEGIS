@@ -25,6 +25,7 @@ import (
 	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/config"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/knowledge"
@@ -44,6 +45,9 @@ type App struct {
 	// IDP is the identity provider, exposed so the binary can guard
 	// non-API routes (e.g. /status) with the same auth middleware (S3).
 	IDP auth.IdentityProvider
+	// RunStore tracks per-run status for GET /runs/:id (in-memory; F5.1+
+	// swaps for Postgres). Written by the NATS consumer on run events.
+	RunStore *cluster.RunStateStore
 }
 
 // Config is a subset of config.Config that NewApp reads.
@@ -112,6 +116,8 @@ func NewApp(cfg Config) *App {
 	gatewayApp := &App{App: app, cfg: cfgAny}
 	if !cfgAny.HealthOnly {
 		hub := stream.NewHub()
+		runStore := cluster.NewRunStateStore()
+		gatewayApp.RunStore = runStore
 		idem := idempotency.NewInMemoryStore(24 * time.Hour)
 		sched, err := queue.New(cfgAny.RedisAddr)
 		if err != nil {
@@ -175,6 +181,7 @@ func NewApp(cfg Config) *App {
 				Notifier:        cfg.ApprovalNotifier,
 				Routing:         cfg.ApprovalRouting,
 				WebhookVerifier: cfg.ApprovalWebhook,
+				RunStore:        runStore,
 			}
 		}
 
@@ -190,7 +197,7 @@ func NewApp(cfg Config) *App {
 		// Wire NATS subscription consumer (Task 8). Keep the consumer on App so
 		// it remains live after NewApp returns and can be closed on shutdown.
 		if cfgAny.NATSURL != "" {
-			cons, err := StartNatsConsumer(cfgAny.NATSURL, hub)
+			cons, err := StartNatsConsumer(cfgAny.NATSURL, hub, runStore)
 			if err != nil {
 				log.Printf("aegis-gateway: NATS consumer failed to start: %v (continuing without it)", err)
 			} else {

@@ -20,6 +20,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/nats-io/nats.go"
 )
@@ -34,9 +35,10 @@ const (
 // events into the Hub. Falls back to core NATS if JetStream is not
 // available on the server.
 type NatsConsumer struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	hub    *stream.Hub
+	ctx      context.Context
+	cancel   context.CancelFunc
+	hub      *stream.Hub
+	runStore *cluster.RunStateStore
 }
 
 // StartNatsConsumer connects to NATS at url and starts consuming
@@ -45,7 +47,7 @@ type NatsConsumer struct {
 // P1-F2-T2: uses a JetStream durable consumer with the (subject, seq)
 // cursor that the F2 spec requires. If JetStream is unavailable on the
 // server, falls back to core NATS with a loud warning log.
-func StartNatsConsumer(url string, hub *stream.Hub) (*NatsConsumer, error) {
+func StartNatsConsumer(url string, hub *stream.Hub, runStore *cluster.RunStateStore) (*NatsConsumer, error) {
 	nc, err := nats.Connect(url,
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(2*time.Second),
@@ -54,7 +56,7 @@ func StartNatsConsumer(url string, hub *stream.Hub) (*NatsConsumer, error) {
 		return nil, fmt.Errorf("nats connect: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &NatsConsumer{ctx: ctx, cancel: cancel, hub: hub}
+	c := &NatsConsumer{ctx: ctx, cancel: cancel, hub: hub, runStore: runStore}
 	go c.run(nc)
 	return c, nil
 }
@@ -77,6 +79,18 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	}
 	if ev.RunID == "" {
 		return
+	}
+	// Update run state from terminal/transition events (run.completed /
+	// run.failed / run.started). Consumed by GET /runs/:id.
+	if c.runStore != nil {
+		switch ev.Type {
+		case "completed":
+			c.runStore.Set(ev.RunID, "COMPLETED")
+		case "failed":
+			c.runStore.Set(ev.RunID, "FAILED")
+		case "stdout", "turn":
+			c.runStore.Set(ev.RunID, "RUNNING")
+		}
 	}
 	c.hub.Publish(stream.Event{
 		RunID: ev.RunID,

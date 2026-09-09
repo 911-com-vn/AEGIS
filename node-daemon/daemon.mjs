@@ -130,26 +130,36 @@ const initPromise = (async () => {
         // event carries a monotonic per-run seq — the SSE resume basis.
         const nodeId = argv['node-id'];
         let seq = 0;
+        const emitEnv = (type, extra = {}) => {
+          seq += 1;
+          const evSubject = `aegis.v1.${workspace_id}.run.${nodeId}.${run_id}.${type}`;
+          const envelope = {
+            schema_version: '1.0',
+            event_id: 'evt_' + makeUlid(),
+            seq,
+            occurred_at: new Date().toISOString(),
+            tenant_id: tenantId,
+            workspace_id,
+            task_id: taskId,
+            run_id,
+            type,
+            ...extra,
+          };
+          nats?.publish(evSubject, JSON.stringify(envelope)).catch((err) => {
+            console.warn('aegis-node: event publish failed:', err?.message ?? err);
+          });
+        };
         streamWrapperEvents(child, (e) => {
           if (e.kind === 'turn_event' || e.kind === 'raw_stdout') {
             const type = e.kind === 'turn_event' ? 'turn' : 'stdout';
-            seq += 1;
-            const evSubject = `aegis.v1.${workspace_id}.run.${nodeId}.${run_id}.${type}`;
-            const envelope = {
-              schema_version: '1.0',
-              event_id: 'evt_' + makeUlid(),
-              seq,
-              occurred_at: new Date().toISOString(),
-              tenant_id: tenantId,
-              workspace_id,
-              task_id: taskId,
-              run_id,
-              type,
-              ...(e.event ?? { line: e.line }),
-            };
-            nats?.publish(evSubject, JSON.stringify(envelope)).catch((err) => {
-              console.warn('aegis-node: event publish failed:', err?.message ?? err);
-            });
+            emitEnv(type, e.event ?? { line: e.line });
+          } else if (e.kind === 'eof') {
+            // Container stdout closed -> the run's work is done. Emit a
+            // run.completed envelope event so the gateway updates state.
+            emitEnv('completed', { status: 'COMPLETED', exit_code: 0 });
+            console.log(`aegis-node: run ${run_id} completed (seq=${seq})`);
+          } else if (e.kind === 'error') {
+            emitEnv('failed', { status: 'FAILED', error: e.error });
           }
         });
       },

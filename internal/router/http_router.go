@@ -12,6 +12,7 @@ import (
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/authz"
+	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/console"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/knowledge"
@@ -148,10 +149,16 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 		})
 	})
 
-	// GET /api/v1/runs/:id — run state
+	// GET /api/v1/runs/:id — run state (run completion: reads the
+	// RunStore populated by the NATS consumer on run events).
 	api.Get("/runs/:id", func(c fiber.Ctx) error {
-		// Stub: return minimal metadata. Full impl in F2 task 12.
-		return c.JSON(fiber.Map{"run_id": c.Params("id"), "status": "UNKNOWN"})
+		status := "UNKNOWN"
+		if approvalDeps != nil && approvalDeps.RunStore != nil {
+			if s, ok := approvalDeps.RunStore.Get(c.Params("id")); ok {
+				status = s
+			}
+		}
+		return c.JSON(fiber.Map{"run_id": c.Params("id"), "status": status})
 	})
 
 	// POST /api/v1/runs/:id/await — block until done
@@ -236,6 +243,10 @@ type ApprovalDeps struct {
 	// Step-0 grounding block appends a "Sources:" section with precise
 	// file references. Nil degrades to the existing JoinGrounding (N3).
 	Codegraph knowledge.CodegraphProvider
+
+	// RunStore (run completion): optional per-run status store read by
+	// GET /runs/:id. Nil degrades the endpoint to the UNKNOWN stub.
+	RunStore *cluster.RunStateStore
 }
 
 func cloneContext(in map[string]any) map[string]any {
