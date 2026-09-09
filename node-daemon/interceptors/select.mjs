@@ -7,6 +7,7 @@ export function selectInterceptor(engine) {
     case 'codex':
     case 'qodercli':
     case 'opencode':
+    case 'agy':
       return {
         strategy: 'proxy', flavor: 'openai',
         env: { OPENAI_BASE_URL: PROXY_URL },

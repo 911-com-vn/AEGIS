@@ -37,7 +37,11 @@ type DispatchTask struct {
 	RunID       string         `json:"run_id"`
 	Lane        string         `json:"lane"` // "fast" | "ops" | "slow"
 	Prompt      string         `json:"prompt"`
-	Context     map[string]any `json:"context,omitempty"`
+	// Engine (optiona): which coding agent to run — "claude" | "codex" |
+	// "agy". Empty default is resolved by the daemon (env AEGIS_ENGINE,
+	// then "claude").
+	Engine  string         `json:"engine,omitempty"`
+	Context map[string]any `json:"context,omitempty"`
 }
 
 // Enqueuer is the dispatch enqueue surface. *Scheduler implements it.

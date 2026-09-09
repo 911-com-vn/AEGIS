@@ -56,6 +56,7 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 			IdempotencyKey string         `json:"idempotency_key,omitempty"`
 			NodeID         string         `json:"node_id,omitempty"`
 			CallbackURL    string         `json:"callback_url,omitempty"`
+			Engine         string         `json:"engine,omitempty"` // coding agent: claude|codex|agy
 		}
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(fiber.StatusBadRequest).SendString(`{"error":"invalid body"}`)
@@ -132,6 +133,7 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 			RunID:    runID,
 			Lane:     string(lane),
 			Prompt:   body.Prompt,
+			Engine:   body.Engine,
 			Context:  ctxMap,
 		}
 		if sched == nil {

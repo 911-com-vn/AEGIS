@@ -13,6 +13,7 @@ const MATRIX = {
   claude: { strategy: 'hook', can_inject: true, can_block: false },
   codex: { strategy: 'proxy', can_inject: true, can_block: true },
   qodercli: { strategy: 'proxy', can_inject: true, can_block: true },
+  agy: { strategy: 'proxy', can_inject: true, can_block: true },
   opencode: { strategy: 'proxy', can_inject: true, can_block: true },
   'anthropic-apikey': { strategy: 'proxy', can_inject: true, can_block: true },
   default: { strategy: 'wrapper', can_inject: false, can_block: false },

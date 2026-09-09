@@ -13,6 +13,7 @@ Engines × capabilities. ✓ = supported, — = not supported.
 | codex | — | ✓ | — | ✓ | ✓ |
 | qodercli | — | ✓ | — | ✓ | ✓ |
 | opencode | — | ✓ | — | ✓ | ✓ |
+| agy | — | ✓ | — | ✓ | ✓ |
 | anthropic-apikey | — | ✓ | — | ✓ | ✓ |
 | default | ✓ | — | — | — | — |
 

@@ -21,8 +21,7 @@ import minimist from 'minimist';
 import { createTunnel } from './tunnel.mjs';
 import { createNatsClient } from './nats_client.mjs';
 import { createEventBuffer } from './event_buffer.mjs';
-import { buildDockerArgs, spawnContainer } from './container.mjs';
-import { streamWrapperEvents } from './interceptors/wrapper.mjs';
+import { runCodingAgent } from './executors/coding_agent.mjs';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -116,18 +115,7 @@ const initPromise = (async () => {
         const { workspace_id, run_id, prompt } = d;
         const taskId = d.task_id || ('tsk_' + makeUlid());
         const tenantId = d.tenant_id || 'tnt_default';
-        const workDir = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-run-'));
-        const dockerArgs = buildDockerArgs({
-          name: `aegis-${run_id}`,
-          image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v1.0',
-          workspaceMount: argv['workspace-mount'],
-          sessionMount: `${workDir}:/app/session`,
-        });
-        const child = await spawnContainer(dockerArgs);
-        console.log(`aegis-node: spawned ${run_id} pid=${child.pid}`);
-        // Stream container stdout as envelope events (arch §5.1) and
-        // publish to NATS so the gateway fans them out to SSE/WS. Each
-        // event carries a monotonic per-run seq — the SSE resume basis.
+        const engine = d.engine || process.env.AEGIS_ENGINE || 'claude';
         const nodeId = argv['node-id'];
         let seq = 0;
         const emitEnv = (type, extra = {}) => {
@@ -149,19 +137,21 @@ const initPromise = (async () => {
             console.warn('aegis-node: event publish failed:', err?.message ?? err);
           });
         };
-        streamWrapperEvents(child, (e) => {
-          if (e.kind === 'turn_event' || e.kind === 'raw_stdout') {
-            const type = e.kind === 'turn_event' ? 'turn' : 'stdout';
-            emitEnv(type, e.event ?? { line: e.line });
+        // Invoke the real coding agent CLI (Claude Code / Codex / AGY)
+        // non-interactively and stream its output as envelope events (§5.1),
+        // then emit run.completed on process exit. Each event carries a
+        // monotonic per-run seq — the SSE resume basis.
+        console.log(`aegis-node: run ${run_id} engine=${engine}`);
+        runCodingAgent(engine, prompt, (e) => {
+          if (e.kind === 'stdout') {
+            emitEnv('stdout', { line: e.line });
           } else if (e.kind === 'eof') {
-            // Container stdout closed -> the run's work is done. Emit a
-            // run.completed envelope event so the gateway updates state.
-            emitEnv('completed', { status: 'COMPLETED', exit_code: 0 });
-            console.log(`aegis-node: run ${run_id} completed (seq=${seq})`);
+            emitEnv('completed', { status: 'COMPLETED', exit_code: e.code ?? 0 });
+            console.log(`aegis-node: run ${run_id} completed (engine=${engine}, seq=${seq})`);
           } else if (e.kind === 'error') {
-            emitEnv('failed', { status: 'FAILED', error: e.error });
+            emitEnv('failed', { status: 'FAILED', error: e.error || '' });
           }
-        });
+        }, {});
       },
     });
   } catch (err) {
