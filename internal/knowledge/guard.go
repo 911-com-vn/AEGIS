@@ -17,6 +17,15 @@ type Guarded struct {
 	failures    int
 	openedAt    time.Time
 	circuitOpen bool
+
+	// F12 D8: per-process accumulator of retrieval quality
+	// (hits, misses, top score, succeeded). Read by the F12 capture
+	// gate (D1) and exported via TotalGap() so tests can assert without
+	// coupling to the Guarded mutex.
+	hits      int
+	misses    int
+	topScore  float64
+	succeeded int // 1 = yes, 0 = no
 }
 
 func NewGuarded(inner Provider, now func() time.Time) *Guarded {
@@ -68,6 +77,10 @@ func (g *Guarded) Retrieve(ctx context.Context, q RetrieveQuery) ([]Snippet, err
 
 	select {
 	case out := <-ch:
+		// F12 D8: record a gap signal so the capture gate (D1) can
+		// use it. Best-effort: never affects the return value, latency,
+		// or circuit-breaker accounting.
+		g.recordGap(out.snips, out.err, out.panic, ctx.Err())
 		if out.panic != nil || out.err != nil || ctx.Err() != nil {
 			g.record(false)
 			return nil, nil
@@ -75,8 +88,57 @@ func (g *Guarded) Retrieve(ctx context.Context, q RetrieveQuery) ([]Snippet, err
 		g.record(true)
 		return out.snips, nil
 	case <-ctx.Done():
+		g.recordGap(nil, nil, nil, ctx.Err())
 		g.record(false)
 		return nil, nil
+	}
+}
+
+// recordGap updates the F12 D8 GapSignal counters. Best-effort: a
+// panic in the supplier goroutine, a context timeout, a transport
+// error, or a happy result with no hits are all "valid" gap signals.
+func (g *Guarded) recordGap(snips []Snippet, err error, panicv any, ctxErr error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if panicv != nil || err != nil || ctxErr != nil {
+		g.misses++
+		return
+	}
+	if len(snips) == 0 {
+		g.misses++
+		return
+	}
+	g.hits++
+	if top, ok := topScoreOf(snips); ok && top > g.topScore {
+		g.topScore = top
+	}
+}
+
+// topScoreOf returns the largest Confidence across the snippets.
+// Confidence is the per-snippet score set by the embedder (Cosine for
+// pgvector; deterministic hash for the F12 release's mock embedder).
+func topScoreOf(s []Snippet) (float64, bool) {
+	var top float64
+	var have bool
+	for _, x := range s {
+		if x.Confidence > top {
+			top = x.Confidence
+		}
+		have = true
+	}
+	return top, have
+}
+
+// GapSignal returns the F12 D8 accumulator as a snapshot copy. The
+// capture gate (D1) calls this to drive ShouldCapture.
+func (g *Guarded) GapSignal() GapSignal {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return GapSignal{
+		Hits:      g.hits,
+		Misses:    g.misses,
+		TopScore:  g.topScore,
+		Succeeded: g.succeeded > 0,
 	}
 }
 
