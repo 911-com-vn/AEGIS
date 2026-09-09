@@ -19,6 +19,7 @@ package gateway
 import (
 	"context"
 	"log"
+	"os"
 	"time"
 
 	"github.com/aegis/aegis/internal/approval"
@@ -112,19 +113,35 @@ func NewApp(cfg Config) *App {
 			sched = nil
 		}
 
-		// F3: build IdentityProvider. Real Keycloak first, fall back to in-process
-		// mock for dev/test if no issuer is configured or OIDC discovery fails.
+		// F3: build IdentityProvider.
+		//
+		// P0-F3-OIDC fix: the prior code silently fell back to a mock
+		// provider keyed with the in-repo string
+		// "dev-only-do-not-use-in-prod-32b!" whenever discovery failed.
+		// Any token HMAC'd with that key passed auth.RequireBearer and
+		// the admin gate (per C2). That fail-open path is forbidden in
+		// production: a real OIDC issuer MUST be configured AND
+		// discovery MUST succeed. The only way to opt out is the
+		// explicit dev-only knob AEGIS_DEV_AUTH=1.
 		var idp auth.IdentityProvider
-		if cfg.OIDCIssuer != "" {
+		devAuth := os.Getenv("AEGIS_DEV_AUTH") == "1"
+		if cfg.OIDCIssuer == "" {
+			if !devAuth {
+				log.Fatalf("aegis-gateway: OIDC issuer is empty and AEGIS_DEV_AUTH!=1 — refusing to start with a mock provider (P0-F3-OIDC)")
+			}
+			log.Printf("aegis-gateway: AEGIS_DEV_AUTH=1 — using mock provider (dev only; do NOT use in production)")
+			idp = auth.NewMockProvider([]byte("dev-only-do-not-use-in-prod-32b!"), cfg.OIDCIssuer, cfg.OIDCAudience)
+		} else {
 			real, err := auth.NewKeycloakProvider(context.Background(), cfg.OIDCIssuer, cfg.OIDCAudience)
 			if err != nil {
-				log.Printf("aegis-gateway: OIDC init failed: %v (falling back to mock)", err)
+				if !devAuth {
+					log.Fatalf("aegis-gateway: OIDC discovery failed for %s: %v — refusing to fall back to mock (P0-F3-OIDC). Set AEGIS_DEV_AUTH=1 to override for dev only.", cfg.OIDCIssuer, err)
+				}
+				log.Printf("aegis-gateway: AEGIS_DEV_AUTH=1 — OIDC discovery failed (%v), using mock provider (dev only)", err)
+				idp = auth.NewMockProvider([]byte("dev-only-do-not-use-in-prod-32b!"), cfg.OIDCIssuer, cfg.OIDCAudience)
 			} else {
 				idp = real
 			}
-		}
-		if idp == nil {
-			idp = auth.NewMockProvider([]byte("dev-only-do-not-use-in-prod-32b!"), cfg.OIDCIssuer, cfg.OIDCAudience)
 		}
 
 		// F3: audit ledger. Real PostgreSQL backend wired in production via
