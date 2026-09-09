@@ -6,6 +6,23 @@ import { newTurnEvent } from './wrapper.mjs';
 
 const TAG = (d) => `<aegis-context>${d}</aegis-context>`;
 
+// F12 D5: scrub common PII from session summaries before they reach the
+// Knowledge Plane. Mirrors internal/redact (Go). Lossy by design.
+const PII_PATTERNS = [
+  /\b[^@\s]+@[^@\s]+\.[^@\s]+\b/gi,                 // email
+  /\b(?:\d{1,3}\.){3}\d{1,3}\b/g,                    // IPv4
+  /\b\d{3}-\d{2}-\d{4}\b/g,                          // SSN
+  /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, // JWT
+  /\bBearer\s+[A-Za-z0-9._-]{20,}/gi,                  // Bearer token
+  /\b(sk|rk|ghp|xai)[-_][A-Za-z0-9]{16,}\b/gi,          // API keys
+];
+export function redactText(text) {
+  if (typeof text !== 'string') return text;
+  let out = text;
+  for (const re of PII_PATTERNS) out = out.replace(re, '***');
+  return out;
+}
+
 export function handleUserPromptSubmit(payload, { dossier }) {
   try {
     const p = payload && typeof payload === 'object' ? payload : {};
@@ -51,7 +68,12 @@ export function handleStop(payload, opts = {}) {
   ev.messages = [];
   try {
     if (payload && typeof payload === 'object' && Array.isArray(payload.messages)) {
-      ev.messages = payload.messages;
+      // F12 D5: redact PII from message content before the summary is
+      // persisted to the Knowledge Plane.
+      ev.messages = payload.messages.map((m) => ({
+        ...m,
+        content: typeof m?.content === 'string' ? redactText(m.content) : m?.content,
+      }));
     }
   } catch {
     ev.messages = [];

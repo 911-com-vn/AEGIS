@@ -1,5 +1,10 @@
 package knowledge
 
+// Deprecated: the PII patterns and Blocked predicate here are superseded
+// by the shared internal/redact package (F12 D5). This file is kept for
+// back-compat with the knowledge write path; new callers should use
+// redact.Redact / redact.Blocked.
+
 import "regexp"
 
 var (

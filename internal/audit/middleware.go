@@ -1,9 +1,11 @@
 package audit
 
 import (
+	"log"
 	"time"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/redact"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -51,10 +53,22 @@ func RecordMiddlewareFor(l Ledger) fiber.Handler {
 			Action:         c.Method() + " " + c.FullPath(),
 			Outcome:        outcome,
 		}
-		// Best-effort async append; do not block request path.
-		go func(ev Event) {
-			_, _ = l.Append(ctx, ev)
-		}(ev)
+		// F12 D5 precondition: append synchronously so the error is
+		// surfaced and the request context is still valid (fasthttp
+		// reuses the ctx after the handler returns). Audit integrity
+		// matters more than request latency; a failed append is logged
+		// but does not fail the request (audit is best-effort).
+		//
+		// F12 D5: redact PII from the command before it enters the
+		// append-only ledger, so the hash chain never stores raw PII.
+		// The redacted form is what the chain hashes and stores, so
+		// VerifyChain still passes.
+		if ev.Command != "" {
+			ev.Command, _ = redact.Redact(ev.Command)
+		}
+		if _, aerr := l.Append(ctx, ev); aerr != nil {
+			log.Printf("audit: append failed: %v", aerr)
+		}
 		return err
 	}
 }
