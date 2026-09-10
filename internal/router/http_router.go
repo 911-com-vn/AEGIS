@@ -4,7 +4,6 @@ package router
 import (
 	"context"
 	"crypto/rand"
-	"log"
 	"net/http"
 	"time"
 
@@ -62,25 +61,25 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(fiber.StatusBadRequest).SendString(`{"error":"invalid body"}`)
 		}
-		// Idempotency check
-		if body.IdempotencyKey != "" {
-			if existing, ok := idem.Get(body.WorkspaceID, body.IdempotencyKey); ok {
+		// Lane classifier (Task 2)
+		lane := ClassifyLane(body.Prompt, LoadLaneKeywords())
+		// Generate run_id (ULID)
+		runID := "run_" + newULID()
+		// Idempotency: ONE atomic check-and-reserve.
+		//
+		// A separate Get + Put is a TOCTOU race: every concurrent caller with the
+		// same key missed the Get, minted its own run_id, and dispatched — one key
+		// produced up to 11 runs in internal/router/idempotency_race_test.go.
+		// Reserve fuses the check and the write, and its winner/loser verdict is
+		// honoured here instead of being discarded.
+		if body.IdempotencyKey != "" && idem != nil {
+			if existing, created := idem.Reserve(body.WorkspaceID, body.IdempotencyKey, runID); !created {
 				return c.Status(fiber.StatusOK).JSON(fiber.Map{
 					"run_id":            existing,
 					"status":            "QUEUED",
 					"delivery":          "webhook",
 					"idempotent_replay": true,
 				})
-			}
-		}
-		// Lane classifier (Task 2)
-		lane := ClassifyLane(body.Prompt, LoadLaneKeywords())
-		// Generate run_id (ULID)
-		runID := "run_" + newULID()
-		// Idempotency record
-		if body.IdempotencyKey != "" {
-			if _, err := idem.Put(body.WorkspaceID, body.IdempotencyKey, runID); err != nil {
-				log.Printf("idempotency put: %v", err)
 			}
 		}
 		// Enqueue (Task 3)

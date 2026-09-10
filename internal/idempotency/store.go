@@ -34,6 +34,10 @@ func key(ws, idempotencyKey string) string {
 
 // Put records (ws, key) -> runID. If already present (and not expired),
 // returns the existing runID.
+//
+// Deprecated for request handling: a separate Get + Put leaves a TOCTOU window
+// in which concurrent callers all miss the check and all proceed. Use Reserve,
+// which fuses the check and the write into one critical section.
 func (s *InMemoryStore) Put(ws, idempotencyKey, runID string) (string, error) {
 	k := key(ws, idempotencyKey)
 	now := time.Now()
@@ -46,6 +50,28 @@ func (s *InMemoryStore) Put(ws, idempotencyKey, runID string) (string, error) {
 	}
 	s.entries[k] = entry{runID: runID, expiresAt: now.Add(s.ttl)}
 	return runID, nil
+}
+
+// Reserve atomically claims (ws, key) for runID and reports whether THIS caller
+// won the claim. It is the single-operation form of Get+Put: with N concurrent
+// callers carrying the same key, exactly one receives created == true and the
+// rest receive the winning runID with created == false.
+//
+// This exists because the previous Get-then-Put pair let every concurrent
+// caller miss the check and dispatch its own run (see
+// internal/router/idempotency_race_test.go).
+func (s *InMemoryStore) Reserve(ws, idempotencyKey, runID string) (existing string, created bool) {
+	k := key(ws, idempotencyKey)
+	now := time.Now()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if e, ok := s.entries[k]; ok && now.Before(e.expiresAt) {
+		return e.runID, false
+	}
+	s.entries[k] = entry{runID: runID, expiresAt: now.Add(s.ttl)}
+	return runID, true
 }
 
 // Get returns the runID for (ws, key) if present and not expired.
