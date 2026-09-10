@@ -57,14 +57,18 @@ export function containerizeMcpServers(mcpServers) {
 export const CONTAINER_ONLY_MCP = Object.freeze({
   'postgres-mcp-911sd': {
     type: 'stdio',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://postgres:<redacted>@<db-host>:5432/<db>'],
+    // Direct bin (installed in the worker image), NOT `npx -y <pkg>`: npx
+    // resolves/downloads from the registry first, which under the container's
+    // --read-only rootfs stalls past Claude Code's MCP startup window and the
+    // server is silently dropped for that run.
+    command: 'mcp-server-postgres',
+    args: ['postgresql://postgres:<redacted>@<db-host>:5432/<db>'],
     env: {},
   },
   'postgres-mcp': {
     type: 'stdio',
-    command: 'npx',
-    args: ['-y', '@modelcontextprotocol/server-postgres', 'postgresql://postgres:<redacted>@<db-host>:5432/<db>'],
+    command: 'mcp-server-postgres',
+    args: ['postgresql://postgres:<redacted>@<db-host>:5432/<db>'],
     env: {},
   },
 });
