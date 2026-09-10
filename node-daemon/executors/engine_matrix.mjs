@@ -133,3 +133,21 @@ export function engineCommand(engine, prompt, sessionId) {
 export function runsInContainer(engine) {
   return (ENGINES[engine] ?? ENGINES[DEFAULT_ENGINE]).placement === 'container';
 }
+
+/**
+ * The credential environment this engine is allowed to receive.
+ *
+ * This is the ONLY sanctioned source for "which env vars cross into the agent
+ * process". The daemon used to forward by prefix (/^(ANTHROPIC_|OPENAI_)/),
+ * which also swept in anything else sharing the prefix — an admin key, an org
+ * id, a variable some other tool exported. Declaring the exact names here means
+ * adding a credential is a deliberate edit to the matrix, and the doc mirror
+ * plus engine_matrix_test.mjs keep it honest.
+ *
+ * @param {string} engine
+ * @returns {string[]}
+ */
+export function authEnvFor(engine) {
+  const spec = ENGINES[engine] ?? ENGINES[DEFAULT_ENGINE];
+  return [...spec.authEnv];
+}

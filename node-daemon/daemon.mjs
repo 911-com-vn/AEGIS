@@ -28,6 +28,8 @@ import { streamWrapperEvents, watchChild } from './interceptors/wrapper.mjs';
 import { runWithRecovery, retryPolicyFromEnv } from './run_recovery.mjs';
 import { syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { runsInContainer } from './executors/engine_matrix.mjs';
+import { pickEngineEnv } from './env_allowlist.mjs';
+import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.mjs';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -44,15 +46,11 @@ function makeUlid() {
 }
 
 
-// Forward the provider env (ANTHROPIC_*/OPENAI_*) into the worker container
-// so claude/codex authenticate against the configured provider (arch §15.3).
-function pickEnv(re) {
-  const out = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (re.test(k) && v) out[k] = v;
-  }
-  return out;
-}
+// Credential forwarding is deliberately NOT done here any more. It used to be a
+// prefix match (/^(ANTHROPIC_|OPENAI_)/), which also forwarded anything else
+// sharing the prefix. env_allowlist.mjs now takes the exact names from each
+// engine's authEnv in engine_matrix.mjs, so the credential set is declared once
+// and auditable (arch §11.2.2).
 
 const argv = minimist(process.argv.slice(2), {
   string: ['gateway-url', 'node-id', 'workspace-mount', 'nats-url'],
@@ -156,9 +154,20 @@ const initPromise = (async () => {
         const tenantId = d.tenant_id || 'tnt_default';
         const engine = d.engine || process.env.AEGIS_ENGINE || 'claude';
         const nodeId = argv['node-id'];
+        // Every event passes through here, so this is the one place that has to
+        // be right. Secrets are scrubbed from the OUTBOUND record: stdout is
+        // forwarded verbatim into NATS, SSE and the append-only audit ledger
+        // (never deleted, arch §15.2), so a credential printed by the agent
+        // would otherwise be written to permanent storage (arch §11.2.2).
+        // The set is the union of what this run forwards and every
+        // credential-looking variable the node itself holds.
+        const scrub = createSecretScrubber(
+          collectSecrets({ ...process.env, ...pickEngineEnv(engine) }),
+        );
         let seq = 0;
         const emitEnv = (type, extra = {}) => {
           seq += 1;
+          const payload = type === 'stdout' ? scrubDeep(extra, scrub) : extra;
           const evSubject = `aegis.v1.${workspace_id}.run.${nodeId}.${run_id}.${type}`;
           const envelope = {
             schema_version: '1.0',
@@ -170,7 +179,7 @@ const initPromise = (async () => {
             task_id: taskId,
             run_id,
             type,
-            ...extra,
+            ...payload,
           };
           nats?.publish(evSubject, JSON.stringify(envelope)).catch((err) => {
             console.warn('aegis-node: event publish failed:', err?.message ?? err);
@@ -246,7 +255,7 @@ const initPromise = (async () => {
                 AEGIS_ENGINE: engine,
                 AEGIS_PROMPT: prompt,
                 AEGIS_SESSION_ID: d.session_id || '',
-              }, pickEnv(/^(ANTHROPIC_|OPENAI_)/)),
+              }, pickEngineEnv(engine)),
             });
             console.log(`aegis-node: container attempt ${attempt}/${policy.maxAttempts} for ${run_id} engine=${engine}`);
             const child = await spawnContainer(agentArgs);
