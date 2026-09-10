@@ -46,7 +46,10 @@ jobs:
         run: |
           npm ci --no-audit --no-fund --prefix node-daemon
           node --test node-daemon/test-fixtures/*_test.mjs
-          node --test tests/integration/prompt_cache_invariant_test.mjs tests/integration/interceptor_matrix_test.mjs tests/integration/live_claude_hook_test.mjs
+          node --test tests/integration/prompt_cache_invariant_test.mjs tests/integration/interceptor_matrix_test.mjs tests/integration/engine_matrix_test.mjs tests/integration/live_claude_hook_test.mjs
+
+      - name: Node preflight (staging permissions, workspace source)
+        run: make healthcheck
 
   container-tests:
     name: Container isolation tests (docker:dind)
@@ -70,6 +73,14 @@ jobs:
 
       - name: Build aegis-worker image
         run: docker build -f docker/Dockerfile.aegis-worker -t company/aegis-worker:v1.0 .
+
+      # Gate: every agent CLI and MCP server the engine matrix advertises must
+      # exist AND run. `npm install -g` can report success while shipping no
+      # binary (the npm package `codegraph` is an empty placeholder), and an
+      # aliased optional dependency can be silently skipped — both only surface
+      # at run time. See docs/architecture/engine-provider-matrix.md §7.
+      - name: Verify agent + MCP binaries in the image
+        run: AEGIS_WORKER_IMAGE=company/aegis-worker:v1.0 bash scripts/verify-mcp-bins.sh
 
       - name: Run container isolation tests
         run: |

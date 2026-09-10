@@ -27,15 +27,26 @@ RUN useradd -u 10001 -m -s /bin/bash agent
 WORKDIR /app
 
 # Install coding agents + MCP servers so agent-run.mjs can invoke them
-# (arch §15.3). API keys are passed at runtime.
+# (arch §15.3). API keys are passed at runtime, never baked in.
 #
-# This is the slowest layer (hundreds of npm packages), so it is deliberately
-# placed BEFORE the node-daemon COPY below: editing daemon/executor code then
-# only invalidates the cheap COPY layers and a rebuild takes seconds instead
-# of minutes.
+# Both install layers sit BEFORE the node-daemon COPY below on purpose: they
+# are the slow ones (the MCP set alone is hundreds of npm packages), so a
+# code-only change only invalidates the cheap COPY layers and rebuilds in
+# seconds instead of minutes.
+#
+# Coding-agent CLIs in their OWN layer. `@openai/codex` ships its platform
+# binary as an ALIASED optional dependency
+# (npm:@openai/codex@<version>-linux-arm64). Installing it in the same npm
+# invocation as the MCP package set makes npm SILENTLY SKIP that optional dep:
+# the image then ships a `codex` that exists on PATH but throws
+# "Missing optional dependency @openai/codex-linux-arm64" on every run.
+# scripts/verify-mcp-bins.sh (a CI gate) catches exactly this.
 RUN npm install -g --no-audit --no-fund \ 
     @anthropic-ai/claude-code \ 
-    @openai/codex \ 
+    @openai/codex
+
+# MCP servers used by the agents (see docs/architecture/engine-provider-matrix.md).
+RUN npm install -g --no-audit --no-fund \ 
     gitnexus \ 
     @colbymchenry/codegraph \ 
     @modelcontextprotocol/server-postgres

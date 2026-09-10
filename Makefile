@@ -1,7 +1,7 @@
 # AEGIS Makefile — single entry point for test/lint/schema-gen
 # Spec: docs/superpowers/specs/2026-09-06-aegis-implementation-spec.md §F0
 
-.PHONY: help test test-unit test-integration lint lint-no-org-names lint-no-dangerous-flags schema-gen all clean
+.PHONY: help test test-unit test-integration lint lint-no-org-names lint-no-dangerous-flags schema-gen verify-mcp-bins healthcheck all clean
 
 GO            ?= go
 SCHEMAS_DIR   := schemas
@@ -32,7 +32,13 @@ lint-no-dangerous-flags:  ## S1: fail if any forbidden agent CLI flag appears
 schema-gen:  ## (Placeholder for F+) Regenerate Go/TS/Dart types from JSON Schemas
 	@echo "schema-gen deferred to F+ per ADR-0001"
 
-all: lint test  ## Run everything (default CI target)
+healthcheck:  ## Preflight the node execution path (staging permissions, workspace source)
+	@AEGIS_WORKSPACE_SRC="$${AEGIS_WORKSPACE_SRC:-$$(pwd)}" node node-daemon/healthcheck.mjs
+
+verify-mcp-bins:  ## Verify the worker image ships every advertised agent + MCP binary
+	@bash scripts/verify-mcp-bins.sh
+
+all: lint test healthcheck  ## Run everything (default CI target)
 
 clean:  ## Remove build artifacts
 	$(GO) clean -testcache

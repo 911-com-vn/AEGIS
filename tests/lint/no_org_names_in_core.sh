@@ -16,9 +16,15 @@ SCAN_DIRS=(
   "${REPO_ROOT}/schemas"
 )
 
-# Files to exclude (none for now; populate as we add generated dirs)
+# Files to exclude: generated/build output, mirroring .gitignore. Scanning it
+# is wrong (it is not source) and makes the lint non-deterministic — a local
+# `npm run build` would fail a check that CI passes on a clean checkout.
 EXCLUDE_ARGS=(
   --exclude-dir='.git'
+  --exclude-dir='node_modules'
+  --exclude-dir='dist'
+  --exclude-dir='build'
+  --exclude-dir='coverage'
 )
 
 if [[ ! -f "$FORBIDDEN_FILE" ]]; then
