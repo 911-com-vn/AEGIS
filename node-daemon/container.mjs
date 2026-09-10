@@ -58,13 +58,19 @@ export function buildDockerArgs(opts) {
  * volume mounted so sessions persist across container restarts, plus the
  * run env (AEGIS_ENGINE/AEGIS_PROMPT/AEGIS_SESSION_ID + API keys), running
  * the in-container agent-run entry point.
- * @param {{name, image, workspaceMount, agentSessionsMount, env, network}} opts
+ * @param {{name, image, workspaceMount, agentSessionsMount, claudeConfigMount, env, network}} opts
  * @returns {string[]}
  */
 export function buildAgentRunArgs(opts) {
   const network = opts.network ?? 'bridge';
   const envArgs = opts.env
     ? Object.entries(opts.env).map(([k, v]) => `-e=${k}=${v}`)
+    : [];
+  // Optional read-only mounts for the host Claude config (skills/plugins/
+  // hooks/settings + .claude.json MCP servers) so the in-container Claude
+  // Code inherits the host setup (arch §15.3). Each is a full `-v=...` arg.
+  const claudeMounts = opts.claudeConfigMount
+    ? opts.claudeConfigMount.split('|').filter(Boolean).map((m) => `-v=${m}`)
     : [];
   return [
     'run', '--rm',
@@ -73,6 +79,7 @@ export function buildAgentRunArgs(opts) {
     `--network=${network}`,
     `-v=${opts.workspaceMount}`,
     `-v=${opts.agentSessionsMount}`,
+    ...claudeMounts,
     ...envArgs,
     opts.image,
     'node', '/app/agent-run.mjs',

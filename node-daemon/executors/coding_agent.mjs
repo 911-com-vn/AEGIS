@@ -1,5 +1,5 @@
 // node-daemon/executors/coding_agent.mjs — invoke a real coding agent CLI
-// (Claude Code / Codex / AGY) non-interactively and stream its output as
+// (Claude Code / Codex / AGY / QoderCLI) non-interactively and stream its output as
 // envelope events. The CLIs run on the HOST (the node daemon's machine).
 //
 // Session continuity (arch §15.3 resume + §3.1 session_id): consecutive
@@ -12,6 +12,7 @@ import { spawn } from 'node:child_process';
 //   claude: claude -p (--resume <id> | --continue) <prompt>
 //   codex:  codex exec (resume <id> | --continue) <prompt>
 //   agy:    agy (--conversation <id> | --continue) -p <prompt>
+//   qodercli: qodercli -p (--resume <id> | --continue) <prompt>
 export function buildCodingAgentCommand(engine, prompt, sessionId) {
   switch (engine) {
     case 'claude':
@@ -34,6 +35,13 @@ export function buildCodingAgentCommand(engine, prompt, sessionId) {
         args: sessionId
           ? ['--conversation', sessionId, '-p', prompt]
           : ['--continue', '-p', prompt],
+      };
+    case 'qodercli':
+      return {
+        command: 'qodercli',
+        args: sessionId
+          ? ['-p', '--resume', sessionId, prompt]
+          : ['-p', '--continue', prompt],
       };
     default:
       return { command: 'claude', args: ['-p', '--continue', prompt] };

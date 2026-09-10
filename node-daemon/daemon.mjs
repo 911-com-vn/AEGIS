@@ -39,6 +39,17 @@ function makeUlid() {
   return s;
 }
 
+
+// Forward the provider env (ANTHROPIC_*/OPENAI_*) into the worker container
+// so claude/codex authenticate against the configured provider (arch §15.3).
+function pickEnv(re) {
+  const out = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (re.test(k) && v) out[k] = v;
+  }
+  return out;
+}
+
 const argv = minimist(process.argv.slice(2), {
   string: ['gateway-url', 'node-id', 'workspace-mount', 'nats-url'],
   boolean: ['help'],
@@ -166,13 +177,13 @@ const initPromise = (async () => {
             image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0',
             workspaceMount: argv['workspace-mount'],
             agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
+            claudeConfigMount: process.env.AEGIS_CLAUDE_CONFIG_MOUNT || '',
             network: 'bridge',
             env: Object.assign({
               AEGIS_ENGINE: engine,
               AEGIS_PROMPT: prompt,
               AEGIS_SESSION_ID: d.session_id || '',
-            }, process.env.ANTHROPIC_API_KEY ? { ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY } : {},
-               process.env.OPENAI_API_KEY ? { OPENAI_API_KEY: process.env.OPENAI_API_KEY } : {}),
+            }, pickEnv(/^(ANTHROPIC_|OPENAI_)/)),
           });
           console.log(`aegis-node: spawned container ${run_id} engine=${engine}`);
           const child = await spawnContainer(agentArgs);
