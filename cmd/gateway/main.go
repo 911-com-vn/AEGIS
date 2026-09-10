@@ -46,9 +46,10 @@ type App struct {
 	// IDP is the identity provider, exposed so the binary can guard
 	// non-API routes (e.g. /status) with the same auth middleware (S3).
 	IDP auth.IdentityProvider
-	// RunStore tracks per-run status for GET /runs/:id (in-memory; F5.1+
-	// swaps for Postgres). Written by the NATS consumer on run events.
-	RunStore *cluster.RunStateStore
+	// RunStore tracks per-run status and task attribution for GET /runs/:id
+	// and GET /api/v1/tasks/:id. Written by the NATS consumer on run events.
+	// Postgres-backed when a DSN is configured, in-process otherwise.
+	RunStore cluster.RunStore
 }
 
 // Config is a subset of config.Config that NewApp reads.
@@ -93,6 +94,10 @@ type Config struct {
 	// RunObserver sees every run event off the wire. This is where the budget
 	// is charged (budget.NewRunAccountant). Nil disables accounting.
 	RunObserver budget.RunObserver
+
+	// RunStore is the durable run-state backend. When nil, NewApp falls back to
+	// an in-process map, which means the task tree does not survive a restart.
+	RunStore cluster.RunStore
 }
 
 // NewApp constructs the Gateway HTTP application.
@@ -125,7 +130,13 @@ func NewApp(cfg Config) *App {
 	gatewayApp := &App{App: app, cfg: cfgAny}
 	if !cfgAny.HealthOnly {
 		hub := stream.NewHub()
-		runStore := cluster.NewRunStateStore()
+		// The deployment decides which store is live: cmd/gatewayd builds the
+		// Postgres one when AEGIS_PG_DSN is set. Falling back to an in-process
+		// map here is dev-only behaviour, and the binary says so out loud.
+		runStore := cfg.RunStore
+		if runStore == nil {
+			runStore = cluster.NewRunStateStore()
+		}
 		gatewayApp.RunStore = runStore
 		idem := idempotency.NewInMemoryStore(24 * time.Hour)
 		sched, err := queue.New(cfgAny.RedisAddr)

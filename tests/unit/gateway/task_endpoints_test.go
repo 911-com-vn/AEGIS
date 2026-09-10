@@ -23,9 +23,13 @@ import (
 // database directly.
 
 type taskFixture struct {
-	app    *fiber.App
-	idp    *auth.MockProvider
-	runs   *cluster.RunStateStore
+	app *fiber.App
+	idp *auth.MockProvider
+	// Deliberately the INTERFACE, not *cluster.RunStateStore. A typed nil
+	// pointer stored in an interface is not == nil, so the router's guard would
+	// pass and the call would panic on a nil receiver. The "no store" case has
+	// to be a true nil interface.
+	runs   cluster.RunStore
 	budget budget.TaskBudget
 }
 
@@ -35,7 +39,7 @@ func newTaskFixture(t *testing.T, withRunStore bool) *taskFixture {
 	idem := idempotency.NewInMemoryStore(24 * 60 * 60 * 1e9)
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
 	tb := budget.NewInMemoryTaskBudget()
-	var runs *cluster.RunStateStore
+	var runs cluster.RunStore
 	if withRunStore {
 		runs = cluster.NewRunStateStore()
 	}
@@ -179,7 +183,10 @@ func TestDispatchWithCallerTaskIDGroupsRuns(t *testing.T) {
 	if runID == "" {
 		t.Fatalf("no run_id in %v", body)
 	}
-	recs := f.runs.ListByTask("tsk_shared")
+	recs, listErr := f.runs.ListByTask("tsk_shared")
+	if listErr != nil {
+		t.Fatalf("ListByTask: %v", listErr)
+	}
 	if len(recs) != 1 || recs[0].RunID != runID {
 		t.Fatalf("the run was not registered under the caller's task: %+v", recs)
 	}
@@ -200,8 +207,12 @@ func TestDispatchWithCallerTaskIDGroupsRuns(t *testing.T) {
 	if code != http.StatusAccepted {
 		t.Fatalf("second dispatch status = %d", code)
 	}
-	if len(f.runs.ListByTask("tsk_shared")) != 2 {
-		t.Fatalf("the second run did not join the task: %+v", f.runs.ListByTask("tsk_shared"))
+	after, listErr2 := f.runs.ListByTask("tsk_shared")
+	if listErr2 != nil {
+		t.Fatalf("ListByTask: %v", listErr2)
+	}
+	if len(after) != 2 {
+		t.Fatalf("the second run did not join the task: %+v", after)
 	}
 	if body2["task_id"] != "tsk_shared" {
 		t.Fatalf("task_id = %v, want tsk_shared", body2["task_id"])

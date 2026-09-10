@@ -39,7 +39,7 @@ type NatsConsumer struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 	hub      *stream.Hub
-	runStore *cluster.RunStateStore
+	runStore cluster.RunStore
 	// observer is optional. When set it sees every run event, which is where
 	// the task budget is charged (internal/budget/run_accounting.go). Nil
 	// keeps the consumer usable without accounting.
@@ -52,7 +52,7 @@ type NatsConsumer struct {
 // P1-F2-T2: uses a JetStream durable consumer with the (subject, seq)
 // cursor that the F2 spec requires. If JetStream is unavailable on the
 // server, falls back to core NATS with a loud warning log.
-func StartNatsConsumer(url string, hub *stream.Hub, runStore *cluster.RunStateStore, observer budget.RunObserver) (*NatsConsumer, error) {
+func StartNatsConsumer(url string, hub *stream.Hub, runStore cluster.RunStore, observer budget.RunObserver) (*NatsConsumer, error) {
 	nc, err := nats.Connect(url,
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(2*time.Second),

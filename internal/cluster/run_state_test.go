@@ -49,7 +49,10 @@ func TestRunStateStoreListByTaskIsScopedAndOrdered(t *testing.T) {
 	s.SetRecord(RunRecord{RunID: "run_other", TaskID: "tsk_other", WorkspaceID: "ws_t", Status: RunQueued})
 	s.Set("run_untasked", RunQueued)
 
-	got := s.ListByTask("tsk_t")
+	got, err := s.ListByTask("tsk_t")
+	if err != nil {
+		t.Fatalf("ListByTask: %v", err)
+	}
 	if len(got) != 2 {
 		t.Fatalf("ListByTask returned %d runs, want 2", len(got))
 	}
@@ -63,10 +66,12 @@ func TestRunStateStoreListByTaskIsScopedAndOrdered(t *testing.T) {
 	if got[0].RunID != "run_1" || got[1].RunID != "run_2" {
 		t.Fatalf("ordering is not stable: %s, %s", got[0].RunID, got[1].RunID)
 	}
-	if len(s.ListByTask("tsk_nope")) != 0 {
+	nope, _ := s.ListByTask("tsk_nope")
+	if len(nope) != 0 {
 		t.Fatal("an unknown task must list nothing")
 	}
-	if len(s.ListByTask("")) != 0 {
+	empty, _ := s.ListByTask("")
+	if len(empty) != 0 {
 		t.Fatal("an empty task id must list nothing rather than everything")
 	}
 }
@@ -79,10 +84,12 @@ func TestRunStateStoreRetaskingMovesTheRun(t *testing.T) {
 	s.SetRecord(RunRecord{RunID: "run_m", TaskID: "tsk_first", WorkspaceID: "ws", Status: RunQueued})
 	s.SetRecord(RunRecord{RunID: "run_m", TaskID: "tsk_second", WorkspaceID: "ws", Status: RunQueued})
 
-	if n := len(s.ListByTask("tsk_first")); n != 0 {
+	first, _ := s.ListByTask("tsk_first")
+	if n := len(first); n != 0 {
 		t.Fatalf("the run is still indexed under its old task (%d entries)", n)
 	}
-	if n := len(s.ListByTask("tsk_second")); n != 1 {
+	second, _ := s.ListByTask("tsk_second")
+	if n := len(second); n != 1 {
 		t.Fatalf("the run is not indexed under its new task (%d entries)", n)
 	}
 }
@@ -93,7 +100,10 @@ func TestRunStateStoreStatusOverwriteIsVisibleInListByTask(t *testing.T) {
 	time.Sleep(2 * time.Millisecond)
 	s.SetRecord(RunRecord{RunID: "run_s", Status: RunCancelled})
 
-	got := s.ListByTask("tsk_s")
+	got, err := s.ListByTask("tsk_s")
+	if err != nil {
+		t.Fatalf("ListByTask: %v", err)
+	}
 	if len(got) != 1 || got[0].Status != RunCancelled {
 		t.Fatalf("ListByTask did not reflect the new status: %+v", got)
 	}

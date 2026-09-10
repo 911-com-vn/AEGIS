@@ -24,6 +24,29 @@ type RunStateStore struct {
 	byTask map[string]map[string]struct{}
 }
 
+// RunStore is the run-state surface the gateway depends on.
+//
+// Two implementations exist: RunStateStore (in-process, the dev fallback, and
+// what tests use) and PostgresRunStore (durable, selected when a DSN is
+// configured). The router, the NATS consumer and the dispatch handler all take
+// this interface, so which one is live is a deployment decision rather than a
+// code path.
+//
+// Methods are synchronous and must be safe for concurrent use: the NATS
+// consumer calls them from its own goroutine.
+//
+// A caller with no store passes a true nil INTERFACE. Storing a typed nil
+// pointer instead (var s *RunStateStore; var r RunStore = s) makes "r == nil"
+// false, so a nil check in the caller passes and the first method call panics
+// on a nil receiver - which is exactly how the task endpoints failed once.
+type RunStore interface {
+	Set(runID, status string)
+	SetRecord(rec RunRecord)
+	Get(runID string) (string, bool)
+	Record(runID string) (RunRecord, bool)
+	ListByTask(taskID string) ([]RunRecord, error)
+}
+
 // RunRecord is one run as the gateway sees it.
 type RunRecord struct {
 	RunID       string    `json:"run_id"`
@@ -124,15 +147,15 @@ func (s *RunStateStore) Record(runID string) (RunRecord, bool) {
 // ListByTask returns every run attributed to a task, oldest first. The order is
 // stable (UpdatedAt, then RunID) so a caller rendering a tree gets a
 // deterministic result rather than map iteration order.
-func (s *RunStateStore) ListByTask(taskID string) []RunRecord {
+func (s *RunStateStore) ListByTask(taskID string) ([]RunRecord, error) {
 	if taskID == "" {
-		return nil
+		return nil, nil
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	ids := s.byTask[taskID]
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
 	}
 	out := make([]RunRecord, 0, len(ids))
 	for id := range ids {
@@ -146,5 +169,6 @@ func (s *RunStateStore) ListByTask(taskID string) []RunRecord {
 		}
 		return out[i].RunID < out[j].RunID
 	})
-	return out
+	// No error path: an in-process map cannot fail to read.
+	return out, nil
 }

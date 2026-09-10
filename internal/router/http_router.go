@@ -50,7 +50,7 @@ func validTaskID(id string) bool {
 	return true
 }
 
-func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider, approvalDeps *ApprovalDeps, tb budget.TaskBudget, runs *cluster.RunStateStore) {
+func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider, approvalDeps *ApprovalDeps, tb budget.TaskBudget, runs cluster.RunStore) {
 	if prov == nil {
 		prov = knowledge.Noop{}
 	}
@@ -258,7 +258,13 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 		if runs == nil {
 			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"run store not configured"}`)
 		}
-		records := runs.ListByTask(taskID)
+		records, listErr := runs.ListByTask(taskID)
+		if listErr != nil {
+			// An unreadable store must not render as "this task has done
+			// nothing": that is a claim about the task, not about the store.
+			log.Printf("router: task %s lookup failed: %v", taskID, listErr)
+			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"run store unavailable"}`)
+		}
 
 		var limit, spent int
 		if tb != nil {
@@ -327,7 +333,13 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 		if runs == nil {
 			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"run store not configured"}`)
 		}
-		records := runs.ListByTask(taskID)
+		records, listErr := runs.ListByTask(taskID)
+		if listErr != nil {
+			// An unreadable store must not render as "this task has done
+			// nothing": that is a claim about the task, not about the store.
+			log.Printf("router: task %s lookup failed: %v", taskID, listErr)
+			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"run store unavailable"}`)
+		}
 		if len(records) == 0 {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + taskID})
 		}
@@ -421,7 +433,7 @@ type ApprovalDeps struct {
 
 	// RunStore (run completion): optional per-run status store read by
 	// GET /runs/:id. Nil degrades the endpoint to the UNKNOWN stub.
-	RunStore *cluster.RunStateStore
+	RunStore cluster.RunStore
 }
 
 func cloneContext(in map[string]any) map[string]any {
