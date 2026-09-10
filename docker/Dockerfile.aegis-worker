@@ -26,21 +26,26 @@ RUN pip3 install --no-cache-dir --break-system-packages \
 RUN useradd -u 10001 -m -s /bin/bash agent
 WORKDIR /app
 
-# Copy built deps + daemon code from builder
-COPY --from=builder --chown=agent:agent /build /app
-
-# Ship the in-container mock agent (Task 7)
-COPY --chown=agent:agent node-daemon/test-fixtures/mock-agent.mjs /usr/local/bin/mock-agent
-RUN chmod +x /usr/local/bin/mock-agent
-
-# Install coding agents so agent-run.mjs can invoke them (arch 15.3).
-# Heavy; each is a large npm package. API keys are passed at runtime.
+# Install coding agents + MCP servers so agent-run.mjs can invoke them
+# (arch §15.3). API keys are passed at runtime.
+#
+# This is the slowest layer (hundreds of npm packages), so it is deliberately
+# placed BEFORE the node-daemon COPY below: editing daemon/executor code then
+# only invalidates the cheap COPY layers and a rebuild takes seconds instead
+# of minutes.
 RUN npm install -g --no-audit --no-fund \ 
     @anthropic-ai/claude-code \ 
     @openai/codex \ 
     gitnexus \ 
     @colbymchenry/codegraph \ 
     @modelcontextprotocol/server-postgres
+
+# Copy built deps + daemon code from builder
+COPY --from=builder --chown=agent:agent /build /app
+
+# Ship the in-container mock agent (Task 7)
+COPY --chown=agent:agent node-daemon/test-fixtures/mock-agent.mjs /usr/local/bin/mock-agent
+RUN chmod +x /usr/local/bin/mock-agent
 USER agent
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "agent-run.mjs"]

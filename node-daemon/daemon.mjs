@@ -59,7 +59,15 @@ const argv = minimist(process.argv.slice(2), {
   default: {
     'node-id': 'node_local_01',
     'gateway-url': 'ws://localhost:8443/aegis/v1/tunnel',
-    'workspace-mount': '/var/data/workspaces:/app/workspaces',
+    // The workspace source must be a directory that actually exists. The old
+    // hard-coded /var/data/workspaces does not exist on macOS, so Docker
+    // created an empty root-owned dir and every agent ran with an empty
+    // workspace (and, before agent-run.mjs set cwd, in the image's own
+    // /app source tree). Order: --workspace-mount > $AEGIS_WORKSPACE_SRC >
+    // the repo the daemon was launched from.
+    'workspace-mount': process.env.AEGIS_WORKSPACE_SRC
+      ? `${process.env.AEGIS_WORKSPACE_SRC}:/app/workspaces`
+      : `${process.cwd()}:/app/workspaces`,
     'nats-url': 'nats://localhost:4222',
   },
 });
