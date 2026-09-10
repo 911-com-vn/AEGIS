@@ -51,6 +51,75 @@ jobs:
       - name: Node preflight (staging permissions, workspace source)
         run: make healthcheck
 
+  migrations:
+    name: Migrations bootstrap a clean database
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        # pgvector, because 0009 runs CREATE EXTENSION vector.
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: aegis
+          POSTGRES_DB: aegis
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install postgresql-client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      # The whole point: prove the migration set can build a database from
+      # EMPTY. db/migrations/0010 could not (its sentinel INSERT referenced
+      # audit_chain_meta 18 lines before creating it), and two directories once
+      # offered conflicting knowledge_records definitions — neither was visible
+      # without actually migrating a clean database.
+      - name: Apply migrations to an empty database
+        env:
+          DATABASE_URL: postgres://postgres:aegis@localhost:5432/aegis
+        run: |
+          set -euo pipefail
+          db/migrations/run.sh
+          # Second run must be a no-op: proves idempotency, not just success.
+          db/migrations/run.sh
+          db/migrations/run.sh --check
+          db/migrations/run.sh --status
+
+      - name: Assert the columns the Go code reads exist
+        env:
+          PGPASSWORD: aegis
+        run: |
+          set -euo pipefail
+          # internal/knowledge/pg.go reads exactly these. If a retired or
+          # duplicate migration ever wins the CREATE TABLE IF NOT EXISTS race
+          # again, this fails instead of the Knowledge Plane failing at runtime.
+          for col in workspace_id vault body source embedding confidence token_count; do
+            psql -h localhost -U postgres -d aegis -tAc \
+              "SELECT 1 FROM information_schema.columns \
+               WHERE table_name='knowledge_records' AND column_name='$col'" | grep -q 1 \
+              || { echo "knowledge_records is missing column: $col"; exit 1; }
+          done
+          echo "knowledge_records matches internal/knowledge/pg.go"
+
+      # Nobody should be able to edit an applied migration unnoticed.
+      - name: Reject an edited (already-applied) migration
+        env:
+          DATABASE_URL: postgres://postgres:aegis@localhost:5432/aegis
+        run: |
+          set -euo pipefail
+          printf '\n-- tamper\n' >> db/migrations/0007_approvals.sql
+          if db/migrations/run.sh; then
+            echo "run.sh accepted an edited, already-applied migration"
+            exit 1
+          fi
+          git checkout -- db/migrations/0007_approvals.sql
+          echo "drift correctly refused"
+
   container-tests:
     name: Container isolation tests (docker:dind)
     runs-on: ubuntu-latest
