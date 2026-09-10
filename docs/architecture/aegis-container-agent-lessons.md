@@ -47,13 +47,19 @@
 | `agy`, `qodercli` | **Host CLI** | Chỉ có binary macOS |
 | `deepseek` | **API trực tiếp** (từ daemon) | Không cần CLI |
 
-Daemon phân luồng bằng danh sách `IN_IMAGE`:
+Daemon **không** phân luồng bằng một danh sách hard-code. Placement là một trường
+trong bảng chuẩn `node-daemon/executors/engine_matrix.mjs`, và daemon hỏi bảng đó:
 
 ```js
-const IN_IMAGE = ['claude', 'codex'];
-if (!IN_IMAGE.includes(engine)) { runCodingAgent(...); }   // host CLI
+import { runsInContainer } from './executors/engine_matrix.mjs';
+
+if (!runsInContainer(engine)) { runCodingAgent(...); }   // host CLI
 else { /* spawn worker container */ }
 ```
+
+> Ban đầu chỗ này là `const IN_IMAGE = ['claude', 'codex']`. Nó đã bị bỏ: thêm một
+> engine phải sửa hai nơi (bảng + switch), và `tests/integration/engine_matrix_test.mjs`
+> không thể đối chiếu một hằng số nằm rải rác. Placement giờ là dữ liệu, không phải code.
 
 **Bài học.**
 - Kiểm tra `file <binary>` **trước khi** thiết kế đường tích hợp. Đừng giả định CLI nào cũng có bản Linux.

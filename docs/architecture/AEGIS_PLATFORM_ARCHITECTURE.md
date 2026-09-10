@@ -422,6 +422,8 @@ Giữ nguyên quy ước `agent.*` đã triển khai, bổ sung nhóm ngân sác
 | | `run.tool.invoked` | `tool_name`, `args_digest` |
 | | `run.memory.hit` | `records`, `latency_ms` |
 | | `run.finished` / `run.failed` / `run.orphaned` | `exit_code`, `tokens`, `cost_usd` |
+| | `run.retry.attempted` | `attempt`, `next_attempt`, `max_attempts`, `reason`, `code`, `signal` |
+| | `run.retry.exhausted` | `attempts`, `reason` |
 | Approval | `approval.requested` | `command_hash`, `command_preview`, `risk` |
 | | `approval.decided` / `.expired` | `decision`, `decided_by`, `signature` |
 | Delegation | `delegation.issued` / `.rejected` | `child_principal`, `depth`, `reason` |
@@ -789,6 +791,56 @@ Human bấm nhầm thì tốn một run. Agent lỗi logic thì tốn cả nghì
 
 **Nút dừng khẩn:** `POST /tasks/{id}/cancel` và `POST /principals/{agt_id}/suspend` — đình chỉ ngay một agent principal: mọi run đang chạy bị SIGINT, mọi dispatch mới bị 403. **Human luôn phải có đường dừng nhanh hơn tốc độ agent sinh việc.**
 
+### 10.6. Chi phí theo thời gian chạy
+
+Ngân sách cũ chỉ đếm token. Một run treo ba tiếng **tốn 0 đồng trong sổ sách** dù nó
+đang giữ container, CPU và một slot trên node — đúng loại chi phí mà hạ tầng phải gánh.
+Claude Managed Agents tính cả *"session running time, at $0.08 per hour"*; AEGIS bổ sung
+dòng tương ứng.
+
+**Đơn vị.** Vẫn là **phần mười cent**, cùng đơn vị `spent_cents` (tên cột `_cents` là lịch
+sử, xem `0012_task_budget.sql`).
+
+| Thành phần | Giá trị |
+|---|---|
+| `RuntimeRate.TenthsPerHour` | `800` = $0.08/giờ — **đúng mức CMA công bố**, để so sánh được |
+| Làm tròn | **lên** (`ceil`). Làm tròn xuống cho phép vô số run ngắn chạy miễn phí |
+| Chặn | rate ≤ 1e6, thời lượng ≤ 1 năm, kết quả ≤ `maxCharge` |
+| Cột mới | `runtime_ms`, `runtime_charge_cents` trong `task_budget` (`0013_budget_runtime.sql`) |
+
+**`runtime_charge_cents` là TẬP CON của `spent_cents`**, không phải khoản cộng thêm —
+`spent_cents` vẫn là tổng có thẩm quyền mà điều kiện `WHERE` của `TryCharge` so sánh.
+Đọc sổ thì **không được cộng hai cột**.
+
+**Thứ tự có chủ đích:** `ChargeRuntime` gọi `TryCharge` (tiền) **trước**, ghi phần tách
+(runtime) **sau**. Nếu bước ghi thứ hai hỏng thì tổng vẫn đúng, chỉ phần phân bổ giữa
+model và thời gian bị lệch — hướng sai an toàn cho một trần chi tiêu. Một khoản 0 không
+gọi `TryCharge`, nên task chưa cấu hình ngân sách vẫn báo được run 0 giây.
+
+Tham chiếu: `internal/budget/runtime.go`, `internal/budget/runtime_test.go`.
+
+### 10.7. Chính sách quyền khai báo
+
+AEGIS đã có duyệt người lúc chạy, nhưng **không có cách khai báo trước câu trả lời** — nên
+mỗi lần gọi một tool đã tin cậy vẫn tốn một lượt hỏi. CMA cho khai báo `permission_policy`
+theo toolset, và mặc định MCP là `always_ask` để *"tool mới thêm vào server không tự chạy
+khi chưa được duyệt"*.
+
+`aegis_permissions.yaml` (cùng quy ước với `aegis_routing.yaml`) khai báo rule; tầng này
+chạy **trước** luồng approval, không thay thế nó:
+
+| | Quy tắc |
+|---|---|
+| 1 | Chỉ rule có `tool` khớp (chính xác hoặc `*`) **và** `match` là chuỗi con của lệnh mới được xét |
+| 2 | Rule **cụ thể nhất** thắng: có `match` > chỉ có `tool` > `tool: "*"` |
+| 3 | Cùng độ cụ thể: **`deny` > `ask` > `allow`** — thứ tự khai báo không đổi kết quả |
+| 4 | **Không rule nào khớp → `ask`.** Mặc định fail-closed: tool chưa ai viết rule, kể cả tool mới thêm vào server sau khi viết policy, không được chạy mà không hỏi |
+| 5 | `match` **phân biệt hoa thường** — shell coi `RM -RF` và `rm -rf` là hai lệnh khác nhau |
+| 6 | File thiếu **không phải lỗi** → policy rỗng → hỏi mọi thứ. Deployment chưa adopt giữ nguyên hành vi cũ |
+| 7 | `Validate()` chạy lúc load: decision sai làm **fail lúc khởi động**, không bao giờ âm thầm thành `allow` |
+
+Tham chiếu: `internal/approval/policy.go`, `internal/approval/policy_test.go`.
+
 ---
 ---
 
@@ -888,6 +940,84 @@ bước **staging/sync** mô tả ở §15.3.2, chạy **trước mỗi lần sp
 
 > Chi tiết đầy đủ, kèm 14 ca lỗi thực tế đã verify:
 > `docs/architecture/aegis-container-agent-lessons.md`.
+
+#### 11.2.2. Ranh giới credential
+
+CMA đặt ra chuẩn rất cao: token *"never reachable from the sandbox where Claude’s
+generated code runs"*, vì *"once an attacker has those tokens, they can spawn fresh,
+unrestricted sessions"*. AEGIS **không thể** đạt mức đó: CLI agent trong container chính
+là model client, nên nó buộc phải giữ credential. Hai lỗ hổng áp dụng được thì đã đóng:
+
+**1. Allowlist thay cho khớp tiền tố.** Daemon từng forward mọi biến khớp
+`/^(ANTHROPIC_|OPENAI_)/` — nên `ANTHROPIC_ADMIN_KEY`, `OPENAI_ORG_ID`, hay bất kỳ biến
+nào cùng tiền tố do tool khác export đều bị đẩy vào container. Nay nguồn duy nhất là
+`authEnv` của từng engine trong `engine_matrix.mjs`:
+
+| | Cơ chế |
+|---|---|
+| Nguồn | `authEnvFor(engine)` — khai báo trong ma trận engine, có test đối chiếu tài liệu |
+| Hàm | `pickEngineEnv(engine, env)` trong `node-daemon/env_allowlist.mjs` |
+| Mở rộng | `AEGIS_ENGINE_EXTRA_ENV` (danh sách ngăn cách phẩy), tên phải là định danh hợp lệ |
+| Engine lạ | Rơi về tập của engine mặc định — **không** phải "cho hết" |
+| Quan sát | `withheldCredentialNames()` liệt kê credential có trên node nhưng **không** đi qua |
+
+**2. Secret không rời ranh giới qua event stream.** Đây mới là rò rỉ thật: stdout của agent
+được forward **nguyên văn** vào envelope → NATS → gateway → SSE → **audit ledger, thứ không
+bao giờ bị xoá** (§15.2). Agent in `env` (hoặc bị prompt injection dụ in) là token nằm vĩnh
+viễn trong sổ. Nay mọi event đi qua **một điểm nghẽn duy nhất** trong `emitEnv`, nơi
+`secret_scrub.mjs` thay giá trị secret đã biết bằng `[REDACTED:<tên biến>]`.
+
+| Tính chất | Chi tiết |
+|---|---|
+| Chỉ thay **giá trị đã biết** | Không đoán theo mẫu → không có dương tính giả với văn bản thường |
+| Ngưỡng | Bỏ qua giá trị < 8 ký tự, tránh thay bừa chuỗi phổ biến |
+| Thứ tự | Secret **dài nhất trước**, để secret nằm trong secret không sót mảnh nào |
+| Độ sâu | `scrubDeep` đi cả object/array — TurnEvent chứa `messages[].content` |
+| Không dùng regex | `split`/`join`, nên secret chứa ký tự đặc biệt vẫn an toàn |
+
+> **Giới hạn nói thẳng:** đây là kiểm soát ở **đường ra**, không phải cách ly ở đường vào.
+> Prompt injection trong container vẫn đọc được credential và vẫn dùng được nó *bên trong*
+> sandbox. Cái đã đóng là: credential không đi vào bản ghi vĩnh viễn, và tập credential được
+> cấp là tường minh thay vì theo tiền tố.
+
+Tham chiếu: `node-daemon/env_allowlist.mjs`, `node-daemon/secret_scrub.mjs`,
+`tests/integration/env_allowlist_test.mjs`, `tests/integration/secret_scrub_test.mjs`.
+
+#### 11.2.3. Hồi phục giữa dòng
+
+Blog CMA: *"if the container died, the harness caught the failure as a tool-call error …
+a new container could be reinitialized with a standard recipe"* — nên một sự cố hạ tầng
+không kết thúc session.
+
+**Lỗ hổng trước đây.** `streamWrapperEvents` phát `eof` khi stdout đóng, và daemon dịch
+`eof` thành `run.completed`. Hệ quả: **Docker không dựng nổi container** và **agent tự thoát
+mã 1** trông giống hệt nhau, và cả hai đều bị báo là hoàn thành. Mã thoát của tiến trình con
+đơn giản là không được đọc.
+
+**Cơ chế.** `run_recovery.mjs` phân loại mỗi lần thử:
+
+| Kết quả | Điều kiện | Hành động |
+|---|---|---|
+| `success` | `code === 0`, không signal | kết thúc |
+| `infra_failure` | `spawnError`, hoặc có signal, hoặc `code ∈ {125,126,127,137,143}` **và chưa có output** | thử lại |
+| `agent_failure` | còn lại | kết thúc, **không** thử lại |
+
+`125` = `docker run` lỗi · `137` = SIGKILL (thường OOM) · `143` = SIGTERM. **`sawOutput` là
+mấu chốt phân biệt**: container đã chạy agent rồi mới bị giết là lỗi agent, thử lại chỉ tốn
+thêm ngân sách mà vẫn lặp lại thất bại thật.
+
+**Vì sao thử lại có nghĩa.** Mỗi lần thử là **một container mới** (`--rm` đã xoá container
+cũ; tên container mang số lần thử để không đụng nhau), nhưng **cùng một `AEGIS_SESSION_ID`**.
+Điểm tựa là volume session cộng cờ resume của từng engine (§15.3): hội thoại tiếp nối chứ
+không bắt đầu lại. Một retry đổi session id sẽ âm thầm mở cuộc trò chuyện mới — có test riêng
+cho đúng điều đó.
+
+**Chặn.** `AEGIS_RUN_MAX_ATTEMPTS` (mặc định 3), backoff lũy tiến có trần
+(`AEGIS_RUN_RETRY_BASE_MS` 500 → `AEGIS_RUN_RETRY_MAX_MS` 8000), và **trần tổng thời gian**
+`AEGIS_RUN_RETRY_TOTAL_MS` (120000) để node hỏng không quay vòng spawn vô hạn. Quan sát qua
+`run.retry.attempted` / `run.retry.exhausted` (§5.2).
+
+Tham chiếu: `node-daemon/run_recovery.mjs`, `tests/integration/run_recovery_test.mjs`.
 
 ### 11.3. Chuẩn hoá image
 
