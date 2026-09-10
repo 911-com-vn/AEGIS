@@ -4,7 +4,9 @@ package router
 import (
 	"context"
 	"crypto/rand"
+	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/aegis/aegis/internal/approval"
@@ -30,7 +32,25 @@ import (
 // F5 augments the approval endpoint via the optional approvalDeps:
 // when supplied, the F5 variant (RegisterApprovalRoutesWithDeps) replaces
 // the F4 baseline so create-time notification + idempotency are wired.
-func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider, approvalDeps *ApprovalDeps, tb budget.TaskBudget) {
+// validTaskID enforces the documented shape for a caller-supplied task id.
+//
+// The task id is ALSO the budget key, so accepting an arbitrary string would
+// let one caller name a task that another caller is already spending against.
+func validTaskID(id string) bool {
+	if len(id) < 5 || len(id) > 128 || !strings.HasPrefix(id, "tsk_") {
+		return false
+	}
+	for _, r := range id[4:] {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider, approvalDeps *ApprovalDeps, tb budget.TaskBudget, runs *cluster.RunStateStore) {
 	if prov == nil {
 		prov = knowledge.Noop{}
 	}
@@ -56,6 +76,11 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 			IdempotencyKey string         `json:"idempotency_key,omitempty"`
 			NodeID         string         `json:"node_id,omitempty"`
 			CallbackURL    string         `json:"callback_url,omitempty"`
+			// TaskID lets several runs share one task. The task is the unit the
+			// budget, the delegation depth and the cancel-tree all operate on
+			// (arch 10.5), so a caller that wants those to span runs has to be
+			// able to name it. Omitted => a fresh task for this run.
+			TaskID string `json:"task_id,omitempty"`
 			// BudgetUSD is the task's spend ceiling in dollars. Optional; zero
 			// means "no ceiling recorded", which is not the same as "unlimited"
 			// enforcement - unbudgeted tasks simply cannot be charged.
@@ -128,12 +153,38 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 		} else {
 			delete(ctxMap, "grounding")
 		}
-		taskID := "tsk_" + newULID()
+		taskID := body.TaskID
+		if taskID == "" {
+			taskID = "tsk_" + newULID()
+		} else if !validTaskID(taskID) {
+			return c.Status(fiber.StatusBadRequest).SendString(`{"error":"task_id must match tsk_[A-Za-z0-9_]+"}`)
+		}
 		// Record the ceiling BEFORE the run is enqueued, so the very first
 		// run.finished event already has a limit to charge against. Setting it
 		// after enqueue would let a fast run finish uncharged.
+		//
+		// A task that ALREADY has a ceiling keeps it. Otherwise a second run
+		// could raise the limit its own task is being held to, which is exactly
+		// the direction an over-spending agent would want. Lowering is also
+		// refused, so the rule stays simple and one-directional: first writer
+		// sets it, the operator changes it (a separate admin path).
 		if tb != nil && body.BudgetUSD > 0 {
-			tb.SetLimit(taskID, budget.TenthsFromUSD(body.BudgetUSD))
+			if existing := tb.Limit(taskID); existing > 0 {
+				log.Printf("router: task %s already has a ceiling of %d tenths; ignoring budget_usd=%v on this dispatch", taskID, existing, body.BudgetUSD)
+			} else {
+				tb.SetLimit(taskID, budget.TenthsFromUSD(body.BudgetUSD))
+			}
+		}
+		// Register the run in the task tree at dispatch, not on first event:
+		// otherwise GET /tasks/:id reports an empty tree for a run the caller
+		// has just been told was accepted.
+		if runs != nil {
+			runs.SetRecord(cluster.RunRecord{
+				RunID:       runID,
+				TaskID:      taskID,
+				WorkspaceID: body.WorkspaceID,
+				Status:      cluster.RunQueued,
+			})
 		}
 		task := queue.DispatchTask{
 			WorkspaceID: body.WorkspaceID,
@@ -197,14 +248,124 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 		}))(c)
 	})
 
-	// GET /api/v1/tasks/:id — run tree + budget spent
+	// GET /api/v1/tasks/:id — the run tree plus what the task has spent.
+	//
+	// A task is the unit the budget, the delegation depth and the cancel-tree
+	// all operate on (arch 10.5), so this is the endpoint an operator looks at
+	// to answer "what is this task doing and what is it costing me".
 	api.Get("/tasks/:id", func(c fiber.Ctx) error {
-		return c.Status(fiber.StatusNotImplemented).SendString(`{"error":"tasks not yet implemented"}`)
+		taskID := c.Params("id")
+		if runs == nil {
+			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"run store not configured"}`)
+		}
+		records := runs.ListByTask(taskID)
+
+		var limit, spent int
+		if tb != nil {
+			limit = tb.Limit(taskID)
+			spent = tb.Spent(taskID)
+		}
+		// A task nobody has ever seen is a 404, not an empty 200: otherwise a
+		// typo in the id looks like a task that exists and has done nothing.
+		if len(records) == 0 && limit == 0 {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + taskID})
+		}
+
+		// Every run of a task shares a workspace, so authorisation is a single
+		// check. A caller who cannot see that workspace must not learn the task
+		// exists, so this is a 404 rather than a 403.
+		ws := ""
+		for _, r := range records {
+			if r.WorkspaceID != "" {
+				ws = r.WorkspaceID
+				break
+			}
+		}
+		if ws != "" {
+			principal, _ := auth.PrincipalFrom(c)
+			if !principal.HasWorkspaceAccess(ws) {
+				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + taskID})
+			}
+		}
+
+		counts := map[string]int{}
+		for _, r := range records {
+			counts[r.Status]++
+		}
+		runtimeMs, runtimeTenths := 0, 0
+		if ra, ok := tb.(budget.RuntimeAccounting); ok {
+			var ms int64
+			ms, runtimeTenths = ra.RuntimeTotals(taskID)
+			runtimeMs = int(ms)
+		}
+		remaining := 0
+		if limit > 0 {
+			remaining = limit - spent
+			if remaining < 0 {
+				remaining = 0
+			}
+		}
+		return c.JSON(fiber.Map{
+			"task_id":       taskID,
+			"workspace_id":  ws,
+			"runs":          records,
+			"run_count":     len(records),
+			"status_counts": counts,
+			"budget": fiber.Map{
+				"limit_tenths":     limit,
+				"spent_tenths":     spent,
+				"remaining_tenths": remaining,
+				"runtime_ms":       runtimeMs,
+				"runtime_tenths":   runtimeTenths,
+			},
+		})
 	})
 
-	// POST /api/v1/tasks/:id/cancel — cancel run tree
+	// POST /api/v1/tasks/:id/cancel — stop the whole task.
 	api.Post("/tasks/:id/cancel", func(c fiber.Ctx) error {
-		return c.Status(fiber.StatusNotImplemented).SendString(`{"error":"cancel not yet implemented"}`)
+		taskID := c.Params("id")
+		if runs == nil {
+			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"run store not configured"}`)
+		}
+		records := runs.ListByTask(taskID)
+		if len(records) == 0 {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + taskID})
+		}
+		ws := ""
+		for _, r := range records {
+			if r.WorkspaceID != "" {
+				ws = r.WorkspaceID
+				break
+			}
+		}
+		principal, _ := auth.PrincipalFrom(c)
+		if ws != "" && !principal.HasWorkspaceAccess(ws) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + taskID})
+		}
+
+		// Only live runs are cancelled and counted. A run that already
+		// completed is not "killed" by a later cancel, and re-publishing a
+		// cancel for it would be noise on the wire.
+		killed := 0
+		for _, r := range records {
+			if cluster.Terminal(r.Status) {
+				continue
+			}
+			if err := EmitRunCancel(c.Context(), ws, r.RunID); err != nil {
+				log.Printf("router: task %s run.cancel for %s failed: %v", taskID, r.RunID, err)
+			}
+			runs.SetRecord(cluster.RunRecord{RunID: r.RunID, Status: cluster.RunCancelled})
+			killed++
+		}
+		if err := EmitTaskCancelled(c.Context(), ws, taskID, principal.ID, killed); err != nil {
+			log.Printf("router: task %s cancelled event failed: %v", taskID, err)
+		}
+		return c.JSON(fiber.Map{
+			"task_id":      taskID,
+			"cancelled_by": principal.ID,
+			"runs_killed":  killed,
+			"runs_total":   len(records),
+		})
 	})
 
 	// F5: when approval deps are supplied, mount the F5 approval variant

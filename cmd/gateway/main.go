@@ -194,7 +194,7 @@ func NewApp(cfg Config) *App {
 			}
 		}
 
-		router.RegisterRoutes(app, hub, enq, idem, idp, ledger, nil, prov, approvalDeps, cfg.TaskBudget)
+		router.RegisterRoutes(app, hub, enq, idem, idp, ledger, nil, prov, approvalDeps, cfg.TaskBudget, runStore)
 
 		// Wire MCP WebSocket surface (Task 11).
 		router.RegisterMCPRoutes(app, hub, idp, nil)

@@ -841,6 +841,46 @@ chạy **trước** luồng approval, không thay thế nó:
 
 Tham chiếu: `internal/approval/policy.go`, `internal/approval/policy_test.go`.
 
+### 10.8. Bề mặt task — nơi ngân sách và cây run gặp nhau
+
+`task_id` là đơn vị mà **ngân sách**, **độ sâu uỷ quyền** và **cây cancel** cùng
+khoá vào (§10.5). Nhưng cho tới nay nó chỉ tồn tại bên trong: mỗi lần dispatch mint
+một `tsk_` mới, và không có endpoint nào đọc được. Hai route `/tasks/:id` giờ đã có
+thật thay vì trả 501.
+
+**`task_id` do caller cấp.** `POST /api/v1/runs` nhận `task_id` tuỳ chọn; bỏ trống thì
+mint mới như cũ. Có nó thì nhiều run mới chia sẻ được **một trần ngân sách** — không có
+nó thì "task" chỉ là bí danh của "run" và mô hình ngân sách trong spec không dùng được.
+
+| Quy tắc | Lý do |
+|---|---|
+| `task_id` phải khớp `tsk_[A-Za-z0-9_]+` | Nó **cũng là khoá ngân sách**; nhận chuỗi tuỳ ý nghĩa là caller này đặt tên trùng task caller khác đang tiêu |
+| Trần **chỉ được đặt một lần**, bởi lần dispatch đầu tiên | Nếu run sau ghi đè được thì agent tiêu quá tay chỉ cần dispatch lại với `budget_usd` lớn hơn — nó tự nâng trần của chính mình |
+| Hạ trần cũng bị từ chối | Giữ luật **một chiều** cho dễ suy luận; đổi trần là việc của đường admin riêng |
+| Lần dispatch thứ hai xin trần khác → **ghi log** rồi bỏ qua | Từ chối im lặng là kiểu hỏng tệ nhất |
+| Run được ghi vào cây **lúc dispatch**, không phải lúc có event đầu tiên | Không thì `GET /tasks/:id` báo cây rỗng cho một run vừa được trả 202 |
+
+**`GET /api/v1/tasks/:id`** trả cây run + ngân sách: `runs[]`, `run_count`,
+`status_counts`, và khối `budget` (`limit_tenths`, `spent_tenths`, `remaining_tenths`,
+`runtime_ms`, `runtime_tenths`).
+
+**`POST /api/v1/tasks/:id/cancel`** chỉ huỷ và đếm các run **còn sống**; run đã
+`COMPLETED`/`FAILED` không bị coi là "bị giết" và không nhận thêm `run.cancel` thừa.
+Phát `task.cancelled` (`cancelled_by`, `runs_killed`) — bản ghi **quyết định**, để người
+quan sát biết *vì sao* một loạt run dừng lại thay vì tự suy từ việc chúng biến mất.
+
+**Uỷ quyền.** Mọi run của một task chia sẻ một workspace (nguồn của `run.cancel` và của
+`task.cancelled`). Caller không thấy workspace đó nhận **404**, không phải 403 — 403 sẽ
+xác nhận rằng id đó có thật.
+
+**Truy vết.** `RunStateStore` giờ giữ `task_id` + `workspace_id` cạnh status, kèm chỉ
+mục theo task để liệt kê không phải quét toàn bộ. Một run **không bao giờ** nằm dưới hai
+task: chỉ mục cũ bị gỡ khi task đổi, vì một mục cũ sót lại sẽ khiến cancel của task này
+chạm vào run của task kia.
+
+Tham chiếu: `internal/cluster/run_state.go`, `internal/router/http_router.go`,
+`tests/unit/gateway/task_endpoints_test.go`.
+
 ---
 ---
 

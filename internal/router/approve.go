@@ -12,6 +12,7 @@ package router
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/nats-io/nats.go"
 )
@@ -67,6 +68,32 @@ func EmitRunCancelWith(_ context.Context, c NatsCancelClient, workspaceID, runID
 	}
 	subject := "aegis.v1." + workspaceID + ".run.cancel"
 	return c.Publish(subject, []byte(runID))
+}
+
+// EmitTaskCancelledWith publishes task.cancelled (arch 5.2) on the workspace's
+// task subject. Cancelling a task cascades run by run through
+// EmitRunCancelWith; this event records the DECISION, so an observer can tell
+// why a set of runs stopped instead of inferring it from their absence.
+func EmitTaskCancelledWith(_ context.Context, c NatsCancelClient, workspaceID, taskID, cancelledBy string, runsKilled int) error {
+	if c == nil {
+		return nil
+	}
+	payload, err := json.Marshal(map[string]any{
+		"task_id":      taskID,
+		"cancelled_by": cancelledBy,
+		"runs_killed":  runsKilled,
+	})
+	if err != nil {
+		return err
+	}
+	subject := "aegis.v1." + workspaceID + ".task." + taskID + ".cancelled"
+	return c.Publish(subject, payload)
+}
+
+// EmitTaskCancelled publishes on the package NATS client (wired by
+// WireNATSCancel). A no-op when no client is wired, as in dev.
+func EmitTaskCancelled(ctx context.Context, workspaceID, taskID, cancelledBy string, runsKilled int) error {
+	return EmitTaskCancelledWith(ctx, natsCancelClient, workspaceID, taskID, cancelledBy, runsKilled)
 }
 
 // EmitRunCancel publishes a run.cancel on the package's NATS client
