@@ -25,6 +25,7 @@ import { runCodingAgent } from './executors/coding_agent.mjs';
 import { runDeepSeek } from './executors/deepseek.mjs';
 import { buildAgentRunArgs, spawnContainer } from './container.mjs';
 import { streamWrapperEvents } from './interceptors/wrapper.mjs';
+import { syncClaudeStaging } from './claude_staging.mjs';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -179,12 +180,22 @@ const initPromise = (async () => {
           // §15.3: spawn the worker container running agent-run, with the
           // agent sessions volume mounted so the session persists.
           const workDir = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-run-'));
+          // Re-sync the host Claude config (skills/plugins/MCP) on EVERY
+          // dispatch, so an MCP server added on the Mac is picked up by this
+          // run. A run is a fresh container + fresh `claude` process, so
+          // there is no long-lived Claude Code to "restart" (arch §15.3).
+          let claudeConfigMount = process.env.AEGIS_CLAUDE_CONFIG_MOUNT || '';
+          try {
+            claudeConfigMount = syncClaudeStaging({ log: (m) => console.log(m) }).mount;
+          } catch (err) {
+            console.warn('aegis-node: claude staging sync failed:', err?.message ?? err);
+          }
           const agentArgs = buildAgentRunArgs({
             name: `aegis-${run_id}`,
             image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0',
             workspaceMount: argv['workspace-mount'],
             agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
-            claudeConfigMount: process.env.AEGIS_CLAUDE_CONFIG_MOUNT || '',
+            claudeConfigMount,
             network: 'bridge',
             env: Object.assign({
               AEGIS_ENGINE: engine,
