@@ -873,10 +873,22 @@ quan sát biết *vì sao* một loạt run dừng lại thay vì tự suy từ 
 `task.cancelled`). Caller không thấy workspace đó nhận **404**, không phải 403 — 403 sẽ
 xác nhận rằng id đó có thật.
 
-**Truy vết.** `RunStateStore` giờ giữ `task_id` + `workspace_id` cạnh status, kèm chỉ
-mục theo task để liệt kê không phải quét toàn bộ. Một run **không bao giờ** nằm dưới hai
-task: chỉ mục cũ bị gỡ khi task đổi, vì một mục cũ sót lại sẽ khiến cancel của task này
-chạm vào run của task kia.
+**Bền vững.** Run state nằm ở Postgres (`0014_run_state.sql`) khi có `AEGIS_PG_DSN`, và
+ở map trong process khi không có — kèm cảnh báo rằng cây task **sẽ mất khi restart**.
+Bảng giữ `task_id` + `workspace_id` cạnh status, có chỉ mục theo task nên liệt kê không
+phải quét toàn bộ.
+
+Ghi được **khử trùng lặp**: consumer thấy một event cho mỗi dòng output của agent, nên
+store chỉ ghi khi bản ghi *thực sự* đổi (QUEUED → RUNNING → kết thúc). Không có bước đó
+thì một run nói nhiều sẽ phát một UPDATE cho mỗi dòng nó in ra.
+
+**Vì sao phải bền.** Trước đây ngân sách, approval và audit ledger đều ở Postgres, còn
+run state thì không. Sự bất đối xứng đó là loại nguy hiểm: sau restart gateway vẫn thực
+thi đúng mọi trần chi tiêu trong khi đã mất hết ký ức về **run nào** đã tiêu số tiền đó —
+người vận hành nhìn thấy `spent_tenths` tăng dựa trên một danh sách run rỗng.
+
+Một run **không bao giờ** nằm dưới hai task: chỉ mục cũ bị gỡ khi task đổi, vì mục cũ sót
+lại sẽ khiến cancel của task này chạm vào run của task kia.
 
 Tham chiếu: `internal/cluster/run_state.go`, `internal/router/http_router.go`,
 `tests/unit/gateway/task_endpoints_test.go`.
@@ -1099,6 +1111,7 @@ Ba subsystem bền vững của control plane đều được chọn từ **mộ
 | Audit ledger | `audit.NewPostgresLedger` | `NoopLedger` + **cảnh báo to** |
 | Approval store | `approval.NewPostgresApprovalStore` | adapter no-op + **cảnh báo to** |
 | Task budget | `budget.NewPostgresTaskBudget` + `RunAccountant` | không thu tiền + **cảnh báo to** |
+| Run state | `cluster.NewPostgresRunStore` | map trong process + **cảnh báo to**: cây task **mất khi restart** |
 
 **Quy tắc bắt buộc: cấu hình rồi mà không kết nối được thì KHÔNG được khởi động.**
 `gatewayd` gọi `log.Fatalf` và thoát mã 1. Từ chối chạy là ồn ào; ghi nhận không gì cả
@@ -1124,6 +1137,8 @@ nhưng chưa từng có đồng nào được thu.
 | Duyệt bằng principal khác | `state = approved`, `decision_by = usr_approver`, đọc lại từ DB mới |
 | Tự phê duyệt | **403** — vẫn bị chặn đúng |
 | `run.completed` qua NATS | `spent_cents = 1301` = 500 (model $0.50) + 801 (runtime 1 giờ) |
+| Restart gateway, NATS **chết** | cây task vẫn còn — nguồn duy nhất có thể là Postgres |
+| Cùng phép thử, **không** Postgres | 404, cây mất — đúng như đối chứng |
 
 > Dòng audit đầu tiên **không thể xoá** — ledger là append-only theo thiết kế (S6). Đó là
 > hành vi đúng, không phải rác cần dọn.

@@ -254,6 +254,24 @@ func main() {
 		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - dispatch accepts a budget_usd but nothing is ever charged")
 	}
 
+	// Run state. The gateway already kept budgets, approvals and the audit
+	// ledger in Postgres, but run state was an in-process map - so a restart
+	// lost the task tree while every ceiling survived. The operator view then
+	// showed money being spent against run lists that no longer existed.
+	var runStore cluster.RunStore
+	if dsn != "" {
+		rs, err := cluster.NewPostgresRunStore(context.Background(), dsn)
+		if err != nil {
+			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the run store failed to open: %v", err)
+		}
+		runStore = rs
+		defer rs.Close()
+		log.Printf("gatewayd: run state -> postgres (task tree survives a restart)")
+	} else {
+		runStore = cluster.NewRunStateStore()
+		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - run state is in-process and the task tree is LOST on restart")
+	}
+
 	// F2 Task 7: node registry shared by the tunnel endpoint (node
 	// registration + heartbeat) and the dispatch worker (PickNode).
 	reg := cluster.NewRegistry()
@@ -273,6 +291,7 @@ func main() {
 		AuditLedger:      auditLedger,
 		TaskBudget:       taskBudget,
 		RunObserver:      runObserver,
+		RunStore:         runStore,
 		ApprovalWebhook:  webhookVerifier,
 	})
 
