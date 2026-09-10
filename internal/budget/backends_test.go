@@ -6,6 +6,7 @@ import (
 	"os"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -143,5 +144,70 @@ func TestRedisCycleDetectorIntegration(t *testing.T) {
 	}
 	if err := cd.Register(ctx, fp, "hello"); err != ErrCycleDetected {
 		t.Errorf("3rd: got %v want ErrCycleDetected", err)
+	}
+}
+
+// TestPostgresRuntimeAccounting exercises the migration-0013 path against the
+// real schema. Two properties matter, and both are asserted:
+//
+//  1. spent_cents stays the AUTHORITATIVE total and runtime_charge_cents is a
+//     SUBSET of it, not an extra charge. AddRuntime must therefore NOT move
+//     spent_cents — moving it would double-charge the task.
+//  2. the runtime columns accumulate across runs.
+func TestPostgresRuntimeAccounting(t *testing.T) {
+	dsn := os.Getenv("AEGIS_TEST_PG")
+	if dsn == "" {
+		t.Skip("set AEGIS_TEST_PG to run")
+	}
+	ctx := context.Background()
+	tb, err := NewPostgresTaskBudget(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tb.Close()
+
+	const task = "sk_test_pg_runtime"
+	resetTaskBudget(t, dsn, task)
+	tb.SetLimit(task, 10_000)
+
+	n, err := ChargeRuntime(ctx, tb, task, 30*time.Minute, DefaultRuntimeRate)
+	if err != nil {
+		t.Fatalf("ChargeRuntime: %v", err)
+	}
+	if n != 400 {
+		t.Fatalf("30 min at $0.08/h = 400 tenths, got %d", n)
+	}
+	if got := tb.Spent(task); got != 400 {
+		t.Fatalf("spent=%d want 400", got)
+	}
+	ms, tenths := tb.RuntimeTotals(task)
+	if wantMs := (30 * time.Minute).Milliseconds(); ms != wantMs || tenths != 400 {
+		t.Fatalf("runtime totals = (%d ms, %d tenths), want (%d, 400)", ms, tenths, wantMs)
+	}
+
+	// Recording more runtime must not move the money a second time.
+	if err := tb.AddRuntime(ctx, task, time.Hour, 800); err != nil {
+		t.Fatalf("AddRuntime: %v", err)
+	}
+	if got := tb.Spent(task); got != 400 {
+		t.Fatalf("AddRuntime must not re-charge spent_cents: spent=%d want 400", got)
+	}
+	ms2, tenths2 := tb.RuntimeTotals(task)
+	wantMs2 := (30 * time.Minute).Milliseconds() + (time.Hour).Milliseconds()
+	if ms2 != wantMs2 || tenths2 != 1200 {
+		t.Fatalf("runtime totals must accumulate: got (%d, %d), want (%d, 1200)", ms2, tenths2, wantMs2)
+	}
+
+	// A charge past the limit is refused and leaves BOTH sides untouched,
+	// which is the ordering ChargeRuntime guarantees (money first).
+	before, _ := tb.RuntimeTotals(task)
+	if _, err := ChargeRuntime(ctx, tb, task, 100*time.Hour, DefaultRuntimeRate); !errors.Is(err, ErrBudgetExceeded) {
+		t.Fatalf("want ErrBudgetExceeded, got %v", err)
+	}
+	if got := tb.Spent(task); got != 400 {
+		t.Fatalf("a rejected charge moved spent: %d", got)
+	}
+	if after, _ := tb.RuntimeTotals(task); after != before {
+		t.Fatalf("a rejected charge moved the runtime totals: %d -> %d", before, after)
 	}
 }

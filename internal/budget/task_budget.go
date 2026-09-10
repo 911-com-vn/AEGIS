@@ -47,6 +47,10 @@ type inMemBudget struct {
 	spent  map[string]int
 	warnCb func(string, int)
 	warned map[string]bool
+	// Runtime component, kept separately from spent so a caller can tell time
+	// from tokens (see runtime.go).
+	runtimeMs     map[string]int64
+	runtimeTenths map[string]int
 }
 
 // NewInMemoryTaskBudget returns a dev TaskBudget backed by process

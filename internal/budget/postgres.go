@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -84,3 +85,39 @@ func (p *PostgresTaskBudget) Limit(taskID string) int {
 // OnWarn is a no-op for the Postgres backend; the F5b Admin Console
 // Watch panel reads Spent() / Limit() periodically instead.
 func (p *PostgresTaskBudget) OnWarn(_ func(string, int)) {}
+
+// AddRuntime accumulates the runtime component for a task.
+//
+// It does NOT touch spent_cents: ChargeRuntime already charged the money
+// through TryCharge. runtime_charge_cents is a SUBSET of spent_cents recorded
+// so the console can show how much of the spend was time rather than tokens.
+// Adding it to spent_cents here would double-charge the task.
+//
+// Schema: db/migrations/0013_budget_runtime.sql.
+func (p *PostgresTaskBudget) AddRuntime(ctx context.Context, taskID string, d time.Duration, tenths int) error {
+	var ms int64
+	if d > 0 {
+		ms = d.Milliseconds()
+	}
+	if tenths < 0 {
+		tenths = 0
+	}
+	_, err := p.pool.Exec(ctx,
+		`UPDATE task_budget
+		    SET runtime_ms = runtime_ms + $2,
+		        runtime_charge_cents = runtime_charge_cents + $3,
+		        updated_at = now()
+		  WHERE task_id = $1`, taskID, ms, tenths)
+	return err
+}
+
+// RuntimeTotals returns the accumulated runtime milliseconds and the runtime
+// share of the spend. A missing row reads as (0, 0).
+func (p *PostgresTaskBudget) RuntimeTotals(taskID string) (int64, int) {
+	var ms int64
+	var tenths int
+	_ = p.pool.QueryRow(context.Background(),
+		`SELECT runtime_ms, runtime_charge_cents FROM task_budget WHERE task_id = $1`,
+		taskID).Scan(&ms, &tenths)
+	return ms, tenths
+}
