@@ -154,7 +154,7 @@ func (c *NatsConsumer) tryJetStream(nc *nats.Conn) (*nats.Subscription, error) {
 	// 4. Durable consumer. The server persists the per-subject
 	//    sequence; on restart the next Fetch resumes from where the
 	//    last successful ack stopped — that's the T2 guarantee.
-	sub, err := js.PullSubscribe(runEventsSubjects, runEventsConsumer, nats.PullMaxWaiting(1))
+	sub, err := js.PullSubscribe(runEventsSubjects, runEventsConsumer, nats.PullMaxWaiting(100))
 	if err != nil {
 		sub, err = js.Subscribe(runEventsSubjects, func(msg *nats.Msg) {
 			c.publishToHub(msg.Data)
@@ -212,8 +212,11 @@ func (c *NatsConsumer) consumeJetStream(sub *nats.Subscription) {
 			if errors.Is(err, nats.ErrTimeout) {
 				continue
 			}
-			log.Printf("nats_consumer: fetch: %v", err)
-			return
+			// Do NOT exit the consume loop on transient fetch errors
+			// (e.g. Exceeded MaxWaiting) — log and keep consuming so
+			// in-flight run events still reach the SSE hub.
+			log.Printf("nats_consumer: fetch: %v (retrying)", err)
+			continue
 		}
 		for _, msg := range msgs {
 			c.publishToHub(msg.Data)
