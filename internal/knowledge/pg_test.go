@@ -107,10 +107,13 @@ func findMigration(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Glob rather than hard-code the version prefix: migrations are renumbered
+	// when their order has to be corrected, and a test that pins the number
+	// breaks for a reason that has nothing to do with the code under test.
 	for i := 0; i < 8; i++ {
-		p := filepath.Join(dir, "db", "migrations", "0008_knowledge_records.sql")
-		if _, err := os.Stat(p); err == nil {
-			return p
+		matches, _ := filepath.Glob(filepath.Join(dir, "db", "migrations", "*_knowledge_records.sql"))
+		if len(matches) > 0 {
+			return matches[0]
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -118,6 +121,6 @@ func findMigration(t *testing.T) string {
 		}
 		dir = parent
 	}
-	t.Fatal("0008_knowledge_records.sql not found")
+	t.Fatal("db/migrations/*_knowledge_records.sql not found")
 	return ""
 }
