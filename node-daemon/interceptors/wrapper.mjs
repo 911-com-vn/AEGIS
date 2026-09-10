@@ -111,3 +111,36 @@ export function streamWrapperEvents(child, onEvent) {
     onEvent({ kind: 'error', error: err.message });
   });
 }
+
+/**
+ * Resolve once the child process has actually exited.
+ *
+ * `streamWrapperEvents` reports `eof` when stdout closes, which says nothing
+ * about WHY the process ended — a container that Docker refused to start and an
+ * agent that exited 1 both look like a closed stdout. `run_recovery.mjs` needs
+ * the exit code, the signal, and whether any output was produced at all, so
+ * this watcher supplies exactly those.
+ *
+ * Safe to call alongside streamWrapperEvents: this only listens for process
+ * lifecycle events and never consumes the streams.
+ *
+ * @param {object} child  Node child_process handle
+ * @returns {Promise<{code: number|null, signal: string|null, spawnError: string|null, sawOutput: boolean}>}
+ */
+export function watchChild(child) {
+  return new Promise((resolve) => {
+    let sawOutput = false;
+    let settled = false;
+    const done = (v) => {
+      if (settled) return;
+      settled = true;
+      resolve(v);
+    };
+    // A spawn failure (docker binary missing) can happen before any stream
+    // exists, so every listener is optional-chained.
+    child.stdout?.on("data", () => { sawOutput = true; });
+    child.stderr?.on("data", () => { sawOutput = true; });
+    child.on("error", (err) => done({ code: null, signal: null, spawnError: err?.message ?? String(err), sawOutput }));
+    child.on("close", (code, signal) => done({ code: code ?? null, signal: signal ?? null, spawnError: null, sawOutput }));
+  });
+}

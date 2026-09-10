@@ -24,7 +24,8 @@ import { createEventBuffer } from './event_buffer.mjs';
 import { runCodingAgent } from './executors/coding_agent.mjs';
 import { runDeepSeek } from './executors/deepseek.mjs';
 import { buildAgentRunArgs, spawnContainer } from './container.mjs';
-import { streamWrapperEvents } from './interceptors/wrapper.mjs';
+import { streamWrapperEvents, watchChild } from './interceptors/wrapper.mjs';
+import { runWithRecovery, retryPolicyFromEnv } from './run_recovery.mjs';
 import { syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { runsInContainer } from './executors/engine_matrix.mjs';
 import { mkdtempSync } from 'node:fs';
@@ -191,6 +192,18 @@ const initPromise = (async () => {
             emitEnv('failed', { status: 'FAILED', error: e.error || '' });
           }
         };
+        // Container runs decide their terminal event AFTER the process exits,
+        // because only then can an infrastructure fault be told apart from an
+        // agent fault (run_recovery.mjs). Emitting "completed" on stdout close,
+        // as the host/API paths do, would report a killed container as success.
+        const onAgentStreamEvent = (e) => {
+          const kind = e.kind === 'raw_stdout' ? 'stdout' : e.kind;
+          if (kind === 'stdout' || kind === 'turn_event') {
+            emitEnv('stdout', e.event ?? (e.line ? { line: e.line } : {}));
+          } else if (kind === 'error') {
+            console.warn(`aegis-node: run ${run_id} stream error: ${e.error}`);
+          }
+        };
         // DeepSeek V4.1 Flash -> direct OpenAI-compatible chat-completions API.
         if (engine === 'deepseek') {
           console.log(`aegis-node: run ${run_id} engine=deepseek (API)`);
@@ -214,22 +227,50 @@ const initPromise = (async () => {
           } catch (err) {
             console.warn('aegis-node: claude staging sync failed:', err?.message ?? err);
           }
-          const agentArgs = buildAgentRunArgs({
-            name: `aegis-${run_id}`,
-            image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0',
-            workspaceMount: argv['workspace-mount'],
-            agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
-            claudeConfigMount,
-            network: 'bridge',
-            env: Object.assign({
-              AEGIS_ENGINE: engine,
-              AEGIS_PROMPT: prompt,
-              AEGIS_SESSION_ID: d.session_id || '',
-            }, pickEnv(/^(ANTHROPIC_|OPENAI_)/)),
+          // One attempt = one fresh container. The daemon does NOT reuse a
+          // container across attempts, and it passes the SAME session id every
+          // time: the session volume plus each engine's resume flag are what
+          // let a retry continue the conversation instead of restarting it
+          // (arch §15.3). Container names carry the attempt number so a
+          // still-terminating container cannot collide with its replacement.
+          const policy = retryPolicyFromEnv();
+          const runAttempt = async ({ attempt }) => {
+            const agentArgs = buildAgentRunArgs({
+              name: `aegis-${run_id}-a${attempt}`,
+              image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0',
+              workspaceMount: argv['workspace-mount'],
+              agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
+              claudeConfigMount,
+              network: 'bridge',
+              env: Object.assign({
+                AEGIS_ENGINE: engine,
+                AEGIS_PROMPT: prompt,
+                AEGIS_SESSION_ID: d.session_id || '',
+              }, pickEnv(/^(ANTHROPIC_|OPENAI_)/)),
+            });
+            console.log(`aegis-node: container attempt ${attempt}/${policy.maxAttempts} for ${run_id} engine=${engine}`);
+            const child = await spawnContainer(agentArgs);
+            const watched = watchChild(child);
+            streamWrapperEvents(child, onAgentStreamEvent);
+            return await watched;
+          };
+          const result = await runWithRecovery({
+            attempt: runAttempt,
+            policy,
+            onEvent: ({ type, ...rest }) => emitEnv(type, rest),
           });
-          console.log(`aegis-node: spawned container ${run_id} engine=${engine}`);
-          const child = await spawnContainer(agentArgs);
-          streamWrapperEvents(child, onAgentEvent);
+          if (result.ok) {
+            emitEnv('completed', { status: 'COMPLETED', exit_code: 0, attempts: result.attempts });
+            console.log(`aegis-node: run ${run_id} completed (engine=${engine}, seq=${seq}, attempts=${result.attempts})`);
+          } else {
+            emitEnv('failed', {
+              status: 'FAILED',
+              error: result.reason,
+              exit_code: result.last?.code ?? null,
+              attempts: result.attempts,
+            });
+            console.log(`aegis-node: run ${run_id} failed (engine=${engine}, reason=${result.reason}, attempts=${result.attempts})`);
+          }
         }
       },
     });
