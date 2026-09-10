@@ -80,6 +80,9 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 		TaskID  string    `json:"task_id"`
 		CostUSD float64   `json:"cost_usd"`
 		At      time.Time `json:"occurred_at"`
+		// WorkspaceID is needed to authorise GET /tasks/:id and to address the
+		// run.cancel subject, so the record keeps it rather than guessing later.
+		WorkspaceID string `json:"workspace_id"`
 	}
 	if err := json.Unmarshal(data, &ev); err != nil {
 		log.Printf("nats_consumer: bad payload: %v", err)
@@ -91,13 +94,25 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	// Update run state from terminal/transition events (run.completed /
 	// run.failed / run.started). Consumed by GET /runs/:id.
 	if c.runStore != nil {
+		status := ""
 		switch ev.Type {
 		case "completed":
-			c.runStore.Set(ev.RunID, "COMPLETED")
+			status = cluster.RunCompleted
 		case "failed":
-			c.runStore.Set(ev.RunID, "FAILED")
+			status = cluster.RunFailed
 		case "stdout", "turn":
-			c.runStore.Set(ev.RunID, "RUNNING")
+			status = cluster.RunRunning
+		}
+		if status != "" {
+			// Record task and workspace alongside the status: the task tree is
+			// built from this, and an event can arrive before the dispatch
+			// handler has seen the run at all.
+			c.runStore.SetRecord(cluster.RunRecord{
+				RunID:       ev.RunID,
+				TaskID:      ev.TaskID,
+				WorkspaceID: ev.WorkspaceID,
+				Status:      status,
+			})
 		}
 	}
 	// Budget accounting rides the same event stream. It is called before the

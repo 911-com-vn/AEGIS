@@ -1,31 +1,150 @@
 package cluster
 
-import "sync"
+import (
+	"sort"
+	"sync"
+	"time"
+)
 
-// RunStateStore tracks the terminal/current status of each run
-// (QUEUED, RUNNING, COMPLETED, FAILED, ABORTED). In-memory for now;
-// a Postgres-backed store is F5.1+. Written by the NATS consumer on
-// run.completed/run.failed events, read by GET /runs/:id.
+// RunStateStore tracks what the gateway knows about each run: its current or
+// terminal status, and which task and workspace it belongs to.
+//
+// The task/workspace attribution is what makes GET /api/v1/tasks/:id possible.
+// Before it, the store held a bare runID -> status map, so the gateway could
+// answer "how is run X?" but not "what belongs to task X?" - and a task is the
+// unit the budget, the delegation depth and the cancel-tree all operate on
+// (arch 10.5).
+//
+// Still in-memory: a Postgres-backed store is a separate piece of work, and
+// this one is written by the NATS consumer on every run event.
 type RunStateStore struct {
-	mu     sync.RWMutex
-	states map[string]string
+	mu   sync.RWMutex
+	runs map[string]RunRecord
+	// byTask is an index so listing a task is not a scan of every run.
+	byTask map[string]map[string]struct{}
+}
+
+// RunRecord is one run as the gateway sees it.
+type RunRecord struct {
+	RunID       string    `json:"run_id"`
+	TaskID      string    `json:"task_id,omitempty"`
+	WorkspaceID string    `json:"workspace_id,omitempty"`
+	Status      string    `json:"status"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// Run statuses. Terminal ones are the states a cancel must not move again.
+const (
+	RunQueued    = "QUEUED"
+	RunRunning   = "RUNNING"
+	RunCompleted = "COMPLETED"
+	RunFailed    = "FAILED"
+	RunCancelled = "CANCELLED"
+	RunOrphaned  = "ORPHANED"
+)
+
+// Terminal reports whether a status is final, so a cancel does not resurrect a
+// run that already finished and stop counting it as killed.
+func Terminal(status string) bool {
+	switch status {
+	case RunCompleted, RunFailed, RunCancelled, RunOrphaned:
+		return true
+	}
+	return false
 }
 
 func NewRunStateStore() *RunStateStore {
-	return &RunStateStore{states: map[string]string{}}
+	return &RunStateStore{
+		runs:   map[string]RunRecord{},
+		byTask: map[string]map[string]struct{}{},
+	}
 }
 
-// Set records a run's status.
+// Set records a run's status, preserving any attribution already known for it.
+// Kept so a caller holding only a status does not have to reconstruct the rest.
 func (s *RunStateStore) Set(runID, status string) {
+	s.SetRecord(RunRecord{RunID: runID, Status: status})
+}
+
+// SetRecord records a run. Fields left empty are carried over from the existing
+// record, so an event that omits task_id does not erase attribution an earlier
+// event supplied.
+func (s *RunStateStore) SetRecord(rec RunRecord) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.states[runID] = status
+
+	prev := s.runs[rec.RunID]
+	if rec.TaskID == "" {
+		rec.TaskID = prev.TaskID
+	}
+	if rec.WorkspaceID == "" {
+		rec.WorkspaceID = prev.WorkspaceID
+	}
+	if rec.Status == "" {
+		rec.Status = prev.Status
+	}
+	rec.UpdatedAt = time.Now()
+	s.runs[rec.RunID] = rec
+
+	// Re-index when the task changes, so a run cannot appear under two tasks.
+	if prev.TaskID != "" && prev.TaskID != rec.TaskID {
+		if m := s.byTask[prev.TaskID]; m != nil {
+			delete(m, rec.RunID)
+			if len(m) == 0 {
+				delete(s.byTask, prev.TaskID)
+			}
+		}
+	}
+	if rec.TaskID != "" {
+		m := s.byTask[rec.TaskID]
+		if m == nil {
+			m = map[string]struct{}{}
+			s.byTask[rec.TaskID] = m
+		}
+		m[rec.RunID] = struct{}{}
+	}
 }
 
 // Get returns the run's status and whether it is known.
 func (s *RunStateStore) Get(runID string) (string, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	status, ok := s.states[runID]
-	return status, ok
+	rec, ok := s.runs[runID]
+	return rec.Status, ok
+}
+
+// Record returns the full record for a run.
+func (s *RunStateStore) Record(runID string) (RunRecord, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rec, ok := s.runs[runID]
+	return rec, ok
+}
+
+// ListByTask returns every run attributed to a task, oldest first. The order is
+// stable (UpdatedAt, then RunID) so a caller rendering a tree gets a
+// deterministic result rather than map iteration order.
+func (s *RunStateStore) ListByTask(taskID string) []RunRecord {
+	if taskID == "" {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ids := s.byTask[taskID]
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]RunRecord, 0, len(ids))
+	for id := range ids {
+		if rec, ok := s.runs[id]; ok {
+			out = append(out, rec)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
+			return out[i].UpdatedAt.Before(out[j].UpdatedAt)
+		}
+		return out[i].RunID < out[j].RunID
+	})
+	return out
 }
