@@ -26,7 +26,7 @@ func TestNatsConsumerFanout(t *testing.T) {
 	defer stop()
 
 	hub := stream.NewHub()
-	cons, err := gateway.StartNatsConsumer(ns.ClientURL, hub, cluster.NewRunStateStore())
+	cons, err := gateway.StartNatsConsumer(ns.ClientURL, hub, cluster.NewRunStateStore(), nil)
 	if err != nil {
 		t.Fatalf("StartNatsConsumer: %v", err)
 	}

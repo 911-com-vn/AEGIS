@@ -25,6 +25,7 @@ import (
 	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/config"
 	"github.com/aegis/aegis/internal/idempotency"
@@ -84,6 +85,14 @@ type Config struct {
 	// (POST /api/v1/webhooks/approvals). Optional; nil means the route
 	// is not mounted.
 	ApprovalWebhook *approval.WebhookVerifier
+
+	// TaskBudget is the per-task spend ceiling. When nil, dispatch accepts a
+	// budget in the request but has nowhere to record it, and no run is ever
+	// charged.
+	TaskBudget budget.TaskBudget
+	// RunObserver sees every run event off the wire. This is where the budget
+	// is charged (budget.NewRunAccountant). Nil disables accounting.
+	RunObserver budget.RunObserver
 }
 
 // NewApp constructs the Gateway HTTP application.
@@ -185,7 +194,7 @@ func NewApp(cfg Config) *App {
 			}
 		}
 
-		router.RegisterRoutes(app, hub, enq, idem, idp, ledger, nil, prov, approvalDeps)
+		router.RegisterRoutes(app, hub, enq, idem, idp, ledger, nil, prov, approvalDeps, cfg.TaskBudget)
 
 		// Wire MCP WebSocket surface (Task 11).
 		router.RegisterMCPRoutes(app, hub, idp, nil)
@@ -197,7 +206,7 @@ func NewApp(cfg Config) *App {
 		// Wire NATS subscription consumer (Task 8). Keep the consumer on App so
 		// it remains live after NewApp returns and can be closed on shutdown.
 		if cfgAny.NATSURL != "" {
-			cons, err := StartNatsConsumer(cfgAny.NATSURL, hub, runStore)
+			cons, err := StartNatsConsumer(cfgAny.NATSURL, hub, runStore, cfg.RunObserver)
 			if err != nil {
 				log.Printf("aegis-gateway: NATS consumer failed to start: %v (continuing without it)", err)
 			} else {

@@ -20,14 +20,15 @@ import (
 	"log"
 	"time"
 
+	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/nats-io/nats.go"
 )
 
 const (
-	runEventsStream    = "AEGIS_RUN_EVENTS"
-	runEventsSubjects  = "aegis.v1.*.run.>"
+	runEventsStream   = "AEGIS_RUN_EVENTS"
+	runEventsSubjects = "aegis.v1.*.run.>"
 	runEventsConsumer = "gateway_run_consumer"
 )
 
@@ -39,6 +40,10 @@ type NatsConsumer struct {
 	cancel   context.CancelFunc
 	hub      *stream.Hub
 	runStore *cluster.RunStateStore
+	// observer is optional. When set it sees every run event, which is where
+	// the task budget is charged (internal/budget/run_accounting.go). Nil
+	// keeps the consumer usable without accounting.
+	observer budget.RunObserver
 }
 
 // StartNatsConsumer connects to NATS at url and starts consuming
@@ -47,7 +52,7 @@ type NatsConsumer struct {
 // P1-F2-T2: uses a JetStream durable consumer with the (subject, seq)
 // cursor that the F2 spec requires. If JetStream is unavailable on the
 // server, falls back to core NATS with a loud warning log.
-func StartNatsConsumer(url string, hub *stream.Hub, runStore *cluster.RunStateStore) (*NatsConsumer, error) {
+func StartNatsConsumer(url string, hub *stream.Hub, runStore *cluster.RunStateStore, observer budget.RunObserver) (*NatsConsumer, error) {
 	nc, err := nats.Connect(url,
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(2*time.Second),
@@ -56,7 +61,7 @@ func StartNatsConsumer(url string, hub *stream.Hub, runStore *cluster.RunStateSt
 		return nil, fmt.Errorf("nats connect: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &NatsConsumer{ctx: ctx, cancel: cancel, hub: hub, runStore: runStore}
+	c := &NatsConsumer{ctx: ctx, cancel: cancel, hub: hub, runStore: runStore, observer: observer}
 	go c.run(nc)
 	return c, nil
 }
@@ -69,9 +74,12 @@ func (c *NatsConsumer) Close() {
 // the core-NATS paths; shared shape.
 func (c *NatsConsumer) publishToHub(data []byte) {
 	var ev struct {
-		RunID string `json:"run_id"`
-		Seq   int64  `json:"seq"`
-		Type  string `json:"type"`
+		RunID   string    `json:"run_id"`
+		Seq     int64     `json:"seq"`
+		Type    string    `json:"type"`
+		TaskID  string    `json:"task_id"`
+		CostUSD float64   `json:"cost_usd"`
+		At      time.Time `json:"occurred_at"`
 	}
 	if err := json.Unmarshal(data, &ev); err != nil {
 		log.Printf("nats_consumer: bad payload: %v", err)
@@ -92,6 +100,19 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 			c.runStore.Set(ev.RunID, "RUNNING")
 		}
 	}
+	// Budget accounting rides the same event stream. It is called before the
+	// hub publish so a slow subscriber cannot delay a charge, and Observe
+	// swallows its own errors: a NATS callback must not fail on accounting.
+	if c.observer != nil {
+		c.observer.Observe(budget.RunEvent{
+			RunID:      ev.RunID,
+			TaskID:     ev.TaskID,
+			Type:       ev.Type,
+			CostUSD:    ev.CostUSD,
+			OccurredAt: ev.At,
+		})
+	}
+
 	c.hub.Publish(stream.Event{
 		RunID: ev.RunID,
 		Seq:   int(ev.Seq),

@@ -11,6 +11,7 @@ import (
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/authz"
+	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/console"
 	"github.com/aegis/aegis/internal/idempotency"
@@ -29,7 +30,7 @@ import (
 // F5 augments the approval endpoint via the optional approvalDeps:
 // when supplied, the F5 variant (RegisterApprovalRoutesWithDeps) replaces
 // the F4 baseline so create-time notification + idempotency are wired.
-func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider, approvalDeps *ApprovalDeps) {
+func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider, approvalDeps *ApprovalDeps, tb budget.TaskBudget) {
 	if prov == nil {
 		prov = knowledge.Noop{}
 	}
@@ -55,8 +56,12 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 			IdempotencyKey string         `json:"idempotency_key,omitempty"`
 			NodeID         string         `json:"node_id,omitempty"`
 			CallbackURL    string         `json:"callback_url,omitempty"`
-			Engine         string         `json:"engine,omitempty"` // coding agent: claude|codex|agy
-			SessionID      string         `json:"session_id,omitempty"`
+			// BudgetUSD is the task's spend ceiling in dollars. Optional; zero
+			// means "no ceiling recorded", which is not the same as "unlimited"
+			// enforcement - unbudgeted tasks simply cannot be charged.
+			BudgetUSD float64 `json:"budget_usd,omitempty"`
+			Engine    string  `json:"engine,omitempty"` // coding agent: claude|codex|agy
+			SessionID string  `json:"session_id,omitempty"`
 		}
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(fiber.StatusBadRequest).SendString(`{"error":"invalid body"}`)
@@ -124,18 +129,24 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 			delete(ctxMap, "grounding")
 		}
 		taskID := "tsk_" + newULID()
+		// Record the ceiling BEFORE the run is enqueued, so the very first
+		// run.finished event already has a limit to charge against. Setting it
+		// after enqueue would let a fast run finish uncharged.
+		if tb != nil && body.BudgetUSD > 0 {
+			tb.SetLimit(taskID, budget.TenthsFromUSD(body.BudgetUSD))
+		}
 		task := queue.DispatchTask{
 			WorkspaceID: body.WorkspaceID,
 			PrincipalID: body.PrincipalID,
 			TaskID:      taskID,
 			// Tenant placeholder; F3.5 replaces with the real OIDC tenant claim.
-			TenantID: "tnt_default",
-			RunID:    runID,
-			Lane:     string(lane),
-			Prompt:   body.Prompt,
-			Engine:   body.Engine,
+			TenantID:  "tnt_default",
+			RunID:     runID,
+			Lane:      string(lane),
+			Prompt:    body.Prompt,
+			Engine:    body.Engine,
 			SessionID: body.SessionID,
-			Context:  ctxMap,
+			Context:   ctxMap,
 		}
 		if sched == nil {
 			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"scheduler not configured"}`)

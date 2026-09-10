@@ -14,6 +14,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/config"
@@ -222,6 +224,36 @@ func main() {
 		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - approval decisions are acknowledged but NOT persisted")
 	}
 
+	// Task budget + run accounting (F6 D8). The budget engine, its schema and
+	// its tests all existed, and NOTHING in a running gateway ever charged a
+	// cent: TryCharge had no production caller. The accountant closes the loop
+	// by charging from the run events the NATS consumer already sees, which is
+	// also why it needs no new subscription.
+	var taskBudget budget.TaskBudget
+	var runObserver budget.RunObserver
+	if dsn != "" {
+		tb, err := budget.NewPostgresTaskBudget(context.Background(), dsn)
+		if err != nil {
+			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the task budget failed to open: %v", err)
+		}
+		taskBudget = tb
+		defer tb.Close()
+		rate := budget.DefaultRuntimeRate
+		if v := os.Getenv("AEGIS_RUNTIME_TENTHS_PER_HOUR"); v != "" {
+			n, perr := strconv.Atoi(v)
+			switch {
+			case perr != nil || n < 0:
+				log.Printf("gatewayd: AEGIS_RUNTIME_TENTHS_PER_HOUR=%q is not a non-negative integer; keeping the default %d", v, rate.TenthsPerHour)
+			default:
+				rate = budget.RuntimeRate{TenthsPerHour: n}
+			}
+		}
+		runObserver = budget.NewRunAccountant(tb, rate)
+		log.Printf("gatewayd: task budget -> postgres (runtime %d tenths/hour)", rate.TenthsPerHour)
+	} else {
+		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - dispatch accepts a budget_usd but nothing is ever charged")
+	}
+
 	// F2 Task 7: node registry shared by the tunnel endpoint (node
 	// registration + heartbeat) and the dispatch worker (PickNode).
 	reg := cluster.NewRegistry()
@@ -239,6 +271,8 @@ func main() {
 		ApprovalRouting:  routingCfg,
 		ApprovalStore:    approvalStore,
 		AuditLedger:      auditLedger,
+		TaskBudget:       taskBudget,
+		RunObserver:      runObserver,
 		ApprovalWebhook:  webhookVerifier,
 	})
 

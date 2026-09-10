@@ -38,7 +38,7 @@ func newAnonymouslyBlockedApp(t *testing.T) *fiber.App {
 		"aegis-test",
 	)
 	app := fiber.New()
-	router.RegisterRoutes(app, hub, nil, idem, idp, audit.NoopLedger{}, nil, knowledge.Noop{}, nil)
+	router.RegisterRoutes(app, hub, nil, idem, idp, audit.NoopLedger{}, nil, knowledge.Noop{}, nil, nil)
 	return app
 }
 

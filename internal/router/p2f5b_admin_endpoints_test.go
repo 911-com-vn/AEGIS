@@ -24,7 +24,7 @@ func newP2F5BApp() *fiber.App {
 	app := fiber.New()
 	RegisterRoutes(app, nil, nil, nil, auth.NewMockProvider(
 		[]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test",
-	), audit.NoopLedger{}, nil, nil, nil)
+	), audit.NoopLedger{}, nil, nil, nil, nil)
 	return app
 }
 
