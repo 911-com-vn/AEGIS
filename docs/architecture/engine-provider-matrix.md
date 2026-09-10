@@ -1,0 +1,115 @@
+# AEGIS Engine × Provider Compatibility Matrix
+
+> **Test-enforced artifact.** `tests/integration/engine_matrix_test.mjs` asserts
+> that `node-daemon/executors/engine_matrix.mjs` agrees with the table below —
+> engine ids, placement, provider and wire API must all match. Adding or
+> changing an engine without updating **both** the module and this document
+> fails CI. Same contract style as `interceptor-matrix.md`.
+>
+> **Nguồn:** bài học triển khai thực tế trong
+> `aegis-container-agent-lessons.md` (§1 placement, §2 provider/wire-API).
+
+---
+
+## 1. Ma trận
+
+`placement` — **container** = chạy trong worker image (dưới §11.2 envelope) ·
+**host** = chạy trên máy node (chỉ có binary native) · **api** = daemon gọi HTTP API trực tiếp.
+
+| engine | placement | provider | wire_api | provider_env |
+|---|---|---|---|---|
+| claude | container | anthropic-compatible | anthropic-messages | ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, ANTHROPIC_MODEL |
+| codex | container | openai | responses | OPENAI_API_KEY, OPENAI_BASE_URL |
+| agy | host | vendor-native | vendor-native | — |
+| qodercli | host | qoder-account | vendor-native | — |
+| deepseek | api | deepseek | openai-chat-completions | DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL |
+
+## 2. Phiên làm việc (§15.3)
+
+Mọi engine **phải** tiếp nối hội thoại qua các prompt liên tiếp trong cùng
+`session_id`. Cờ resume khác nhau từng CLI:
+
+| engine | Phiên mới | Tiếp nối |
+|---|---|---|
+| claude | `claude -p --continue <prompt>` | `claude -p --resume <id> <prompt>` |
+| codex | `codex exec resume --last <prompt>` | `codex exec resume <id> <prompt>` |
+| agy | `agy --continue -p <prompt>` | `agy --conversation <id> -p <prompt>` |
+| qodercli | `qodercli -p --continue <prompt>` | `qodercli -p --resume <id> <prompt>` |
+| deepseek | (hội thoại mới) | lịch sử lưu ở `agent_sessions/<session_id>.json` |
+
+## 3. Vì sao placement lại chia như vậy
+
+| engine | Lý do |
+|---|---|
+| claude, codex | Có bản npm chạy Linux → cài được vào worker image, chạy dưới envelope §11.2 |
+| agy, qodercli | **Chỉ có binary native macOS (Mach-O)** → không thể chạy trong image Linux (`node:22-bookworm-slim`). Package npm `agy` tồn tại nhưng **rỗng, không có binary** |
+| deepseek | Không có CLI; gọi thẳng `/chat/completions` |
+
+> **Quy tắc quyết định:** kiểm tra `file <binary>` **trước** khi thiết kế đường
+> tích hợp. Có bản Linux ⇒ container. Chỉ có binary native ⇒ host CLI.
+> Không có CLI ⇒ API.
+
+## 4. Tương thích wire-API — chỗ dễ sai nhất
+
+Engine **không** nói cùng giao thức với mọi provider. Ma trận dưới đây là
+thứ phải kiểm tra **trước** khi nối một provider mới:
+
+| | anthropic-messages | responses | openai-chat-completions |
+|---|:---:|:---:|:---:|
+| **claude** | ✅ trực tiếp | — | — |
+| **codex** | — | ✅ trực tiếp | ❌ **cần proxy dịch** |
+| **deepseek adapter** | — | — | ✅ trực tiếp |
+
+**Ca thực tế đã gặp:**
+
+- **Claude + MiniMax → chạy trực tiếp.** MiniMax có endpoint Anthropic-compatible
+  (`https://api.minimax.io/anthropic`), nên chỉ cần `ANTHROPIC_BASE_URL` +
+  `ANTHROPIC_AUTH_TOKEN`.
+- **Codex + MiniMax → KHÔNG chạy được.** Codex CLI (từ 2026-02) đã **bỏ**
+  `wire_api = "chat"`, chỉ nhận `"responses"`; MiniMax chỉ expose
+  `/v1/chat/completions`. Muốn dùng phải có proxy dịch (LiteLLM/LM Studio).
+- **DeepSeek:** model id công khai là `deepseek-flash` và `deepseek-v4-pro`
+  — `deepseek-v4.1-flash` bị trả **400**. Tên sản phẩm ≠ model id.
+
+## 5. Credential — forward cả họ, không hard-code một key
+
+Daemon forward **toàn bộ** biến khớp `^(ANTHROPIC_|OPENAI_)` (và `DEEPSEEK_*`
+cho engine api) vào container. Lý do: một triển khai có thể xác thực bằng
+`ANTHROPIC_API_KEY` (Anthropic thật) **hoặc** `ANTHROPIC_AUTH_TOKEN` +
+`ANTHROPIC_BASE_URL` (gateway tương thích). Chỉ forward một key sẽ **âm thầm**
+mất cấu hình provider.
+
+> Đọc cấu hình thật của agent trên máy dev (`~/.claude/settings.json`,
+> `~/.codex/config.toml`) trước khi thiết kế đường truyền credential.
+
+## 6. Cách verify khi thêm engine/provider
+
+```bash
+# 1. Binary có bản Linux không?  (quyết định container hay host)
+file "$(which agy)"          # Mach-O 64-bit executable arm64  → host
+file "$(which claude)"       # script/node                  → container được
+
+# 2. Provider chấp nhận model id nào?
+curl -s "$BASE/models" -H "Authorization: Bearer $KEY"
+curl -s "$BASE/chat/completions" -H "Authorization: Bearer $KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"<id>","messages":[{"role":"user","content":"hi"}],"max_tokens":5}'
+
+# 3. Cờ resume thật của CLI
+claude --help | grep -E 'continue|resume'
+codex exec resume --help
+
+# 4. Bin MCP có trong image không?  (bắt buộc nếu engine dùng MCP)
+make verify-mcp-bins
+```
+
+## 7. Thêm engine mới — checklist
+
+1. Thêm một entry vào `ENGINES` trong `node-daemon/executors/engine_matrix.mjs`.
+2. Thêm **một dòng** vào bảng §1 và bảng §2 của tài liệu này.
+3. Nếu `placement = container`: thêm package vào `docker/Dockerfile.aegis-worker`
+   và vào `MCP_BINS` của `scripts/verify-mcp-bins.sh` nếu nó cung cấp MCP server.
+4. Thêm option vào dropdown engine của `docs/architecture/aegis-e2e-console.html`.
+5. `node --test tests/integration/engine_matrix_test.mjs` — phải xanh.
+
+> Không cần sửa `coding_agent.mjs` hay `daemon.mjs`: cả hai đọc từ ma trận.

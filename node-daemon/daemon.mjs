@@ -25,7 +25,8 @@ import { runCodingAgent } from './executors/coding_agent.mjs';
 import { runDeepSeek } from './executors/deepseek.mjs';
 import { buildAgentRunArgs, spawnContainer } from './container.mjs';
 import { streamWrapperEvents } from './interceptors/wrapper.mjs';
-import { syncClaudeStaging } from './claude_staging.mjs';
+import { syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
+import { runsInContainer } from './executors/engine_matrix.mjs';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -91,6 +92,20 @@ console.log(`aegis-node starting
   gateway-url:    ${argv['gateway-url']}
   workspace-mount: ${argv['workspace-mount']}
   nats-url:       ${argv['nats-url']}`);
+
+// Preflight: a bind mount succeeds even when the container uid cannot READ
+// the file (host ~/.claude.json is 0600), and Docker silently creates an empty
+// directory when a mount source is missing. Both only surface later as "the
+// agent has no MCP" / "the workspace is empty" — so say it now, loudly.
+{
+  const pre = verifyStagingReadability();
+  if (pre.ok) {
+    console.log(`aegis-node: staging preflight OK (${pre.checked.length} paths readable by uid 10001)`);
+  } else {
+    for (const p of pre.problems) console.warn(`aegis-node: staging preflight FAILED — ${p}`);
+    console.warn('aegis-node: run `node node-daemon/healthcheck.mjs`; see lessons §3.2');
+  }
+}
 
 // Per-arch §11.1: reconnect with exponential backoff + jitter.
 // Heartbeats: 10s (3 missed = run.orphaned per arch §11.1).
@@ -163,7 +178,8 @@ const initPromise = (async () => {
 
         // agy + engines not in the Linux image (MacOS binary) -> host CLI;
         // claude/codex ship in the worker image v2.0 -> container (arch §15.3).
-        const IN_IMAGE = ['claude', 'codex'];
+        // Placement comes from the canonical matrix (engine_matrix.mjs), so
+        // adding an engine updates one table instead of hunting for switches.
         const onAgentEvent = (e) => {
           const kind = e.kind === 'raw_stdout' ? 'stdout' : e.kind;
           if (kind === 'stdout' || kind === 'turn_event') {
@@ -181,7 +197,7 @@ const initPromise = (async () => {
           runDeepSeek(prompt, onAgentEvent, { sessionId: d.session_id });
           return;
         }
-        if (!IN_IMAGE.includes(engine)) {
+        if (!runsInContainer(engine)) {
           console.log(`aegis-node: run ${run_id} engine=${engine} (host CLI)`);
           runCodingAgent(engine, prompt, onAgentEvent, { sessionId: d.session_id });
         } else {

@@ -1,51 +1,23 @@
 // node-daemon/executors/coding_agent.mjs — invoke a real coding agent CLI
-// (Claude Code / Codex / AGY / QoderCLI) non-interactively and stream its output as
-// envelope events. The CLIs run on the HOST (the node daemon's machine).
+// (Claude Code / Codex / AGY / QoderCLI) non-interactively and stream its
+// output as envelope events.
 //
 // Session continuity (arch §15.3 resume + §3.1 session_id): consecutive
 // prompts in the SAME session must CONTINUE the agent's native session, not
-// start a fresh one. We use ---resume / ---continue / ---conversation.
+// start a fresh one — hence --resume / --continue / --conversation.
+//
+// The argv for every engine lives in engine_matrix.mjs, NOT in a switch here:
+// that table is the single source of truth mirrored by
+// docs/architecture/engine-provider-matrix.md and enforced by
+// tests/integration/engine_matrix_test.mjs.
 
 import { spawn } from 'node:child_process';
+import { engineCommand } from './engine_matrix.mjs';
 
-// Build the CLI args for an engine + optional sessionId.
-//   claude: claude -p (--resume <id> | --continue) <prompt>
-//   codex:  codex exec (resume <id> | --continue) <prompt>
-//   agy:    agy (--conversation <id> | --continue) -p <prompt>
-//   qodercli: qodercli -p (--resume <id> | --continue) <prompt>
+// Build the CLI args for an engine + optional sessionId. Delegates to the
+// canonical matrix so code and docs cannot drift apart.
 export function buildCodingAgentCommand(engine, prompt, sessionId) {
-  switch (engine) {
-    case 'claude':
-      return {
-        command: 'claude',
-        args: sessionId
-          ? ['-p', '--resume', sessionId, prompt]
-          : ['-p', '--continue', prompt],
-      };
-    case 'codex':
-      return {
-        command: 'codex',
-        args: sessionId
-          ? ['exec', 'resume', sessionId, prompt]
-          : ['exec', 'resume', '--last', prompt],
-      };
-    case 'agy':
-      return {
-        command: 'agy',
-        args: sessionId
-          ? ['--conversation', sessionId, '-p', prompt]
-          : ['--continue', '-p', prompt],
-      };
-    case 'qodercli':
-      return {
-        command: 'qodercli',
-        args: sessionId
-          ? ['-p', '--resume', sessionId, prompt]
-          : ['-p', '--continue', prompt],
-      };
-    default:
-      return { command: 'claude', args: ['-p', '--continue', prompt] };
-  }
+  return engineCommand(engine, prompt, sessionId);
 }
 
 /**
