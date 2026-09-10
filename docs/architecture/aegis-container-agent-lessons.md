@@ -26,6 +26,8 @@
 | 12 | SSE im lặng, run "treo" | NATS consumer thoát khi lỗi tạm thời | `5e4a43f` |
 | 13 | MCP mới thêm trên Mac không được nhận | Staging chỉ sync lúc daemon start | `f8c7a66` |
 | 14 | 69 container rác | Thiếu `--rm` | `f8c7a66` (vận hành) |
+| 15 | `codex` có trên PATH nhưng luôn throw | npm **âm thầm bỏ qua** aliased optional dep | `2f8aa47` |
+| 16 | Core code chứa connection string của tổ chức | Cấu hình nhúng thay vì do deployment cấp | `54e6cbd` |
 
 ---
 
@@ -196,6 +198,39 @@ docker run --rm --entrypoint sh company/aegis-worker:v2.0 -c 'which gitnexus cod
 
 Đừng tin tên package trên npm trùng với tên sản phẩm.
 
+### 3.4b. npm âm thầm bỏ qua aliased optional dependency
+
+**Triệu chứng.** `codex` **có** trên PATH nhưng mọi lệnh đều throw:
+
+```
+Error: Missing optional dependency @openai/codex-linux-arm64.
+Reinstall Codex: npm install -g @openai/codex@latest
+```
+
+**Nguyên nhân gốc.** `@openai/codex` phát hành binary nền tảng dưới dạng
+**aliased optional dependency**:
+
+```json
+"optionalDependencies": {
+  "@openai/codex-linux-arm64": "npm:@openai/codex@0.154.0-linux-arm64"
+}
+```
+
+Khi cài codex **cùng một lệnh npm** với bộ MCP package, npm **bỏ qua** optional
+dep này (đúng như thiết kế của npm: optional dep không cài được thì coi là
+thành công). Trên image sạch, cài **một mình** codex thì lại **hoạt động** —
+đó là bằng chứng cô lập được nguyên nhân.
+
+**Cách sửa.** Tách layer: CLI agent cài riêng, MCP package cài riêng
+(`2f8aa47`).
+
+**Bài học.**
+- `npm install -g` **thành công ≠ binary chạy được**. Luôn verify bằng cách
+  **chạy** binary, không chỉ `which`.
+- Optional dependency + alias là tổ hợp dễ bị bỏ qua nhất — nghi ngờ nó trước.
+- Đây chính là ca mà **cổng CI `verify-mcp-bins` bắt được ngay lần chạy đầu**
+  (§7) — bằng chứng rằng cổng đó đáng tồn tại.
+
 ### 3.5 Staging phải đồng bộ MỖI LẦN dispatch
 
 **Triệu chứng.** Thêm MCP trên Mac nhưng run tiếp theo vẫn không thấy.
@@ -205,6 +240,22 @@ docker run --rm --entrypoint sh company/aegis-worker:v2.0 -c 'which gitnexus cod
 **Cách sửa.** `claude_staging.mjs` + gọi `syncClaudeStaging()` **trước mỗi lần spawn container** (`f8c7a66`).
 
 **Bài học.** Với cấu hình có nguồn ở ngoài (host), **đồng bộ tại thời điểm dùng**, không phải tại thời điểm khởi động.
+
+### 3.6. Core code không được biết về tổ chức cụ thể nào
+
+**Triệu chứng.** `make lint` (T9) fail: `node-daemon/claude_staging.mjs` chứa
+token bị cấm và connection string của một database cụ thể.
+
+**Nguyên nhân gốc.** Bản năng "làm cho nó chạy" dẫn tới nhúng thẳng MCP server
+của deployment vào module core.
+
+**Cách sửa.** Đưa cấu hình ra **deployment**: `AEGIS_CONTAINER_MCP` (JSON inline)
+hoặc `AEGIS_CONTAINER_MCP_FILE` (đường dẫn file). Core code chỉ định nghĩa **cơ
+chế**, không định nghĩa **giá trị** (`54e6cbd`).
+
+**Bài học.** Khi cần một giá trị đặc thù của tổ chức, đó là tín hiệu phải thêm
+**điểm cấu hình**, không phải thêm hằng số. Lint T9 tồn tại đúng vì lý do này —
+hãy chạy `make lint` **trước khi** commit, đừng đợi CI.
 
 ---
 
