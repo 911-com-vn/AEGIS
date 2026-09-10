@@ -154,7 +154,13 @@ func (c *NatsConsumer) tryJetStream(nc *nats.Conn) (*nats.Subscription, error) {
 	// 4. Durable consumer. The server persists the per-subject
 	//    sequence; on restart the next Fetch resumes from where the
 	//    last successful ack stopped — that's the T2 guarantee.
-	sub, err := js.PullSubscribe(runEventsSubjects, runEventsConsumer, nats.PullMaxWaiting(100))
+	// No explicit PullMaxWaiting: the server default (512 outstanding fetch
+	// requests) is used for a NEW consumer, and because no value is requested,
+	// binding to an EXISTING consumer can never fail the config check.
+	// Requesting a different MaxWaiting than the live consumer holds makes
+	// nats.go refuse to bind, and the consumer then silently degrades to
+	// ephemeral core NATS.
+	sub, err := js.PullSubscribe(runEventsSubjects, runEventsConsumer)
 	if err != nil {
 		sub, err = js.Subscribe(runEventsSubjects, func(msg *nats.Msg) {
 			c.publishToHub(msg.Data)
