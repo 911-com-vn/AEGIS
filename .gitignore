@@ -36,3 +36,15 @@
 
 # Git worktrees (isolated feature checkouts)
 .worktrees/
+
+# Node dependencies (admin-console has its own rule above; this covers the rest)
+node_modules/
+
+# Python envs and secrets - never commit
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
