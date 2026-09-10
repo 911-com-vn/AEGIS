@@ -1049,6 +1049,48 @@ CMD ["node", "worker.js"]
 
 ---
 
+### 11.4. Mặc định production của gateway, và quy tắc fail-closed
+
+Ba subsystem bền vững của control plane đều được chọn từ **một biến duy nhất**,
+`AEGIS_PG_DSN`:
+
+| Subsystem | Có DSN | Không có DSN |
+|---|---|---|
+| Audit ledger | `audit.NewPostgresLedger` | `NoopLedger` + **cảnh báo to** |
+| Approval store | `approval.NewPostgresApprovalStore` | adapter no-op + **cảnh báo to** |
+| Task budget | `budget.NewPostgresTaskBudget` + `RunAccountant` | không thu tiền + **cảnh báo to** |
+
+**Quy tắc bắt buộc: cấu hình rồi mà không kết nối được thì KHÔNG được khởi động.**
+`gatewayd` gọi `log.Fatalf` và thoát mã 1. Từ chối chạy là ồn ào; ghi nhận không gì cả
+là im lặng — và im lặng là kiểu hỏng tệ nhất trong một hệ thống governance.
+
+**Vì sao phải viết ra thành quy tắc.** Trước đây `cmd/gatewayd` **không hề** set
+`Config.AuditLedger`, còn `cmd/gateway` rơi về `audit.NoopLedger{}` khi nó nil. Nghĩa là
+binary được chạy **vứt bỏ mọi event audit**, trong khi `aegis-cli audit verify` vẫn đọc
+được một ledger Postgres mà **không ai ghi vào**. Một bộ verify cho chuỗi không có người
+ghi thì tệ hơn không có verify, vì nó trông như bằng chứng. Cùng lúc, approval store là
+một adapter no-op: mọi quyết định của con người được trả 200 rồi biến mất. Và
+`TaskBudget.TryCharge` **không có caller production nào** — engine, schema và test đều có,
+nhưng chưa từng có đồng nào được thu.
+
+**Đo được sau khi nối dây** (Postgres thật, gateway thật):
+
+| Phép thử | Kết quả |
+|---|---|
+| DSN sai | tiến trình thoát mã **1**, không khởi động |
+| Request đã xác thực | `audit_ledger` nhận dòng **`ledger_seq = 1`** — dòng đầu tiên trong lịch sử bảng |
+| Request chưa xác thực | 401 và **không** ghi audit (auth chạy trước audit — đúng) |
+| Tạo approval | ghi vào bảng `approvals` thật |
+| Duyệt bằng principal khác | `state = approved`, `decision_by = usr_approver`, đọc lại từ DB mới |
+| Tự phê duyệt | **403** — vẫn bị chặn đúng |
+| `run.completed` qua NATS | `spent_cents = 1301` = 500 (model $0.50) + 801 (runtime 1 giờ) |
+
+> Dòng audit đầu tiên **không thể xoá** — ledger là append-only theo thiết kế (S6). Đó là
+> hành vi đúng, không phải rác cần dọn.
+
+**Chạy nền tảng không có Postgres vẫn hợp lệ** (dev, test, `NoopMemoryProvider` theo N2/N3):
+khi đó mọi thứ chạy no-op và **log nói rõ điều đó**. Điều bị cấm là *im lặng* degrade.
+
 ## 12. Profile A Executor — Business Ops
 
 ### 12.1. Quy trình
