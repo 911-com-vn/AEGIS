@@ -121,31 +121,36 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 			if err := a.Approve(decidedBy, req.Reason, c.Context()); err != nil {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 			}
-			// P1-C4: persist the state transition. Without this, the
-			// decision existed only in the local copy `a` and was discarded
-			// at function return. Migration 0008 removes the BEFORE UPDATE
-			// trigger that previously blocked this.
-			if err := store.Update(c.Context(), a); err != nil {
-				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "persist: " + err.Error()})
-			}
 			action = "approval.approve"
 		case "deny":
 			if err := a.Deny(decidedBy, req.Reason, c.Context()); err != nil {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 			}
-			if err := store.Update(c.Context(), a); err != nil {
-				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "persist: " + err.Error()})
-			}
 			action = "approval.deny"
-			// F4 design D4: rejection propagates as run.cancel via F7 NATS subject.
-			if a.RunID != "" {
-				_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
-			}
 		default:
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "decision must be approve|deny"})
 		}
+		// Audit BEFORE persisting, and fail closed — same contract as the F5
+		// variant below. See that block for the full rationale and the residual
+		// window. In short: migration 0008 removed the approvals triggers, so the
+		// ledger is the only record of the decision, and a decision it cannot
+		// record must not be reported as successful.
 		if ledger != nil {
-			_, _ = ledger.Append(c.Context(), auditEventFor(a, action, decidedBy))
+			if _, err := ledger.Append(c.Context(), auditEventFor(a, action, decidedBy)); err != nil {
+				return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+					"error": "audit ledger unavailable; decision not recorded",
+					"code":  "audit.unavailable",
+				})
+			}
+		}
+		// P1-C4: persist the state transition. Without this the decision existed
+		// only in the local copy `a` and was discarded at function return.
+		if err := store.Update(c.Context(), a); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "persist: " + err.Error()})
+		}
+		// F4 design D4: rejection propagates as run.cancel via F7 NATS subject.
+		if action == "approval.deny" && a.RunID != "" {
+			_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
 		}
 		return c.JSON(a)
 	})
@@ -349,27 +354,45 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 			if err := a.Approve(decidedBy, req.Reason, c.Context()); err != nil {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 			}
-			// P1-C4: persist the state transition.
-			if err := store.Update(c.Context(), a); err != nil {
-				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "persist: " + err.Error()})
-			}
 			action = "approval.approve"
 		case "deny":
 			if err := a.Deny(decidedBy, req.Reason, c.Context()); err != nil {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": err.Error()})
 			}
-			if err := store.Update(c.Context(), a); err != nil {
-				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "persist: " + err.Error()})
-			}
 			action = "approval.deny"
-			if a.RunID != "" {
-				_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
-			}
 		default:
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "decision must be approve|deny"})
 		}
+		// Audit BEFORE persisting, and fail closed.
+		//
+		// Migration db/migrations/0008_drop_immutable_triggers.sql dropped the
+		// BEFORE UPDATE/DELETE triggers on approvals, so the tamper-evident ledger
+		// is the only record of who decided what. A decision the ledger cannot
+		// record must not be reported as successful — and must not be persisted
+		// either. Appending first gives exactly that: an append failure leaves the
+		// approval untouched.
+		//
+		// Residual window (deliberate, and the safer direction): if the append
+		// succeeds but the persist below fails, the ledger holds an intent record
+		// for a decision that did not land, and the caller still receives 500.
+		// Over-recording beats an un-audited approval; closing it fully needs
+		// ApprovalStore.Update and audit.Ledger to share one transaction.
+		//
+		// A nil ledger (dev wiring) skips the append; production injects
+		// PostgresLedger.
 		if ledger != nil {
-			_, _ = ledger.Append(c.Context(), auditEventFor(a, action, decidedBy))
+			if _, err := ledger.Append(c.Context(), auditEventFor(a, action, decidedBy)); err != nil {
+				return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+					"error": "audit ledger unavailable; decision not recorded",
+					"code":  "audit.unavailable",
+				})
+			}
+		}
+		if err := store.Update(c.Context(), a); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "persist: " + err.Error()})
+		}
+		if action == "approval.deny" && a.RunID != "" {
+			_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
 		}
 		return c.JSON(a)
 	})
