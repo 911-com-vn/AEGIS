@@ -17,7 +17,7 @@
 // container runs `node /app/agent-run.mjs` once and exits. A new dispatch is
 // the restart.
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 
@@ -53,32 +53,45 @@ export function containerizeMcpServers(mcpServers) {
   return out;
 }
 
-/** MCP servers that exist only inside the container (npx-based, npm image). */
-export const CONTAINER_ONLY_MCP = Object.freeze({
-  'postgres-mcp-911sd': {
-    type: 'stdio',
-    // Direct bin (installed in the worker image), NOT `npx -y <pkg>`: npx
-    // resolves/downloads from the registry first, which under the container's
-    // --read-only rootfs stalls past Claude Code's MCP startup window and the
-    // server is silently dropped for that run.
-    command: 'mcp-server-postgres',
-    args: ['postgresql://postgres:<redacted>@<db-host>:5432/<db>'],
-    env: {},
-  },
-  'postgres-mcp': {
-    type: 'stdio',
-    command: 'mcp-server-postgres',
-    args: ['postgresql://postgres:<redacted>@<db-host>:5432/<db>'],
-    env: {},
-  },
-});
+/**
+ * MCP servers that exist ONLY inside the container, supplied by the DEPLOYMENT
+ * and never hard-coded here: core code must not carry org-specific names or
+ * connection strings (T9 lint, arch F0).
+ *
+ * Sources, first match wins:
+ *   - `AEGIS_CONTAINER_MCP`      inline JSON
+ *   - `AEGIS_CONTAINER_MCP_FILE` path to a JSON file
+ * Both hold `{ "<serverName>": { command, args, env? } }`.
+ *
+ * Use the **installed bin** (e.g. `mcp-server-postgres`) rather than
+ * `npx -y <pkg>`: npx resolves against the registry first, and under the
+ * container's `--read-only` rootfs that stalls past the agent's MCP startup
+ * window, so the server is silently dropped for the run (lessons §4.1).
+ *
+ * @param {object} [env]
+ * @returns {Record<string, object>}
+ */
+export function containerOnlyMcpServers(env = process.env) {
+  const inline = env.AEGIS_CONTAINER_MCP;
+  const file = env.AEGIS_CONTAINER_MCP_FILE;
+  try {
+    if (inline && inline.trim()) return JSON.parse(inline);
+    if (file && existsSync(file)) return JSON.parse(readFileSync(file, 'utf8'));
+  } catch (err) {
+    throw new Error(`claude-staging: cannot parse container MCP config: ${err.message}`);
+  }
+  return {};
+}
 
 /**
- * Merge host MCP servers (containerized) with the container-only ones.
+ * Merge host MCP servers (containerized) with the deployment-supplied
+ * container-only ones.
+ * @param {object} hostMcpServers
+ * @param {object} [extra] deployment-supplied servers
  * @returns the full mcpServers map for the container.
  */
-export function mergedMcpServers(hostMcpServers) {
-  return { ...containerizeMcpServers(hostMcpServers), ...CONTAINER_ONLY_MCP };
+export function mergedMcpServers(hostMcpServers, extra = {}) {
+  return { ...containerizeMcpServers(hostMcpServers), ...extra };
 }
 
 /**
@@ -98,13 +111,22 @@ export function syncClaudeStaging(opts = {}) {
   const settingsPath = join(home, 'settings.json');
 
   mkdirSync(stage, { recursive: true });
+  // The container's uid 10001 has no passwd entry, so only the "other" bits
+  // count. A pre-existing staging dir may be 0700 (e.g. created by mkdtemp),
+  // which mounts fine and then fails to read — force the mode here.
+  try {
+    chmodSync(stage, 0o755);
+  } catch { /* best effort: verifyStagingReadability reports it */ }
+
+  // Deployment-supplied container-only servers (never hard-coded in core code).
+  const extra = opts.extraMcpServers ?? containerOnlyMcpServers(env);
 
   // 1. .claude.json — copy host doc, then containerize its MCP command paths.
   let mcpSource = {};
   if (existsSync(claudeJsonPath)) {
     const doc = JSON.parse(readFileSync(claudeJsonPath, 'utf8'));
     mcpSource = doc.mcpServers || {};
-    doc.mcpServers = mergedMcpServers(mcpSource);
+    doc.mcpServers = mergedMcpServers(mcpSource, extra);
     writeFileSync(join(stage, 'claude.json'), JSON.stringify(doc, null, 2), { mode: 0o644 });
   }
 
@@ -112,7 +134,7 @@ export function syncClaudeStaging(opts = {}) {
   //    Claude Code finds servers either way it resolves them.
   if (existsSync(settingsPath)) {
     const s = JSON.parse(readFileSync(settingsPath, 'utf8'));
-    s.mcpServers = mergedMcpServers(mcpSource);
+    s.mcpServers = mergedMcpServers(mcpSource, extra);
     writeFileSync(join(stage, 'settings.json'), JSON.stringify(s, null, 2), { mode: 0o644 });
   }
 
@@ -122,7 +144,49 @@ export function syncClaudeStaging(opts = {}) {
     `${stage}/settings.json:/home/agent/.claude/settings.json:ro`,
   ].join('|');
 
-  const mcpServers = Object.keys(mergedMcpServers(mcpSource));
+  const mcpServers = Object.keys(mergedMcpServers(mcpSource, extra));
   log(`aegis-node: claude staging synced (${mcpServers.length} MCP servers: ${mcpServers.join(', ')})`);
   return { mount, mcpServers, synced: true };
+}
+
+/**
+ * Predict whether the container uid (10001) can actually READ the staged
+ * config. A successful bind mount is NOT proof of readability: the host
+ * `~/.claude.json` is 0600, which mounts fine and then fails with EACCES
+ * inside the container (lessons §3.2).
+ *
+ * Only the POSIX "other" bits matter, because uid 10001 has no matching entry
+ * in the container's passwd file.
+ *
+ * @param {{env?: object}} [opts]
+ * @returns {{ok: boolean, problems: string[], checked: string[]}}
+ */
+export function verifyStagingReadability(opts = {}) {
+  const env = opts.env || process.env;
+  const stage = stageDir(env);
+  const home = hostClaudeHome(env);
+  const problems = [];
+  const checked = [];
+
+  const need = (path, bit, what) => {
+    try {
+      const st = statSync(path);
+      checked.push(path);
+      if ((st.mode & bit) === 0) {
+        problems.push(`${what}: ${path} (mode ${(st.mode & 0o777).toString(8)})`);
+      }
+    } catch (err) {
+      problems.push(`${what}: ${path} — ${err.code ?? err.message}`);
+    }
+  };
+
+  // The container user must be able to ENTER these directories (x for other)…
+  need(stage, 0o001, 'staging dir not traversable by container uid 10001');
+  need(home, 0o001, 'host claude home not traversable by container uid 10001');
+  // …and READ every file that gets mounted (r for other).
+  need(join(stage, 'claude.json'), 0o004, 'staged claude.json not world-readable');
+  need(join(stage, 'settings.json'), 0o004, 'staged settings.json not world-readable');
+  need(join(home, 'settings.json'), 0o004, 'host settings.json not world-readable');
+
+  return { ok: problems.length === 0, problems, checked };
 }
