@@ -22,6 +22,7 @@ import { createTunnel } from './tunnel.mjs';
 import { createNatsClient } from './nats_client.mjs';
 import { createEventBuffer } from './event_buffer.mjs';
 import { runCodingAgent } from './executors/coding_agent.mjs';
+import { runDeepSeek } from './executors/deepseek.mjs';
 import { buildAgentRunArgs, spawnContainer } from './container.mjs';
 import { streamWrapperEvents } from './interceptors/wrapper.mjs';
 import { mkdtempSync } from 'node:fs';
@@ -165,6 +166,12 @@ const initPromise = (async () => {
             emitEnv('failed', { status: 'FAILED', error: e.error || '' });
           }
         };
+        // DeepSeek V4.1 Flash -> direct OpenAI-compatible chat-completions API.
+        if (engine === 'deepseek') {
+          console.log(`aegis-node: run ${run_id} engine=deepseek (API)`);
+          runDeepSeek(prompt, onAgentEvent, { sessionId: d.session_id });
+          return;
+        }
         if (!IN_IMAGE.includes(engine)) {
           console.log(`aegis-node: run ${run_id} engine=${engine} (host CLI)`);
           runCodingAgent(engine, prompt, onAgentEvent, { sessionId: d.session_id });
