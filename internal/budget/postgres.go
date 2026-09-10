@@ -8,18 +8,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// PostgresTaskBudget is the production TaskBudget. The schema is
-// managed externally (migrations/task_budget.sql):
+// PostgresTaskBudget is the production TaskBudget. Its schema lives in
+// db/migrations/0012_task_budget.sql — this comment previously pointed at
+// "migrations/task_budget.sql", a file that never existed, so the backend was
+// undeployable: the pool connected and every statement then failed with
+// 'relation "task_budget" does not exist'.
 //
-//   CREATE TABLE task_budget (
-//     task_id      TEXT PRIMARY KEY,
-//     limit_cents  BIGINT NOT NULL,
-//     spent_cents  BIGINT NOT NULL DEFAULT 0,
-//     updated_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-//   );
-//
-// Spending is updated via a single UPDATE that atomically checks the
-// limit; the row-level lock provides concurrency safety.
+// Spending is updated via a single UPDATE that atomically checks the limit;
+// the row-level lock provides concurrency safety. Two concurrent TryCharge
+// calls cannot both pass, because the second blocks on the row lock and
+// re-evaluates its WHERE clause against the committed value (covered by
+// TestPostgresTaskBudgetConcurrentCharges).
 type PostgresTaskBudget struct {
 	pool *pgxpool.Pool
 }
