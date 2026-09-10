@@ -1,0 +1,259 @@
+package approval
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/aegis/aegis/internal/capability"
+
+	// pgx stdlib driver, registered for database/sql. Same choice as
+	// internal/audit so the gateway needs one driver, not two.
+	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+// ErrApprovalNotFound is returned by Get/Update when no row matches. The
+// router maps it to 404; a nil Approval plus a nil error would have made a
+// missing approval indistinguishable from a zero-valued one.
+var ErrApprovalNotFound = errors.New("approval: not found")
+
+// PostgresApprovalStore is the production router.ApprovalStore.
+//
+// Before this existed the gateway ran approvalStoreAdapter, a no-op whose own
+// comment said it was there "so the F5 deps can be wired without requiring the
+// F5.1 PostgreSQL-backed store". The consequence was that the entire approval
+// workflow - the capability AEGIS claims as its differentiator - persisted
+// nothing: Create returned nil without writing, Update returned nil without
+// changing anything, and List always came back empty. A decision a human made
+// was acknowledged and then lost.
+//
+// Schema: db/migrations/0007_approvals.sql (table) and
+// db/migrations/0008_drop_immutable_triggers.sql (updated_at + the removal of
+// the BEFORE UPDATE triggers that made decision persistence impossible).
+type PostgresApprovalStore struct {
+	db *sql.DB
+}
+
+// NewPostgresApprovalStore opens the pool and verifies it can reach the
+// database, so a misconfigured DSN fails at startup rather than at the first
+// decision a human tries to make.
+func NewPostgresApprovalStore(ctx context.Context, dsn string) (*PostgresApprovalStore, error) {
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("approval/pg: open: %w", err)
+	}
+	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("approval/pg: ping: %w", err)
+	}
+	return &PostgresApprovalStore{db: db}, nil
+}
+
+// Close releases the pool.
+func (s *PostgresApprovalStore) Close() error { return s.db.Close() }
+
+// approvalColumns is shared by Get and List so the two can never drift apart.
+const approvalColumns = `approval_id, task_id, run_id, principal_id, workspace_id,
+	action, risk_class, payload, state, decision_by, decision_at, decision_reason,
+	expires_at, created_at`
+
+// Create persists a new approval request.
+//
+// Note on risk_class: the table CHECK allows only write.local, write.shared and
+// destructive. A "read" approval is intentionally unrepresentable - reading does
+// not need a human decision - so a caller that passes RiskRead gets a constraint
+// violation from the database rather than a row nothing will ever look at.
+func (s *PostgresApprovalStore) Create(ctx context.Context, a capability.Approval) error {
+	payload, err := json.Marshal(orEmptyPayload(a.Payload))
+	if err != nil {
+		return fmt.Errorf("approval/pg: marshal payload: %w", err)
+	}
+	expiresAt := a.ExpiresAt
+	if expiresAt.IsZero() {
+		return fmt.Errorf("approval/pg: approval %s has no expiry; an approval that never expires is a standing grant", a.ID)
+	}
+	createdAt := a.CreatedAt
+	if createdAt.IsZero() {
+		createdAt = time.Now()
+	}
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO approvals (approval_id, task_id, run_id, principal_id, workspace_id,
+		                       action, risk_class, payload, state, expires_at, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		a.ID, nullIfEmpty(a.TaskID), nullIfEmpty(a.RunID), a.PrincipalID, a.WorkspaceID,
+		a.Action, string(a.RiskClass), payload, string(a.State), expiresAt, createdAt)
+	if err != nil {
+		return fmt.Errorf("approval/pg: create %s: %w", a.ID, err)
+	}
+	return nil
+}
+
+// Get returns one approval by id.
+func (s *PostgresApprovalStore) Get(ctx context.Context, id string) (capability.Approval, error) {
+	row := s.db.QueryRowContext(ctx, `SELECT `+approvalColumns+` FROM approvals WHERE approval_id = $1`, id)
+	a, err := scanApproval(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return capability.Approval{}, ErrApprovalNotFound
+	}
+	if err != nil {
+		return capability.Approval{}, fmt.Errorf("approval/pg: get %s: %w", id, err)
+	}
+	return a, nil
+}
+
+// List returns approvals filtered by state and/or workspace. An empty state or
+// workspace means "no filter".
+//
+// Bounded on purpose: the pending queue is scanned by the escalation worker, and
+// an unbounded read would grow with the table. 500 is far above any realistic
+// pending queue and keeps a pathological table from exhausting memory.
+func (s *PostgresApprovalStore) List(ctx context.Context, state capability.ApprovalState, workspace string) ([]capability.Approval, error) {
+	q := `SELECT ` + approvalColumns + ` FROM approvals WHERE 1=1`
+	args := []any{}
+	if state != "" {
+		args = append(args, string(state))
+		q += fmt.Sprintf(" AND state = $%d", len(args))
+	}
+	if workspace != "" {
+		args = append(args, workspace)
+		q += fmt.Sprintf(" AND workspace_id = $%d", len(args))
+	}
+	q += " ORDER BY created_at DESC LIMIT 500"
+
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, fmt.Errorf("approval/pg: list: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]capability.Approval, 0, 16)
+	for rows.Next() {
+		a, err := scanApproval(rows)
+		if err != nil {
+			return nil, fmt.Errorf("approval/pg: scan: %w", err)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("approval/pg: rows: %w", err)
+	}
+	return out, nil
+}
+
+// Update persists a state transition.
+//
+// A missing row is an error, not a silent success. The no-op adapter returned
+// nil here, so a decision against an approval that had been deleted or never
+// written looked like it worked.
+func (s *PostgresApprovalStore) Update(ctx context.Context, a capability.Approval) error {
+	tag, err := s.db.ExecContext(ctx, `
+		UPDATE approvals
+		   SET state = $2, decision_by = $3, decision_at = $4, decision_reason = $5,
+		       updated_at = now()
+		 WHERE approval_id = $1`,
+		a.ID, string(a.State), nullIfEmpty(a.DecisionBy), nullTime(a.DecisionAt), nullIfEmpty(a.DecisionReason))
+	if err != nil {
+		return fmt.Errorf("approval/pg: update %s: %w", a.ID, err)
+	}
+	// pgx's stdlib driver returns (int64, error) from RowsAffected, unlike
+	// database/sql's own drivers.
+	n, raErr := tag.RowsAffected()
+	if raErr != nil {
+		return fmt.Errorf("approval/pg: update %s: rows affected: %w", a.ID, raErr)
+	}
+	if n == 0 {
+		return ErrApprovalNotFound
+	}
+	return nil
+}
+
+// PendingIDs lists the approvals the escalation worker still has to advance.
+// Ordering is oldest-first so the worker drains the queue in the order humans
+// are waiting on it.
+func (s *PostgresApprovalStore) PendingIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT approval_id FROM approvals WHERE state = $1 ORDER BY created_at ASC`,
+		string(capability.ApprovalPending))
+	if err != nil {
+		return nil, fmt.Errorf("approval/pg: pending: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("approval/pg: pending scan: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// scanRow is the subset of *sql.Row and *sql.Rows that scanApproval needs, so
+// one scanner serves both Get and List.
+type scanRow interface {
+	Scan(dest ...any) error
+}
+
+func scanApproval(r scanRow) (capability.Approval, error) {
+	var (
+		a          capability.Approval
+		taskID     sql.NullString
+		runID      sql.NullString
+		rc         string
+		payload    []byte
+		state      string
+		decisionBy sql.NullString
+		decisionAt sql.NullTime
+		reason     sql.NullString
+	)
+	err := r.Scan(&a.ID, &taskID, &runID, &a.PrincipalID, &a.WorkspaceID,
+		&a.Action, &rc, &payload, &state, &decisionBy, &decisionAt, &reason,
+		&a.ExpiresAt, &a.CreatedAt)
+	if err != nil {
+		return capability.Approval{}, err
+	}
+	a.TaskID = taskID.String
+	a.RunID = runID.String
+	a.RiskClass = capability.RiskClass(rc)
+	a.State = capability.ApprovalState(state)
+	a.DecisionBy = decisionBy.String
+	a.DecisionReason = reason.String
+	if decisionAt.Valid {
+		a.DecisionAt = decisionAt.Time
+	}
+	if len(payload) > 0 {
+		m := map[string]any{}
+		if err := json.Unmarshal(payload, &m); err != nil {
+			return capability.Approval{}, fmt.Errorf("unmarshal payload: %w", err)
+		}
+		a.Payload = m
+	}
+	return a, nil
+}
+
+func orEmptyPayload(m map[string]any) map[string]any {
+	if m == nil {
+		return map[string]any{}
+	}
+	return m
+}
+
+// nullIfEmpty writes NULL rather than an empty string, so `run_id IS NOT NULL`
+// stays a meaningful query.
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func nullTime(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t
+}

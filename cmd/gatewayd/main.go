@@ -34,6 +34,14 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
+// approvalStoreWithPending is what the gateway needs from an approval store:
+// the router.ApprovalStore surface plus the pending scan the escalation worker
+// drives. Both the Postgres store and the dev no-op satisfy it.
+type approvalStoreWithPending interface {
+	router.ApprovalStore
+	PendingIDs(ctx context.Context) ([]string, error)
+}
+
 // approvalStoreAdapter is the no-op ApprovalStore used by F5 so the F5 deps
 // (idempotency / notifier / routing / webhook receiver) can be wired into
 // the gateway without requiring the F5.1 PostgreSQL-backed store. It satisfies
@@ -164,6 +172,56 @@ func main() {
 		webhookVerifier = approval.NewWebhookVerifier(firstKey)
 	}
 
+	// Audit ledger (F3 S6). The append-only hash-chained ledger IS the chain
+	// of trust, so it must never degrade silently.
+	//
+	// Before this: cmd/gatewayd never set Config.AuditLedger, and
+	// cmd/gateway/main.go falls back to audit.NoopLedger{} when it is nil. The
+	// shipped binary therefore DISCARDED every audit event, while
+	// `aegis-cli audit verify` happily read a Postgres ledger that nothing
+	// ever wrote to. A verifier for a chain with no writer is worse than no
+	// verifier, because it looks like evidence.
+	//
+	// Fail-closed: a deployment that CONFIGURES a DSN and cannot reach it must
+	// not start. Refusing to boot is loud; recording nothing is silent.
+	//
+	// One DSN serves both Postgres-backed subsystems below, and the same rule
+	// applies to each: configured-but-unreachable is fatal, unconfigured is a
+	// loud warning. Nothing degrades to a no-op while claiming to work.
+	dsn := os.Getenv("AEGIS_PG_DSN")
+
+	var auditLedger audit.Ledger
+	if dsn != "" {
+		l, err := audit.NewPostgresLedger(context.Background(), dsn)
+		if err != nil {
+			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the audit ledger failed to open: %v", err)
+		}
+		auditLedger = l
+		defer l.Close()
+		log.Printf("gatewayd: audit ledger -> postgres (append-only, hash-chained)")
+	} else {
+		auditLedger = audit.NoopLedger{}
+		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - the audit ledger is a NO-OP and NOTHING is recorded")
+	}
+
+	// Approval store (F5.1). Same rule as the ledger, for the same reason. The
+	// no-op adapter this replaces acknowledged every human decision and stored
+	// none of them: Create/Update returned nil without touching the database,
+	// and List was always empty.
+	var approvalStore approvalStoreWithPending
+	if dsn != "" {
+		st, err := approval.NewPostgresApprovalStore(context.Background(), dsn)
+		if err != nil {
+			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the approval store failed to open: %v", err)
+		}
+		approvalStore = st
+		defer st.Close()
+		log.Printf("gatewayd: approval store -> postgres")
+	} else {
+		approvalStore = approvalStoreAdapter{}
+		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - approval decisions are acknowledged but NOT persisted")
+	}
+
 	// F2 Task 7: node registry shared by the tunnel endpoint (node
 	// registration + heartbeat) and the dispatch worker (PickNode).
 	reg := cluster.NewRegistry()
@@ -179,7 +237,8 @@ func main() {
 		ApprovalNotifier: newFanOutNotifier(emailNotifier, webhookNotifier),
 		ApprovalIdem:     idem,
 		ApprovalRouting:  routingCfg,
-		ApprovalStore:    approvalStoreAdapter{},
+		ApprovalStore:    approvalStore,
+		AuditLedger:      auditLedger,
 		ApprovalWebhook:  webhookVerifier,
 	})
 
@@ -219,10 +278,10 @@ func main() {
 	// note and exits — F5.1+ replaces the stub with a real Postgres-backed
 	// store that lists pending rows.
 	stageStore := approval.NewStageStore()
-	storeAdapter := approvalStoreAdapter{}
+	storeAdapter := approvalStore
 	source := &approval.SourceFromStore{
-		Store:  storeAdapter,
-		Stages: stageStore,
+		Store:    storeAdapter,
+		Stages:   stageStore,
 		BaseTime: func(string) time.Time { return time.Now() },
 	}
 	sink := &approval.SinkFromCallback{
@@ -231,13 +290,10 @@ func main() {
 			return nil
 		},
 	}
-	// Resolve the audit ledger. The gateway.Config struct owns the
-	// ledger but cmd/gatewayd doesn't currently have a reference; for
-	// the F5 escalation path the F5 design D5 transition callback
-	// writes through a noop ledger here, and F5.1+ wires the real
-	// one in. (P1-C5 added the audit.VerifyChain + cmd/aegis-cli
-	// audit verify CLI; this is the writer side of that path.)
-	escLedger := audit.NoopLedger{}
+	// The escalation transition writes to the SAME ledger the HTTP audit
+	// middleware writes to. It used to be a separate NoopLedger, which meant
+	// the auto-deny path recorded nothing even once the main ledger was real.
+	escLedger := auditLedger
 	transition := func(ctx context.Context, id string, from, to approval.Stage) {
 		// On StageAutoDeny: pull the approval, deny it, and publish a
 		// run.cancel on NATS. F4 design D4 + F7 interceptor.
