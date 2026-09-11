@@ -97,6 +97,7 @@ func (m *MockProvider) Verify(ctx context.Context, rawToken string) (Principal, 
 	if !pl.Principal.ExpiresAt.IsZero() && pl.Principal.ExpiresAt.Before(time.Now()) {
 		return Principal{}, ErrTokenExpired
 	}
+	FillDeptID(&pl.Principal)
 	return pl.Principal, nil
 }
 

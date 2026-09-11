@@ -33,8 +33,9 @@ func NewKeycloakProvider(ctx context.Context, issuer, audience string) (*Keycloa
 // keycloakClaims holds the OIDC IDToken standard fields plus the Keycloak
 // profile claims (email, preferred_username) we extract for Principal.
 type keycloakClaims struct {
-	Email             string `json:"email"`
-	PreferredUsername string `json:"preferred_username"`
+	Email             string   `json:"email"`
+	PreferredUsername string   `json:"preferred_username"`
+	Groups            []string `json:"groups"`
 }
 
 func (k *KeycloakProvider) Verify(ctx context.Context, rawToken string) (Principal, error) {
@@ -65,8 +66,10 @@ func (k *KeycloakProvider) Verify(ctx context.Context, rawToken string) (Princip
 		Kind:        KindHuman, // OIDC IDToken; agent auth in F4+
 		Email:       c.Email,
 		DisplayName: c.PreferredUsername,
+		Groups:      c.Groups,
 		ExpiresAt:   idTok.Expiry,
 	}
+	FillDeptID(&p)
 	if err := p.Validate(); err != nil {
 		return Principal{}, fmt.Errorf("principal invalid: %w", err)
 	}

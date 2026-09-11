@@ -36,6 +36,8 @@ type Principal struct {
 	// per spec §F5 S7 + §F6 D0.
 	Flags       []string
 	ExpiresAt   time.Time
+	// DeptID is the fair-share department (dpt_*). Empty until Verify/FillDeptID.
+	DeptID string
 }
 
 // HasWorkspaceAccess reports whether the principal can act on `workspaceID`.
@@ -57,6 +59,27 @@ func (p Principal) Validate() error {
 		return fmt.Errorf("invalid principal kind: %q", p.Kind)
 	}
 	return nil
+}
+
+var reDept = regexp.MustCompile(`^dpt_[a-z0-9_]+$`)
+
+// DeptFromGroups returns the first groups[i] matching ^dpt_[a-z0-9_]+$
+// (claim order, not sorted). Otherwise "dpt_default".
+func DeptFromGroups(groups []string) string {
+	for _, g := range groups {
+		if reDept.MatchString(g) {
+			return g
+		}
+	}
+	return "dpt_default"
+}
+
+// FillDeptID sets p.DeptID from Groups when it is empty.
+func FillDeptID(p *Principal) {
+	if p == nil || p.DeptID != "" {
+		return
+	}
+	p.DeptID = DeptFromGroups(p.Groups)
 }
 
 // IdentityProvider verifies a raw bearer token and returns the Principal.

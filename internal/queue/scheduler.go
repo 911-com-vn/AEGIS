@@ -43,6 +43,7 @@ type DispatchTask struct {
 	Engine  string         `json:"engine,omitempty"`
 	SessionID string       `json:"session_id,omitempty"`
 	Context map[string]any `json:"context,omitempty"`
+	DeptID    string       `json:"dept_id,omitempty"`
 }
 
 // Enqueuer is the dispatch enqueue surface. *Scheduler implements it.

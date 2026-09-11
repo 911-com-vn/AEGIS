@@ -199,6 +199,12 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 			SessionID: body.SessionID,
 			Context:   ctxMap,
 		}
+		if p, ok := auth.PrincipalFrom(c); ok {
+			task.DeptID = p.DeptID
+			if task.DeptID == "" {
+				task.DeptID = auth.DeptFromGroups(p.Groups)
+			}
+		}
 		if sched == nil {
 			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"scheduler not configured"}`)
 		}

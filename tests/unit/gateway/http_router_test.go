@@ -335,3 +335,41 @@ func TestDispatchStripsClientGroundingOnEmptyRetrieve(t *testing.T) {
 		t.Fatalf("client grounding leaked: %+v", rec.tasks[0].Context)
 	}
 }
+
+func TestDispatchStampsDeptIDFromBearerGroups(t *testing.T) {
+	hub := stream.NewHub()
+	idem := idempotency.NewInMemoryStore(24 * time.Hour)
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
+	rec := &enqueueRecorder{}
+	app := fiber.New()
+	router.RegisterRoutes(app, hub, rec, idem, idp, audit.NoopLedger{}, nil, nil, nil, nil, nil)
+
+	tok, err := idp.Issue(auth.Principal{
+		ID:         "usr_test",
+		Kind:       auth.KindHuman,
+		Workspaces: []string{"ws_x"},
+		Groups:     []string{"dpt_eng"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{
+		"workspace_id": "ws_x",
+		"principal_id": "usr_test",
+		"prompt":       "hello",
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if rec.tasks[0].DeptID != "dpt_eng" {
+		t.Fatalf("DeptID=%q want dpt_eng", rec.tasks[0].DeptID)
+	}
+}
