@@ -11,6 +11,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"log"
 	"os"
 	"os/signal"
@@ -398,12 +399,14 @@ func main() {
 	// subscribes to that subject and spawns a container for the run.
 	// Disabled when Redis or NATS is unavailable (dev mode).
 	var dispatchSrv *asynq.Server
+	var dispatchPub *queue.NatsDispatchPublisher
 	if cfg.RedisAddr != "" && cfg.NATSURL != "" {
 		disp := cluster.NewDispatcher(reg)
 		pub, err := queue.NewNatsDispatchPublisher(cfg.NATSURL)
 		if err != nil {
 			log.Printf("aegis-gateway: dispatch publisher failed (%v) — dispatch worker disabled", err)
 		} else {
+			dispatchPub = pub
 			handler := queue.NewDispatchHandler(disp, pub)
 			depts := queue.ParseDeptRoster(os.Getenv("AEGIS_FAIRSHARE_DEPTS"))
 			weights := queue.ParseDeptWeights(os.Getenv("AEGIS_FAIRSHARE_WEIGHTS"))
@@ -429,6 +432,48 @@ func main() {
 			dispatchSrv.Shutdown()
 		}
 	}()
+
+	if cfg.RedisAddr != "" {
+		insp := asynq.NewInspector(asynq.RedisClientOpt{Addr: cfg.RedisAddr})
+		ctrl := cluster.NewStandbyController("cluster", nil)
+		go func() {
+			defer insp.Close()
+			tick := time.NewTicker(30 * time.Second)
+			defer tick.Stop()
+			for {
+				select {
+				case <-mainCtx.Done():
+					return
+				case <-tick.C:
+					names, err := insp.Queues()
+					if err != nil {
+						log.Printf("standby: queues: %v", err)
+						continue
+					}
+					var stats []cluster.QueueStats
+					for _, name := range names {
+						info, err := insp.GetQueueInfo(name)
+						if err != nil {
+							continue
+						}
+						stats = append(stats, cluster.QueueStats{Name: name, Pending: info.Pending, Retry: info.Retry})
+					}
+					depth := cluster.SlowQueueDepth(stats)
+					sig := ctrl.Tick(depth, nil)
+					cluster.ApplyStandby(reg, sig)
+					if sig.Event == "" || dispatchPub == nil {
+						continue
+					}
+					for _, n := range reg.Online() {
+						payload, _ := json.Marshal(map[string]bool{"active": n.Active})
+						if err := dispatchPub.PublishRaw(cluster.StandbySubject(n.NodeID), payload); err != nil {
+							log.Printf("standby: nats %s: %v", n.NodeID, err)
+						}
+					}
+				}
+			}
+		}()
+	}
 
 	// Expose Prometheus /metrics using the default registry. The endpoint is
 	// anonymous per common convention; F3 can make it conditional on the

@@ -41,6 +41,14 @@ func (p *NatsDispatchPublisher) PublishDispatch(_ context.Context, nodeID string
 	return p.nc.Publish(subject, payload)
 }
 
+// PublishRaw publishes bytes on an arbitrary subject (standby flags).
+func (p *NatsDispatchPublisher) PublishRaw(subject string, payload []byte) error {
+	if p == nil || p.nc == nil {
+		return fmt.Errorf("nats publisher not configured")
+	}
+	return p.nc.Publish(subject, payload)
+}
+
 // Close closes the underlying NATS connection.
 func (p *NatsDispatchPublisher) Close() {
 	if p != nil && p.nc != nil {
