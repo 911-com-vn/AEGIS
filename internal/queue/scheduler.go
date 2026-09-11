@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 
 	"github.com/hibiken/asynq"
 )
@@ -121,7 +122,7 @@ func (s *Scheduler) Enqueue(_ context.Context, t DispatchTask) (string, error) {
 		return "", fmt.Errorf("marshal: %w", err)
 	}
 	job := asynq.NewTask(TypeName, payload,
-		asynq.Queue(LaneToPriorityQueueName(t.Lane)),
+		asynq.Queue(LaneDeptQueue(t.Lane, t.DeptID)),
 		asynq.TaskID(t.RunID),
 		asynq.MaxRetry(3),
 	)
@@ -145,4 +146,19 @@ func LaneToPriorityQueueName(lane string) string {
 	default:
 		return "fast"
 	}
+}
+
+var reDeptID = regexp.MustCompile(`^dpt_[a-z0-9_]+$`)
+
+// LaneDeptQueue is the F9.1 Asynq queue name {lane}:{dept}.
+func LaneDeptQueue(lane, dept string) string {
+	switch lane {
+	case "slow", "ops", "fast":
+	default:
+		lane = "fast"
+	}
+	if !reDeptID.MatchString(dept) {
+		dept = "dpt_default"
+	}
+	return lane + ":" + dept
 }

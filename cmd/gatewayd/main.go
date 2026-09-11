@@ -405,13 +405,13 @@ func main() {
 			log.Printf("aegis-gateway: dispatch publisher failed (%v) — dispatch worker disabled", err)
 		} else {
 			handler := queue.NewDispatchHandler(disp, pub)
+			depts := queue.ParseDeptRoster(os.Getenv("AEGIS_FAIRSHARE_DEPTS"))
+			weights := queue.ParseDeptWeights(os.Getenv("AEGIS_FAIRSHARE_WEIGHTS"))
 			dispatchSrv = asynq.NewServer(
 				asynq.RedisClientOpt{Addr: cfg.RedisAddr},
 				asynq.Config{
 					Concurrency: 10,
-					Queues: map[string]int{
-						"fast": 5, "ops": 3, "slow": 1,
-					},
+					Queues:      queue.BuildAsynqQueues(depts, weights),
 				},
 			)
 			mux := asynq.NewServeMux()
