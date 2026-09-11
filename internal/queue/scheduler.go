@@ -54,7 +54,12 @@ type Enqueuer interface {
 // TypeName is the Asynq task type discriminator.
 const TypeName = "dispatch:run"
 
-// Scheduler wraps Asynq Client + Inspector.
+// Scheduler wraps an Asynq Client.
+//
+// It has NO Inspector. This comment used to claim one, and F9.1 D6 needs queue
+// depth, so an implementer would have looked here and found nothing. Build one
+// with asynq.NewInspector(...) at the call site: it is deliberately not a field
+// of this struct because it needs its own Close().
 type Scheduler struct {
 	client *asynq.Client
 }
