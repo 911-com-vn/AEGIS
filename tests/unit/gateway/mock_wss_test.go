@@ -38,7 +38,7 @@ func startMockWSSNode(t *testing.T, reg *cluster.Registry) (url string, stop fun
 		_ = json.Unmarshal(msg, &id)
 		if id.NodeID != "" {
 			reg.Upsert(cluster.NodeStatus{
-				NodeID: id.NodeID, Online: true, ActiveLoad: 0,
+				NodeID: id.NodeID, Online: true, Active: true, ActiveLoad: 0,
 				LastHeartbeat: time.Now(),
 			})
 		}
@@ -52,7 +52,7 @@ func startMockWSSNode(t *testing.T, reg *cluster.Registry) (url string, stop fun
 					_ = c.WriteMessage(websocket.TextMessage, []byte(`{"kind":"heartbeat","ts":0}`))
 					if id.NodeID != "" {
 						reg.Upsert(cluster.NodeStatus{
-							NodeID: id.NodeID, Online: true, ActiveLoad: 0,
+							NodeID: id.NodeID, Online: true, Active: true, ActiveLoad: 0,
 							LastHeartbeat: time.Now(),
 						})
 					}

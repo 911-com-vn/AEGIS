@@ -53,17 +53,17 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry) {
 				switch msg.Kind {
 				case "identity":
 					nodeID = msg.NodeID
-					reg.Upsert(cluster.NodeStatus{NodeID: nodeID, Online: true, LastHeartbeat: time.Now()})
+					reg.Register(nodeID, time.Now())
 					log.Printf("aegis-gateway: node %s registered via tunnel", nodeID)
 				case "heartbeat":
 					if nodeID != "" {
-						reg.Upsert(cluster.NodeStatus{NodeID: nodeID, Online: true, LastHeartbeat: time.Now()})
+						reg.TouchHeartbeat(nodeID, time.Now())
 					}
 				}
 			}
 			// Connection closed: mark the node offline.
 			if nodeID != "" {
-				reg.Upsert(cluster.NodeStatus{NodeID: nodeID, Online: false, LastHeartbeat: time.Now()})
+				reg.SetOffline(nodeID, time.Now())
 				log.Printf("aegis-gateway: node %s offline (tunnel closed)", nodeID)
 			}
 		}))(c)

@@ -20,6 +20,9 @@ func (d *Dispatcher) PickNode(_ context.Context) (string, error) {
 	best := ""
 	bestLoad := -1
 	for _, s := range d.reg.Online() {
+		if !s.Active {
+			continue
+		}
 		if bestLoad < 0 || s.ActiveLoad < bestLoad {
 			bestLoad = s.ActiveLoad
 			best = s.NodeID

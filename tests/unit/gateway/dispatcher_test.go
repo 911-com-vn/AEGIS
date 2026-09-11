@@ -13,18 +13,21 @@ func TestDispatcherPicksLeastLoaded(t *testing.T) {
 	reg.Upsert(cluster.NodeStatus{
 		NodeID:    "node_a",
 		Online:    true,
+		Active:    true,
 		ActiveLoad: 3,
 		LastHeartbeat: time.Now(),
 	})
 	reg.Upsert(cluster.NodeStatus{
 		NodeID:    "node_b",
 		Online:    true,
+		Active:    true,
 		ActiveLoad: 0,
 		LastHeartbeat: time.Now(),
 	})
 	reg.Upsert(cluster.NodeStatus{
 		NodeID:    "node_c",
 		Online:    true,
+		Active:    true,
 		ActiveLoad: 7,
 		LastHeartbeat: time.Now(),
 	})
@@ -41,8 +44,8 @@ func TestDispatcherPicksLeastLoaded(t *testing.T) {
 
 func TestDispatcherSkipsOffline(t *testing.T) {
 	reg := cluster.NewRegistry()
-	reg.Upsert(cluster.NodeStatus{NodeID: "node_on", Online: true, ActiveLoad: 0, LastHeartbeat: time.Now()})
-	reg.Upsert(cluster.NodeStatus{NodeID: "node_off", Online: false, ActiveLoad: 0, LastHeartbeat: time.Now().Add(-1 * time.Hour)})
+	reg.Upsert(cluster.NodeStatus{NodeID: "node_on", Online: true, Active: true, ActiveLoad: 0, LastHeartbeat: time.Now()})
+	reg.Upsert(cluster.NodeStatus{NodeID: "node_off", Online: false, Active: true, ActiveLoad: 0, LastHeartbeat: time.Now().Add(-1 * time.Hour)})
 
 	disp := cluster.NewDispatcher(reg)
 	got, err := disp.PickNode(context.Background())
@@ -51,6 +54,20 @@ func TestDispatcherSkipsOffline(t *testing.T) {
 	}
 	if got != "node_on" {
 		t.Errorf("offline skipped: got %q want node_on", got)
+	}
+}
+
+func TestDispatcherSkipsInactive(t *testing.T) {
+	reg := cluster.NewRegistry()
+	reg.Upsert(cluster.NodeStatus{NodeID: "node_sleep", Online: true, Active: false, ActiveLoad: 0, LastHeartbeat: time.Now()})
+	reg.Upsert(cluster.NodeStatus{NodeID: "node_work", Online: true, Active: true, ActiveLoad: 5, LastHeartbeat: time.Now()})
+	disp := cluster.NewDispatcher(reg)
+	got, err := disp.PickNode(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "node_work" {
+		t.Fatalf("got %q", got)
 	}
 }
 

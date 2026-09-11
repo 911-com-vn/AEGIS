@@ -24,8 +24,8 @@ func (f *fakePublisher) PublishDispatch(_ context.Context, nodeID string, t Disp
 
 func TestDispatchHandlerPicksLeastLoaded(t *testing.T) {
 	reg := cluster.NewRegistry()
-	reg.Upsert(cluster.NodeStatus{NodeID: "node_a", Online: true, ActiveLoad: 3, LastHeartbeat: time.Now()})
-	reg.Upsert(cluster.NodeStatus{NodeID: "node_b", Online: true, ActiveLoad: 0, LastHeartbeat: time.Now()})
+	reg.Upsert(cluster.NodeStatus{NodeID: "node_a", Online: true, Active: true, ActiveLoad: 3, LastHeartbeat: time.Now()})
+	reg.Upsert(cluster.NodeStatus{NodeID: "node_b", Online: true, Active: true, ActiveLoad: 0, LastHeartbeat: time.Now()})
 	disp := cluster.NewDispatcher(reg)
 	pub := &fakePublisher{}
 	h := NewDispatchHandler(disp, pub)

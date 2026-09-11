@@ -13,6 +13,7 @@ type NodeStatus struct {
 	ActiveLoad   int       `json:"active_load"` // active tasks
 	LastHeartbeat time.Time `json:"last_heartbeat"`
 	Workspaces   []string  `json:"workspaces,omitempty"` // node's workspaces
+	Active       bool      `json:"active"`               // F9.1 standby; false = do not dispatch
 }
 
 // RunPlacement tracks which run is on which node. A run whose node
@@ -41,6 +42,59 @@ func (r *Registry) Upsert(s NodeStatus) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.nodes[s.NodeID] = s
+}
+
+// Register marks a node online. New nodes start Active=true; existing
+// nodes keep their Active flag.
+func (r *Registry) Register(nodeID string, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.nodes[nodeID]
+	if !ok {
+		r.nodes[nodeID] = NodeStatus{NodeID: nodeID, Online: true, Active: true, LastHeartbeat: now}
+		return
+	}
+	s.Online = true
+	s.LastHeartbeat = now
+	r.nodes[nodeID] = s
+}
+
+// TouchHeartbeat refreshes Online + LastHeartbeat without changing Active.
+func (r *Registry) TouchHeartbeat(nodeID string, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.nodes[nodeID]
+	if !ok {
+		return
+	}
+	s.Online = true
+	s.LastHeartbeat = now
+	r.nodes[nodeID] = s
+}
+
+// SetActive is the only production writer of Active. Unknown nodes are a no-op.
+func (r *Registry) SetActive(nodeID string, active bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.nodes[nodeID]
+	if !ok {
+		return
+	}
+	s.Active = active
+	r.nodes[nodeID] = s
+}
+
+// SetOffline marks the node offline without touching Active.
+func (r *Registry) SetOffline(nodeID string, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.nodes[nodeID]
+	if !ok {
+		return
+	}
+	s.Online = false
+	s.LastHeartbeat = now
+	r.nodes[nodeID] = s
 }
 
 // Get returns a copy of the node status.
