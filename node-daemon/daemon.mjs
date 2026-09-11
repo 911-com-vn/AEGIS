@@ -30,6 +30,7 @@ import { syncClaudeStaging, verifyStagingReadability } from './claude_staging.mj
 import { runsInContainer } from './executors/engine_matrix.mjs';
 import { pickEngineEnv } from './env_allowlist.mjs';
 import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.mjs';
+import { parseStandbyPayload, shouldSpawn, standbySubject } from './standby_gate.mjs';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -119,6 +120,7 @@ const buffer = createEventBuffer({
 // so the daemon runs in dev (no gateway, no NATS) without crashing.
 let tunnel;
 let nats;
+let active = true;
 const initPromise = (async () => {
   tunnel = createTunnel({
     url: argv['gateway-url'],
@@ -148,6 +150,10 @@ const initPromise = (async () => {
         // Subject MUST be aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch
         // (F1 D1 schema: aegis.v1.<ws>.<domain>.<node_id>.<run_id>.<type>).
         if (!/^aegis\.v1\.[a-z0-9_-]+\.run\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.dispatch$/.test(subject)) return;
+        if (!shouldSpawn(active)) {
+          console.warn('aegis-node: dropping dispatch (standby) subject=' + subject);
+          return;
+        }
         const d = JSON.parse(payload.toString());
         const { workspace_id, run_id, prompt } = d;
         const taskId = d.task_id || ('tsk_' + makeUlid());
@@ -281,6 +287,13 @@ const initPromise = (async () => {
             console.log(`aegis-node: run ${run_id} failed (engine=${engine}, reason=${result.reason}, attempts=${result.attempts})`);
           }
         }
+      },
+    });
+    nats.nc.subscribe(standbySubject(argv['node-id']), {
+      callback: (err, msg) => {
+        if (err) return;
+        const parsed = parseStandbyPayload(msg.data);
+        if (parsed) active = parsed.active;
       },
     });
   } catch (err) {
