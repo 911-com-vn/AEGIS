@@ -1146,6 +1146,82 @@ nhưng chưa từng có đồng nào được thu.
 **Chạy nền tảng không có Postgres vẫn hợp lệ** (dev, test, `NoopMemoryProvider` theo N2/N3):
 khi đó mọi thứ chạy no-op và **log nói rõ điều đó**. Điều bị cấm là *im lặng* degrade.
 
+### 11.5. Chiến lược interceptor: khả năng ≠ triển khai
+
+`interceptor-matrix.md` mô tả **khả năng** — mỗi chiến lược *có thể* làm gì.
+Nhưng trước đây **không có gì nói chiến lược nào đang thật sự chạy**, và daemon
+cũng **không hề đọc bảng**: `daemon.mjs` gọi thẳng `streamWrapperEvents` cho mọi
+engine. Hệ quả là bảng ghi `hook` cho claude và `proxy` cho codex, test cưỡng chế
+bảng khớp tài liệu **xanh**, còn hành vi trên đường truyền thì ngược lại.
+
+Đây đúng lớp lỗi đã gặp ở spec F9.1 (tài liệu nói có Inspector, code thì không):
+**một hợp đồng kiểm bảng-khớp-tài-liệu không thể bắt được runtime bỏ qua cả hai.**
+
+**Cách sửa — tách hai câu hỏi thành hai hàm:**
+
+| Hàm | Trả lời | Nguồn |
+|---|---|---|
+| `selectInterceptor(engine)` | **khả năng**: chiến lược nào hợp, làm được gì | `interceptor-matrix.md` + `interceptor_matrix_test.mjs` |
+| `planDispatch(engine)` | **thực thi**: lần dispatch tới daemon sẽ làm gì | `dispatch_plan_test.mjs` |
+
+`daemon.mjs` chỉ hỏi `planDispatch`. Khi chiến lược được khai báo **chưa triển khai**,
+kế hoạch:
+
+1. rơi về `wrapper`, và
+2. **vứt bỏ env của chiến lược đó**, và
+3. ghi log cảnh báo nêu tên engine.
+
+Bỏ env là nửa quan trọng về an toàn: forward `OPENAI_BASE_URL=http://127.0.0.1:18080/proxy`
+sẽ trỏ `codex` vào một proxy **không tiến trình nào chạy**, biến một engine đang chạy
+được thành engine hỏng mọi lời gọi model.
+
+**Trạng thái triển khai:**
+
+| Chiến lược | Triển khai | Ghi chú |
+|---|:---:|---|
+| `wrapper` | **có** | Parse stdout; engine nào cũng có. |
+| `hook` | **có** | Staging merge hook vào `settings.json` (§11.5.1). |
+| `proxy` | **không** | `startProxy()` không có caller production, và URL không tới được từ container. |
+
+#### 11.5.1. Hook đã được cài thật
+
+`claude_staging.mergeClaudeHooks()` merge hook của AEGIS vào `settings.json` đã
+stage, với hai tính chất có test:
+
+- **không bao giờ chạm hook của người dùng** — chỉ nhóm cài `hook_cli.mjs` bị thay;
+  một hook `PreToolUse` tự viết vẫn còn nguyên.
+- **idempotent** — staging chạy lại mỗi dispatch, nên không có bước này thì file
+  phình thêm một bản trùng mỗi run.
+
+Lệnh hook trỏ `/app/interceptors/hook_cli.mjs` — đường dẫn **trong container**
+(image `COPY node-daemon/ /app`). Đường dẫn tuyệt đối của host sẽ vô nghĩa trong
+container và hook **im lặng không bao giờ chạy**.
+
+Kèm theo, `syncClaudeStaging` nay **luôn** ghi `settings.json` kể cả khi host không
+có. File này được bind-mount, mà Docker **tạo một THƯ MỤC** khi nguồn mount không
+tồn tại — Claude sẽ đọc thư mục đó làm settings và mọi cấu hình, hook gồm,
+**im lặng biến mất**.
+
+#### 11.5.2. Nối dây còn mở — quyết định, không phải khoảng trống
+
+Hai việc dưới đây **cố ý chưa làm**, ghi lại để thành quyết định trên hồ sơ:
+
+**a. Event phát từ hook chưa vào envelope.** Hôm nay hook `Stop` gọi `handleStop()`
+và chỉ ghi `AEGIS_HOOK_LOG` **bên trong container**; nó không tới được envelope.
+`UserPromptSubmit` thì đã hoạt động trọn vẹn (bơm dossier, `can_inject: true`).
+
+Ba đường khả dĩ, chưa chọn:
+
+| Đường | Ưu | Nhược |
+|---|---|---|
+| Hook ghi JSONL vào volume session (`/home/agent/.sessions`), daemon tail | Không cần hạ tầng mới; volume đã mount rw | Phải giải bài toán thứ tự giữa event stdout và event hook |
+| Hook publish thẳng lên NATS | Đi đúng đường event sẵn có | Hook cần credential NATS trong container — **mâu thuẫn với §11.2.2** |
+| Đọc stdout của hook | Rẻ | Claude tiêu thụ stdout của hook; dùng nó cho việc khác là không đáng tin |
+
+**b. `proxy` chưa triển khai.** Cần hai việc trước khi áp env: chạy proxy thật, và
+địa chỉ mà container với tới được (`host.docker.internal`, không phải `127.0.0.1`).
+Đây là việc thiết kế mạng, không phải một dòng sửa.
+
 ## 12. Profile A Executor — Business Ops
 
 ### 12.1. Quy trình
