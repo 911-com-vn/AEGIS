@@ -20,6 +20,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, chmodSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
+import { planDispatch } from './interceptors/select.mjs';
 
 /** Host Claude home (default ~/.claude); overridable for tests. */
 export function hostClaudeHome(env = process.env) {
@@ -99,12 +100,16 @@ export function mergedMcpServers(hostMcpServers, extra = {}) {
  * call before every container spawn. Returns the mount spec used by
  * `buildAgentRunArgs`.
  *
- * @param {{env?: object, log?: Function}} [opts]
- * @returns {{mount: string, mcpServers: string[], synced: boolean}}
+ * @param {{env?: object, log?: Function, engine?: string, plan?: object,
+ *          hookCliPath?: string, extraMcpServers?: object}} [opts]
+ * @returns {{mount: string, mcpServers: string[], hooks: boolean, strategy: string, synced: boolean}}
  */
 export function syncClaudeStaging(opts = {}) {
   const env = opts.env || process.env;
   const log = opts.log || (() => {});
+  // The dispatch PLAN, not the raw table: an engine whose declared strategy is
+  // not deployed must not get that strategy's settings either.
+  const plan = opts.plan || planDispatch(opts.engine ?? 'claude');
   const stage = stageDir(env);
   const home = hostClaudeHome(env);
   const claudeJsonPath = hostClaudeJson(env);
@@ -132,11 +137,23 @@ export function syncClaudeStaging(opts = {}) {
 
   // 2. settings.json — host settings + the full container MCP catalog, so
   //    Claude Code finds servers either way it resolves them.
-  if (existsSync(settingsPath)) {
-    const s = JSON.parse(readFileSync(settingsPath, 'utf8'));
-    s.mcpServers = mergedMcpServers(mcpSource, extra);
-    writeFileSync(join(stage, 'settings.json'), JSON.stringify(s, null, 2), { mode: 0o644 });
+  //
+  //    Written ALWAYS, even when the host has no settings.json. This file is
+  //    bind-mounted at /home/agent/.claude/settings.json, and Docker creates a
+  //    DIRECTORY when a mount source does not exist - Claude would then read a
+  //    directory as its settings and every setting, including the hooks below,
+  //    would be silently absent.
+  const hostSettings = existsSync(settingsPath)
+    ? JSON.parse(readFileSync(settingsPath, 'utf8'))
+    : {};
+  let staged = { ...hostSettings, mcpServers: mergedMcpServers(mcpSource, extra) };
+  // The hook strategy is delivered through this file and nowhere else: without
+  // the merge below, "strategy: hook" is a declaration the runtime ignores.
+  const hooksStaged = plan.strategy === 'hook';
+  if (hooksStaged) {
+    staged = mergeClaudeHooks(staged, { cliPath: opts.hookCliPath });
   }
+  writeFileSync(join(stage, 'settings.json'), JSON.stringify(staged, null, 2), { mode: 0o644 });
 
   const mount = [
     `${home}:/home/agent/.claude:ro`,
@@ -145,8 +162,8 @@ export function syncClaudeStaging(opts = {}) {
   ].join('|');
 
   const mcpServers = Object.keys(mergedMcpServers(mcpSource, extra));
-  log(`aegis-node: claude staging synced (${mcpServers.length} MCP servers: ${mcpServers.join(', ')})`);
-  return { mount, mcpServers, synced: true };
+  log(`aegis-node: claude staging synced (${mcpServers.length} MCP servers: ${mcpServers.join(', ')}; strategy=${plan.strategy}${hooksStaged ? `, ${AEGIS_HOOK_EVENTS.length} hooks` : ''})`);
+  return { mount, mcpServers, hooks: hooksStaged, strategy: plan.strategy, synced: true };
 }
 
 /**
@@ -190,3 +207,69 @@ export function verifyStagingReadability(opts = {}) {
 
   return { ok: problems.length === 0, problems, checked };
 }
+
+/**
+ * Marker that identifies a hook entry as OURS. Used only to replace our own
+ * previous install on a re-sync; a user hook never matches it.
+ */
+export const AEGIS_HOOK_MARKER = 'hook_cli.mjs';
+
+/**
+ * The Claude Code lifecycle hooks AEGIS installs, and the hook_cli argv each
+ * one runs. Two events today; the matrix claims `can_inject: true` for the
+ * claude hook strategy, and UserPromptSubmit is what delivers it.
+ */
+export const AEGIS_HOOK_EVENTS = Object.freeze([
+  { event: 'UserPromptSubmit', arg: 'user-prompt-submit' },
+  { event: 'Stop', arg: 'stop' },
+]);
+
+/**
+ * Where hook_cli.mjs lives INSIDE the worker container.
+ *
+ * The image build does `COPY node-daemon/ /app` (same reason agent-run.mjs is
+ * /app/agent-run.mjs), so the interceptor is at /app/interceptors/. A host
+ * absolute path here would be meaningless in the container and the hook would
+ * silently never fire.
+ */
+export const CONTAINER_HOOK_CLI = '/app/interceptors/hook_cli.mjs';
+
+/** True when a Claude hook group was installed by AEGIS. */
+function isAegisHookGroup(group) {
+  const entries = Array.isArray(group?.hooks) ? group.hooks : [];
+  return entries.some((h) => typeof h?.command === 'string' && h.command.includes(AEGIS_HOOK_MARKER));
+}
+
+/**
+ * Merge AEGIS's hooks into a Claude Code settings object.
+ *
+ * Two properties matter and both are tested:
+ *   - a USER hook is never touched. Only groups that installed our own
+ *     hook_cli are removed, so a hand-written PreToolUse hook survives.
+ *   - re-running is IDEMPOTENT. Every dispatch re-syncs staging, so without
+ *     this the settings file would grow one duplicate entry per run.
+ *
+ * @param {object} settings host settings.json contents (or {})
+ * @param {{cliPath?: string}} [opts]
+ * @returns {object} a new settings object; the input is not mutated
+ */
+export function mergeClaudeHooks(settings, opts = {}) {
+  const cli = opts.cliPath || CONTAINER_HOOK_CLI;
+  const out = { ...(settings || {}) };
+  const hooks = { ...(out.hooks || {}) };
+  for (const { event, arg } of AEGIS_HOOK_EVENTS) {
+    const existing = Array.isArray(hooks[event]) ? hooks[event] : [];
+    const kept = existing.filter((group) => !isAegisHookGroup(group));
+    hooks[event] = [...kept, { hooks: [{ type: 'command', command: `node ${cli} ${arg}` }] }];
+  }
+  out.hooks = hooks;
+  return out;
+}
+
+/** True when the settings already carry our hooks (used by the healthcheck). */
+export function hasAegisHooks(settings) {
+  const hooks = settings?.hooks || {};
+  return AEGIS_HOOK_EVENTS.every(({ event }) =>
+    (Array.isArray(hooks[event]) ? hooks[event] : []).some(isAegisHookGroup));
+}
+

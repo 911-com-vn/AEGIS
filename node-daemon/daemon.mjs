@@ -29,6 +29,7 @@ import { runWithRecovery, retryPolicyFromEnv } from './run_recovery.mjs';
 import { syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { runsInContainer } from './executors/engine_matrix.mjs';
 import { pickEngineEnv } from './env_allowlist.mjs';
+import { planDispatch } from './interceptors/select.mjs';
 import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.mjs';
 import { parseStandbyPayload, shouldSpawn, standbySubject } from './standby_gate.mjs';
 import { mkdtempSync } from 'node:fs';
@@ -160,6 +161,18 @@ const initPromise = (async () => {
         const tenantId = d.tenant_id || 'tnt_default';
         const engine = d.engine || process.env.AEGIS_ENGINE || 'claude';
         const nodeId = argv['node-id'];
+        // What this run will ACTUALLY do. The interceptor table declares
+        // CAPABILITY (interceptors/select.mjs, mirrored in
+        // docs/architecture/interceptor-matrix.md); the plan is EXECUTION.
+        // Until this existed the daemon never consulted the table at all and
+        // ran the wrapper for every engine, so the matrix claimed hook for
+        // claude and proxy for codex while the wire did neither - green table,
+        // passing test, opposite behaviour. When the declared strategy is not
+        // deployed the plan says so LOUDLY instead of degrading in silence.
+        const plan = planDispatch(engine);
+        if (plan.fallback) {
+          console.warn(`aegis-node: ${plan.note}`);
+        }
         // Every event passes through here, so this is the one place that has to
         // be right. Secrets are scrubbed from the OUTBOUND record: stdout is
         // forwarded verbatim into NATS, SSE and the append-only audit ledger
@@ -238,7 +251,9 @@ const initPromise = (async () => {
           // there is no long-lived Claude Code to "restart" (arch §15.3).
           let claudeConfigMount = process.env.AEGIS_CLAUDE_CONFIG_MOUNT || '';
           try {
-            claudeConfigMount = syncClaudeStaging({ log: (m) => console.log(m) }).mount;
+            // Pass the PLAN, so staging installs the hooks only when the
+            // strategy that needs them is the one being run.
+            claudeConfigMount = syncClaudeStaging({ engine, plan, log: (m) => console.log(m) }).mount;
           } catch (err) {
             console.warn('aegis-node: claude staging sync failed:', err?.message ?? err);
           }
