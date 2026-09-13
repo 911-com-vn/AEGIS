@@ -300,3 +300,16 @@ gitnexus analyze . --skip-agents-md # 61.204 node / 224.840 edge / 2.558 communi
 > Test: `tests/integration/preflight_test.mjs` (7) + ràng buộc daemon dùng nó trong
 > `dispatch_plan_test.mjs`. Tất cả probe được inject — test không chạm Docker.
 
+
+> **✅ Mục 8 ĐÃ LÀM (cùng ngày).** docs/architecture/load-bearing-rules.md — danh sách
+> duy nhất 10 bất biến load-bearing của AEGIS, mỗi luật có cột Enforced by trỏ tới
+> artifact cưỡng chế tồn tại thật. tests/integration/load_bearing_rules_test.mjs đọc
+> chính tài liệu đó và fail nếu:
+>
+> - một luật thiếu Enforced by (tuyên bố mà không bảo vệ -> không có trong danh sách);
+> - nơi cưỡng chế trỏ tới file không tồn tại (đúng lớp lỗi Inspector / matrix / preflight).
+>
+> Vì sao đắt giá: ba lỗi lặp trong một phiên đều là bất biến dàn trải trong văn xuôi —
+> spec nói code có Inspector nhưng không có, matrix nói hook nhưng daemon chạy wrapper,
+> preflight chỉ ở CI. Trang này + test gate là cách để những bất biến đó không thể rơi
+> vào đúng khoảng trống "tài liệu nói X, code không có X" nữa.
