@@ -282,3 +282,21 @@ gitnexus analyze . --skip-agents-md # 61.204 node / 224.840 edge / 2.558 communi
 
 `--skip-agents-md` để không sửa `AGENTS.md`/`CLAUDE.md` của repo đã clone.
 
+
+> **✅ Mục 4 ĐÃ LÀM (cùng ngày).** `node-daemon/preflight.mjs` —
+> `preflightDispatch(engine)` gate **trước khi spawn**:
+>
+> - host engine (agy/qodercli): kiểm binary trên PATH (`hostBinaryResolver`,
+>   thuần, không spawn);
+> - container engine (claude/codex): kiểm worker **image** tồn tại cục bộ
+>   (`docker image inspect`) — kiểm sâu binary TRONG image vẫn ở CI
+>   (`verify-mcp-bins.sh`), vì probe trong image mỗi dispatch tốn một `docker run`;
+> - api engine (deepseek): không có gì để check.
+>
+> Fail-fast: dispatch bị từ chối bằng event `run.failed` có `preflight.checks`,
+> daemon không spawn, log nêu rõ engine + binary/image thiếu. Có cờ
+> `AEGIS_PREFLIGHT_DISABLED=1` để fail-open khi cần.
+>
+> Test: `tests/integration/preflight_test.mjs` (7) + ràng buộc daemon dùng nó trong
+> `dispatch_plan_test.mjs`. Tất cả probe được inject — test không chạm Docker.
+
