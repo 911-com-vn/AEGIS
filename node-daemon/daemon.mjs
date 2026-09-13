@@ -30,14 +30,26 @@ import { syncClaudeStaging, verifyStagingReadability } from './claude_staging.mj
 import { runsInContainer } from './executors/engine_matrix.mjs';
 import { pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
+import { preflightDispatch } from './preflight.mjs';
 import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.mjs';
 import { parseStandbyPayload, shouldSpawn, standbySubject } from './standby_gate.mjs';
 import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 
-// Crockford base32 ULID alphabet for envelope event_id (arch §5.1).
-const ULID_ALPH = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+// The worker image must exist locally for a container-placed engine.
+// This is the cheap dispatch-time gate; the deep binary check INSIDE the image
+// stays in CI (scripts/verify-mcp-bins.sh), because probing the image per
+// dispatch would cost a `docker run` each time.
+function dockerImagePresent(image) {
+  try {
+    const r = spawnSync('docker', ['image', 'inspect', image], { stdio: 'ignore' });
+    return r.status === 0;
+  } catch {
+    return false;
+  }
+}
 function makeUlid() {
   let ts = Date.now();
   let s = '';
@@ -232,6 +244,21 @@ const initPromise = (async () => {
             console.warn(`aegis-node: run ${run_id} stream error: ${e.error}`);
           }
         };
+        // Gate the dispatch BEFORE any runtime exists. A missing engine binary
+        // (host engines) or worker image (container engines) is a configuration
+        // error, not a transient condition - spawn anyway and it becomes a run
+        // that starts, does nothing useful, and fails confusingly minutes later.
+        // Fail fast with a clear run.failed event instead.
+        const preflight = preflightDispatch(engine, {
+          env: process.env,
+          image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0',
+          imagePresent: dockerImagePresent,
+        });
+        if (!preflight.ok) {
+          emitEnv('failed', { status: 'FAILED', error: preflight.error, preflight: preflight.checks });
+          console.warn(`aegis-node: ${preflight.error} (run ${run_id})`);
+          return;
+        }
         // DeepSeek V4.1 Flash -> direct OpenAI-compatible chat-completions API.
         if (engine === 'deepseek') {
           console.log(`aegis-node: run ${run_id} engine=deepseek (API)`);

@@ -159,3 +159,14 @@ test('mergeClaudeHooks points at a path that exists INSIDE the container', () =>
     assert.ok(c.startsWith('node /app/'), c + ' must reference the container path, not a host path');
   }
 });
+
+test("the daemon gates dispatch on the preflight gate", () => {
+  // Same class of regression the other binding tests exist for: the module can be
+  // perfect while the daemon never consults it. Source-level assertion because
+  // the daemon is a script with process-side effects.
+  const src = readFileSync(join(REPO, 'node-daemon', 'daemon.mjs'), 'utf8');
+  assert.match(src, /preflightDispatch\(engine[,)]/, 'daemon.mjs no longer runs the preflight gate');
+  assert.match(src, /imagePresent: dockerImagePresent/, 'the container image probe is not wired');
+  assert.ok(src.includes("emitEnv('failed', { status: 'FAILED', error: preflight.error"), 'a failed preflight is not reported as a failed run event');
+  assert.match(src, /function dockerImagePresent/, 'the image probe itself is missing');
+});
