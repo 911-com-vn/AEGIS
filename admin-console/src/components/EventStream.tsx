@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { EventDedup } from '~/lib/event-dedup';
 
 export interface SSEEvent {
   type: string;
@@ -18,12 +19,20 @@ const MAX = 500;
 export function EventStream({ url, onEvent }: EventStreamProps) {
   const [, setTick] = useState(0);
   const eventsRef = useRef<SSEEvent[]>([]);
+  // F-learnings Task 6: a fresh dedup per stream - reconnect replays the
+  // hub tail (R2), so duplicate events must not render twice.
 
+  // New EventDedup per url so a stream switch starts clean.
+  const dedupRef = useRef(new EventDedup());
+  useEffect(() => {
+    dedupRef.current = new EventDedup();
+  }, [url]);
   useEffect(() => {
     const es = new EventSource(url);
     es.onmessage = (m) => {
       try {
         const e = JSON.parse(m.data) as SSEEvent;
+        if (!dedupRef.current.accept(e)) return; // replayed event (R2 tail) - skip
         eventsRef.current.push(e);
         if (eventsRef.current.length > MAX) eventsRef.current = eventsRef.current.slice(-MAX);
         setTick((n) => n + 1);
