@@ -136,11 +136,13 @@ func (s *PostgresRunStore) Record(runID string) (RunRecord, bool) {
 		rec  RunRecord
 		task sql.NullString
 		ws   sql.NullString
+			lane   sql.NullString
+			preview   sql.NullString
 	)
 	err := s.db.QueryRowContext(context.Background(), `
-		SELECT run_id, task_id, workspace_id, status, updated_at
+		SELECT run_id, task_id, workspace_id, status, lane, prompt_preview, created_at, updated_at
 		  FROM run_state WHERE run_id = $1`, runID).
-		Scan(&rec.RunID, &task, &ws, &rec.Status, &rec.UpdatedAt)
+		Scan(&rec.RunID, &task, &ws, &rec.Status, &lane, &preview, &rec.CreatedAt, &rec.UpdatedAt)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			log.Printf("cluster: run_state read %s failed: %v", runID, err)
@@ -149,6 +151,8 @@ func (s *PostgresRunStore) Record(runID string) (RunRecord, bool) {
 	}
 	rec.TaskID = task.String
 	rec.WorkspaceID = ws.String
+			rec.Lane = lane.String
+			rec.PromptPreview = preview.String
 	return rec, true
 }
 
@@ -163,7 +167,7 @@ func (s *PostgresRunStore) ListByTask(taskID string) ([]RunRecord, error) {
 		return nil, nil
 	}
 	rows, err := s.db.QueryContext(context.Background(), `
-		SELECT run_id, task_id, workspace_id, status, updated_at
+		SELECT run_id, task_id, workspace_id, status, lane, prompt_preview, created_at, updated_at
 		  FROM run_state WHERE task_id = $1
 		 ORDER BY updated_at ASC, run_id ASC`, taskID)
 	if err != nil {
@@ -177,12 +181,16 @@ func (s *PostgresRunStore) ListByTask(taskID string) ([]RunRecord, error) {
 			rec  RunRecord
 			task sql.NullString
 			ws   sql.NullString
+			lane   sql.NullString
+			preview   sql.NullString
 		)
-		if err := rows.Scan(&rec.RunID, &task, &ws, &rec.Status, &rec.UpdatedAt); err != nil {
+		if err := rows.Scan(&rec.RunID, &task, &ws, &rec.Status, &lane, &preview, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("cluster/pg: scan: %w", err)
 		}
 		rec.TaskID = task.String
 		rec.WorkspaceID = ws.String
+			rec.Lane = lane.String
+			rec.PromptPreview = preview.String
 		out = append(out, rec)
 	}
 	if err := rows.Err(); err != nil {
@@ -198,7 +206,7 @@ func (s *PostgresRunStore) ListByTask(taskID string) ([]RunRecord, error) {
 // "no runs" on an unreadable database would hide an outage.
 func (s *PostgresRunStore) ListAll() ([]RunRecord, error) {
 	rows, err := s.db.QueryContext(context.Background(), `
-		SELECT run_id, task_id, workspace_id, status, updated_at
+		SELECT run_id, task_id, workspace_id, status, lane, prompt_preview, created_at, updated_at
 		  FROM run_state
 		 ORDER BY updated_at DESC, run_id ASC`)
 	if err != nil {
@@ -212,12 +220,16 @@ func (s *PostgresRunStore) ListAll() ([]RunRecord, error) {
 			rec  RunRecord
 			task sql.NullString
 			ws   sql.NullString
+			lane   sql.NullString
+			preview   sql.NullString
 		)
-		if err := rows.Scan(&rec.RunID, &task, &ws, &rec.Status, &rec.UpdatedAt); err != nil {
+		if err := rows.Scan(&rec.RunID, &task, &ws, &rec.Status, &lane, &preview, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("cluster/pg: scan: %w", err)
 		}
 		rec.TaskID = task.String
 		rec.WorkspaceID = ws.String
+			rec.Lane = lane.String
+			rec.PromptPreview = preview.String
 		out = append(out, rec)
 	}
 	if err := rows.Err(); err != nil {

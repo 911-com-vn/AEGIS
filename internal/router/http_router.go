@@ -267,8 +267,8 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 						"id":            rec.RunID,
 						"workspace_id":   rec.WorkspaceID,
 						"status":        runStatusToSPA(rec.Status),
-						"lane":          "",
-						"prompt_preview": "",
+						"lane":          rec.Lane,
+						"prompt_preview": rec.PromptPreview,
 						"created_at":    rec.UpdatedAt.UTC().Format(time.RFC3339Nano),
 					})
 				}
