@@ -124,3 +124,34 @@ Endpoint da test:
 Ket qua dieu tap: deepseek va claude(container) deu completed qua SSE qua gateway. Restart
 gateway: durable consumer + runstore song sot, fresh dispatch tiep tuc seq (khong replay
 tu dau) -> T2 o cap gateway.
+
+## 12. IDP that (Keycloak) - da chay that 2026-09-14
+
+Cau hinh gateway voi OIDC that (KHONG dung AEGIS_DEV_AUTH):
+
+- AEGIS_OIDC_ISSUER=http://localhost:8080/realms/aegis
+- AEGIS_OIDC_AUDIENCE=aegis-admin-console
+- gatewayd doc 2 env nay va dung KeycloakProvider (khong mock). Truoc day gatewayd
+  KHONG doc env OIDC nen khong cau hinh duoc IDP that - da them.
+
+IDP (Keycloak 24, docker):
+- docker run -d --name aegis-keycloak -p 8080:8080 KC_BOOTSTRAP_ADMIN_USERNAME=admin
+  KC_BOOTSTRAP_ADMIN_PASSWORD=admin KEYCLOAK_ADMIN=admin KEYCLOAK_ADMIN_PASSWORD=admin
+  quay.io/keycloak/keycloak:24.0 start-dev
+- Realm aegis + client aegis-admin-console (public, directAccessGrants, standardFlow).
+- Protocol mappers: aegis_workspaces + aegis_flags (user attribute -> token claim,
+  multivalued JSON) + audience aegis-admin-console.
+- User: aegis-admin / aegissecret, attribute aegis_workspaces=ws_e2e,
+  aegis_flags=agent.admin.console (canh bao: user direct-grant bi Keycloak chan
+  "Account is not fully set up" - dung service-account attribute hoac browser flow).
+- Lay token phuc vu API/CLI: client_credentials voi service-account cua client,
+  da gan attribute tren service-account user.
+
+KeycloakProvider da mo rong: doc aegis_workspaces -> Principal.Workspaces,
+aegis_flags -> Principal.Flags, va norm ID "usr_" + subject (strip hyphen) de hop
+regex Principal.Validate. Co unit test TestPrincipalFromClaims.
+
+DIEU KHIEN QUA OIDC (da chung minh): /status, POST /api/v1/runs, GET /runs/{id}/events
+deu xanh voi token Keycloak that. UI browser: mo
+http://localhost:8443/admin/login?authority=http://localhost:8080/realms/aegis
+Runs/RunDetail la man hinh dieu khien + xem live event.

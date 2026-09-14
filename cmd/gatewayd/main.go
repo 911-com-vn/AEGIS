@@ -283,6 +283,12 @@ func main() {
 		RedisAddr:       cfg.RedisAddr,
 		WorkspaceMount:  cfg.WorkspaceMount,
 		ShutdownTimeout: cfg.ShutdownTimeout,
+		// Real OIDC: when AEGIS_OIDC_ISSUER is set the gateway uses the
+		// Keycloak/OIDC IdentityProvider (no mock). Leave unset + AEGIS_DEV_AUTH=1
+		// for dev-only mock. This is how a production UI (Keycloak login) can
+		// control the system: the token carries aegis_workspaces + aegis_flags.
+		OIDCIssuer:   os.Getenv("AEGIS_OIDC_ISSUER"),
+		OIDCAudience: os.Getenv("AEGIS_OIDC_AUDIENCE"),
 		// F5 approval deps — when ApprovalStore is non-nil, the F5
 		// variant of the approval endpoints is mounted.
 		ApprovalNotifier: newFanOutNotifier(emailNotifier, webhookNotifier),
