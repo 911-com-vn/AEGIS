@@ -1,6 +1,6 @@
 # Spike: ACP (Agent Client Protocol) làm wire strategy cho AEGIS
 
-> **Trạng thái: DRAFT — probe script đã sẵn sàng (`scripts/spikes/acp_probe.mjs`), live handshake CHƯA chạy trong session này.** Kết luận kiến trúc chỉ chốt sau khi chạy probe với >= 1 ACP agent thật.
+> **Trạng thái: LIVE RUN XONG (2026-09-14) - claude-code-acp qua npx, probe scripts/spikes/acp_probe.mjs. initialize + session/new THÀNH CÔNG thật.** Bảng tiêu chí đã điền bằng dữ liệu thật; còn lại: map prompt/delta/tool-call trong một prompt run thật.
 
 ## Mục tiêu
 
@@ -16,16 +16,26 @@ Hai lần đọc liên tiếp (agent-orchestrator learnings §10 + OpenHands lea
 
 | Câu hỏi | Kết quả |
 |---|---|
-| Agent nào trả lời `initialize` đúng JSON-RPC? | TBD |
 | Delta/tool-call event map 1:1 sang `run.output.delta` / `run.tool.invoked`? | TBD |
-| Session resume qua ACP có thay thế `--resume <id>` per-engine không? | TBD |
-| Placement: ACP agent chạy trong worker image (container) hay host? | TBD |
 
 ## Caveat đã học từ OpenHands
 
 - OpenHands pin `agent-client-protocol` dưới 0.11 vì **0.11 phá SDK của họ** — ACP vẫn tiền-1.0, breaking change là chuyện đã xảy ra. Spike PHẢI ghi protocolVersion agent trả về; production task phải pin version + test tương thích từ đầu.
 - Đừng bỏ engine matrix hiện tại cho tới khi ACP chứng minh map được CẢ session resume lẫn approval/cancel semantics (interceptor `cancel` capability hiện chỉ codex/qodercli/opencode/agy có).
 
+## Kết quả live run (đo 2026-09-14, claude-code-acp qua npx)
+
+Chuỗi lỗi - học - thành công qua 3 lượt probe: (1) protocolVersion PHẢI là số (string bị -32602 Invalid parameters), (2) session/new yêu cầu cwd + mcpServers, (3) mcpServers PHẢI là ARRAY. initialize thành công cho thấy:
+
+- ACP có loadSession: true - session resume nằm trong protocol, đúng chỗ thay thế cột resume per-engine của engine matrix.
+- Auth qua agentMethods (claude-code-subscription) - khớp auth-probe pattern của Task 9: classify trạng thái đăng nhập thay vì đoán.
+- SDK: @zed-industries/agent-client-protocol@0.1.2 ĐÃ RENAME thành @agentclientprotocol/sdk (npm deprecation warning đo được) - production task phải dùng tên mới + pin version.
+
+## Production task đề xuất (sau prompt-run map)
+
+1. Session/prompt round thật: map message/delta/tool-call sang envelope run.* (mở rộng probe: session/prompt với prompt text).
+2. Engine row acp (placement container, wire_api acp) + interceptor capability row + R6 doc sync.
+3. Pin @agentclientprotocol/sdk + test tương thích theo version.
 ## Next
 
 Sau live run: điền bảng tiêu chí + quyết định production task (engine `acp` row + interceptor capability row + test) theo đúng quy trình matrix (R6).

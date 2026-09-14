@@ -79,7 +79,7 @@ func TestKeycloakVerifyValid(t *testing.T) {
 		t.Fatalf("NewKeycloakProvider: %v", err)
 	}
 
-	tok := mintToken(t, priv, srv.URL, audience, "usr_kc", time.Now().Add(1*time.Hour))
+	tok := mintToken(t, priv, srv.URL, audience, "kc", time.Now().Add(1*time.Hour))
 	got, err := p.Verify(context.Background(), tok)
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
@@ -87,11 +87,29 @@ func TestKeycloakVerifyValid(t *testing.T) {
 	if got.ID != "usr_kc" {
 		t.Errorf("ID: got %s", got.ID)
 	}
-	if got.Email != "usr_kc@example.com" {
+	if got.Email != "kc@example.com" {
 		t.Errorf("Email: got %s", got.Email)
 	}
 }
 
+// principalFromClaims prefixes usr_ and strips hyphens (arch 3.1): a real
+// Keycloak sub is a UUID with hyphens, so the AEGIS principal id is a
+// valid identifier. Lock that contract in.
+func TestKeycloakVerifyStripsHyphensFromSubject(t *testing.T) {
+	audience := "aegis-test"
+	srv, priv := newMockOIDC(t, audience)
+	defer srv.Close()
+	p, _ := auth.NewKeycloakProvider(context.Background(), srv.URL, audience)
+
+	tok := mintToken(t, priv, srv.URL, audience, "0c-9d-ee", time.Now().Add(1*time.Hour))
+	got, err := p.Verify(context.Background(), tok)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if got.ID != "usr_0c9dee" {
+		t.Errorf("ID: got %s, want usr_0c9dee (usr_ prefix plus hyphens stripped)", got.ID)
+	}
+}
 func TestKeycloakVerifyExpired(t *testing.T) {
 	audience := "aegis-test"
 	srv, priv := newMockOIDC(t, audience)

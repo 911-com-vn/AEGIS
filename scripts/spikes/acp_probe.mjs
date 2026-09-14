@@ -49,11 +49,11 @@ child.stderr.on('data', (c) => seen.push({ stderr: String(c).slice(0, 200) }));
 const send = (obj) => child.stdin.write(JSON.stringify(obj) + '\n');
 
 // LSP-style initialize handshake shape; adjust per the agent's ACP dialect.
-send({ jsonrpc: '2.0', id: nextId++, method: 'initialize', params: { protocolVersion: '2026-01-01', clientInfo: { name: 'aegis-spike', version: '0.0.1' } } });
+send({ jsonrpc: '2.0', id: nextId++, method: 'initialize', params: { protocolVersion: 1, clientInfo: { name: 'aegis-spike', version: '0.0.1' } } });
 
-setTimeout(() => send({ jsonrpc: '2.0', id: nextId++, method: 'session/new', params: {} }), 2000);
+setTimeout(() => send({ jsonrpc: '2.0', id: nextId++, method: 'session/new', params: { cwd: process.cwd(), mcpServers: [] } }), Number(process.env.ACP_SESSION_DELAY_MS ?? 2000));
 setTimeout(() => {
   child.kill('SIGTERM');
   console.log(JSON.stringify({ agent: cmd, responses: seen }, null, 2));
   process.exit(0);
-}, 10000);
+}, Number(process.env.ACP_PROBE_WINDOW_MS ?? 10000));
