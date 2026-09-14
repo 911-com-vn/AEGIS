@@ -36,7 +36,7 @@ schema-gen:  ## (Placeholder for F+) Regenerate Go/TS/Dart types from JSON Schem
 	@echo "schema-gen deferred to F+ per ADR-0001"
 
 healthcheck:  ## Preflight the node execution path (staging permissions, workspace source)
-	@AEGIS_WORKSPACE_SRC="$${AEGIS_WORKSPACE_SRC:-$$(pwd)}" node node-daemon/healthcheck.mjs
+	@AEGIS_NATS_URL="$${AEGIS_NATS_URL:-$$(node -p "require('./config/defaults.json').nats_url_default")}" AEGIS_WORKSPACE_SRC="$${AEGIS_WORKSPACE_SRC:-$$(pwd)}" node node-daemon/healthcheck.mjs
 
 verify-mcp-bins:  ## Verify the worker image ships every advertised agent + MCP binary
 	@bash scripts/verify-mcp-bins.sh

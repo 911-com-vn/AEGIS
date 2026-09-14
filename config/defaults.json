@@ -1,0 +1,9 @@
+{
+  "nats_image": "nats:2.10",
+  "nats_client_port": 4222,
+  "nats_monitor_port": 8222,
+  "gateway_wss_port": 8443,
+  "worker_image": "company/aegis-worker:v1.0",
+  "nats_url_default": "nats://127.0.0.1:4222",
+  "redis_url_default": "redis://127.0.0.1:6379"
+}
