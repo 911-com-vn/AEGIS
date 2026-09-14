@@ -183,3 +183,38 @@ func (s *PostgresRunStore) ListByTask(taskID string) ([]RunRecord, error) {
 	}
 	return out, nil
 }
+
+// ListAll returns every run the store knows about, newest first. Used by the
+// gateway admin endpoint GET /api/v1/runs so the admin console can render the
+// full list without a workspace/task key. Errors are returned (not swallowed)
+// for the same reason ListByTask returns them: a render that silently shows
+// "no runs" on an unreadable database would hide an outage.
+func (s *PostgresRunStore) ListAll() ([]RunRecord, error) {
+	rows, err := s.db.QueryContext(context.Background(), `
+		SELECT run_id, task_id, workspace_id, status, updated_at
+		  FROM run_state
+		 ORDER BY updated_at DESC, run_id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("cluster/pg: list all: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]RunRecord, 0, 16)
+	for rows.Next() {
+		var (
+			rec  RunRecord
+			task sql.NullString
+			ws   sql.NullString
+		)
+		if err := rows.Scan(&rec.RunID, &task, &ws, &rec.Status, &rec.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("cluster/pg: scan: %w", err)
+		}
+		rec.TaskID = task.String
+		rec.WorkspaceID = ws.String
+		out = append(out, rec)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("cluster/pg: rows: %w", err)
+	}
+	return out, nil
+}

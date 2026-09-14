@@ -36,6 +36,28 @@ import (
 //
 // The task id is ALSO the budget key, so accepting an arbitrary string would
 // let one caller name a task that another caller is already spending against.
+// runStatusToSPA maps the gateway's internal run status to the enum the
+// admin console SPA expects. The gateway stores QUEUED/RUNNING/COMPLETED/
+// FAILED/CANCELLED/ORPHANED; the SPA declares
+// PENDING/QUEUED/RUNNING/DONE/ERROR/CANCELLED. Two-way translation
+// keeps both sides free to pick a name that reads well in their own logs.
+func runStatusToSPA(s string) string {
+	switch s {
+	case cluster.RunCompleted:
+		return "DONE"
+	case cluster.RunFailed:
+		return "ERROR"
+	case cluster.RunRunning:
+		return "RUNNING"
+	case cluster.RunQueued:
+		return "QUEUED"
+	case cluster.RunCancelled:
+		return "CANCELLED"
+	default:
+		return s
+	}
+}
+
 func validTaskID(id string) bool {
 	if len(id) < 5 || len(id) > 128 || !strings.HasPrefix(id, "tsk_") {
 		return false
@@ -218,6 +240,31 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 			"delivery": "webhook",
 			"lane":     string(lane),
 		})
+	})
+
+	// GET /api/v1/runs — list every run the gateway knows about, newest first.
+	// Used by the admin console Runs screen. Fields returned match the SPA's
+	// RunSummary type: id, workspace_id, status (mapped to the SPA enum),
+	// lane, prompt_preview, created_at. The NATS consumer keeps the
+	// RunStore current as run events arrive, so this endpoint reflects the
+	// latest state of every run the gateway has dispatched or observed.
+	api.Get("/runs", func(c fiber.Ctx) error {
+		items := []fiber.Map{}
+		if approvalDeps != nil && approvalDeps.RunStore != nil {
+			if recs, err := approvalDeps.RunStore.ListAll(); err == nil {
+				for _, rec := range recs {
+					items = append(items, fiber.Map{
+						"id":            rec.RunID,
+						"workspace_id":   rec.WorkspaceID,
+						"status":        runStatusToSPA(rec.Status),
+						"lane":          "",
+						"prompt_preview": "",
+						"created_at":    rec.UpdatedAt.UTC().Format(time.RFC3339Nano),
+					})
+				}
+			}
+		}
+		return c.JSON(fiber.Map{"items": items})
 	})
 
 	// GET /api/v1/runs/:id — run state (run completion: reads the

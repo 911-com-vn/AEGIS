@@ -45,6 +45,10 @@ type RunStore interface {
 	Get(runID string) (string, bool)
 	Record(runID string) (RunRecord, bool)
 	ListByTask(taskID string) ([]RunRecord, error)
+	// ListAll returns every run the store knows about, newest first. Used by
+	// the gateway admin endpoint GET /api/v1/runs so the admin console can
+	// render the run list without a workspace/task key.
+	ListAll() ([]RunRecord, error)
 }
 
 // RunRecord is one run as the gateway sees it.
@@ -147,6 +151,26 @@ func (s *RunStateStore) Record(runID string) (RunRecord, bool) {
 // ListByTask returns every run attributed to a task, oldest first. The order is
 // stable (UpdatedAt, then RunID) so a caller rendering a tree gets a
 // deterministic result rather than map iteration order.
+
+// ListAll returns every run the store knows about, newest first. The
+// iteration order is deterministic (UpdatedAt DESC, then RunID ASC) so a
+// caller rendering a list gets a stable result rather than map-iteration
+// order, which is randomised in Go.
+func (s *RunStateStore) ListAll() ([]RunRecord, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]RunRecord, 0, len(s.runs))
+	for _, rec := range s.runs {
+		out = append(out, rec)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
+			return out[i].RunID < out[j].RunID
+		}
+		return out[i].UpdatedAt.After(out[j].UpdatedAt)
+	})
+	return out, nil
+}
 func (s *RunStateStore) ListByTask(taskID string) ([]RunRecord, error) {
 	if taskID == "" {
 		return nil, nil
