@@ -277,6 +277,20 @@ func main() {
 	// registration + heartbeat) and the dispatch worker (PickNode).
 	reg := cluster.NewRegistry()
 
+	// F-learnings Task 1: declarative permission policy (arch 10.5).
+	// Unset path = no gate (legacy: every MCP tool runs ungated). A
+	// CONFIGURED path that fails to load is fatal for the same reason the
+	// ledger is: a policy that fails must never degrade into allow-all.
+	var mcpPolicy *approval.PolicyConfig
+	if policyPath := os.Getenv("AEGIS_PERMISSIONS_PATH"); policyPath != "" {
+		pc, err := approval.LoadPolicyConfig(policyPath)
+		if err != nil {
+			log.Fatalf("gatewayd: AEGIS_PERMISSIONS_PATH is set but the policy failed to load: %v", err)
+		}
+		mcpPolicy = pc
+		log.Printf("gatewayd: MCP permission policy loaded from %s (%d rule(s); empty rules ask for every tool)", policyPath, len(pc.Rules))
+	}
+
 	app := gateway.NewApp(gateway.Config{
 		HTTPAddr:        cfg.HTTPAddr,
 		NATSURL:         cfg.NATSURL,
@@ -300,6 +314,7 @@ func main() {
 		RunObserver:      runObserver,
 		RunStore:         runStore,
 		ApprovalWebhook:  webhookVerifier,
+		MCPPolicy:        mcpPolicy,
 	})
 
 	// F1 Task 3 / F2 Task 7: node tunnel WSS endpoint. Node daemons

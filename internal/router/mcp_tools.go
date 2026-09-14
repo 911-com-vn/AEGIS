@@ -12,9 +12,9 @@ import (
 // MCPTool describes one callable tool. The InputSchema is sent as
 // JSON-RPC `tools/list` output verbatim.
 type MCPTool struct {
-	Name         string          `json:"name"`
-	Description  string          `json:"description"`
-	InputSchema  json.RawMessage `json:"inputSchema"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	InputSchema json.RawMessage `json:"inputSchema"`
 }
 
 // MCPHandler is the callable backing for a tool.
@@ -101,13 +101,24 @@ func (r *MCPRegistry) SchemaJSON() ([]byte, error) {
 
 // RegisterMCPToolRoutes mounts two endpoints on the supplied Fiber app:
 //
-//   GET  /mcp/tools      — emits the rendered schema (S11 lint input)
-//   POST /mcp/tools/:name — invokes a tool by name; body is JSON args
+//	GET  /mcp/tools      — emits the rendered schema (S11 lint input)
+//	POST /mcp/tools/:name — invokes a tool by name; body is JSON args
 //
 // The two paths are NOT under /api/v1 so they bypass the Bearer
 // middleware; auth lives at the dispatcher layer in production
 // (Task 7).
+// RegisterMCPToolRoutes mounts the F6 baseline: the MCP tool surface runs
+// ungated. gatewayd opts into the declarative permission policy via
+// RegisterMCPToolRoutesWithPolicy.
 func RegisterMCPToolRoutes(app *fiber.App, reg *MCPRegistry) {
+	RegisterMCPToolRoutesWithPolicy(app, reg, nil)
+}
+
+// RegisterMCPToolRoutesWithPolicy mounts GET /mcp/tools and
+// POST /mcp/tools/:name behind gate (nil gate = ungated, F6 baseline).
+// deny returns 403, ask returns 202 with the pending approval id, allow
+// dispatches as before.
+func RegisterMCPToolRoutesWithPolicy(app *fiber.App, reg *MCPRegistry, gate *PolicyGate) {
 	app.Get("/mcp/tools", func(c fiber.Ctx) error {
 		b, err := reg.SchemaJSON()
 		if err != nil {
@@ -118,6 +129,12 @@ func RegisterMCPToolRoutes(app *fiber.App, reg *MCPRegistry) {
 	})
 	app.Post("/mcp/tools/:name", func(c fiber.Ctx) error {
 		name := c.Params("name")
+		if gate != nil {
+			allowed, status, body := gate.Wrap(name, c.Body())
+			if !allowed {
+				return c.Status(status).JSON(body)
+			}
+		}
 		out, err := reg.Dispatch(c.Context(), name, c.Body())
 		if err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})

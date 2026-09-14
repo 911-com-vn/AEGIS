@@ -87,6 +87,13 @@ type Config struct {
 	// is not mounted.
 	ApprovalWebhook *approval.WebhookVerifier
 
+	// MCPPolicy is the declarative permission policy (arch 10.5) applied to
+	// the MCP tool surface (F-learnings Task 1). nil keeps the legacy
+	// ungated behaviour; non-nil runs every POST /mcp/tools/:name through
+	// the allow/ask/deny gate - ask creates a pending approval through the
+	// F5 broker, deny refuses outright.
+	MCPPolicy *approval.PolicyConfig
+
 	// TaskBudget is the per-task spend ceiling. When nil, dispatch accepts a
 	// budget in the request but has nowhere to record it, and no run is ever
 	// charged.
@@ -212,7 +219,16 @@ func NewApp(cfg Config) *App {
 
 		// F6: HTTP+SSE MCP tool surface (8 tools, 3 hidden per S11).
 		// Mounted alongside the existing /mcp WS scaffold.
-		router.RegisterMCPToolRoutes(app, router.NewF6MCPRegistry())
+		// F-learnings Task 1: non-nil MCPPolicy puts the declarative
+		// permission policy (allow/ask/deny) in front of every tool POST;
+		// nil keeps the legacy ungated surface.
+		mcpReg := router.NewF6MCPRegistry()
+		if cfg.MCPPolicy != nil {
+			gate := router.NewPolicyGate(cfg.MCPPolicy, cfg.ApprovalStore, ledger, cfg.ApprovalNotifier)
+			router.RegisterMCPToolRoutesWithPolicy(app, mcpReg, gate)
+		} else {
+			router.RegisterMCPToolRoutes(app, mcpReg)
+		}
 
 		// Wire NATS subscription consumer (Task 8). Keep the consumer on App so
 		// it remains live after NewApp returns and can be closed on shutdown.

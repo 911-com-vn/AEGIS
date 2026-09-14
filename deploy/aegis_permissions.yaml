@@ -1,0 +1,24 @@
+# AEGIS declarative permission policy (arch 10.5 - F-learnings Task 1).
+#
+# gatewayd loads this file only when AEGIS_PERMISSIONS_PATH is set. While the
+# env is unset every MCP tool runs ungated (pre-policy behaviour).
+#
+# Semantics (internal/approval/policy.go):
+#   - most specific matching rule wins; deny beats ask beats allow on ties
+#   - Match is case sensitive ON PURPOSE (a shell treats RM -RF and rm -rf
+#     as different commands)
+#   - NO matching rule => ask: a tool nobody wrote a rule for must not run
+#     unasked. Write explicit allow rules for the tools you trust.
+rules:
+  - name: deny-destructive-shell
+    tool: "*"
+    match: "rm -rf"
+    decision: deny
+  - name: allow-inspect-get-run
+    tool: aegis_get_run
+    decision: allow
+  - name: allow-inspect-list-runs
+    tool: aegis_list_runs
+    decision: allow
+  # everything else (aegis_dispatch, aegis_cancel, aegis_suspend, ...)
+  # falls through to ask -> pending approval via the F5 broker.
