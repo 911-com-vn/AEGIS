@@ -34,6 +34,9 @@ jobs:
       - name: S1 lint (no dangerous agent flags)
         run: make lint-no-dangerous-flags
 
+      - name: R14 lint (node-daemon boundary single homes)
+        run: make lint-no-direct-broker
+
       - name: Go tests
         run: go test -race -count=1 ./...
 
@@ -46,11 +49,29 @@ jobs:
         run: |
           npm ci --no-audit --no-fund --prefix node-daemon
           node --test node-daemon/test-fixtures/*_test.mjs
-          node --test tests/integration/prompt_cache_invariant_test.mjs tests/integration/interceptor_matrix_test.mjs tests/integration/engine_matrix_test.mjs tests/integration/live_claude_hook_test.mjs
+          node --test tests/integration/prompt_cache_invariant_test.mjs tests/integration/interceptor_matrix_test.mjs tests/integration/engine_matrix_test.mjs tests/integration/live_claude_hook_test.mjs tests/integration/policy_wired_test.mjs tests/integration/load_bearing_rules_test.mjs
 
       - name: Node preflight (staging permissions, workspace source)
         run: make healthcheck
 
+  graph-gate:
+    name: Knowledge graph gates (zero import cycles, R15)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install gitnexus
+        run: npm install -g gitnexus
+      - name: Index repository
+        run: gitnexus analyze .
+      - name: Zero import cycles (R15)
+        # exit 1 on any import cycle; verified: AEGIS=0 cycles today,
+        # openhands frontend = 8 cycles (the regression this gate blocks).
+        run: gitnexus check --cycles --repo AEGIS
   migrations:
     name: Migrations bootstrap a clean database
     runs-on: ubuntu-latest

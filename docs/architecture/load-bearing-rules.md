@@ -34,6 +34,7 @@
 
 | R13 | The declarative permission policy (arch 10.5) is wired into the MCP dispatch path: a configured policy must gate every POST /mcp/tools/:name, and every policy module must keep at least one production caller. | The policy shipped with 16 callers, all tests, and gated nothing at runtime (found 2026-09-14); the same declared-but-not-deployed class as the interceptor-matrix lesson. | tests/integration/policy_wired_test.mjs |
 | R14 | node-daemon side effects keep single homes: docker lifecycle in container.mjs (plus the R8 docker image inspect in daemon.mjs), engine spawns in executors/ + agent-run.mjs + preflight.mjs, secret env reads in env_allowlist.mjs. | The daemon is the execution trust boundary; a second call site outside these homes silently evades the 11.2 container envelope and the secret scrubber. | tests/lint/no_direct_broker_calls.mjs |
+| R15 | Any GitNexus-indexed repo in this workspace keeps zero import cycles; CI re-indexes and fails the build on the first cycle. | One cycle invites the OpenHands frontend pattern (8 cycles across api/, components/, stores/); AEGIS is measured at 0 today and the gate is what keeps that from drifting. | .github/workflows/ci.yml graph-gate job |
 ## Tham chiếu
 
 - `AEGIS_PLATFORM_ARCHITECTURE.md` giữ các tiết (S3, S6, §8.2, §11.2, §15.3). Trang này là chỉ mục có test cưỡng chế.
