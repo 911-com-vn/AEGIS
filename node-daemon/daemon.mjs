@@ -31,6 +31,7 @@ import { runsInContainer } from './executors/engine_matrix.mjs';
 import { pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
 import { preflightDispatch } from './preflight.mjs';
+import { hasAuthProbe, probeAuthStatus } from './auth_probe.mjs';
 import { handleHookEventLine, startHookEventTail } from './hook_events.mjs';
 import { policyForProfile, resolveEnginePolicy } from './tool_policy.mjs';
 import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.mjs';
@@ -263,6 +264,16 @@ const initPromise = (async () => {
           emitEnv('failed', { status: 'FAILED', error: preflight.error, preflight: preflight.checks });
           console.warn(`aegis-node: ${preflight.error} (run ${run_id})`);
           return;
+        }
+        // F-learnings Task 9: engine auth probe is a HINT, not a gate - an
+        // unknown status must never block dispatch (fail-closed stays with
+        // the R8 preflight). Only engines with a probe spec emit an event.
+        if (hasAuthProbe(engine)) {
+          const probe = await probeAuthStatus(engine, { env: pickEngineEnv(engine) });
+          emitEnv('auth_probe', { engine, status: probe.status, detail: probe.detail });
+          if (probe.status === 'unauthenticated') {
+            console.warn(`aegis-node: engine ${engine} looks unauthenticated (run ${run_id})`);
+          }
         }
         // Tool policy for a restricted profile (AO AllowedTools/DisallowedTools).
         // The policy is pushed INTO the engine CLI so the agent's own permission

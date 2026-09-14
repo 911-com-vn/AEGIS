@@ -129,3 +129,24 @@ hoi engine no lam duoc gi (engineCapabilities(engine)), thay vi tu giu mot bang 
 | deepseek | none | - |
 
 node-daemon/tool_policy.mjs doc capability tu ma tran, khong tu khai bao.
+
+## 5. Auth probe (F-learnings Task 9)
+
+**Test-enforced artifact:** tests/integration/auth_probe_test.mjs asserts every engine id in
+engine_matrix.mjs has an entry in node-daemon/auth_probe.mjs AUTH_PROBES, and that the probe
+commands below match the module. Adding an engine without its probe row fails CI.
+
+A probe is a HINT, never a gate: unknown must not block dispatch (fail-closed stays with
+the R8 preflight). Hard cap 10s per probe. Engines with no probe emit NO run.auth_probe
+event at all (no noise). Learned from OpenHands src/api/acp-service:
+claude prints JSON (read it, never the exit code), codex writes to stderr (merge streams, match
+not-logged-in first), unknown means show-key-form - never guess.
+
+| engine | probe | classify | notes |
+|---|---|---|---|
+| claude | claude auth status --json | JSON loggedIn boolean | exit code ignored on purpose |
+| codex | codex login status | text, both streams merged | writes to stderr |
+| agy | none | - | vendor account, no status command |
+| qodercli | none | - | vendor account, no status command |
+| deepseek | none | - | env-key driven, no CLI |
+| mock | none | - | test engine |

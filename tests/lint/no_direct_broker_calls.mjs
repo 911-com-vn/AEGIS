@@ -37,6 +37,7 @@ const ALLOW_CHILD_PROCESS = new Set([
   'preflight.mjs',     // dispatch-time binary existence gate (R8)
   'daemon.mjs',        // spawnSync docker image inspect = R8 presence check
   'worktree.mjs',      // execFileSync git worktree lease (not an engine spawn)
+  'auth_probe.mjs',    // spawns probe CLIs (claude/codex auth status) - not an engine spawn
 ]);
 const ALLOW_DOCKER = new Set(['container.mjs', 'daemon.mjs']);
 const ALLOW_SECRETS = new Set(['env_allowlist.mjs']);
