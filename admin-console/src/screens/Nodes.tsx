@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { listNodes } from '~/api/nodes';
+import { isNoNode, selectActiveNode } from '~/api/node-selection';
 import { Badge } from '~/components/ui/badge';
 import type { NodeStatus } from '~/api/types';
 
@@ -29,9 +30,22 @@ export default function Nodes() {
   });
   if (isLoading) return <p className="text-muted-foreground">Loading nodes…</p>;
   const items = data?.items ?? [];
+  // F-learnings Task 5: healthy-first active selection; the NO_NODE sentinel
+  // is never persisted and only ever used for display.
+  const active = selectActiveNode(items, { now: new Date() });
   return (
     <>
       <h1 className="text-2xl font-semibold mb-4">Nodes</h1>
+
+      {isNoNode(active) ? (
+        <p className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-sm text-destructive">
+          No healthy node available - runs will queue until a node heartbeats.
+        </p>
+      ) : (
+        <p className="mb-3 text-sm text-muted-foreground">
+          Active node: <code className="text-foreground">{(active as (typeof items)[number]).id}</code>
+        </p>
+      )}
       <div className="rounded-md border border-border overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-muted/50 text-left">
@@ -45,7 +59,7 @@ export default function Nodes() {
           </thead>
           <tbody>
             {items.map((n) => (
-              <tr key={n.id} className="border-t">
+              <tr key={n.id} className={"border-t" + (!isNoNode(active) && n.id === (active as (typeof items)[number]).id ? " bg-muted/40" : "")}>
                 <td className="px-3 py-2"><code>{n.id}</code></td>
                 <td className="px-3 py-2"><NodeStatusBadge status={n.status} /></td>
                 <td className="px-3 py-2">{n.region}</td>
