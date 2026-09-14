@@ -9,7 +9,9 @@
 - **node-daemon** (JS): nhận dispatch từ NATS, chạy engine (container / host / api),
   phát event ngược NATS.
 - **Dependency**: NATS (event bus, JetStream), Redis + Asynq (queue/cluster),
-  Postgres + pgvector (state / audit / knowledge).
+  Postgres + **pgvector** (state / audit / knowledge).
+  **pgvector la dieu kien bat buoc**: migration 0009_knowledge_records tro di dung
+  CREATE EXTENSION vector - PG khong co pgvector thi runner dung o 0009 (ON_ERROR_STOP).
 
 ## 2. Khởi động hệ thống (dev / pilot)
 
@@ -80,3 +82,18 @@ kiểm bằng "nats stream ls" hoặc chạy test gateway.
 
 Ai deploy người đó là incident owner. Trước khi lên: healthcheck + make all. Nghi ngờ
 durability → chạy test gateway trước khi tuyên bố "xong".
+
+## 10. Ghi chu dieu tap (2026-09-14) - da chung minh
+
+Ca ba phan cua pipeline da chay THAT, khong phai test-mock:
+
+- Claude container E2E: dispatch engine=claude -> daemon -> preflight (image check) -> staging
+  (strategy=hook, 2 hooks) -> spawn company/aegis-worker:v2.0 -> claude (OAuth host qua staging)
+  -> stdout event -> completed exit_code=0 attempts=1.
+- DeepSeek E2E (tai khoan da nap): dispatch engine=deepseek -> daemon -> model discovery
+  (tim deepseek-flash) -> chat completion that -> 6 stdout event -> completed.
+- Migration runner: 10/10 apply tren pgvector/pgvector:pg16 (Postgres that + vector ext).
+- Healthcheck: 5/5 (staging + workspace + NATS PING + Redis PING + PG connect).
+
+Con lai (chua dieu tap): gateway HTTP -> Asynq queue -> SSE front-end va claude trong cum
+multi-node. La buoc deploy rieng, can config + auth console + Asynq worker + PG store.
