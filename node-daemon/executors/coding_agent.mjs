@@ -16,8 +16,13 @@ import { engineCommand } from './engine_matrix.mjs';
 
 // Build the CLI args for an engine + optional sessionId. Delegates to the
 // canonical matrix so code and docs cannot drift apart.
-export function buildCodingAgentCommand(engine, prompt, sessionId) {
-  return engineCommand(engine, prompt, sessionId);
+export function buildCodingAgentCommand(engine, prompt, sessionId, extra = {}) {
+  const { command, args } = engineCommand(engine, prompt, sessionId);
+  // Tool-restriction argv (AO AllowedTools/DisallowedTools) appended AFTER the
+  // engine's own flags, so a restricted profile's policy is what reaches the
+  // CLI last - the fail-closed guarantee lives in tool_policy.mjs.
+  if (extra.args && extra.args.length) args.push(...extra.args);
+  return { command, args };
 }
 
 /**
@@ -27,7 +32,7 @@ export function buildCodingAgentCommand(engine, prompt, sessionId) {
  *   {kind:'error', error}  on spawn error
  */
 export function runCodingAgent(engine, prompt, onEvent, opts = {}) {
-  const { command, args } = buildCodingAgentCommand(engine, prompt, opts.sessionId);
+  const { command, args } = buildCodingAgentCommand(engine, prompt, opts.sessionId, { args: opts.toolArgs });
   let child;
   try {
     child = spawn(command, args, {

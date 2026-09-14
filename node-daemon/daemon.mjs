@@ -31,6 +31,7 @@ import { runsInContainer } from './executors/engine_matrix.mjs';
 import { pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
 import { preflightDispatch } from './preflight.mjs';
+import { policyForProfile, resolveEnginePolicy } from './tool_policy.mjs';
 import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.mjs';
 import { parseStandbyPayload, shouldSpawn, standbySubject } from './standby_gate.mjs';
 import { mkdtempSync } from 'node:fs';
@@ -259,6 +260,19 @@ const initPromise = (async () => {
           console.warn(`aegis-node: ${preflight.error} (run ${run_id})`);
           return;
         }
+        // Tool policy for a restricted profile (AO AllowedTools/DisallowedTools).
+        // The policy is pushed INTO the engine CLI so the agent's own permission
+        // system enforces it - a proxy can be bypassed, the CLI is the last line
+        // the agent obeys. Fail-closed: an engine with no verified native
+        // mechanism is refused at dispatch, never silently run unrestricted.
+        const toolProfile = process.env.AEGIS_PROFILE || d.profile || '';
+        const toolPolicy = policyForProfile(toolProfile, process.env);
+        const toolPlan = toolPolicy ? resolveEnginePolicy(engine, toolPolicy) : { ok: true, args: [] };
+        if (!toolPlan.ok) {
+          emitEnv('failed', { status: 'FAILED', error: toolPlan.reason, tool_policy: { profile: toolProfile, engine } });
+          console.warn(`aegis-node: ${toolPlan.reason} (run ${run_id})`);
+          return;
+        }
         // DeepSeek V4.1 Flash -> direct OpenAI-compatible chat-completions API.
         if (engine === 'deepseek') {
           console.log(`aegis-node: run ${run_id} engine=deepseek (API)`);
@@ -267,7 +281,7 @@ const initPromise = (async () => {
         }
         if (!runsInContainer(engine)) {
           console.log(`aegis-node: run ${run_id} engine=${engine} (host CLI)`);
-          runCodingAgent(engine, prompt, onAgentEvent, { sessionId: d.session_id });
+          runCodingAgent(engine, prompt, onAgentEvent, { sessionId: d.session_id, toolArgs: toolPlan.args });
         } else {
           // §15.3: spawn the worker container running agent-run, with the
           // agent sessions volume mounted so the session persists.
@@ -303,6 +317,7 @@ const initPromise = (async () => {
                 AEGIS_ENGINE: engine,
                 AEGIS_PROMPT: prompt,
                 AEGIS_SESSION_ID: d.session_id || '',
+                ...(toolPlan.args.length ? { AEGIS_TOOL_ARGS: JSON.stringify(toolPlan.args) } : {}),
               }, pickEngineEnv(engine)),
             });
             console.log(`aegis-node: container attempt ${attempt}/${policy.maxAttempts} for ${run_id} engine=${engine}`);

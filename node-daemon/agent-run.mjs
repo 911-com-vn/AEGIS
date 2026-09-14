@@ -35,8 +35,18 @@ export function resolveWorkdir(env = process.env) {
 }
 
 const workdir = resolveWorkdir();
-const { command, args } = buildCodingAgentCommand(engine, prompt, sessionId);
-console.error(`[agent-run] engine=${engine} session=${sessionId || '(new)'} cwd=${workdir} cmd=${command}`);
+// AEGIS_TOOL_ARGS carries the restricted-profile policy (AllowedTools /
+// DisallowedTools) from the daemon into the container. Not JSON? Then treat as
+// absent - but the daemon already fail-closed before reaching here if the
+// policy was unsupported, so a malformed value is a daemon bug we surface.
+let toolArgs = [];
+try {
+  toolArgs = process.env.AEGIS_TOOL_ARGS ? JSON.parse(process.env.AEGIS_TOOL_ARGS) : [];
+} catch {
+  toolArgs = [];
+}
+const { command, args } = buildCodingAgentCommand(engine, prompt, sessionId, { args: toolArgs });
+console.error(`[agent-run] engine=${engine} session=${sessionId || '(new)'} cwd=${workdir} cmd=${command}${toolArgs.length ? ' tools=' + JSON.stringify(toolArgs) : ''}`);
 
 const child = spawn(command, args, {
   stdio: ['ignore', 'inherit', 'inherit'],
