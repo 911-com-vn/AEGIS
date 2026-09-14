@@ -38,7 +38,9 @@ child.stdout.on('data', (chunk) => {
     const t = line.trim();
     if (!t) continue;
     try {
-      seen.push(JSON.parse(t));
+      const msg = JSON.parse(t);
+      if (msg.id === 2 && msg.result && msg.result.sessionId) sessionIdRef.v = msg.result.sessionId;
+      seen.push(msg);
     } catch {
       seen.push({ raw: t.slice(0, 200) }); // non-JSON banner lines are evidence too
     }
@@ -46,12 +48,14 @@ child.stdout.on('data', (chunk) => {
 });
 child.stderr.on('data', (c) => seen.push({ stderr: String(c).slice(0, 200) }));
 
+const sessionIdRef = { v: null };
 const send = (obj) => child.stdin.write(JSON.stringify(obj) + '\n');
 
 // LSP-style initialize handshake shape; adjust per the agent's ACP dialect.
 send({ jsonrpc: '2.0', id: nextId++, method: 'initialize', params: { protocolVersion: 1, clientInfo: { name: 'aegis-spike', version: '0.0.1' } } });
 
 setTimeout(() => send({ jsonrpc: '2.0', id: nextId++, method: 'session/new', params: { cwd: process.cwd(), mcpServers: [] } }), Number(process.env.ACP_SESSION_DELAY_MS ?? 2000));
+setTimeout(() => { if (sessionIdRef.v) { send({ jsonrpc: '2.0', id: nextId++, method: 'session/prompt', params: { sessionId: sessionIdRef.v, prompt: [{ type: 'text', text: 'Tra loi ngan: 1+1=?' }] } }); } }, Number(process.env.ACP_PROMPT_DELAY_MS ?? 6000));
 setTimeout(() => {
   child.kill('SIGTERM');
   console.log(JSON.stringify({ agent: cmd, responses: seen }, null, 2));
