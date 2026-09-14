@@ -313,3 +313,13 @@ gitnexus analyze . --skip-agents-md # 61.204 node / 224.840 edge / 2.558 communi
 > spec nói code có Inspector nhưng không có, matrix nói hook nhưng daemon chạy wrapper,
 > preflight chỉ ở CI. Trang này + test gate là cách để những bất biến đó không thể rơi
 > vào đúng khoảng trống "tài liệu nói X, code không có X" nữa.
+
+> **✅ Mục 6 ĐÃ LÀM (cùng ngày).** node-daemon/tool_policy.mjs cưỡng chế
+> AllowedTools/DisallowedTools vào tầng CLI cho profile hạn chế (readonly). Cờ CLI
+> đã XÁC MINH chứ không suy đoán (chạy 2026-09-13): claude 2.1.270
+> --disallowedTools/--allowedTools; codex exec 0.153.4 --sandbox read-only.
+> Fail-closed: engine không có cơ chế xác minh (agy, qodercli, deepseek) thì bị TỪ
+> CHỐI khi nằm dưới profile restricted — không bao giờ im lặng chạy không hạn chế
+> (đúng invariant AO: bypassPermissions ignores both lists). Có R11 trong
+> load-bearing-rules.md + test tests/integration/tool_policy_test.mjs (8 test).
+> Operator override list tool qua env AEGIS_READONLY_DISALLOWED_TOOLS.

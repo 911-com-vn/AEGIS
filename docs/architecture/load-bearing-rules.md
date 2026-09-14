@@ -29,6 +29,7 @@
 | R8 | Dispatch fails fast (run.failed) BEFORE spawning when an engine binary or worker image is missing. | Spawning anyway becomes a run that starts, does nothing, and fails confusingly minutes later. | tests/integration/preflight_test.mjs |
 | R9 | Container engines run under the §11.2 envelope: read-only rootfs, non-root uid, no-new-privileges, cap-drop, limits. | The envelope is what makes a container cheap to distrust; weakening it silently is a security regression. | tests/integration/container_isolation_test.mjs, tests/integration/no_root_user_test.mjs, tests/integration/readonly_filesystem_test.mjs |
 | R10 | A retried container run keeps the same session id; it never silently starts a new conversation. | A retry that changed the session id restarts from zero while looking like a continuation (§15.3). | tests/integration/run_recovery_test.mjs |
+| R11 | A restricted profile (readonly) FAILS CLOSED: an engine that cannot enforce the tool policy is refused, never silently run unrestricted. | The CLI is the last line the agent obeys; a proxy can be bypassed, so pushing AllowedTools/DisallowedTools into the engine is the only real guarantee. | tests/integration/tool_policy_test.mjs |
 
 ## Tham chiếu
 
