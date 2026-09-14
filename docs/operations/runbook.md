@@ -155,3 +155,20 @@ DIEU KHIEN QUA OIDC (da chung minh): /status, POST /api/v1/runs, GET /runs/{id}/
 deu xanh voi token Keycloak that. UI browser: mo
 http://localhost:8443/admin/login?authority=http://localhost:8080/realms/aegis
 Runs/RunDetail la man hinh dieu khien + xem live event.
+Token TTL - OIDC access token 60 phut (truoc 5 phut, de UI khoi bi 401 sau vai phut):
+
+Access token TTL cau hinh tren realm aegis (Keycloak). Khi container aegis-keycloak
+bi recreate, realm tro ve mac dinh (5 phut); tai lap bang admin API, vi du:
+
+  ADMIN_TOKEN=$(curl -s -X POST http://localhost:8080/realms/master/protocol/openid-connect/token \
+    -d client_id=admin-cli -d username=admin -d password=admin -d grant_type=password \
+    | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>console.log(JSON.parse(s).access_token))")
+
+  curl -s -X PUT http://localhost:8080/admin/realms/aegis \
+    -H "Authorization: Bearer $ADMIN_TOKEN" -H "Content-Type: application/json" \
+    -d '{"accessTokenLifespan":3600,"accessTokenLifespanForImplicitFlow":3600,"ssoSessionIdleTimeout":3600,"ssoSessionMaxLifespan":36000}'
+
+Verify: mint token moi ro co exp-iat = 3600 giay (60 phut).
+
+Luu y: day la cau hinh runtime cua container dev; de ben vung qua restart, export
+realm roi import khi khoi dong lai (hoac cau hinh persistence / realm source).
