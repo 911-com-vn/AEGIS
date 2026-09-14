@@ -22,6 +22,7 @@ export const AUTH_PROBES = Object.freeze({
   agy: { none: true },
   qodercli: { none: true },
   deepseek: { none: true },
+  acp: { none: true },
   mock: { none: true },
 });
 

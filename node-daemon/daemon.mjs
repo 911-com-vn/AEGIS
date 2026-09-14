@@ -24,6 +24,7 @@ import { createEventBuffer } from './event_buffer.mjs';
 import { runCodingAgent } from './executors/coding_agent.mjs';
 import { runDeepSeek } from './executors/deepseek.mjs';
 import { runMockEngine } from './executors/mock_engine.mjs';
+import { runACPAgent } from './executors/acp.mjs';
 import { buildAgentRunArgs, spawnContainer } from './container.mjs';
 import { streamWrapperEvents, watchChild } from './interceptors/wrapper.mjs';
 import { runWithRecovery, retryPolicyFromEnv } from './run_recovery.mjs';
@@ -297,6 +298,14 @@ const initPromise = (async () => {
         if (engine === 'mock') {
           console.log(`aegis-node: run ${run_id} engine=mock (keyless test path)`);
           runMockEngine(prompt, onAgentEvent, { sessionId: d.session_id });
+          return;
+        }
+        // F-learnings Task 11 production: ACP wire engine - one JSON-RPC
+        // integration replacing per-engine CLI parsing (session/update
+        // chunks -> run.output.delta; stopReason -> terminal).
+        if (engine === 'acp') {
+          console.log(`aegis-node: run ${run_id} engine=acp (JSON-RPC)`);
+          runACPAgent(prompt, onAgentEvent, { cwd: process.env.AEGIS_WORKSPACE_SRC || process.cwd() });
           return;
         }
         // DeepSeek V4.1 Flash -> direct OpenAI-compatible chat-completions API.

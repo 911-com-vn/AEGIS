@@ -102,6 +102,18 @@ export const ENGINES = Object.freeze({
     note: 'Native macOS binary; authenticates against the Qoder account, not an API key.',
     capabilities: { toolRestriction: 'none' },
   },
+  acp: {
+    command: '',
+    placement: 'api',
+    provider: 'acp',
+    wireApi: 'acp',
+    authEnv: [],
+    freshArgs: [],
+    resumePrefix: [],
+    resumeSuffix: [],
+    note: 'ACP wire engine: the daemon speaks JSON-RPC via executors/acp.mjs (initialize/session-new/session-prompt measured live 2026-09-14). Placement api = nothing to gate at preflight; session resume rides protocol loadSession. Pin claude-code-acp deps - SDK renamed to @agentclientprotocol/sdk.',
+    capabilities: { toolRestriction: 'none' },
+  },
   mock: {
     command: '',
     placement: 'api',
