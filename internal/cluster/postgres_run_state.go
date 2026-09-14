@@ -99,15 +99,22 @@ func (s *PostgresRunStore) SetRecord(rec RunRecord) {
 }
 
 func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
+	var createdAt any
+	if !rec.CreatedAt.IsZero() {
+		createdAt = rec.CreatedAt
+	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO run_state (run_id, task_id, workspace_id, status)
-		VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4)
+		INSERT INTO run_state (run_id, task_id, workspace_id, status, lane, prompt_preview, created_at)
+		VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), NULLIF($6, ''), $7)
 		ON CONFLICT (run_id) DO UPDATE
 		   SET status = EXCLUDED.status,
 		       task_id = COALESCE(EXCLUDED.task_id, run_state.task_id),
 		       workspace_id = COALESCE(EXCLUDED.workspace_id, run_state.workspace_id),
+		       lane = COALESCE(EXCLUDED.lane, run_state.lane),
+		       prompt_preview = COALESCE(EXCLUDED.prompt_preview, run_state.prompt_preview),
+		       created_at = COALESCE(run_state.created_at, EXCLUDED.created_at, now()),
 		       updated_at = now()`,
-		rec.RunID, rec.TaskID, rec.WorkspaceID, rec.Status)
+		rec.RunID, rec.TaskID, rec.WorkspaceID, rec.Status, rec.Lane, rec.PromptPreview, createdAt)
 	if err != nil {
 		return fmt.Errorf("upsert %s: %w", rec.RunID, err)
 	}

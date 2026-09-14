@@ -58,6 +58,13 @@ func runStatusToSPA(s string) string {
 	}
 }
 
+func promptPreview(prompt string) string {
+	if len(prompt) > 80 {
+		return prompt[:80] + "..."
+	}
+	return prompt
+}
+
 func validTaskID(id string) bool {
 	if len(id) < 5 || len(id) > 128 || !strings.HasPrefix(id, "tsk_") {
 		return false
@@ -206,6 +213,9 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 				TaskID:      taskID,
 				WorkspaceID: body.WorkspaceID,
 				Status:      cluster.RunQueued,
+				Lane:         string(lane),
+				PromptPreview: promptPreview(body.Prompt),
+				CreatedAt:    time.Now(),
 			})
 		}
 		task := queue.DispatchTask{

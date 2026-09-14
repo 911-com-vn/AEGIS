@@ -57,7 +57,12 @@ type RunRecord struct {
 	TaskID      string    `json:"task_id,omitempty"`
 	WorkspaceID string    `json:"workspace_id,omitempty"`
 	Status      string    `json:"status"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	// Card columns from migration 0015, surfaced by GET /api/v1/runs so the
+	// admin console Runs screen can render lane + prompt preview + created_at.
+	Lane          string    `json:"lane,omitempty"`
+	PromptPreview string    `json:"prompt_preview,omitempty"`
+	CreatedAt     time.Time `json:"created_at,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // Run statuses. Terminal ones are the states a cancel must not move again.
@@ -109,6 +114,20 @@ func (s *RunStateStore) SetRecord(rec RunRecord) {
 	}
 	if rec.Status == "" {
 		rec.Status = prev.Status
+	}
+	// Card fields follow the same "carry over" rule; created_at sticks with the
+	// first moment the run is seen, unchanged forever after.
+	if rec.Lane == "" {
+		rec.Lane = prev.Lane
+	}
+	if rec.PromptPreview == "" {
+		rec.PromptPreview = prev.PromptPreview
+	}
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = prev.CreatedAt
+	}
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = time.Now()
 	}
 	rec.UpdatedAt = time.Now()
 	s.runs[rec.RunID] = rec
