@@ -332,3 +332,9 @@ gitnexus analyze . --skip-agents-md # 61.204 node / 224.840 edge / 2.558 communi
 > chừng. Discovery cache theo fingerprint (base,key), fail-open về fallback nếu
 > network hỏng. Có R12 trong load-bearing-rules.md + tests/integration/
 > deepseek_discovery_test.mjs (7 test).
+
+> **Muc 7 DA LAM (cung ngay).** Khong chuyen sang module-interface kieu Go - do la
+> cargo-cult voi 5 engine CLI chay bang config. Dung tinh than AO (capability hoi tren
+> engine, khong o map trung tam): them capabilities.toolRestriction cho tung engine ngay
+> trong engine_matrix.mjs + helper engineCapabilities(engine), GO map song song
+> TOOL_CAPABILITY o tool_policy.mjs de no doc tu ma tran. Xem engine-provider-matrix.md §8.

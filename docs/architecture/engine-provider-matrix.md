@@ -113,3 +113,19 @@ make verify-mcp-bins
 5. `node --test tests/integration/engine_matrix_test.mjs` — phải xanh.
 
 > Không cần sửa `coding_agent.mjs` hay `daemon.mjs`: cả hai đọc từ ma trận.
+
+## 8. Capability - khai bao tren engine, khong tach bang (muc 7)
+
+Moi engine khai bao capabilities.toolRestriction ngay trong ma tran, KHONG phai mot
+map song song. Day la ban AEGIS cua "optional capability interfaces" ben AO: consumer
+hoi engine no lam duoc gi (engineCapabilities(engine)), thay vi tu giu mot bang rieng.
+
+| engine | capabilities.toolRestriction | CLI flag (da xac minh 2026-09-13) |
+|---|---|---|
+| claude | allow+deny | --disallowedTools / --allowedTools |
+| codex | sandbox | --sandbox read-only |
+| agy | none | - |
+| qodercli | none | - |
+| deepseek | none | - |
+
+node-daemon/tool_policy.mjs doc capability tu ma tran, khong tu khai bao.
