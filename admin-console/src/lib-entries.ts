@@ -4,5 +4,5 @@
 // taking arch principle N1 (Headless) all the way to the UI layer.
 export { EventStream } from '~/components/EventStream';
 export type { SSEEvent } from '~/components/EventStream';
-export { NO_NODE, isNoNode, isHealthy, selectActiveNode, persistActiveNode } from '~/api/node-selection';
+export { NO_NODE, isNoNode, isHealthy, selectActiveNode, persistActiveNode, readActiveNode } from '~/api/node-selection';
 export { EventDedup, eventKey } from '~/lib/event-dedup';

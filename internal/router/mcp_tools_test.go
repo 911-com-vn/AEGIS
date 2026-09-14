@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -92,10 +93,39 @@ func TestF6MCPDispatchUnknown(t *testing.T) {
 func TestF6MCPToolRoutesMount(t *testing.T) {
 	app := fiber.New()
 	r := NewF6MCPRegistry()
-	RegisterMCPToolRoutes(app, r)
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
+	RegisterMCPToolRoutes(app, idp, r)
 
-	// GET /mcp/tools
+	// R1: the MCP tool surface is authenticated (P1 fix) - no token => 401.
+	reqAuth := httptest.NewRequest(http.MethodGet, "/mcp/tools", nil)
+	respAuth, err := app.Test(reqAuth)
+	if err != nil {
+		t.Fatalf("unauth get: %v", err)
+	}
+	respAuth.Body.Close()
+	if respAuth.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET /mcp/tools must be 401 (R1), got %d", respAuth.StatusCode)
+	}
+
+	// POST without a token is also refused (R1).
+	reqAuth2 := httptest.NewRequest(http.MethodPost, "/mcp/tools/aegis_dispatch", bytes.NewReader([]byte(`{}`)))
+	respAuth2, err := app.Test(reqAuth2)
+	if err != nil {
+		t.Fatalf("unauth post: %v", err)
+	}
+	respAuth2.Body.Close()
+	if respAuth2.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated POST /mcp/tools/:name must be 401 (R1), got %d", respAuth2.StatusCode)
+	}
+
+	tok, err := idp.Issue(auth.Principal{ID: "usr_test", Kind: auth.KindHuman, Workspaces: []string{"ws_x"}})
+	if err != nil {
+		t.Fatalf("issue token: %v", err)
+	}
+
+	// GET /mcp/tools with a valid bearer
 	req := httptest.NewRequest(http.MethodGet, "/mcp/tools", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
 	resp, err := app.Test(req)
 	if err != nil {
 		t.Fatalf("get: %v", err)
@@ -112,10 +142,11 @@ func TestF6MCPToolRoutesMount(t *testing.T) {
 		t.Errorf("S11: schema leaked aegis_approve: %s", b)
 	}
 
-	// POST /mcp/tools/aegis_dispatch
+	// POST /mcp/tools/aegis_dispatch with a valid bearer
 	body := bytes.NewReader([]byte(`{"prompt":"hi"}`))
 	req2 := httptest.NewRequest(http.MethodPost, "/mcp/tools/aegis_dispatch", body)
 	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("Authorization", "Bearer "+tok)
 	resp2, err := app.Test(req2)
 	if err != nil {
 		t.Fatalf("post: %v", err)

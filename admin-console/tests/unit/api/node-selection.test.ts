@@ -32,6 +32,15 @@ describe('selectActiveNode', () => {
     expect(isHealthy(node({ last_heartbeat_at: '' }), { now: NOW })).toBe(false);
   });
 
+  it('a heartbeat far in the future (clock skew) is not fresh - fails closed', () => {
+    const future = node({ id: 'skewed', status: 'active', last_heartbeat_at: '2026-09-14T12:10:00Z' }); // +10min vs NOW
+    expect(isHealthy(future, { now: NOW })).toBe(false);
+    expect(selectActiveNode([future], { now: NOW })).toBe(NO_NODE);
+    // a heartbeat within the forward-skew window is tolerated
+    const tinySkew = node({ id: 'ok', status: 'active', last_heartbeat_at: '2026-09-14T12:00:03Z' }); // +3s
+    expect(isHealthy(tinySkew, { now: NOW })).toBe(true);
+  });
+
   it('empty registry and all-dead registry return the NO_NODE sentinel', () => {
     expect(selectActiveNode([], { now: NOW })).toBe(NO_NODE);
     expect(selectActiveNode([node({ id: 'a', status: 'offline' }), node({ id: 'b', status: 'offline' })], { now: NOW })).toBe(NO_NODE);

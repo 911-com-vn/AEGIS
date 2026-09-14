@@ -235,9 +235,11 @@ func NewApp(cfg Config) *App {
 		mcpReg := router.NewF6MCPRegistry()
 		if cfg.MCPPolicy != nil {
 			gate := router.NewPolicyGate(cfg.MCPPolicy, cfg.ApprovalStore, ledger, cfg.ApprovalNotifier)
-			router.RegisterMCPToolRoutesWithPolicy(app, mcpReg, gate)
+			// Both MCP tool paths are bearer-authenticated (R1); pass the idp so
+			// the gateway mounts RequireBearerHandler on /mcp/tools.* .
+			router.RegisterMCPToolRoutesWithPolicy(app, idp, mcpReg, gate)
 		} else {
-			router.RegisterMCPToolRoutes(app, mcpReg)
+			router.RegisterMCPToolRoutes(app, idp, mcpReg)
 		}
 
 		// Wire NATS subscription consumer (Task 8). Keep the consumer on App so

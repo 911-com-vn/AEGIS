@@ -99,17 +99,27 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 	// server_info.runtime_services does - clients must never guess which
 	// backends exist or how to reach them. Behind the api group middleware
 	// (R1: every non-/healthz surface is authenticated).
+	//
+	// runtime_services advertises the CONTRIBUTED stack (what this build is
+	// wired around), not liveness - a down NATS still reports the bus it is
+	// built on; reachability/freshness is /status's job. versions come from
+	// build-time env so they cannot drift from the binary.
 	api.Get("/server_info", func(c fiber.Ctx) error {
 		version := "dev"
 		if v := os.Getenv("AEGIS_GATEWAY_VERSION"); v != "" {
 			version = v
 		}
+		consoleVersion := "dev"
+		if v := os.Getenv("AEGIS_CONSOLE_VERSION"); v != "" {
+			consoleVersion = v
+		}
 		return c.JSON(fiber.Map{
 			"version": version,
 			"runtime_services": fiber.Map{
-				"bus":    "nats-jetstream",
-				"queue":  "asynq/redis",
-				"ledger": "postgres",
+				"bus":     "nats-jetstream",
+				"queue":   "asynq/redis",
+				"ledger":  "postgres",
+				"console": consoleVersion,
 			},
 		})
 	})

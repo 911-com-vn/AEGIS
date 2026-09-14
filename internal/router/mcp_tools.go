@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/gofiber/fiber/v3"
 )
@@ -104,22 +105,26 @@ func (r *MCPRegistry) SchemaJSON() ([]byte, error) {
 //	GET  /mcp/tools      — emits the rendered schema (S11 lint input)
 //	POST /mcp/tools/:name — invokes a tool by name; body is JSON args
 //
-// The two paths are NOT under /api/v1 so they bypass the Bearer
-// middleware; auth lives at the dispatcher layer in production
-// (Task 7).
-// RegisterMCPToolRoutes mounts the F6 baseline: the MCP tool surface runs
-// ungated. gatewayd opts into the declarative permission policy via
-// RegisterMCPToolRoutesWithPolicy.
-func RegisterMCPToolRoutes(app *fiber.App, reg *MCPRegistry) {
-	RegisterMCPToolRoutesWithPolicy(app, reg, nil)
+// Both paths are authenticated with the same bearer middleware as /api/v1
+// (R1: every non-/healthz surface must be authenticated). The original
+// design deferred auth to a "dispatcher layer (Task 7)" that is not wired;
+// until it is, allow-listed tools would run unauthenticated, so the gateway
+// surface itself requires a bearer token. In-process dispatch (agentctl)
+// calls MCPRegistry.Dispatch directly and is unaffected.
+//
+// RegisterMCPToolRoutes mounts the F6 baseline: the MCP tool surface is
+// authenticated but ungated by the permission policy. gatewayd opts into the
+// declarative permission policy via RegisterMCPToolRoutesWithPolicy.
+func RegisterMCPToolRoutes(app *fiber.App, idp auth.IdentityProvider, reg *MCPRegistry) {
+	RegisterMCPToolRoutesWithPolicy(app, idp, reg, nil)
 }
 
 // RegisterMCPToolRoutesWithPolicy mounts GET /mcp/tools and
-// POST /mcp/tools/:name behind gate (nil gate = ungated, F6 baseline).
-// deny returns 403, ask returns 202 with the pending approval id, allow
-// dispatches as before.
-func RegisterMCPToolRoutesWithPolicy(app *fiber.App, reg *MCPRegistry, gate *PolicyGate) {
-	app.Get("/mcp/tools", func(c fiber.Ctx) error {
+// POST /mcp/tools/:name behind bearer auth + the permission gate (nil gate
+// = F6 baseline, still authenticated). deny returns 403, ask returns 202
+// with the pending approval id, allow dispatches as before.
+func RegisterMCPToolRoutesWithPolicy(app *fiber.App, idp auth.IdentityProvider, reg *MCPRegistry, gate *PolicyGate) {
+	app.Get("/mcp/tools", auth.RequireBearerHandler(idp), func(c fiber.Ctx) error {
 		b, err := reg.SchemaJSON()
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
@@ -127,7 +132,7 @@ func RegisterMCPToolRoutesWithPolicy(app *fiber.App, reg *MCPRegistry, gate *Pol
 		c.Set("Content-Type", "application/json")
 		return c.Send(b)
 	})
-	app.Post("/mcp/tools/:name", func(c fiber.Ctx) error {
+	app.Post("/mcp/tools/:name", auth.RequireBearerHandler(idp), func(c fiber.Ctx) error {
 		name := c.Params("name")
 		if gate != nil {
 			allowed, status, body := gate.Wrap(name, c.Body())

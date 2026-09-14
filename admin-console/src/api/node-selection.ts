@@ -30,16 +30,23 @@ export function isNoNode(node: NodeInfo): boolean {
 export interface NodeSelectionOptions {
   now?: Date;
   freshnessMs?: number; // default 30s: two missed 10s heartbeats
+  // forwardSkewMs tolerates a small clock-skew on the node; a heartbeat this
+  // far in the future is never treated as fresh (fail closed).
+  forwardSkewMs?: number;
 }
 
 // A node is healthy when it is not offline AND its heartbeat is fresh.
-// An unparsable/absent heartbeat is never healthy (fail closed).
+// An unparsable/absent heartbeat is never healthy, and a heartbeat stamped
+// more than the forward-skew window in the future (clock skew) is not
+// trustworthy either - both fail closed.
 export function isHealthy(node: NodeInfo, opts?: NodeSelectionOptions): boolean {
   const ts = Date.parse(node.last_heartbeat_at);
   if (Number.isNaN(ts)) return false;
   const nowMs = opts?.now?.getTime() ?? Date.now();
   const freshnessMs = opts?.freshnessMs ?? 30_000;
-  return node.status !== 'offline' && nowMs - ts <= freshnessMs;
+  const forwardSkewMs = opts?.forwardSkewMs ?? 5_000;
+  const age = nowMs - ts;
+  return node.status !== 'offline' && age >= -forwardSkewMs && age <= freshnessMs;
 }
 
 // Pick the node the console should treat as active. Order:
@@ -62,5 +69,20 @@ export function persistActiveNode(node: NodeInfo, storage: Pick<Storage, 'setIte
     return true;
   } catch {
     return false;
+  }
+}
+
+// Reader paired with persistActiveNode (the persisted key is a real
+// write+read contract, not a one-way write). Returns null when the key is
+// absent, holds the NO_NODE sentinel, or fails to parse.
+export function readActiveNode(storage: Pick<Storage, 'getItem'> = localStorage): NodeInfo | null {
+  try {
+    const raw = storage.getItem('aegis.active_node');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as NodeInfo;
+    if (isNoNode(parsed)) return null;
+    return parsed;
+  } catch {
+    return null;
   }
 }
