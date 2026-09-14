@@ -43,6 +43,10 @@ export const DEFAULT_ENGINE = 'claude';
  * @property {string[]} resumePrefix argv before the session id when resuming
  * @property {string[]} resumeSuffix argv between the session id and the prompt
  * @property {string} note         non-obvious facts worth keeping next to the data
+ * @property {{toolRestriction: 'allow+deny'|'sandbox'|'none'}} capabilities
+ *   Optional capability surface (AO-style, data-driven): what this engine can
+ *   enforce. toolRestriction 'allow+deny' = CLI accepts --allowedTools/--disallowedTools;
+ *   'sandbox' = CLI accepts --sandbox <mode>; 'none' = no verified native mechanism.
  */
 
 /** @type {Record<string, EngineDescriptor>} */
@@ -60,6 +64,7 @@ export const ENGINES = Object.freeze({
     resumePrefix: ['-p', '--resume'],
     resumeSuffix: [],
     note: 'Runs in the worker image; inherits host ~/.claude (skills/plugins/MCP) via the staging step.',
+    capabilities: { toolRestriction: 'allow+deny' }, // claude 2.1.270 --disallowedTools/--allowedTools
   },
   codex: {
     command: 'codex',
@@ -71,6 +76,7 @@ export const ENGINES = Object.freeze({
     resumePrefix: ['exec', 'resume'],
     resumeSuffix: [],
     note: 'Requires the Responses API. Providers exposing only /v1/chat/completions (e.g. MiniMax) need a translation proxy.',
+    capabilities: { toolRestriction: 'sandbox' }, // codex exec 0.153.4 --sandbox read-only|workspace-write|danger-full-access
   },
   agy: {
     command: 'agy',
@@ -82,6 +88,7 @@ export const ENGINES = Object.freeze({
     resumePrefix: ['--conversation'],
     resumeSuffix: ['-p'],
     note: 'Native macOS binary — cannot be installed into the Linux worker image.',
+    capabilities: { toolRestriction: 'none' },
   },
   qodercli: {
     command: 'qodercli',
@@ -93,6 +100,7 @@ export const ENGINES = Object.freeze({
     resumePrefix: ['-p', '--resume'],
     resumeSuffix: [],
     note: 'Native macOS binary; authenticates against the Qoder account, not an API key.',
+    capabilities: { toolRestriction: 'none' },
   },
   deepseek: {
     command: '',
@@ -104,6 +112,7 @@ export const ENGINES = Object.freeze({
     resumePrefix: [],
     resumeSuffix: [],
     note: 'No CLI: node-daemon/executors/deepseek.mjs calls the HTTP API and persists history for §15.3 continuity.',
+    capabilities: { toolRestriction: 'none' }, // no CLI, so no native tool restriction
   },
 });
 
@@ -150,4 +159,19 @@ export function runsInContainer(engine) {
 export function authEnvFor(engine) {
   const spec = ENGINES[engine] ?? ENGINES[DEFAULT_ENGINE];
   return [...spec.authEnv];
+}
+
+/**
+ * The optional capability surface of an engine (AEGIS-flavored version of AO's
+ * optional capability interfaces). A consumer asks the engine what it can do
+ * instead of carrying a parallel table - so adding an engine updates one row in
+ * the matrix, and a capability the engine does not support is 'none' by default
+ * rather than an omitted entry.
+ *
+ * @param {string} engine
+ * @returns {{toolRestriction: 'allow+deny'|'sandbox'|'none'}}
+ */
+export function engineCapabilities(engine) {
+  const cap = (ENGINES[engine] ?? ENGINES[DEFAULT_ENGINE]).capabilities;
+  return { toolRestriction: cap?.toolRestriction || 'none' };
 }

@@ -25,15 +25,12 @@
 export const RESTRICTED_PROFILES = Object.freeze(new Set(["readonly"]));
 
 //
-// Per-engine capability: how a restricted policy is expressed on the CLI.
-//   kind "allow+deny" passes an allow/deny tool list (claude).
-//   kind "sandbox" passes a sandbox mode (codex).
-//   A missing or unsupported entry means the engine cannot enforce the policy.
+// Per-engine capability now lives IN the engine matrix (engineCapabilities),
+// not here - item 7 removed this parallel table so an engine's capability is a
+// single row, not a scattered map. This module only translates a policy to argv
+// given what the engine declares it can do (toolRestriction).
 //
-export const TOOL_CAPABILITY = Object.freeze({
-  claude: { kind: "allow+deny", supported: true },
-  codex: { kind: "sandbox", supported: true },
-});
+import { engineCapabilities } from './executors/engine_matrix.mjs';
 
 //
 // Default tool names denied by the readonly profile. A write or destructive
@@ -62,21 +59,23 @@ export function policyForProfile(profile, env = process.env) {
 //
 export function resolveEnginePolicy(engine, policy) {
   if (!policy) return { ok: true, args: [] };
-  const cap = TOOL_CAPABILITY[engine];
-  if (!cap || !cap.supported) {
+  // Ask the ENGINE what it can do (AO intent: the capability sits on the
+  // engine, not in an omni map). toolRestriction is allow+deny | sandbox | none.
+  const mode = engineCapabilities(engine).toolRestriction;
+  if (!mode || mode === "none") {
     return {
       ok: false,
       reason: "engine \"" + engine + "\" cannot enforce the restricted \"" + policy.profile + "\" profile - refusing to run it unrestricted (AO fail-closed invariant)",
     };
   }
-  if (cap.kind === "allow+deny") {
+  if (mode === "allow+deny") {
     const args = [];
     if (policy.disallowedTools.length) args.push("--disallowedTools", ...policy.disallowedTools);
     if (policy.allowedTools && policy.allowedTools.length) args.push("--allowedTools", ...policy.allowedTools);
     if (!args.length) return { ok: false, reason: "restricted profile \"" + policy.profile + "\" produced no deny/allow list for " + engine };
     return { ok: true, args: args };
   }
-  if (cap.kind === "sandbox") {
+  if (mode === "sandbox") {
     if (!policy.sandbox) return { ok: false, reason: "sandbox engine " + engine + " needs a sandbox mode for the restricted profile" };
     return { ok: true, args: ["--sandbox", policy.sandbox] };
   }

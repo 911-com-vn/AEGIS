@@ -12,7 +12,6 @@ import { join } from 'node:path';
 
 import {
   RESTRICTED_PROFILES,
-  TOOL_CAPABILITY,
   policyForProfile,
   resolveEnginePolicy,
 } from '../../node-daemon/tool_policy.mjs';
@@ -47,7 +46,9 @@ test('codex translates to a sandbox mode (verified --sandbox flag)', () => {
 test('THE FAIL-CLOSED RULE: an engine without a verified mechanism is refused', () => {
   const policy = policyForProfile('readonly');
   for (const engine of Object.keys(ENGINES)) {
-    if (TOOL_CAPABILITY[engine]) continue;
+    // capability is read from the engine MATRIX now (item 7); engines with a
+    // native restriction are claude/codex, the rest must be refused.
+    if (ENGINES[engine].capabilities.toolRestriction !== 'none') continue;
     const r = resolveEnginePolicy(engine, policy);
     assert.equal(r.ok, false, engine + ' must be refused under a restricted profile');
     assert.ok(r.reason.includes('refusing to run it unrestricted'), engine + ' reason lost the fail-closed invariant');
@@ -70,7 +71,7 @@ test('every engine in the canonical table is handled consistently', () => {
     const plain = resolveEnginePolicy(engine, null);
     assert.equal(plain.ok, true, engine + ' must pass when not restricted');
     const restricted = resolveEnginePolicy(engine, policyForProfile('readonly'));
-    if (TOOL_CAPABILITY[engine]) assert.equal(restricted.ok, true, engine);
+    if (ENGINES[engine].capabilities.toolRestriction !== 'none') assert.equal(restricted.ok, true, engine);
     else assert.equal(restricted.ok, false, engine);
   }
 });
