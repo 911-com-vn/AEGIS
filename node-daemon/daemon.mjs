@@ -31,6 +31,7 @@ import { runsInContainer } from './executors/engine_matrix.mjs';
 import { pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
 import { preflightDispatch } from './preflight.mjs';
+import { handleHookEventLine, startHookEventTail } from './hook_events.mjs';
 import { policyForProfile, resolveEnginePolicy } from './tool_policy.mjs';
 import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.mjs';
 import { parseStandbyPayload, shouldSpawn, standbySubject } from './standby_gate.mjs';
@@ -318,13 +319,35 @@ const initPromise = (async () => {
                 AEGIS_PROMPT: prompt,
                 AEGIS_SESSION_ID: d.session_id || '',
                 ...(toolPlan.args.length ? { AEGIS_TOOL_ARGS: JSON.stringify(toolPlan.args) } : {}),
+                // Hook-originated events (hook strategy) are written to a
+                // per-attempt JSONL feed inside the sessions volume, which the
+                // daemon tails on the host side (see runAttempt below).
+                ...(engine === 'claude' ? { AEGIS_HOOK_EVENTS: '/home/agent/.sessions/hooks/' + run_id + '.a' + attempt + '.ndjson' } : {}),
               }, pickEngineEnv(engine)),
             });
             console.log(`aegis-node: container attempt ${attempt}/${policy.maxAttempts} for ${run_id} engine=${engine}`);
             const child = await spawnContainer(agentArgs);
             const watched = watchChild(child);
             streamWrapperEvents(child, onAgentStreamEvent);
-            return await watched;
+            // Tail the hook-event feed the container is writing (one file per
+            // attempt) and fold each recognized hook event into the envelope via
+            // the same turn_event path the wrapper uses, so a hook Stop reaches
+            // the run's stream instead of dying inside the container (§11.5.2).
+            const hostHooks = join(
+              process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions',
+              'hooks', run_id + '.a' + attempt + '.ndjson');
+            const hookTail = engine === 'claude'
+              ? startHookEventTail(hostHooks, {
+                  onLine: (line) => handleHookEventLine(line, {
+                    engine, runId: run_id, taskId, workspaceId: workspace_id,
+                    emitTurn: (ev) => onAgentStreamEvent({ kind: 'turn_event', event: ev }),
+                  }),
+                })
+              : null;
+            return await watched.then((res) => {
+              if (hookTail) { try { hookTail.stop(); } catch { /* best effort */ } }
+              return res;
+            });
           };
           const result = await runWithRecovery({
             attempt: runAttempt,
