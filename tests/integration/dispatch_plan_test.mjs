@@ -170,3 +170,13 @@ test("the daemon gates dispatch on the preflight gate", () => {
   assert.ok(src.includes("emitEnv('failed', { status: 'FAILED', error: preflight.error"), 'a failed preflight is not reported as a failed run event');
   assert.match(src, /function dockerImagePresent/, 'the image probe itself is missing');
 });
+
+test("the daemon can mint an event_id ULID (regression: ULID_ALPH was once deleted, crashing the first emit)", () => {
+  // A real E2E dispatch caught this: makeUlid referenced a const that a prior
+  // edit had accidentally removed, so the daemon threw ReferenceError on the
+  // very first event it emitted. Syntax checks and module tests never run the
+  // daemon script's emit path, so only a live dispatch exposed it.
+  const src = readFileSync(join(REPO, 'node-daemon', 'daemon.mjs'), 'utf8');
+  assert.ok(/const ULID_ALPH = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'/.test(src), 'ULID_ALPH is missing - the daemon throws ReferenceError on the first emitted event');
+  assert.ok(src.includes("event_id: 'evt_' + makeUlid()"), 'the envelope no longer stamps event_id with a makeUlid() ULID');
+});

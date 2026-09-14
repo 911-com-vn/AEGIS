@@ -52,6 +52,9 @@ function dockerImagePresent(image) {
     return false;
   }
 }
+
+// Crockford base32 ULID alphabet for envelope event_id (arch §5.1).
+const ULID_ALPH = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 function makeUlid() {
   let ts = Date.now();
   let s = '';
