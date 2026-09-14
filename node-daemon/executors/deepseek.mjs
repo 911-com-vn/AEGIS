@@ -7,7 +7,13 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 const DEFAULT_BASE = 'https://api.deepseek.com';
-const DEFAULT_MODEL = 'deepseek-flash'; // V4.1 Flash
+
+import { resolveModel, makeModelCache } from './deepseek_discovery.mjs';
+// Discovered model catalog, cached by a fingerprint of (base, key) for the
+// daemon's lifetime. See deepseek_discovery.mjs - the model id comes from the
+// provider, not from a hard-coded marketing name (deepseek-v4.1-flash !=
+// deepseek-flash caused HTTP 400).
+const deepseekModelCache = makeModelCache();
 
 // Load prior conversation history for a session (arch §15.3 resume).
 function loadHistory(sessionId, sessionsDir) {
@@ -40,7 +46,17 @@ export async function runDeepSeek(prompt, onEvent, opts = {}) {
     return;
   }
   const base = process.env.DEEPSEEK_BASE_URL || DEFAULT_BASE;
-  const model = process.env.DEEPSEEK_MODEL || DEFAULT_MODEL;
+  // Discover the VALID model id from the provider instead of trusting a
+  // hard-coded name; DEEPSEEK_MODEL, if set, is validated against the catalog
+  // (a marketing name warns before the run, not with HTTP 400 mid-run).
+  const modelCtx = await resolveModel({
+    base,
+    apiKey,
+    envModel: process.env.DEEPSEEK_MODEL,
+    cache: deepseekModelCache,
+  });
+  const model = modelCtx.model;
+  if (modelCtx.warning) console.warn('deepseek: ' + modelCtx.warning);
   const sessionsDir = opts.sessionsDir || process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions';
   const sessionId = opts.sessionId || '';
 
