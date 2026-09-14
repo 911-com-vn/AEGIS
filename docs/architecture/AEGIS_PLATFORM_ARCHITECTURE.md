@@ -1204,13 +1204,17 @@ tồn tại — Claude sẽ đọc thư mục đó làm settings và mọi cấu
 
 #### 11.5.2. Nối dây còn mở — quyết định, không phải khoảng trống
 
-Hai việc dưới đây **cố ý chưa làm**, ghi lại để thành quyết định trên hồ sơ:
+**a. Event phát từ hook vào envelope — ĐÃ LÀM (cùng ngày).** Chọn đường đánh giá là ít hạ tầng
+và an toàn nhất: hook ghi raw `{name,payload}` JSONL vào volume session
+(`AEGIS_HOOK_EVENTS` → `/home/agent/.sessions/hooks/<run>.a<n>.ndjson`), daemon
+side (host, cùng volume) tail file đó qua `node-daemon/hook_events.mjs` và map
+`Stop` → `turn_event` bằng chính `handleStop()` rồi fold vào envelope qua cùng
+đường `turn_event` mà wrapper dùng. Ba đường còn lại loại: publish thẳng NATS từ
+hook sẽ phá ranh giới credential §11.2.2 (giữ nguyên); đọc stdout của hook là không
+đáng tin (Claude tiêu thụ stdout). Thứ tự event giữa stdout và hook được đánh số bởi
+`seq` của envelope theo thứ tự tới daemon.
 
-**a. Event phát từ hook chưa vào envelope.** Hôm nay hook `Stop` gọi `handleStop()`
-và chỉ ghi `AEGIS_HOOK_LOG` **bên trong container**; nó không tới được envelope.
-`UserPromptSubmit` thì đã hoạt động trọn vẹn (bơm dossier, `can_inject: true`).
-
-Ba đường khả dĩ, chưa chọn:
+Việc còn **cố ý mở** (quyết định, không phải khoảng trống):
 
 | Đường | Ưu | Nhược |
 |---|---|---|

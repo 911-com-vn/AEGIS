@@ -338,3 +338,12 @@ gitnexus analyze . --skip-agents-md # 61.204 node / 224.840 edge / 2.558 communi
 > engine, khong o map trung tam): them capabilities.toolRestriction cho tung engine ngay
 > trong engine_matrix.mjs + helper engineCapabilities(engine), GO map song song
 > TOOL_CAPABILITY o tool_policy.mjs de no doc tu ma tran. Xem engine-provider-matrix.md §8.
+
+> **Muc 1 mo rong (hook -> envelope) DA LAM (cung ngay).** Dong duy nhat con dang-do
+> trong 11.5.2: hook events chay trong container da khong toi duoc envelope. Gio:
+> hook ghi raw {name,payload} JSONL vao volume session (AEGIS_HOOK_EVENTS), daemon
+> side host tail qua node-daemon/hook_events.mjs va map Stop->turn_event = chinh
+> handleStop() roi fold vao envelope (cung duong turn_event cua wrapper). Loai duoc
+> 2 duong kha di kia (NATS tu hook pha credential 11.2.2; doc stdout khong dang tin).
+> De mo rong them PreToolUse/PostToolUse de tuong quan approval<->tool: chi them
+> record(name,payload) o hook_cli + 1 nhanh map o handleHookEventLine.

@@ -58,10 +58,11 @@ engine runs the wrapper — out loud, not silently.
 Covered today: **`UserPromptSubmit`** injects the grounding dossier
 (`can_inject: true`), which is what the matrix claims for claude.
 
-Not yet covered: a hook-originated **event** (`Stop` → `turn_event`) is written
-to `AEGIS_HOOK_LOG` inside the container and is **not routed into the
-envelope**. Getting those events out needs a deliberate decision — see
-[`AEGIS_PLATFORM_ARCHITECTURE.md`](AEGIS_PLATFORM_ARCHITECTURE.md) §11.5.
+Covered now: a hook-originated **event** (`Stop` → `turn_event`) is written to a
+JSONL feed under the sessions volume and folded into the envelope via
+`node-daemon/hook_events.mjs` (`handleHookEventLine`/`startHookEventTail`), so a
+hook Stop reaches the run's stream — see
+[`AEGIS_PLATFORM_ARCHITECTURE.md`](AEGIS_PLATFORM_ARCHITECTURE.md) §11.5.2.
 
 ## Footnotes
 
