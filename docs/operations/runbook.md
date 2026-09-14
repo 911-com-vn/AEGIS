@@ -97,3 +97,30 @@ Ca ba phan cua pipeline da chay THAT, khong phai test-mock:
 
 Con lai (chua dieu tap): gateway HTTP -> Asynq queue -> SSE front-end va claude trong cum
 multi-node. La buoc deploy rieng, can config + auth console + Asynq worker + PG store.
+
+## 11. Gateway - cong thuc deploy da dieu tap (2026-09-14)
+
+Da chay THAT gateway front-to-back. Cau hinh env:
+
+- AEGIS_PG_DSN (bat buoc, fail-closed): postgres://aegis:aegis@127.0.0.1:5433/aegis
+  (pgvector PG da migrate 10/10; wire audit + approval + budget + runstore).
+- AEGIS_NATS_URL, AEGIS_REDIS_ADDR, AEGIS_GATEWAY_HTTP_ADDR (:8443), AEGIS_WORKSPACE_MOUNT.
+- DEV AUTH (KHONG dung production): AEGIS_DEV_AUTH=1 -> gateway dung MockProvider.
+  Production: set AEGIS_OIDC_ISSUER + AEGIS_OIDC_AUDIENCE (Keycloak/OIDC that), KHONG
+  set AEGIS_DEV_AUTH.
+- Workflow: pgvector PG + migrate -> healthcheck 5/5 -> start /tmp/gatewayd -> start
+  node-daemon (dang ky tunnel, /status nodes=1).
+
+Mint token (dev): dung auth.MockProvider voi key "dev-only-do-not-use-in-prod-32b!",
+issuer/aud rong, Principal{ID: agt_*, Kind: agent, Workspaces:[...]}, IssueWithFlags
+Flags=["agent.admin.console"]. Bearer token nay goi duoc POST /runs + /status + SSE.
+
+Endpoint da test:
+- GET /status (Bearer) -> {"gateway":"up","nats":true,"nodes":1,"redis":true}
+- POST /api/v1/runs (Bearer + Idempotency-Key) body {"engine":"deepseek|claude",
+  "prompt":..., "workspace_id":..., "budget_usd":...} -> {run_id, status:QUEUED, lane}.
+- GET /api/v1/runs/{run_id}/events (Bearer, text/event-stream) = SSE cua run.
+
+Ket qua dieu tap: deepseek va claude(container) deu completed qua SSE qua gateway. Restart
+gateway: durable consumer + runstore song sot, fresh dispatch tiep tuc seq (khong replay
+tu dau) -> T2 o cap gateway.
