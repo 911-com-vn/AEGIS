@@ -245,7 +245,12 @@ func (c *NatsConsumer) consumeJetStream(sub *nats.Subscription) {
 	for {
 		select {
 		case <-c.ctx.Done():
-			_ = sub.Unsubscribe()
+			// Do NOT unsubscribe a DURABLE consumer on shutdown. Unsubscribe on a
+			// durable consumer DELETES it, dropping the server-side ack cursor -
+			// the next gateway would recreate it and replay from the start, which
+			// breaks T2 resume-after-restart. Leaving it (and just closing this
+			// NATS connection via run()'s defer) keeps the cursor server-side so a
+			// restart resumes from the last ack.
 			return
 		default:
 		}
@@ -262,7 +267,13 @@ func (c *NatsConsumer) consumeJetStream(sub *nats.Subscription) {
 		}
 		for _, msg := range msgs {
 			c.publishToHub(msg.Data)
-			_ = msg.Ack()
+			// AckSync, not Ack: an async Ack is not confirmed to the server before
+			// the connection closes, so a graceful gateway restart right after
+			// delivering an event would LOSE the ack and the durable consumer would
+			// redeliver from before it - breaking T2 resume-on-restart. AckSync
+			// round-trips to confirm each ack; slower per message, but durability
+			// is the whole point of the JetStream path.
+			_ = msg.AckSync()
 		}
 	}
 }
