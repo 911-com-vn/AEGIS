@@ -4,3 +4,4 @@ internal
 playwright-report
 test-results
 *.tsbuildinfo
+dist-lib

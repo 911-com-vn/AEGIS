@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "declarationMap": false,
+    "outDir": "dist-lib"
+  },
+  "include": ["src/lib-entries.ts", "src/api/node-selection.ts", "src/lib/event-dedup.ts", "src/components/EventStream.tsx", "src/api/types.ts"]
+}
