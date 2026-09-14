@@ -30,6 +30,7 @@
 | R9 | Container engines run under the §11.2 envelope: read-only rootfs, non-root uid, no-new-privileges, cap-drop, limits. | The envelope is what makes a container cheap to distrust; weakening it silently is a security regression. | tests/integration/container_isolation_test.mjs, tests/integration/no_root_user_test.mjs, tests/integration/readonly_filesystem_test.mjs |
 | R10 | A retried container run keeps the same session id; it never silently starts a new conversation. | A retry that changed the session id restarts from zero while looking like a continuation (§15.3). | tests/integration/run_recovery_test.mjs |
 | R11 | A restricted profile (readonly) FAILS CLOSED: an engine that cannot enforce the tool policy is refused, never silently run unrestricted. | The CLI is the last line the agent obeys; a proxy can be bypassed, so pushing AllowedTools/DisallowedTools into the engine is the only real guarantee. | tests/integration/tool_policy_test.mjs |
+| R12 | A coding engine model id comes from the provider (discovered / verified), never from a hard-coded marketing name. | deepseek-v4.1-flash (marketing) vs deepseek-flash (API id) returns HTTP 400 mid-run; a hard-coded table of names goes stale. | tests/integration/deepseek_discovery_test.mjs |
 
 ## Tham chiếu
 

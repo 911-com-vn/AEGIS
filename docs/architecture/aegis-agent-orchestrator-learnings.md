@@ -323,3 +323,12 @@ gitnexus analyze . --skip-agents-md # 61.204 node / 224.840 edge / 2.558 communi
 > (đúng invariant AO: bypassPermissions ignores both lists). Có R11 trong
 > load-bearing-rules.md + test tests/integration/tool_policy_test.mjs (8 test).
 > Operator override list tool qua env AEGIS_READONLY_DISALLOWED_TOOLS.
+
+> **✅ Mục 5 ĐÃ LÀM (cùng ngày).** node-daemon/executors/deepseek_discovery.mjs
+> khám phá model id từ provider (GET /models) thay vì hard-code tên model. Đã xác
+> minh /models tồn tại và trả ["deepseek-flash","deepseek-v4-pro"]. DEEPSEEK_MODEL
+> nếu set thì vẫn thắng nhưng được validate với catalog — tên marketing
+> deepseek-v4.1-flash bị bắt bằng warning TRƯỚC run, không phải HTTP 400 giữa
+> chừng. Discovery cache theo fingerprint (base,key), fail-open về fallback nếu
+> network hỏng. Có R12 trong load-bearing-rules.md + tests/integration/
+> deepseek_discovery_test.mjs (7 test).
