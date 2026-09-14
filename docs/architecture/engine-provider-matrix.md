@@ -23,6 +23,7 @@
 | agy | host | vendor-native | vendor-native | — |
 | qodercli | host | qoder-account | vendor-native | — |
 | deepseek | api | deepseek | openai-chat-completions | DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL |
+| mock | api | mock | none | — |
 
 ## 2. Phiên làm việc (§15.3)
 
@@ -36,6 +37,7 @@ Mọi engine **phải** tiếp nối hội thoại qua các prompt liên tiếp 
 | agy | `agy --continue -p <prompt>` | `agy --conversation <id> -p <prompt>` |
 | qodercli | `qodercli -p --continue <prompt>` | `qodercli -p --resume <id> <prompt>` |
 | deepseek | (hội thoại mới) | lịch sử lưu ở `agent_sessions/<session_id>.json` |
+| mock | (in-process) | (in-process - scripted events, không CLI) |
 
 ## 3. Vì sao placement lại chia như vậy
 

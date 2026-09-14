@@ -23,6 +23,7 @@ import { createNatsClient } from './nats_client.mjs';
 import { createEventBuffer } from './event_buffer.mjs';
 import { runCodingAgent } from './executors/coding_agent.mjs';
 import { runDeepSeek } from './executors/deepseek.mjs';
+import { runMockEngine } from './executors/mock_engine.mjs';
 import { buildAgentRunArgs, spawnContainer } from './container.mjs';
 import { streamWrapperEvents, watchChild } from './interceptors/wrapper.mjs';
 import { runWithRecovery, retryPolicyFromEnv } from './run_recovery.mjs';
@@ -286,6 +287,16 @@ const initPromise = (async () => {
         if (!toolPlan.ok) {
           emitEnv('failed', { status: 'FAILED', error: toolPlan.reason, tool_policy: { profile: toolProfile, engine } });
           console.warn(`aegis-node: ${toolPlan.reason} (run ${run_id})`);
+          return;
+        }
+        // F-learnings Task 10: the mock engine is the keyless test path -
+        // deterministic scripted events through the SAME onAgentEvent contract
+        // the real engines use, so integration tests exercise the dispatch
+        // pipeline without API keys. Reachable only when a dispatch
+        // explicitly asks for engine=mock.
+        if (engine === 'mock') {
+          console.log(`aegis-node: run ${run_id} engine=mock (keyless test path)`);
+          runMockEngine(prompt, onAgentEvent, { sessionId: d.session_id });
           return;
         }
         // DeepSeek V4.1 Flash -> direct OpenAI-compatible chat-completions API.

@@ -102,6 +102,18 @@ export const ENGINES = Object.freeze({
     note: 'Native macOS binary; authenticates against the Qoder account, not an API key.',
     capabilities: { toolRestriction: 'none' },
   },
+  mock: {
+    command: '',
+    placement: 'api',
+    provider: 'mock',
+    wireApi: 'none',
+    authEnv: [],
+    freshArgs: [],
+    resumePrefix: [],
+    resumeSuffix: [],
+    note: 'Keyless test engine: the daemon special-cases engine=mock before placement routing and runs executors/mock_engine.mjs (scripted events). Placement api = nothing to gate at preflight.',
+    capabilities: { toolRestriction: 'none' },
+  },
   deepseek: {
     command: '',
     placement: 'api',
