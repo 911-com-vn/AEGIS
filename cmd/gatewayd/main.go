@@ -292,6 +292,21 @@ func main() {
 		log.Printf("gatewayd: MCP permission policy loaded from %s (%d rule(s); empty rules ask for every tool)", policyPath, len(pc.Rules))
 	}
 
+	// F13 full pass: automations persist when a DSN is configured; dev
+	// keeps the in-process store (loud: schedules lost on restart).
+	var automationStore automation.AutomationStore
+	if dsn != "" {
+		as, aerr := automation.NewPostgresAutomationStore(context.Background(), dsn)
+		if aerr != nil {
+			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the automation store failed to open: %v", aerr)
+		}
+		automationStore = as
+		defer as.Close(context.Background())
+		log.Printf("gatewayd: automation store -> postgres")
+	} else {
+		automationStore = automation.NewInMemoryAutomationStore()
+		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - automation schedules are LOST on restart")
+	}
 	app := gateway.NewApp(gateway.Config{
 		HTTPAddr:        cfg.HTTPAddr,
 		NATSURL:         cfg.NATSURL,
@@ -318,7 +333,7 @@ func main() {
 		MCPPolicy:        mcpPolicy,
 		// F13 v1: in-process automation store - schedules are LOST on
 		// restart until the Postgres store lands (spec 2026-09-15 sec 2).
-		AutomationStore: automation.NewInMemoryAutomationStore(),
+		AutomationStore: automationStore,
 	})
 
 	// F1 Task 3 / F2 Task 7: node tunnel WSS endpoint. Node daemons
@@ -350,6 +365,22 @@ func main() {
 		})
 	})
 
+	// F13 full pass: automation tick every minute (interval triggers). The
+	// tick rides the same enqueue choke point as every other dispatch.
+	if autoQ, qerr := queue.New(cfg.RedisAddr); qerr == nil {
+		go func() {
+			t := time.NewTicker(time.Minute)
+			defer t.Stop()
+			rid := func() string { return time.Now().Format("20060102150405.000000000") }
+			for now := range t.C {
+				if _, terr := automation.Tick(context.Background(), automationStore, autoQ, rid, now); terr != nil {
+					log.Printf("gatewayd: automation tick: %v", terr)
+				}
+			}
+		}()
+	} else {
+		log.Printf("gatewayd: WARNING automation tick disabled - queue unavailable: %v", qerr)
+	}
 	// P1-F5: wire the EscalationWorker. P1-C4 made the decision endpoint
 	// actually persist; the worker can now read pending approvals and
 	// push them through the 1h→4h→24h chain. The current F5 stub store

@@ -1,0 +1,112 @@
+package automation
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// PostgresAutomationStore persists automations in migration 0015's table.
+// Schedules survive restarts - the in-memory store stays the dev/test path.
+type PostgresAutomationStore struct {
+	db *pgx.Conn
+}
+
+func NewPostgresAutomationStore(ctx context.Context, dsn string) (*PostgresAutomationStore, error) {
+	db, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return nil, fmt.Errorf("automation/pg: connect: %w", err)
+	}
+	if err := db.Ping(ctx); err != nil {
+		_ = db.Close(context.Background())
+		return nil, fmt.Errorf("automation/pg: ping: %w", err)
+	}
+	return &PostgresAutomationStore{db: db}, nil
+}
+
+func (s *PostgresAutomationStore) Close(ctx context.Context) error { return s.db.Close(ctx) }
+
+// scanAutomation mirrors the row order of automationColumns.
+func scanAutomation(row interface{ Scan(dest ...any) error }) (Automation, error) {
+	var a Automation
+	var tmpl []byte
+	var kind string
+	if err := row.Scan(&a.ID, &a.WorkspaceID, &a.Enabled, &kind, &a.Trigger.IntervalSeconds, &tmpl, &a.LastRunID, &a.LastOccurrence, &a.LastFiredAt, &a.CreatedAt); err != nil {
+		return a, err
+	}
+	if err := json.Unmarshal(tmpl, &a.Template); err != nil {
+		return a, fmt.Errorf("automation/pg: unmarshal template: %w", err)
+	}
+	switch kind {
+	case "webhook":
+		a.Trigger.Kind = TriggerWebhook
+	case "event":
+		a.Trigger.Kind = TriggerEvent
+	default:
+		a.Trigger.Kind = TriggerInterval
+	}
+	return a, nil
+}
+
+func (s *PostgresAutomationStore) Create(ctx context.Context, a Automation) error {
+	tmpl, err := json.Marshal(a.Template)
+	if err != nil {
+		return fmt.Errorf("automation/pg: marshal template: %w", err)
+	}
+	if a.CreatedAt.IsZero() {
+		a.CreatedAt = time.Now()
+	}
+	_, err = s.db.Exec(ctx, "INSERT INTO automations (id, workspace_id, enabled, trigger_kind, interval_seconds, task_template, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+		a.ID, a.WorkspaceID, a.Enabled, string(a.Trigger.Kind), a.Trigger.IntervalSeconds, tmpl, a.CreatedAt)
+	if err != nil {
+		return fmt.Errorf("automation/pg: create %s: %w", a.ID, err)
+	}
+	return nil
+}
+
+func (s *PostgresAutomationStore) List(ctx context.Context) ([]Automation, error) {
+	rows, err := s.db.Query(ctx, "SELECT id, workspace_id, enabled, trigger_kind, interval_seconds, task_template, last_run_id, last_occurrence, last_fired_at, created_at FROM automations ORDER BY created_at")
+	if err != nil {
+		return nil, fmt.Errorf("automation/pg: list: %w", err)
+	}
+	defer rows.Close()
+	var out []Automation
+	for rows.Next() {
+		a, err := scanAutomation(rows)
+		if err != nil {
+			return nil, fmt.Errorf("automation/pg: scan: %w", err)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (s *PostgresAutomationStore) SetEnabled(ctx context.Context, id string, enabled bool) error {
+	ct, err := s.db.Exec(ctx, "UPDATE automations SET enabled = $2, updated_at = NOW() WHERE id = $1", id, enabled)
+	if err != nil {
+		return fmt.Errorf("automation/pg: set enabled %s: %w", id, err)
+	}
+	if ct.RowsAffected() == 0 {
+		return fmt.Errorf("automation %s not found", id)
+	}
+	return nil
+}
+
+func (s *PostgresAutomationStore) MarkFired(ctx context.Context, id, runID, occurrence string, at time.Time) error {
+	ct, err := s.db.Exec(ctx, "UPDATE automations SET last_run_id = $2, last_occurrence = $3, last_fired_at = $4, updated_at = NOW() WHERE id = $1", id, runID, occurrence, at)
+	if err != nil {
+		return fmt.Errorf("automation/pg: mark fired %s: %w", id, err)
+	}
+	if ct.RowsAffected() == 0 {
+		return fmt.Errorf("automation %s not found", id)
+	}
+	return nil
+}
+
+func (s *PostgresAutomationStore) Get(ctx context.Context, id string) (Automation, error) {
+	row := s.db.QueryRow(ctx, "SELECT id, workspace_id, enabled, trigger_kind, interval_seconds, task_template, last_run_id, last_occurrence, last_fired_at, created_at FROM automations WHERE id = $1", id)
+	return scanAutomation(row)
+}
