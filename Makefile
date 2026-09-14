@@ -1,7 +1,7 @@
 # AEGIS Makefile — single entry point for test/lint/schema-gen
 # Spec: docs/superpowers/specs/2026-09-06-aegis-implementation-spec.md §F0
 
-.PHONY: help test test-unit test-integration lint lint-no-org-names lint-no-dangerous-flags schema-gen verify-mcp-bins healthcheck all clean
+.PHONY: help test test-unit test-integration lint lint-no-org-names lint-no-dangerous-flags lint-no-direct-broker schema-gen verify-mcp-bins healthcheck all clean
 
 GO            ?= go
 SCHEMAS_DIR   := schemas
@@ -21,13 +21,16 @@ test-integration:  ## Run integration tests (envelope forward-compat, schema rou
 	$(GO) test -race -count=1 ./tests/integration/...
 	node --test "tests/integration/*_test.mjs"
 
-lint: lint-no-org-names lint-no-dangerous-flags  ## Run all linters
+lint: lint-no-org-names lint-no-dangerous-flags lint-no-direct-broker  ## Run all linters
 
 lint-no-org-names:  ## T9: fail if any forbidden org-specific token appears in core code
 	@bash $(LINT_DIR)/no_org_names_in_core.sh
 
 lint-no-dangerous-flags:  ## S1: fail if any forbidden agent CLI flag appears
 	@bash $(LINT_DIR)/no_dangerous_flags.sh
+
+lint-no-direct-broker:  ## R14: node-daemon boundary lint (docker/engines/secrets single homes)
+	@node $(LINT_DIR)/no_direct_broker_calls.mjs
 
 schema-gen:  ## (Placeholder for F+) Regenerate Go/TS/Dart types from JSON Schemas
 	@echo "schema-gen deferred to F+ per ADR-0001"

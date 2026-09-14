@@ -33,6 +33,7 @@
 | R12 | A coding engine model id comes from the provider (discovered / verified), never from a hard-coded marketing name. | deepseek-v4.1-flash (marketing) vs deepseek-flash (API id) returns HTTP 400 mid-run; a hard-coded table of names goes stale. | tests/integration/deepseek_discovery_test.mjs |
 
 | R13 | The declarative permission policy (arch 10.5) is wired into the MCP dispatch path: a configured policy must gate every POST /mcp/tools/:name, and every policy module must keep at least one production caller. | The policy shipped with 16 callers, all tests, and gated nothing at runtime (found 2026-09-14); the same declared-but-not-deployed class as the interceptor-matrix lesson. | tests/integration/policy_wired_test.mjs |
+| R14 | node-daemon side effects keep single homes: docker lifecycle in container.mjs (plus the R8 docker image inspect in daemon.mjs), engine spawns in executors/ + agent-run.mjs + preflight.mjs, secret env reads in env_allowlist.mjs. | The daemon is the execution trust boundary; a second call site outside these homes silently evades the 11.2 container envelope and the secret scrubber. | tests/lint/no_direct_broker_calls.mjs |
 ## Tham chiếu
 
 - `AEGIS_PLATFORM_ARCHITECTURE.md` giữ các tiết (S3, S6, §8.2, §11.2, §15.3). Trang này là chỉ mục có test cưỡng chế.
