@@ -23,6 +23,7 @@ import (
 	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/cluster"
@@ -315,6 +316,9 @@ func main() {
 		RunStore:         runStore,
 		ApprovalWebhook:  webhookVerifier,
 		MCPPolicy:        mcpPolicy,
+		// F13 v1: in-process automation store - schedules are LOST on
+		// restart until the Postgres store lands (spec 2026-09-15 sec 2).
+		AutomationStore: automation.NewInMemoryAutomationStore(),
 	})
 
 	// F1 Task 3 / F2 Task 7: node tunnel WSS endpoint. Node daemons
