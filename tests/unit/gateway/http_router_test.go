@@ -373,3 +373,49 @@ func TestDispatchStampsDeptIDFromBearerGroups(t *testing.T) {
 		t.Fatalf("DeptID=%q want dpt_eng", rec.tasks[0].DeptID)
 	}
 }
+
+// F-learnings Task 7: /api/v1/server_info advertises runtime services and
+// stays behind the bearer middleware (R1: every non-/healthz surface is
+// authenticated). Learning source: OpenHands /server_info.runtime_services.
+func TestServerInfoRequiresAuthAndAdvertisesServices(t *testing.T) {
+	app, _ := newTestApp(t)
+
+	// Without a token: 401 (R1).
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/server_info", nil)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated server_info must be 401, got %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// With a token: 200 + runtime_services.
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
+	tok := testToken(t, idp)
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/server_info", nil)
+	req2.Header.Set("Authorization", "Bearer "+tok)
+	resp2, err := app.Test(req2)
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	defer resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(resp2.Body)
+		t.Fatalf("server_info with auth must be 200, got %d body %s", resp2.StatusCode, body)
+	}
+	var parsed struct {
+		Version         string         `json:"version"`
+		RuntimeServices map[string]any `json:"runtime_services"`
+	}
+	if err := json.NewDecoder(resp2.Body).Decode(&parsed); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if parsed.Version == "" {
+		t.Fatalf("server_info must carry a version")
+	}
+	if parsed.RuntimeServices["bus"] != "nats-jetstream" || parsed.RuntimeServices["queue"] != "asynq/redis" || parsed.RuntimeServices["ledger"] != "postgres" {
+		t.Fatalf("runtime_services mismatch: %#v", parsed.RuntimeServices)
+	}
+}

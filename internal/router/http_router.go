@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -93,6 +94,25 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 	// not run for that route; passing the middlewares to app.Group()
 	// ensures they cover every /api/v1 path.
 	api := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger))
+
+	// F-learnings Task 7: advertise runtime services the way OpenHands
+	// server_info.runtime_services does - clients must never guess which
+	// backends exist or how to reach them. Behind the api group middleware
+	// (R1: every non-/healthz surface is authenticated).
+	api.Get("/server_info", func(c fiber.Ctx) error {
+		version := "dev"
+		if v := os.Getenv("AEGIS_GATEWAY_VERSION"); v != "" {
+			version = v
+		}
+		return c.JSON(fiber.Map{
+			"version": version,
+			"runtime_services": fiber.Map{
+				"bus":    "nats-jetstream",
+				"queue":  "asynq/redis",
+				"ledger": "postgres",
+			},
+		})
+	})
 
 	// POST /api/v1/runs — dispatch a new run
 	api.Post("/runs", func(c fiber.Ctx) error {
@@ -209,13 +229,13 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 		// has just been told was accepted.
 		if runs != nil {
 			runs.SetRecord(cluster.RunRecord{
-				RunID:       runID,
-				TaskID:      taskID,
-				WorkspaceID: body.WorkspaceID,
-				Status:      cluster.RunQueued,
-				Lane:         string(lane),
+				RunID:         runID,
+				TaskID:        taskID,
+				WorkspaceID:   body.WorkspaceID,
+				Status:        cluster.RunQueued,
+				Lane:          string(lane),
 				PromptPreview: promptPreview(body.Prompt),
-				CreatedAt:    time.Now(),
+				CreatedAt:     time.Now(),
 			})
 		}
 		task := queue.DispatchTask{
@@ -264,12 +284,12 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 			if recs, err := approvalDeps.RunStore.ListAll(); err == nil {
 				for _, rec := range recs {
 					items = append(items, fiber.Map{
-						"id":            rec.RunID,
+						"id":             rec.RunID,
 						"workspace_id":   rec.WorkspaceID,
-						"status":        runStatusToSPA(rec.Status),
-						"lane":          rec.Lane,
+						"status":         runStatusToSPA(rec.Status),
+						"lane":           rec.Lane,
 						"prompt_preview": rec.PromptPreview,
-						"created_at":    rec.UpdatedAt.UTC().Format(time.RFC3339Nano),
+						"created_at":     rec.UpdatedAt.UTC().Format(time.RFC3339Nano),
 					})
 				}
 			}
