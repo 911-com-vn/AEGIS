@@ -79,17 +79,21 @@ func Mount(app *fiber.App, prefix string) {
 			c.Set("Content-Type", "text/html")
 			return c.Status(fiber.StatusOK).SendStream(f2, int(stat2.Size()))
 		}
-		// Detect content-type by extension; embedded fs has no auto-detect.
+		// Detect content-type by the FILE's name (not the request path p:
+		// SPA routes have a query string and no real extension, so checking
+		// the request path would mislabel index.html as text/plain and break
+		// strict clients like JSDOM). The fs.File Stat gives the actual basename.
+		fileName := stat.Name()
 		switch {
-		case strings.HasSuffix(p, ".html"):
+		case strings.HasSuffix(fileName, ".html"):
 			c.Set("Content-Type", "text/html; charset=utf-8")
-		case strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".mjs"):
+		case strings.HasSuffix(fileName, ".js") || strings.HasSuffix(fileName, ".mjs"):
 			c.Set("Content-Type", "application/javascript")
-		case strings.HasSuffix(p, ".css"):
+		case strings.HasSuffix(fileName, ".css"):
 			c.Set("Content-Type", "text/css")
-		case strings.HasSuffix(p, ".svg"):
+		case strings.HasSuffix(fileName, ".svg"):
 			c.Set("Content-Type", "image/svg+xml")
-		case strings.HasSuffix(p, ".json"):
+		case strings.HasSuffix(fileName, ".json"):
 			c.Set("Content-Type", "application/json")
 		}
 		return c.Status(fiber.StatusOK).SendStream(f, int(stat.Size()))
