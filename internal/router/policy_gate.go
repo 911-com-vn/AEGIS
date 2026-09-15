@@ -77,6 +77,9 @@ func (g *PolicyGate) createApproval(tool string, args json.RawMessage) (capabili
 
 	risk := parsed.RiskClass
 	if !risk.Valid() {
+		// A label, not a verdict: an unlabeled tool that falls to ask still
+		// goes to a human decision (state=pending); write.shared is the
+		// neutral, non-destructive default.
 		risk = capability.RiskWriteShared
 	}
 	ws := parsed.WorkspaceID
@@ -90,7 +93,9 @@ func (g *PolicyGate) createApproval(tool string, args json.RawMessage) (capabili
 
 	now := g.now()
 	a := capability.Approval{
-		ID:          fmt.Sprintf("apr_%d", now.UnixNano()),
+		// newULID keeps approval ids in the same scheme as run_/tsk_/evt_ and
+		// avoids the Nanosecond-clock collision window of apr_<unixnano>.
+		ID:          "apr_" + newULID(),
 		TaskID:      "mcp:" + tool,
 		PrincipalID: principal,
 		WorkspaceID: ws,
