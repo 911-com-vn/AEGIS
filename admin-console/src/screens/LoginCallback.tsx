@@ -10,13 +10,26 @@ export default function LoginCallback() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    // signinCallback() dispatches on the stored state, so one handler serves
+    // the code callback, the silent-renew iframe and the popup flow.
     userManager
-      .signinRedirectCallback()
+      .signinCallback()
       .then((user) => {
-        useAuthStore.getState().setToken(
-          user.access_token ?? null,
-          user.profile?.email ?? null,
-        );
+        // signinCallback resolves undefined on flows that carry no user (the
+        // silent iframe being one) - only land a real token.
+        if (user && user.access_token) {
+          useAuthStore.getState().setToken(
+            user.access_token,
+            user.profile?.email ?? null,
+          );
+          // Persist explicitly: rely on the UserManager to have written the
+          // user to its store is not enough on some builds (the write has
+          // been observed to land nowhere), and a reload that finds no
+          // session 401s every admin screen back to its empty state.
+          userManager
+            .storeUser(user)
+            .catch((e: unknown) => console.warn('storeUser failed', e));
+        }
         navigate('/admin/approvals', { replace: true });
       })
       .catch((err: unknown) => {

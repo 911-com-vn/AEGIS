@@ -6,14 +6,27 @@ interface AuthProviderProps {
   children: React.ReactNode;
 }
 
-// Hydrates the auth store from any existing OIDC session in sessionStorage
-// (so a tab refresh keeps the user logged in until expiry). Also kicks
-// off silent renew on mount.
+// Hydrates the auth store from any existing OIDC session (so a tab refresh
+// keeps the user logged in until expiry) AND subscribes to the user-loaded
+// event, so a login that completes while the SPA is already mounted (the
+// /admin/login/callback client-side navigation) still lands the token in the
+// store without needing a full reload.
 export function AuthProvider({ children }: AuthProviderProps) {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    // user-loaded fires whenever oidc-client-ts has a user: right after the
+    // callback, on silent renew, and when a restored session is read.
+    const onUserLoaded = (user: { access_token?: string; profile?: { email?: string } }) => {
+      if (user.access_token) {
+        useAuthStore.getState().setToken(
+          user.access_token,
+          user.profile?.email ?? null,
+        );
+      }
+    };
+    userManager.events.addUserLoaded(onUserLoaded);
     userManager
       .getUser()
       .then((user) => {
@@ -34,6 +47,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
       });
     return () => {
       cancelled = true;
+      userManager.events.removeUserLoaded(onUserLoaded);
     };
   }, []);
 
