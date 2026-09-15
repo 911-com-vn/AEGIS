@@ -19,14 +19,23 @@ import (
 // Principal in the request context. Returns 401 on missing/invalid
 // token. Use as a middleware function on a Fiber group:
 //   api := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(l))
+//
+// The token is ALSO accepted from an `access_token` query parameter when
+// the Authorization header is absent: browser EventSource cannot set
+// headers, so the admin console's live SSE streams pass the bearer in the
+// query string. The header always wins when present.
 func RequireBearerHandler(idp IdentityProvider) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		authz := c.Get("Authorization")
-		if !strings.HasPrefix(authz, "Bearer ") {
+		var raw string
+		if strings.HasPrefix(authz, "Bearer ") {
+			raw = strings.TrimPrefix(authz, "Bearer ")
+		} else if qp := c.Query("access_token"); qp != "" {
+			raw = qp
+		}
+		if raw == "" {
 			return c.Status(fiber.StatusUnauthorized).SendString(`{"error":"missing bearer token"}`)
 		}
-		raw := strings.TrimPrefix(authz, "Bearer ")
-		_ = raw
 		p, err := idp.Verify(c.Context(), raw)
 		if err != nil {
 			return c.Status(fiber.StatusUnauthorized).SendString(`{"error":"invalid token"}`)

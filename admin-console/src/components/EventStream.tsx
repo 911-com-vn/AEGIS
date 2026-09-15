@@ -29,9 +29,15 @@ export function EventStream({ url, onEvent }: EventStreamProps) {
   }, [url]);
   useEffect(() => {
     const es = new EventSource(url);
-    es.onmessage = (m) => {
+    // The gateway frames every event with an `event:` line (run.output.delta,
+    // run.completed, ...), and the browser dispatches NAMED events to
+    // per-type listeners — `onmessage` only fires for events WITHOUT an
+    // `event:` field. Listen to the envelope's event types explicitly; the
+    // type is also carried in the JSON payload, so unknown future types fall
+    // into the catch-all 'message' listener via the same path.
+    const onEvt = (ev: MessageEvent) => {
       try {
-        const e = JSON.parse(m.data) as SSEEvent;
+        const e = JSON.parse(ev.data) as SSEEvent;
         if (!dedupRef.current.accept(e)) return; // replayed event (R2 tail) - skip
         eventsRef.current.push(e);
         if (eventsRef.current.length > MAX) eventsRef.current = eventsRef.current.slice(-MAX);
@@ -41,6 +47,12 @@ export function EventStream({ url, onEvent }: EventStreamProps) {
         // ignore non-JSON keepalives
       }
     };
+    const TYPES = [
+      'run.started', 'run.output.delta', 'run.tool.invoked',
+      'run.approval.requested', 'run.approval.decided', 'run.note',
+      'run.output.collapsed', 'run.completed', 'run.failed', 'run.cancelled',
+    ];
+    TYPES.forEach((t) => es.addEventListener(t, onEvt as EventListener));
     es.onerror = () => {
       // EventSource auto-reconnects; close on hard failure after a few
       // attempts by leaving the listener attached — callers see a duplicate
