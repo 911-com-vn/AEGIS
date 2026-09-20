@@ -200,9 +200,17 @@ func main() {
 		if err != nil {
 			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the audit ledger failed to open: %v", err)
 		}
-		auditLedger = l
-		defer l.Close()
-		log.Printf("gatewayd: audit ledger -> postgres (append-only, hash-chained)")
+		// Every authenticated request appends a row, and the hash chain takes a
+		// cluster-wide advisory lock per write — one lock per row puts a hard
+		// ceiling on the whole gateway. Group commit keeps Append synchronous
+		// (the caller still gets its ledger_seq or the real error) while the
+		// lock, the prev_hash read and the INSERT are paid once per batch.
+		// Close drains whatever is still queued, so shutdown loses nothing.
+		batched := audit.NewBatchingLedger(l, audit.DefaultBatchSize, audit.DefaultBatchWait)
+		auditLedger = batched
+		defer batched.Close()
+		log.Printf("gatewayd: audit ledger -> postgres (append-only, hash-chained, group commit %d rows/%s)",
+			audit.DefaultBatchSize, audit.DefaultBatchWait)
 	} else {
 		auditLedger = audit.NoopLedger{}
 		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - the audit ledger is a NO-OP and NOTHING is recorded")
@@ -294,6 +302,21 @@ func main() {
 
 	// F13 full pass: automations persist when a DSN is configured; dev
 	// keeps the in-process store (loud: schedules lost on restart).
+	// F13 full pass: Redis occurrence lock - two gateway instances must
+	// never double-fire. Unset redis = no cross-process lock (loud).
+	var automationLocker automation.OccurrenceLocker
+	if cfg.RedisAddr != "" {
+		lk, lerr := automation.NewRedisOccurrenceLocker(context.Background(), cfg.RedisAddr)
+		if lerr != nil {
+			log.Printf("gatewayd: WARNING automation occurrence lock unavailable: %v", lerr)
+		} else {
+			automationLocker = lk
+			defer lk.Close()
+			log.Printf("gatewayd: automation occurrence lock -> redis")
+		}
+	} else {
+		log.Printf("gatewayd: WARNING AEGIS_REDIS_ADDR is unset - automations run WITHOUT the cross-process lock (single instance only)")
+	}
 	var automationStore automation.AutomationStore
 	if dsn != "" {
 		as, aerr := automation.NewPostgresAutomationStore(context.Background(), dsn)
@@ -333,7 +356,8 @@ func main() {
 		MCPPolicy:        mcpPolicy,
 		// F13 v1: in-process automation store - schedules are LOST on
 		// restart until the Postgres store lands (spec 2026-09-15 sec 2).
-		AutomationStore: automationStore,
+		AutomationStore:  automationStore,
+		AutomationLocker: automationLocker,
 	})
 
 	// F1 Task 3 / F2 Task 7: node tunnel WSS endpoint. Node daemons
@@ -373,7 +397,7 @@ func main() {
 			defer t.Stop()
 			rid := func() string { return time.Now().Format("20060102150405.000000000") }
 			for now := range t.C {
-				if _, terr := automation.Tick(context.Background(), automationStore, autoQ, rid, now); terr != nil {
+				if _, terr := automation.Tick(context.Background(), automationStore, autoQ, automationLocker, rid, now); terr != nil {
 					log.Printf("gatewayd: automation tick: %v", terr)
 				}
 			}

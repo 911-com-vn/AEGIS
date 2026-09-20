@@ -31,7 +31,7 @@ func randRunID() string {
 //	GET   /api/v1/automations               list
 //	PATCH /api/v1/automations/:id/enabled   toggle
 //	POST  /api/v1/automations/:id/fire      fire once now (manual/console)
-func RegisterAutomationRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, store automation.AutomationStore, enq queue.Enqueuer) {
+func RegisterAutomationRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, store automation.AutomationStore, enq queue.Enqueuer, locker automation.OccurrenceLocker) {
 	g := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger))
 
 	g.Post("/automations", func(c fiber.Ctx) error {
@@ -99,7 +99,7 @@ func RegisterAutomationRoutes(app *fiber.App, idp auth.IdentityProvider, ledger 
 		if _, gerr := store.Get(c.Context(), c.Params("id")); gerr != nil {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": gerr.Error()})
 		}
-		n, err := automation.FireOnce(ctx, store, enq, c.Params("id"), randRunID, time.Now())
+		n, err := automation.FireOnce(ctx, store, enq, locker, c.Params("id"), randRunID, time.Now())
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}

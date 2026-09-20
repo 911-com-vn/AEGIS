@@ -1,8 +1,10 @@
 // Package automation - F13 (spec 2026-09-15): trigger-driven dispatch.
 // v1 slice: interval triggers + in-memory store + idempotent tick. The tick
 // rides the ONE dispatch choke point (queue.Enqueue -> DispatchTask) - no
-// second enqueue path (R5-family). A webhook/event trigger and the Postgres
-// store land in the F13 full pass; the schema (0015) is already shipped.
+// second enqueue path (R5-family). Cross-process safety: OccurrenceLocker
+// (Redis SET NX EX) so two gateway instances never double-fire; nil locker
+// = single-instance dev mode (documented loud in gatewayd). A webhook/event
+// trigger and the Postgres store land in the F13 full pass (0015 shipped).
 package automation
 
 import (
@@ -150,10 +152,23 @@ func (s *InMemoryAutomationStore) Get(_ context.Context, id string) (Automation,
 	return a, nil
 }
 
+// acquireOccurrence - cross-process lock when a locker is wired (nil =
+// single-instance dev). TTL covers the interval bucket plus a minute.
+func acquireOccurrence(ctx context.Context, locker OccurrenceLocker, occ string, a Automation) (bool, error) {
+	if locker == nil {
+		return true, nil
+	}
+	ok, err := locker.Acquire(ctx, "aegis:auto:occ:"+occ, time.Duration(a.Trigger.IntervalSeconds)*time.Second+time.Minute)
+	if err != nil {
+		return false, fmt.Errorf("acquire lock %s: %w", occ, err)
+	}
+	return ok, nil
+}
+
 // Tick fires every due automation exactly once per occurrence. Returns the
 // number of runs enqueued. Enqueue errors abort the tick loudly - a queue
 // that refuses work is a real fault, not something to skip silently.
-func Tick(ctx context.Context, store AutomationStore, enq queue.Enqueuer, newRunID func() string, now time.Time) (int, error) {
+func Tick(ctx context.Context, store AutomationStore, enq queue.Enqueuer, locker OccurrenceLocker, newRunID func() string, now time.Time) (int, error) {
 	autos, err := store.List(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("list automations: %w", err)
@@ -167,21 +182,15 @@ func Tick(ctx context.Context, store AutomationStore, enq queue.Enqueuer, newRun
 		if occ == a.LastOccurrence {
 			continue // same occurrence already fired (idempotency)
 		}
-		runID := "run_" + newRunID()
-		if _, err := enq.Enqueue(ctx, queue.DispatchTask{
-			WorkspaceID: a.Template.WorkspaceID,
-			PrincipalID: a.Template.PrincipalID,
-			TenantID:    a.Template.TenantID,
-			TaskID:      "auto:" + a.ID,
-			RunID:       runID,
-			Lane:        a.Template.Lane,
-			Prompt:      a.Template.Prompt,
-			Engine:      a.Template.Engine,
-		}); err != nil {
-			return fired, fmt.Errorf("enqueue automation %s: %w", a.ID, err)
+		ok, err := acquireOccurrence(ctx, locker, occ, a)
+		if err != nil {
+			return fired, err
 		}
-		if err := store.MarkFired(ctx, a.ID, runID, occ, now); err != nil {
-			return fired, fmt.Errorf("mark fired automation %s: %w", a.ID, err)
+		if !ok {
+			continue // another instance owns this occurrence
+		}
+		if err := fireAutomation(ctx, store, enq, a, occ, newRunID, now); err != nil {
+			return fired, err
 		}
 		fired++
 	}

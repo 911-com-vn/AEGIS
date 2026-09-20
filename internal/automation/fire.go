@@ -33,7 +33,7 @@ func fireAutomation(ctx context.Context, store AutomationStore, enq queue.Enqueu
 // FireOnce force-fires one automation NOW (manual/console path): skips the
 // due check but keeps occurrence idempotency - a second call in the same
 // interval bucket is a no-op, matching the scheduled tick semantics.
-func FireOnce(ctx context.Context, store AutomationStore, enq queue.Enqueuer, id string, newRunID func() string, now time.Time) (int, error) {
+func FireOnce(ctx context.Context, store AutomationStore, enq queue.Enqueuer, locker OccurrenceLocker, id string, newRunID func() string, now time.Time) (int, error) {
 	a, err := store.Get(ctx, id)
 	if err != nil {
 		return 0, err
@@ -44,6 +44,15 @@ func FireOnce(ctx context.Context, store AutomationStore, enq queue.Enqueuer, id
 	occ := OccurrenceID(a, now)
 	if occ == a.LastOccurrence {
 		return 0, nil
+	}
+	if locker != nil {
+		ok, lerr := locker.Acquire(ctx, "aegis:auto:occ:"+occ, time.Duration(a.Trigger.IntervalSeconds)*time.Second+time.Minute)
+		if lerr != nil {
+			return 0, fmt.Errorf("acquire lock %s: %w", occ, lerr)
+		}
+		if !ok {
+			return 0, nil // another instance owns this occurrence
+		}
 	}
 	if err := fireAutomation(ctx, store, enq, a, occ, newRunID, now); err != nil {
 		return 0, err

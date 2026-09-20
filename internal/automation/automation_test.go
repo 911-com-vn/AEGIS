@@ -67,7 +67,7 @@ func TestTickFiresDueOncePerOccurrence(t *testing.T) {
 		_ = store.Create(ctx, a)
 	}
 	now := time.Now()
-	n, err := Tick(ctx, store, enq, newRunID, now)
+	n, err := Tick(ctx, store, enq, nil, newRunID, now)
 	if err != nil {
 		t.Fatalf("tick: %v", err)
 	}
@@ -79,7 +79,7 @@ func TestTickFiresDueOncePerOccurrence(t *testing.T) {
 		t.Fatalf("dispatch task template mismatch: %+v", task)
 	}
 	// Same occurrence bucket: a second tick must be a no-op.
-	n2, err := Tick(ctx, store, enq, newRunID, now.Add(5*time.Second))
+	n2, err := Tick(ctx, store, enq, nil, newRunID, now.Add(5*time.Second))
 	if err != nil {
 		t.Fatalf("second tick: %v", err)
 	}
@@ -95,11 +95,11 @@ func TestFireOnceHonoursEnabledAndOccurrence(t *testing.T) {
 	a := intervalAutomation("a_fire", 3600, true)
 	_ = store.Create(ctx, a)
 	now := time.Now()
-	n, err := FireOnce(ctx, store, enq, "a_fire", newRunID, now)
+	n, err := FireOnce(ctx, store, enq, nil, "a_fire", newRunID, now)
 	if err != nil || n != 1 {
 		t.Fatalf("fire once: n=%d err=%v", n, err)
 	}
-	n2, err := FireOnce(ctx, store, enq, "a_fire", newRunID, now.Add(time.Minute))
+	n2, err := FireOnce(ctx, store, enq, nil, "a_fire", newRunID, now.Add(time.Minute))
 	if err != nil {
 		t.Fatalf("second fire: %v", err)
 	}
@@ -107,7 +107,41 @@ func TestFireOnceHonoursEnabledAndOccurrence(t *testing.T) {
 		t.Fatalf("second fire inside the same interval must be a no-op, got %d", n2)
 	}
 	_ = store.SetEnabled(ctx, "a_fire", false)
-	if _, err := FireOnce(ctx, store, enq, "a_fire", newRunID, now); err == nil {
+	if _, err := FireOnce(ctx, store, enq, nil, "a_fire", newRunID, now); err == nil {
 		t.Fatalf("firing a disabled automation must be refused")
+	}
+}
+
+// F13 full pass: two gateway instances tick the same automation on their own
+// stores; the shared occurrence lock lets exactly ONE of them fire.
+type countingLocker struct {
+	claimed map[string]int
+}
+
+func (l *countingLocker) Acquire(_ context.Context, key string, _ time.Duration) (bool, error) {
+	l.claimed[key]++
+	return l.claimed[key] == 1, nil
+}
+
+func TestTwoInstancesShareOneLock(t *testing.T) {
+	lock := &countingLocker{claimed: map[string]int{}}
+	enq := &fakeEnqueuer{}
+	ctx := context.Background()
+	now := time.Now()
+	// Two gateways: separate stores, identical automation, ONE shared lock.
+	storeA := NewInMemoryAutomationStore()
+	_ = storeA.Create(ctx, intervalAutomation("a_shared", 60, true))
+	storeB := NewInMemoryAutomationStore()
+	_ = storeB.Create(ctx, intervalAutomation("a_shared", 60, true))
+	nA, err := Tick(ctx, storeA, enq, lock, newRunID, now)
+	if err != nil {
+		t.Fatalf("instance A tick: %v", err)
+	}
+	nB, err := Tick(ctx, storeB, enq, lock, newRunID, now)
+	if err != nil {
+		t.Fatalf("instance B tick: %v", err)
+	}
+	if nA != 1 || nB != 0 || len(enq.tasks) != 1 {
+		t.Fatalf("double-fire across instances: A=%d B=%d tasks=%d", nA, nB, len(enq.tasks))
 	}
 }

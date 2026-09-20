@@ -99,6 +99,9 @@ type Config struct {
 	// POST/GET/PATCH/fire on /api/v1/automations. nil = not mounted. The
 	// v1 store is in-process; the Postgres store lands in the F13 full pass.
 	AutomationStore automation.AutomationStore
+	// AutomationLocker (F13 full pass) - cross-process occurrence lock;
+	// nil = single-instance dev (no other gateway can double-fire).
+	AutomationLocker automation.OccurrenceLocker
 
 	// TaskBudget is the per-task spend ceiling. When nil, dispatch accepts a
 	// budget in the request but has nowhere to record it, and no run is ever
@@ -224,7 +227,7 @@ func NewApp(cfg Config) *App {
 		router.RegisterMCPRoutes(app, hub, idp, nil)
 		// F13 v1: automation routes (only when a store is wired).
 		if cfg.AutomationStore != nil {
-			router.RegisterAutomationRoutes(app, idp, ledger, cfg.AutomationStore, enq)
+			router.RegisterAutomationRoutes(app, idp, ledger, cfg.AutomationStore, enq, cfg.AutomationLocker)
 		}
 
 		// F6: HTTP+SSE MCP tool surface (8 tools, 3 hidden per S11).
