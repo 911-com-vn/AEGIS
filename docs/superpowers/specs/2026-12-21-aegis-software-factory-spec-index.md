@@ -185,3 +185,70 @@ Thêm trong chương trình:
 
 F15 → F16 → (F17 song song F18) → F19 → F20. Mỗi phase spec tự chứa; plan implement (writing-plans) viết riêng sau khi spec được duyệt.
 
+
+---
+
+## 5. Lead review — quyết định & xử lý xung đột (2026-12-21, sau khi 6 spec hoàn tất)
+
+> Mục này **normative**, ưu tiên cao hơn chi tiết cục bộ trong từng spec khi có xung đột.
+
+### 5.1. Quyết định xử lý xung đột
+
+| # | Xung đột | Quyết định |
+|---|---|---|
+| L1 | Hợp đồng route/MCP work item (F16 vs F19) | **F16 sở hữu**: 6 route `/api/v1/work-items...` + `GET /messages`; 4 MCP tool. F19 webhook gọi `workitem.Service.Create`; F18/F20 đọc bảng F16. |
+| L2 | Tên cột snapshot (`blueprint_snapshot_id` F16 vs `definition_snapshot_id` F18) | **Canonical: `definition_snapshot_id`** (giá trị `fdef_*`, trỏ `factory_definitions.id`). Đã đổi toàn bộ 6 spec; `definition_snapshot_mismatch` là mã lỗi. |
+| L3 | Đánh số load-bearing rules | Mỗi spec đề xuất cục bộ → chốt bảng chuẩn §5.3. |
+| L4 | Gate self-approval | `PrincipalID = system:foreman`; người tạo work item (human) **được** tự trả lời gate; decision-auth vẫn chặn KindAgent. |
+| L5 | Gate expiry | TTL 24h; hết hạn → **reissue** approval, vẫn `awaiting_gate` (không auto-deny, không auto-blocked). |
+| L6 | `done` có reopen? | **Có** — follow-up mở lại `done → running` (giống Warp). `cancelled`/`failed` terminal. Bổ sung vào state machine anchor. |
+| L7 | Stage groups | F16 **hỗ trợ inline nested scope** (OFS); chỉ `imports/extends` là defer. |
+| L8 | `imports`/`extends` | Defer sang **F15b** (OFS SPEC §4.1: shared-component resolution là *optional runtime capability*; runtime MUST báo lỗi khi không resolve). F15 v1: validate shape → apply báo `E0410_IMPORT_UNRESOLVED`. Ghi rõ: muốn "100% spec coverage" hoàn chỉnh phải làm F15b. |
+| L9 | `x-aegis` bổ sung ngoài anchor §3.2 | Chấp nhận: `alias`, `selfImprovement`, `scorerBudget`, `evaluation`, `judge`, `judgeDefaults`, `metrics`, `budget`, `taskClass/complexity/reasoningLevel`, `router rules`, `gates.*.x-aegis`, `onApprove/onChangesRequested`. Cho phép `x-aegis.budget` trên `automation.md` (F19 override). |
+| L10 | F17 `profile` vs F15 `E0519` | Nới: `x-aegis.profile` được phép độc lập kể cả khi core `model/harness` có mặt; E0519 chỉ áp cho `engine`/`model` trùng core. |
+| L11 | Router `type: prompt`/`complexity` | v1 **không gọi LLM classifier** — rơi về route default (`via: "default"`); classifier để F18+. |
+| L12 | Grounding trong prompt F17 | v1 `Context["grounding"]` rỗng (tránh double-inject với append_context); follow-up. |
+| L13 | Budget chain scorer/benchmark | `scorer.x-aegis.budget.maxUsdPerTask` → `factory.x-aegis.scorerBudget.maxUsdPerTask` → `factory.x-aegis.evaluation.scorerBudgetUsd` → env `AEGIS_SCORER_BUDGET_USD`; deploy luôn có default → `W0305_SCORER_BUDGET_DEFAULTED`; `SetLimit` trước khi gọi judge. |
+| L14 | Judge routes | env `AEGIS_EVAL_JUDGE_ROUTES` + default route; judge là **gateway LLM call** (không sandbox); `runner/secrets/mcpServers` của scorer chỉ validate. |
+| L15 | Benchmark bổ sung | Chấp nhận `benchmark_runs` (`brun_`), built-in scorer `__correctness__`, 2 route optional; `budget_usd` bắt buộc khi launch benchmark; **không** qua approval broker (dùng task budget). |
+| L16 | `samplingRate` default | Theo OFS: 100; default scorer template của AEGIS ship 10% (giống Warp); khai báo tường minh thắng. |
+| L17 | Capability scope (`factory.read`, `work_item.*`) | v1 **chưa enforce** — enforce principal workspace + PolicyGate R13; ghi follow-up + `deploy/aegis_permissions.yaml`. |
+| L18 | `target_worker` | Map sang `start_stage` = stage đầu (document order) dùng worker đó; `foreman` → default start; không có → validate `automation_worker_no_stage`. |
+| L19 | F20 self-improvement | Improvement run **không phải work item** (dispatch thẳng, budget `imp:`); default `mode=console_proposal`, `reviewerType=admins`; `console_proposal` qua approval broker `Action='factory.improvement'`; `definition_pr` qua F19 GitHub adapter; không auto-apply/merge; **F20 sở hữu `artifacts`** (các phase khác không tạo). |
+| L20 | F20 bảng bổ sung | Chấp nhận `improvement_failures`, `factory_pull_requests`, `factory_pr_events`, `metrics_snapshots`, view `v_factory_task_spend`; prefix `pr_`, `ms_`. |
+
+### 5.2. Bổ sung anchor sau review
+
+- Bảng mới: `work_item_messages`, `decision_evidence` (F16); `worker_snapshots` (`wsnap_`), `worker_invocations` (`winv_`) (F17); `benchmark_runs` (`brun_`) (F18); `integration_replies` (F19); `artifacts`, `improvement_proposals`/`improvement_failures`, `factory_pull_requests`, `factory_pr_events`, `metrics_snapshots` (F20).
+- Route mới: `GET /api/v1/work-items/{id}/messages` (F16); `GET /api/v1/workers` (F17); `GET /api/v1/factories/{id}/integrations/deliveries`, `POST /api/v1/automations/{id}/fire` (F19); các route metrics/improvements/artifacts (F20).
+- Event mới: `work_item.message` (F16 — human touchpoint).
+- State: `done → running` (reopen bằng follow-up).
+- Request field `start_stage` (tạo work item từ stage cụ thể).
+
+### 5.3. Load-bearing rules chương trình — số chuẩn (thêm vào `load-bearing-rules.md` khi implement)
+
+| Rule | Nội dung | Enforced by (đề xuất) |
+|---|---|---|
+| R16 | `factory_definitions` bất biến; mọi definition qua cùng validator trước apply; active pointer chỉ đổi trong tx sau validate | `tests/integration/factory_definition_immutability_test.go` |
+| R17 | apply/rollback/sync definition chỉ human; agent không thể tự áp dụng definition | `tests/integration/factory_definition_authz_test.go` |
+| R18 | `sha256` snapshot = canonical hash của `files`; apply cùng sha là no-op | `internal/factory/definition/hash_test.go` |
+| R19 | Mọi `stage_runs` có `run_id`; mọi dispatch qua `queue.Enqueue` (không hệ run thứ hai) | `tests/integration/work_item_dispatch_single_path_test.go` |
+| R20 | Mọi transition/gate decision có `decision_evidence` + audit; gate decision chỉ qua approval broker + human decision-auth | `tests/integration/work_item_gate_test.go` |
+| R21 | Gate không cấp quyền merge; merge notification chỉ là tín hiệu | `tests/integration/work_item_flow_test.go` |
+| R22 | Worker chỉ dispatch từ snapshot + engine matrix; readonly fail-closed sau router | (F17 test) |
+| R23 | LLM judge chỉ tạo `scorer_results`; không đổi state run/decision; lỗi judge → `unknown` | (F18 test) |
+| R24 | Mọi chi tiêu scorer/benchmark đi qua task budget `scor:` | (F18 test) |
+| R25 | Scorer/benchmark phải spec-validate trước khi chạy | (F18 test) |
+| R26 | Webhook chỉ xử lý sau verify chữ ký; thiếu/sai → 401/403 | `tests/authz/...` |
+| R27 | Không code path nào từ self-improvement gọi apply/sync definition hay GitHub merge | (F20 test) |
+| R28 | Mọi số tiền metrics lấy từ `task_budget` (nguồn duy nhất) | (F20 test) |
+| R29 | Nội dung artifact chỉ phục vụ sau auth + workspace scope | (F20 test) |
+
+### 5.4. Follow-up (không chặn review)
+
+- **F15b**: `imports/extends` resolution (git-hosted shared components; `warp/*` hosted components không có ngoài Warp).
+- Enforce capability scope names (`factory.read`, `work_item.*`) trong authz permission config.
+- LLM classifier cho router `type: prompt/complexity`; grounding injection vào prompt F17.
+- Preview URL serving (F20.1) — v1 chỉ record; retention/GC snapshot; GitHub App thay token tĩnh; GitLab/Azure DevOps mở rộng F19+.
+- Artifact blob local → shared storage/S3 cho HA; `x-aegis.selfImprovement`/`metrics` keys đã chốt tại F15/F20 registry.
+
