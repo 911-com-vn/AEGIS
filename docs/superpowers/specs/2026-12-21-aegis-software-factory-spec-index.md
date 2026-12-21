@@ -4,6 +4,7 @@
 > **Trạng thái:** Decisions locked (user, 2026-12-21). Đây là contract anchor cho 6 spec F15–F20.
 > **Direction doc:** docs/architecture/aegis-software-factory-direction.md
 > **Concept nguồn:** docs.warp.dev Factories; Open Factory Spec v0.2.0 (github.com/warpdotdev/open-factory-spec)
+> **Progress tracker:** [2026-12-22-aegis-software-factory-progress.md](./2026-12-22-aegis-software-factory-progress.md)
 
 ## 0. Mục tiêu chương trình
 

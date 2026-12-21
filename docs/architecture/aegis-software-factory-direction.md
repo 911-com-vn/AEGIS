@@ -4,6 +4,7 @@
 > **Ngày:** 2026-12-21
 > **Nguồn:** docs.warp.dev — Factories, Blueprints, Factory as code, Measure & improve, Security, Orchestration, Factory MCP; Open Factory Spec v0.2.0 (MIT)
 > **Trạng thái:** Phân tích. Chưa phải kế hoạch triển khai — các phase F15+ sẽ có spec/plan riêng.
+> **Specs F15–F20:** docs/superpowers/specs/2026-12-21-aegis-software-factory-spec-index.md · **Tiến độ tổng thể:** docs/superpowers/specs/2026-12-22-aegis-software-factory-progress.md
 
 ---
 
