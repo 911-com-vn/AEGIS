@@ -108,6 +108,7 @@
 | 2026-12-21 | Contract anchor D1–D7 (`1c9ea2d`) |
 | 2026-12-21 | 6 spec F15–F20 + lead review L1–L20 + R16–R29 (`d155aab`) |
 | 2026-12-22 | Tạo file tiến độ tổng thể này |
+| 2026-12-22 | Bổ sung kiến trúc học từ Microsoft AI Agent Platform (`microsoft_ai_agent_platform_vi.html`) vào spec F17–F20 và contract anchor (R30–R32): Tiered Isolation + Warm Pool + Egress Credential Broker + Hybrid Local/Cloud Router (F17); Deterministic Rubric + Trace→Golden Promotion + Practice DB Clone + Candidate Diff Mode (F18); Outbound DLP/Attribution + DB Admission Control + Legacy Intake (F19); Regression-Gated Candidate Eval F20→F18 + Full-Harness Optimization (F20) |
 
 ## 9. Cách cập nhật file này
 

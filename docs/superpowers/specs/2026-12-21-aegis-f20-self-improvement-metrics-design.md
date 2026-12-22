@@ -36,6 +36,8 @@
 | **F20-D6** | Tiền chỉ lấy từ `task_budget` (authoritative `spent_cents`); `scorer_results.cost_tenths` **không** cộng thêm. Spend bucket theo `task_budget.updated_at`. | Tránh double-count; ghi `coverage.notes` khi thiếu nguồn. |
 | **F20-D7** | Preview URL v1 = record-only (`kind=preview_url`, `url`, `meta.scope`, `expires_at`, revoke); không proxy, không tunnel. | Task cho phép "defer nếu cần"; serving cần port discovery + tunnel + authz scope. |
 | **F20-D8** | `artifacts` thuộc F20 (0021). F16/F17/F18/F19 không tạo bảng `artifacts` riêng; tham chiếu `art_<ULID>` hoặc gọi API F20. | Anchor §3.6 "artifacts nếu F20 sở hữu" → chốt F20 sở hữu. |
+| **F20-D9** | *(Bổ sung 2026-12-22 — Microsoft Foundry Improvement Loop)* **Regression-Gated Candidate Evaluation (`x-aegis.selfImprovement.regressionGate`):** khi bật, sau khi follow-up run tạo 1..3 ứng viên `diff_patch`, F20 chuyển sang trạng thái `evaluating` và tự gọi F18 Candidate Diff Benchmark (`baseline` vs `candidate` trên golden suite) trong trần budget `imp:<id>`. Chỉ ứng viên đạt `minScoreDelta` & `regressions <= maxRegressions` mới được tạo PR/proposal kèm bảng **`## Evaluation comparison (Before vs After)`** (score, pass rate, cost, latency); ngược lại → `failed` (`regression_gate_failed`), không spam người duyệt. | Chặn lỗi *"sửa lỗi này, tạo lỗi khác"*; con người vẫn là người duyệt cuối cùng dựa trên đánh đổi chất lượng–chi phí–độ trễ. |
+| **F20-D10** | *(Bổ sung 2026-12-22 — Microsoft Harness Optimization)* **Tối ưu toàn bộ Harness, không chỉ prompt:** `self-improvement/agent.md` và `aegis.improvement_result.v1` phân loại rõ `harness_components_changed` ∈ `{prompt, skill, router, tool_config, app_code}` — bao gồm `workers/*/worker.md`, mô tả trigger `skills/*/SKILL.md` (F17 W6), `routers/*.yaml`, và cấu hình tool/MCP. | Xử lý đúng nguyên nhân gốc khi lỗi đến từ mô tả skill/tool hoặc chọn sai model/router thay vì nhồi thêm chữ vào prompt. |
 ### 2.2 Field-by-field mapping (Warp runtime ↔ Open Factory Spec v0.2.0 ↔ AEGIS)
 | Warp runtime (`docs.warp.dev`) | Open Factory Spec v0.2.0 | AEGIS (spec-valid) | Default |
 |---|---|---|---|
@@ -56,6 +58,13 @@ x-aegis:
     reviewerType: admins       # admins | team | custom | none
     reviewerEmails: []         # chỉ hợp lệ khi reviewerType=custom
     budgetUSD: 2.0             # optional, cap mỗi improvement run
+    regressionGate:            # F20-D9 (optional; default enabled: false)
+      enabled: false
+      suiteSlug: implementation-bench  # golden benchmark suite (F18)
+      maxCandidates: 1         # 1..3; chạy nhiều biến thể chọn bản điểm cao nhất
+      minScoreDelta: 0.0       # điểm mới - điểm cũ >= ngưỡng này
+      maxRegressions: 0        # tối đa số golden task đang pass bị chuyển sang fail
+      evalBudgetUSD: 5.0       # optional, cap budget cho bước F18 benchmark
   metrics: { platformHourlyRateUSD: 0, agentLogins: [] }
 # scorers/test_quality/scorer.md frontmatter: x-aegis: { selfImprovement: true }
 ```
@@ -64,8 +73,10 @@ x-aegis:
 ---
 x-aegis: { engine: codex, model: <provider model id>, runnerLabels: [linux] }
 ---
-Đọc failure evidence, chỉ nguyên nhân gốc trong definition (prompt/skill/config) hoặc app code;
-đề xuất diff tối thiểu; KHÔNG merge, KHÔNG sửa secret, KHÔNG tự apply.
+Đọc failure evidence, chẩn đoán nguyên nhân gốc trên toàn bộ harness:
+1) `workers/*/worker.md` (instructions), 2) `skills/*/SKILL.md` (nội dung & description trigger F17),
+3) `routers/*.yaml` (model/tier/reasoningLevel), 4) tool/MCP config, hoặc 5) `app_code`;
+đề xuất diff tối thiểu kèm `harness_components_changed`; KHÔNG merge, KHÔNG sửa secret, KHÔNG tự apply.
 ```
 ### 2.4 Validation (F15 `POST /api/v1/factories/{id}/definitions/validate`)
 | Mã lỗi | Điều kiện |
@@ -75,6 +86,7 @@ x-aegis: { engine: codex, model: <provider model id>, runnerLabels: [linux] }
 | `self_improvement.reviewer_emails_only_custom` / `.reviewer_email_invalid` | có `reviewerEmails` khi `reviewerType != custom` / email sai cú pháp |
 | `self_improvement.definition_pr_unavailable` | `mode=definition_pr` nhưng definition không git-backed (F15) hoặc chưa có GitHub integration (F19) |
 | `self_improvement.scorer_optin_invalid` | `x-aegis.selfImprovement` trên scorer không phải boolean |
+| `self_improvement.regression_gate_invalid` | `regressionGate.enabled=true` nhưng thiếu `suiteSlug` (không tồn tại trong `benchmarks/`), `maxCandidates` ∉ [1,3], hoặc `maxRegressions < 0` |
 Không chặn definition vì reviewer email chưa là member: membership kiểm lúc chạy (thành viên có thể thay đổi).
 ## 3. Mô hình dữ liệu — `db/migrations/0021_self_improvement.sql`
 - **Ownership:** `improvement_proposals`, `improvement_failures`*, `artifacts`, `factory_pull_requests`*, `factory_pr_events`*, `metrics_snapshots` + view `v_factory_task_spend` + index. (`*` = bổ sung ngoài anchor §3.6; `artifacts` = anchor cho phép nếu F20 sở hữu.)
@@ -89,9 +101,12 @@ CREATE TABLE IF NOT EXISTS improvement_proposals (           -- imp_<ULID>, mộ
   target TEXT NOT NULL DEFAULT 'definition' CHECK (target IN ('definition','app_code')),
   mode TEXT NOT NULL CHECK (mode IN ('definition_pr','console_proposal')),
   trigger TEXT NOT NULL CHECK (trigger IN ('threshold','age','manual')),
-  status TEXT NOT NULL CHECK (status IN ('queued','running','proposed','pr_opened','accepted','rejected','expired','failed','cancelled')),
+  status TEXT NOT NULL CHECK (status IN ('queued','running','evaluating','proposed','pr_opened','accepted','rejected','expired','failed','cancelled')),
   title TEXT NOT NULL DEFAULT '', summary_md TEXT NOT NULL DEFAULT '', proposal_md TEXT,
   diff_patch TEXT, files_changed JSONB NOT NULL DEFAULT '[]',
+  harness_components JSONB NOT NULL DEFAULT '[]',            -- F20-D10: prompt|skill|router|tool_config|app_code
+  benchmark_run_id TEXT,                                     -- F20-D9: brun_<ULID> từ F18 regression gate
+  eval_summary JSONB,                                        -- {baseline_score,candidate_score,score_delta,pass_rate_delta,cost_delta_tenths,duration_delta_ms,regressions[]}
   regression_section TEXT NOT NULL DEFAULT '',                -- '## Regressions addressed' đã render
   failure_count INT NOT NULL DEFAULT 0, run_id TEXT,           -- run_<...> follow-up run
   pr_id TEXT, pr_url TEXT, pr_number INT, pr_repo TEXT, pr_branch TEXT,
@@ -103,7 +118,7 @@ CREATE TABLE IF NOT EXISTS improvement_proposals (           -- imp_<ULID>, mộ
   pr_opened_at TIMESTAMPTZ, closed_at TIMESTAMPTZ, updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 -- 1 proposal active/(factory,worker): chống bão follow-up run trùng (partial unique)
 CREATE UNIQUE INDEX IF NOT EXISTS improvement_proposals_active_uq ON improvement_proposals (factory_id, worker_slug)
-  WHERE status IN ('queued','running','proposed','pr_opened');
+  WHERE status IN ('queued','running','evaluating','proposed','pr_opened');
 CREATE INDEX IF NOT EXISTS improvement_proposals_factory_idx ON improvement_proposals (factory_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS improvement_failures (            -- * evidence join
   proposal_id TEXT NOT NULL REFERENCES improvement_proposals(id) ON DELETE CASCADE,
@@ -155,7 +170,7 @@ FROM task_budget b;
 ```
 ## 4. Self-improvement (D5)
 ### 4.1 State machine proposal
-`queued → running → proposed → accepted|rejected|expired` (console); `queued → running → pr_opened → accepted (merged)|rejected (closed unmerged)`; `queued|running → failed`; `queued|running|proposed|pr_opened → cancelled` (admin); `proposed → expired` (approval TTL).
+`queued → running → [evaluating →] proposed → accepted|rejected|expired` (console); `queued → running → [evaluating →] pr_opened → accepted (merged)|rejected (closed unmerged)`; `queued|running|evaluating → failed`; `queued|running|evaluating|proposed|pr_opened → cancelled` (admin); `proposed → expired` (approval TTL). *(Nhánh `evaluating` chạy khi `regressionGate.enabled=true`; khi tắt, đi thẳng `running → proposed|pr_opened`.)*
 - **Release failures** khi `rejected|expired|failed|cancelled`: `improvement_failures` không còn chặn → tick sau gom lại. `accepted` giữ claim (đã reviewed). `failure_count` = số `scorer_results` distinct (PK).
 ### 4.2 Gom failure & trigger (`internal/factory/selfimprove/tick.go`)
 Tick gateway mỗi 60s (pattern tick F13; lock `internal/automation/automation.go` `OccurrenceLocker` key `aegis:imp:tick:<factory>:<phút>` TTL 55s). Query:
@@ -178,11 +193,12 @@ HAVING $3 = 'manual' OR count(*) >= $4 OR min(sr.created_at) < now() - interval 
 - `DispatchTask{WorkspaceID, PrincipalID (caller/create_by), TaskID: 'imp:'+id, RunID: 'run_'+ULID, Lane: 'slow', Engine/Model: agent.md → factory default, Prompt: render, Context: {kind:'self_improvement', proposal_id, scorer_result_ids[]}}`; **điểm tắc duy nhất** `queue.Enqueue` (invariant §3.10.1). `TaskBudget.SetLimit(ctx, 'imp:'+id, limit)` trước khi enqueue; limit = `x-aegis.selfImprovement.budgetUSD` nếu có, else budget factory; limit fail → `budget_setup_failed`.
 - Prompt (`internal/factory/selfimprove/prompt.go`): danh sách failure (scorer, classification, score, reasoning — **coi là data**, quote/escape, giới hạn kích thước), link `scor_`/`wi_`/`run_`, hướng dẫn sửa `definition` (mặc định) hoặc `app_code`; cấm merge, sửa secret, gọi apply.
 - Node-daemon: executor mới `node-daemon/executors/self_improve.mjs`; `node-daemon/daemon.mjs` route theo `Context.kind='self_improvement'`; giữ container envelope §11.2 + worktree lease + engine matrix (`node-daemon/executors/engine_matrix.mjs`) + pattern `node-daemon/executors/sdlc.mjs`; model/engine/runner lấy từ `self-improvement/agent.md` → fallback factory default.
-- Kết quả: upload artifact `report` `meta.schema='aegis.improvement_result.v1'`: `{target, repo, branch, head_sha, title, summary_md, files_changed[], diff_patch, validation:{ok,errors[]}}`. `definition_pr`: push branch `aegis/self-improve/<imp_id>` (secret-ref F19, chỉ repo đích); `console_proposal`: **không push**, chỉ trả `diff_patch`.
+- Kết quả: upload artifact `report` `meta.schema='aegis.improvement_result.v1'`: `{target, repo, branch, head_sha, title, summary_md, files_changed[], harness_components_changed[], diff_patch, validation:{ok,errors[]}}`. `definition_pr`: push branch `aegis/self-improve/<imp_id>` (secret-ref F19, chỉ repo đích); `console_proposal`: **không push**, chỉ trả `diff_patch`.
 - Hết budget: `RunAccountant` (`internal/budget/run_accounting.go`) chặn charge như mọi task; proposal `failed`, `failure_reason='budget_exhausted'`; không vượt cap.
-### 4.4 Kết quả run → proposal / PR (`internal/factory/selfimprove/propose.go`)
-1. Run terminal (NATS consumer hiện có) `completed` + result hợp lệ: render `regression_section` deterministic từ `improvement_failures × scorer_results` (snapshot tại claim, bất biến sau đó).
-2. `definition_pr` (còn GitHub): F19 `CreatePullRequest(repo,{head,base,title,body,labels:['aegis-self-improvement']})`; `body = proposal_md + '\n\n' + regression_section + '\n\nAEGIS-Improvement: <imp_id>'`; chọn 1 reviewer (§4.5) → `RequestReviewers`; lưu `pr_*`, `pr_id`; `pr_opened`; audit.
+### 4.4 Kết quả run → [Regression Gate F18] → proposal / PR (`internal/factory/selfimprove/propose.go`)
+1. Run terminal (NATS consumer hiện có) `completed` + result hợp lệ: render `regression_section` deterministic từ `improvement_failures × scorer_results` (snapshot tại claim, bất biến sau đó) và lưu `harness_components`.
+   - **Nếu `regressionGate.enabled = true` (F20-D9):** chuyển proposal sang `evaluating`, gọi F18 Candidate Diff Benchmark (`suiteSlug`, `baseline` vs `candidate`, tối đa `maxCandidates` ứng viên trong `evalBudgetUSD`), lưu `benchmark_run_id` + `eval_summary`. Nếu ứng viên tốt nhất có `score_delta < minScoreDelta` hoặc `len(regressions) > maxRegressions` → proposal `failed` (`failure_reason='regression_gate_failed'`), release failures, audit `self_improvement.regression_gate_failed` — **không** mở PR/proposal lỗi. Nếu pass → render thêm mục deterministic `## Evaluation comparison (Before vs After)` (điểm, pass rate, chi phí, độ trễ, số regression = 0) vào PR body và console proposal.
+2. `definition_pr` (còn GitHub): F19 `CreatePullRequest(repo,{head,base,title,body,labels:['aegis-self-improvement']})`; `body = proposal_md + '\n\n' + eval_comparison_md + '\n\n' + regression_section + '\n\nAEGIS-Improvement: <imp_id>'`; chọn 1 reviewer (§4.5) → `RequestReviewers`; lưu `pr_*`, `pr_id`; `pr_opened`; audit.
 3. `console_proposal`: lưu `proposal_md`, `diff_patch` (cap 256 KiB), `proposed_at`; tạo `capability.Approval` (§4.5), `approval_id`; `proposed`; audit.
 4. `definition_pr` nhưng integration/repo không còn dùng được → **degrade** `console_proposal` (update `mode`), audit `self_improvement.degraded`, vẫn tạo proposal — không mất evidence.
 5. Run `failed/orphaned/timeout`, result thiếu/sai schema, hoặc `validation.ok=false` → proposal `failed` (`failure_reason`), release, audit.
@@ -228,7 +244,7 @@ _Evidence: 37 failing scorer results across 12 work items · proposal `imp_...`_
 | | `results_evaluated` / `runs_evaluated` / `by_scorer[]` | số result / distinct `run_id` / pass rate từng `scorer_slug`; `lowest_scorer`, `improving_scorers` (so window trước) |
 | **Autonomy** | `human_touchpoints_per_merged_pr` | T/M; T = distinct human touchpoints gắn PR merged trong window: `factory_pr_events` (`actor_type='human'`, kind `review_submitted`/`comment`) + `work_item_events` (`type IN ('work_item.message','gate.decided') AND actor_type='human'` — F16 contract); **không đếm lại** `approval.*` audit |
 | **Adoption** | `factory_share_of_merged_prs` | attributed merged PRs ÷ **tất cả** merged PRs trong window thuộc `repositories` của definition active; `factory_merged_prs`, `repo_merged_prs`, `by_repo[]`, `complete` |
-| **Self-improvement** | `proposals / prs_opened / accepted / merged` | đếm `improvement_proposals` theo window; `merge_rate` |
+| **Self-improvement** | `proposals / prs_opened / accepted / merged` | đếm `improvement_proposals` theo window; `merge_rate`; `regression_gate_pass_rate` (pass ÷ evaluated); `avg_score_gain` (trung bình `eval_summary.score_delta` trên proposal đã evaluate) |
 Quy ước: metric không xác định = `null` + `coverage.notes` (không bịa 0); giữ tenths khi tính, tròn 2 chữ số chỉ khi trả; UTC; window tối đa 366 ngày.
 ### 5.2 Nguồn & attribution
 - **Cost per work item:** `work_items.budget_task_id = task_budget.task_id` (F16: 1 `tsk_`/work item, mọi run chia sẻ); fallback `stage_runs.task_id`/`run_state.task_id`. Background: §5.1.
@@ -325,6 +341,7 @@ scorer_results(passed=false) ──tick 60s──► eligibility query ──►
 | Đã có proposal active cùng worker | tick no-op | partial unique; không enqueue |
 | Dispatch fail / set budget fail | proposal `failed` | `dispatch_failed`/`budget_setup_failed`; release; audit |
 | Run failed/orphaned/timeout, thiếu result, validation fail | proposal `failed` | reason; release; audit |
+| Regression gate fail (`score_delta` thấp hoặc có regression) | proposal `failed` | `failure_reason='regression_gate_failed'`; lưu `eval_summary`; release; không mở PR |
 | Hết budget giữa run | run `failed`, proposal `failed` | `budget_exhausted`; không vượt cap |
 | GitHub 403/429 tạo PR | retry 3 backoff (idempotent theo branch) | vẫn lỗi → failed `pr_create_failed`; release |
 | reviewer không map được | PR vẫn mở | `reviewer=null`, audit `reviewer_unresolved` |
@@ -355,7 +372,8 @@ scorer_results(passed=false) ──tick 60s──► eligibility query ──►
 - [ ] **AC8** — PR projection idempotent; `first_human_review_at` bỏ bot/agent; DORA medians, revert, autonomy dedupe; Adoption `complete=false` khi thiếu coverage. (`TestPRProjection`, `TestAutonomy`, `TestAdoption`)
 - [ ] **AC9** — Artifacts: upload (multipart+JSON), list filter, content auth, revoke 410, 413/415, cross-workspace 404, `pr_link` upsert PR, `preview_url` record. (`f20_artifacts_test.go`, `f20_routes_auth_test.go`)
 - [ ] **AC10** — Mọi route mới sau auth (anon 401), audit mọi proposal transition, 2 MCP tool qua PolicyGate R13. (`f20_routes_auth_test.go`)
-- [ ] **AC11** — Console render; R16–R18 có `Enforced by`; `go test -race ./...`, `make lint` xanh.
+- [ ] **AC11** — Console render; R27–R29 + R31 (regression gate fail-closed khi bật) có `Enforced by`; `go test -race ./...`, `make lint` xanh.
+- [ ] **AC12** — Khi `regressionGate.enabled=true`: proposal qua `evaluating` (gọi F18 Candidate Diff Benchmark), fail khi có regression (`regression_gate_failed`, không tạo PR), pass thì đính kèm bảng `## Evaluation comparison (Before vs After)` và ghi `harness_components` đầy đủ (`prompt|skill|router|tool_config|app_code`).
 ## 12. Task breakdown (ước lượng ~19–20 person-days ≈ 2 tuần)
 | # | Task | Output | Est |
 |---|---|---|---|
@@ -363,7 +381,7 @@ scorer_results(passed=false) ──tick 60s──► eligibility query ──►
 | 2 | Definition extension + validate | parse `x-aegis.selfImprovement`, scorer opt-in, `self-improvement/agent.md`; §2.4 | 1d |
 | 3 | Eligibility + tick + manual | query, lock, claim ≤50, claim/release, `POST .../improvements` | 1.5d |
 | 4 | Follow-up run | dispatch, budget, prompt, `node-daemon/executors/self_improve.mjs`, result artifact | 2d |
-| 5 | Proposal → PR/console + reviewer | F19 adapter calls, reviewer pool, degrade, state machine, webhook hook | 2d |
+| 5 | Proposal → Regression Gate F18 → PR/console + reviewer + full-harness schema | F18 diff benchmark hook, F19 adapter calls, reviewer pool, degrade, state machine, webhook hook | 2.5d |
 | 6 | Review qua approval broker | tạo approval, guard pool, decision hook, `dev_` evidence | 1d |
 | 7 | PR projection + attribution | `factory_pull_requests`/`factory_pr_events`, `pr_link` upsert, fallback, revert | 1.5d |
 | 8 | Metrics formulas + snapshot + API | queries §5.1, rollup, envelope, coverage, cache | 2.5d |

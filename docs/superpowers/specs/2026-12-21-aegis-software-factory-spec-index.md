@@ -205,7 +205,7 @@ F15 → F16 → (F17 song song F18) → F19 → F20. Mỗi phase spec tự chứ
 | L6 | `done` có reopen? | **Có** — follow-up mở lại `done → running` (giống Warp). `cancelled`/`failed` terminal. Bổ sung vào state machine anchor. |
 | L7 | Stage groups | F16 **hỗ trợ inline nested scope** (OFS); chỉ `imports/extends` là defer. |
 | L8 | `imports`/`extends` | Defer sang **F15b** (OFS SPEC §4.1: shared-component resolution là *optional runtime capability*; runtime MUST báo lỗi khi không resolve). F15 v1: validate shape → apply báo `E0410_IMPORT_UNRESOLVED`. Ghi rõ: muốn "100% spec coverage" hoàn chỉnh phải làm F15b. |
-| L9 | `x-aegis` bổ sung ngoài anchor §3.2 | Chấp nhận: `alias`, `selfImprovement`, `scorerBudget`, `evaluation`, `judge`, `judgeDefaults`, `metrics`, `budget`, `taskClass/complexity/reasoningLevel`, `router rules`, `gates.*.x-aegis`, `onApprove/onChangesRequested`. Cho phép `x-aegis.budget` trên `automation.md` (F19 override). |
+| L9 | `x-aegis` bổ sung ngoài anchor §3.2 | Chấp nhận: `alias`, `selfImprovement` (+ `regressionGate`), `scorerBudget`, `evaluation` (+ `practiceClone`), `evaluator`, `judge`, `judgeDefaults`, `metrics`, `budget`, `taskClass/complexity/reasoningLevel`, `isolation`, `egressBroker`, `router rules` (+ `tier`), `gates.*.x-aegis`, `onApprove/onChangesRequested`. Cho phép `x-aegis.budget` trên `automation.md` (F19 override). |
 | L10 | F17 `profile` vs F15 `E0519` | Nới: `x-aegis.profile` được phép độc lập kể cả khi core `model/harness` có mặt; E0519 chỉ áp cho `engine`/`model` trùng core. |
 | L11 | Router `type: prompt`/`complexity` | v1 **không gọi LLM classifier** — rơi về route default (`via: "default"`); classifier để F18+. |
 | L12 | Grounding trong prompt F17 | v1 `Context["grounding"]` rỗng (tránh double-inject với append_context); follow-up. |
@@ -221,7 +221,7 @@ F15 → F16 → (F17 song song F18) → F19 → F20. Mỗi phase spec tự chứ
 ### 5.2. Bổ sung anchor sau review
 
 - Bảng mới: `work_item_messages`, `decision_evidence` (F16); `worker_snapshots` (`wsnap_`), `worker_invocations` (`winv_`) (F17); `benchmark_runs` (`brun_`) (F18); `integration_replies` (F19); `artifacts`, `improvement_proposals`/`improvement_failures`, `factory_pull_requests`, `factory_pr_events`, `metrics_snapshots` (F20).
-- Route mới: `GET /api/v1/work-items/{id}/messages` (F16); `GET /api/v1/workers` (F17); `GET /api/v1/factories/{id}/integrations/deliveries`, `POST /api/v1/automations/{id}/fire` (F19); các route metrics/improvements/artifacts (F20).
+- Route mới: `GET /api/v1/work-items/{id}/messages` (F16); `GET /api/v1/workers` (F17); `POST /api/v1/factories/{id}/benchmarks/{suite}/tasks/promote` (F18); `GET /api/v1/factories/{id}/integrations/deliveries`, `POST /api/v1/automations/{id}/fire` (F19); các route metrics/improvements/artifacts (F20).
 - Event mới: `work_item.message` (F16 — human touchpoint).
 - State: `done → running` (reopen bằng follow-up).
 - Request field `start_stage` (tạo work item từ stage cụ thể).
@@ -244,6 +244,9 @@ F15 → F16 → (F17 song song F18) → F19 → F20. Mỗi phase spec tự chứ
 | R27 | Không code path nào từ self-improvement gọi apply/sync definition hay GitHub merge | (F20 test) |
 | R28 | Mọi số tiền metrics lấy từ `task_budget` (nguồn duy nhất) | (F20 test) |
 | R29 | Nội dung artifact chỉ phục vụ sau auth + workspace scope | (F20 test) |
+| R30 | Khi `x-aegis.egressBroker.enabled=true`, container không nhận API key thật (chỉ nhận short-lived `AEGIS_WORKLOAD_TOKEN`) và `isolation` không bị downgrade âm thầm | (F17 test) |
+| R31 | Khi `x-aegis.selfImprovement.regressionGate.enabled=true`, proposal fail benchmark/regression bị chặn mở PR/proposal (`regression_gate_failed`) | (F20 test) |
+| R32 | Mọi outbound reply qua `internal/redact` và mọi tx ghi F19 set `application_name` + `aegis.authority_chain` với admission control cap | (F19 test) |
 
 ### 5.4. Follow-up (không chặn review)
 

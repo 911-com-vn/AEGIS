@@ -34,6 +34,9 @@
 | **W10** | `x-aegis.runnerLabels` (∪ label(s) của runner F15) → tập label yêu cầu; gateway chỉ chọn node có đủ label. Node khai báo labels qua tunnel `identity`. | Không node khớp → không dispatch (retry rồi failed; §11). |
 | **W11** | API: `GET /api/v1/workers?factory_id=…` read-only, sau auth; **không thêm MCP tool** ở F17. | MCP registry + PolicyGate R13 giữ nguyên. |
 | **W12** | "Improve a skill from observed failures" **defer F20**; F17 chỉ đảm bảo `skills[].sha256` trong snapshot để F20 neo. | Không có write path mới vào definition. |
+| **W13** | **Tiered Sandbox Isolation & Warm Pool** *(bổ sung 2026-12-22 từ Microsoft AI Agent Platform)*: thêm `x-aegis.isolation` (`container`\|`gvisor`\|`microvm`, default `container`) kế thừa factory→workerDefaults→worker; node-daemon hỗ trợ pre-warmed sandbox pool (`AEGIS_SANDBOX_WARM_POOL_SIZE`, default 0). | Chọn mức cô lập nhẹ nhất đáp ứng rủi ro; giảm cold-start cho stage ngắn/F18 trial; workspace `sovereign` có thể cưỡng chế ≥ `gvisor`. |
+| **W14** | **External Egress Broker & Per-Run Workload Identity** *(bổ sung 2026-12-22)*: tùy chọn `x-aegis.egressBroker` (`enabled`, `injectCredentials`, `enforceNetworkPolicy`). Khi bật, container **không** nhận API key thật mà chỉ nhận short-lived `AEGIS_WORKLOAD_TOKEN` (JWT gắn `run_id`/`authority_chain`) gọi qua host/sidecar broker ngoài sandbox; broker kiểm tra policy + inject credential thật. | Đóng lỗ hổng lộ credential trong sandbox (§11.2.2), giải quyết `mcpServers`/`networkPolicy` per-run (Q5), thay thế xác thực bằng IP container. |
+| **W15** | **Hybrid Local/SLM ↔ Cloud Routing** *(bổ sung 2026-12-22)*: router `x-aegis.rules` hỗ trợ `when.complexity` và target `tier` (`local`\|`cloud`) để phân tuyến tác vụ thường ngày về model cục bộ/VPC và tác vụ phức tạp lên cloud model, ghi `tier` vào `router_decision`. | Cân bằng chất lượng, độ trễ và chi phí token ngay ở tầng router deterministic. |
 
 ## 3. Hợp đồng Open Factory Spec v0.2.0 ↔ AEGIS
 
@@ -93,6 +96,8 @@ Lưu ý F15 §6(b): không khai báo core `model`/`harness` cùng object với `
 | `taskClass` | factory, workerDefaults, worker, stage | slug `^[a-z0-9][a-z0-9_-]{0,31}$` | rỗng | Routing §7; stage thắng worker. |
 | `complexity` | factory, workerDefaults, worker, stage | `easy\|medium\|hard` | rỗng | Routing `type: complexity`. |
 | `reasoningLevel` | factory, workerDefaults, worker (scorer/router F15) | `low\|medium\|high` | `harness.reasoningLevel` | → effort flag engine (§8.1). |
+| `isolation` | factory, workerDefaults, worker | `container\|gvisor\|microvm` | `container` | W13; chọn runtime cô lập; match node capability + `DispatchTask.Isolation`. |
+| `egressBroker` | factory, workerDefaults, worker | `{enabled?, injectCredentials?, enforceNetworkPolicy?}` | `{enabled: false}` | W14; khi bật, cấp `AEGIS_WORKLOAD_TOKEN` và route egress/MCP qua broker ngoài sandbox. |
 
 Kế thừa: object/list của `x-aegis` thay thế toàn bộ khi khai báo ở cấp dưới (không deep-merge từng key con), giống luật override của OFS; scalar kế thừa từ cấp trên. Stage có `x-aegis: { taskClass?, complexity? }`; `taskClass` hiệu lực = stage → `x-aegis.taskClass` sau kế thừa (worker ∈ factory→workerDefaults→worker) → rỗng. Theo F15 §6(b): core `model`/`harness` không được cùng object với `x-aegis.engine/model/profile` (`E0519`); router chỉ nạp khi `factory.yaml` có khối `x-aegis`. `profile` v1 chỉ `readonly` — muốn tắt default readonly của review/verify cần F15 thêm enum (Q4b).
 
@@ -148,8 +153,11 @@ CREATE TABLE IF NOT EXISTS worker_invocations (
     model               TEXT,
     reasoning_level     TEXT,
     profile             TEXT,
+    isolation           TEXT NOT NULL DEFAULT 'container'
+                        CHECK (isolation IN ('container','gvisor','microvm')),
+    workload_jti        TEXT,               -- JTI của short-lived workload token (khi bật egressBroker)
     router              TEXT,
-    router_decision     JSONB,              -- {router,via,ruleIndex,matched,requested,resolved}
+    router_decision     JSONB,              -- {router,via,ruleIndex,matched,requested,resolved:{...,tier}}
     prompt_sha256       TEXT NOT NULL,
     prompt_tokens_est   INT NOT NULL,
     skill_names         TEXT[] NOT NULL DEFAULT '{}',
@@ -245,23 +253,30 @@ x-aegis:
     - { description: "Routine documentation changes", model: claude-haiku-4-5 }
     - { description: "Complex implementation or debugging", model: claude-opus-4-6 }
   rules:                              # deterministic, first-match-wins (bổ sung F17)
+    - when: { taskClass: docs, complexity: easy }
+      engine: deepseek                # hoặc local VPC endpoint (vLLM/Ollama)
+      model: local-slm-14b
+      tier: local
     - when: { taskClass: docs, stage: implement }
       engine: claude
       model: claude-haiku-4-5
+      tier: cloud
     - when: { stage: [review, verify] }
       engine: codex
       model: gpt-5.3-codex
       reasoningLevel: high
+      tier: cloud
     - when: { model: claude-opus-4-6 }   # requestedModel (harness.model / hint); rỗng thì không match
       engine: claude
       model: claude-sonnet-4-6
+      tier: cloud
 ```
 
 **Precedence khi resolve** (sau kế thừa F15): engine = `x-aegis.engine` → alias `harness.type` → `DEFAULT_ENGINE` (`claude`); model expression = `x-aegis.model` → `harness.model` → core `model` → engine default; reasoning = router target → `x-aegis.reasoningLevel` → `harness.reasoningLevel`; profile = `x-aegis.profile` → role default (`review`/`verify` = `readonly`, còn lại unrestricted). `x-aegis` thắng core ở cross-level (W2); model expression bắt đầu `router:` → resolve router.
 
 **Thuật toán resolve** (trong `worker.Prepare`, trước khi check profile/budget):
-1. **RouteInput** = `{stage, taskClass, workerRole, requestedModel}`; `taskClass` = `StageRequest.TaskClass` (nếu F16 truyền) → stage `x-aegis.taskClass` → `x-aegis.taskClass` hiệu lực (worker ∈ chain factory→workerDefaults→worker) → rỗng; `requestedModel` = `harness.model` nếu có, else `StageRequest.ModelHint` (optional, F18 benchmark); worker chỉ trỏ `router:<slug>` thì rỗng.
-2. Nếu có `x-aegis.rules`: duyệt theo thứ tự; rule match khi **mọi** khoá `when` có mặt đều khớp (string exact; list = any-of); **first match thắng**.
+1. **RouteInput** = `{stage, taskClass, complexity, workerRole, requestedModel}`; `taskClass` = `StageRequest.TaskClass` (nếu F16 truyền) → stage `x-aegis.taskClass` → `x-aegis.taskClass` hiệu lực (worker ∈ chain factory→workerDefaults→worker) → rỗng; `complexity` = stage `x-aegis.complexity` → hiệu lực worker; `requestedModel` = `harness.model` nếu có, else `StageRequest.ModelHint` (optional, F18 benchmark); worker chỉ trỏ `router:<slug>` thì rỗng.
+2. Nếu có `x-aegis.rules`: duyệt theo thứ tự; rule match khi **mọi** khoá `when` có mặt đều khớp (string exact; list = any-of); **first match thắng**. Workspace chế độ `sovereign` (§0.5) từ chối target có `tier: cloud` (`E_SOVEREIGN_CLOUD_ROUTE_DENIED`).
 3. Không match → `type: complexity`: level = `x-aegis.complexity` (stage → hiệu lực workerDefaults/worker/factory); map `easy/medium/hard → model` (OFS/Warp fallback: easy/hard thiếu → medium; medium thiếu → default; không có level → default). `type: prompt`: → `default` (decision `via:"default"`, `reason:"prompt_classifier_deferred"`).
 4. Target cuối = `{engine: rule.engine > router.engine > worker effective engine, model, reasoningLevel}`. **Không chain**: target `model` bắt đầu `router:` hoặc `auto` → `E0524_ROUTER_TARGET` (OFS: target phải concrete). Thiếu `default`/sai kiểu `routing` → `E0524`/`E0526_ROUTER_RULE_INVALID`.
 5. **Fallback mặc định** = `default`. Không có fallback im lặng sang model/engine khác khi engine không khả dụng: node thiếu binary/auth → `run.failed` (preflight/auth probe là hint, không gate). Router default sai model → lỗi provider.
@@ -279,6 +294,9 @@ type DispatchTask struct {
     Profile            string   `json:"profile,omitempty"`
     Model              string   `json:"model,omitempty"`
     ReasoningLevel     string   `json:"reasoning_level,omitempty"`
+    Isolation          string   `json:"isolation,omitempty"`           // container|gvisor|microvm (W13)
+    EgressBroker       bool     `json:"egress_broker,omitempty"`       // W14
+    WorkloadToken      string   `json:"workload_token,omitempty"`      // short-lived JWT per-run (không log/không persist)
     RunnerLabels       []string `json:"runner_labels,omitempty"`
     WorkerInvocationID string   `json:"worker_invocation_id,omitempty"`
 }
@@ -296,6 +314,16 @@ type DispatchTask struct {
 - Credential chỉ qua `env_allowlist.pickEngineEnv(engine)` = `authEnvFor(engine)` + `AEGIS_ENGINE_EXTRA_ENV`. Engine cuối (sau router) quyết định tập env được forward.
 - `harness.auth.source: environment` → hợp lệ. `source: secret` + `secretName` → phải ∈ `secrets` của worker **và** ∈ `authEnvFor(engine)` (tên env node); nếu không → `E0529_AUTH_SECRET_NOT_FORWARDABLE` (không mở env tùy ý — `env_allowlist` là credential boundary). Value không bao giờ vào definition/snapshot/prompt.
 - Auth probe là **hint**, không phải gate (engine-provider-matrix §5); thiếu auth → run.failed như hiện hành. Router đổi engine ⇒ node phải có credential của engine đó.
+
+### 8.2.1. External Egress Broker, Per-Run Workload Identity & Sandbox Warm Pool (W13–W14)
+
+- **Tiered Isolation (`Isolation`):** `container` → `docker run` chuẩn (§11.2); `gvisor` → `--runtime=runsc`; `microvm` → Kata/Firecracker runtime. Node khai báo runtime khả dụng qua `AEGIS_RUNNER_LABELS` (vd `isolation:gvisor`, `isolation:microvm`) để `PickNodeFor` tự động khớp; thiếu runtime → `E_NO_MATCHING_NODE` (không downgrade âm thầm về container thường).
+- **Warm Sandbox Pool:** `node-daemon` duy trì pool `AEGIS_SANDBOX_WARM_POOL_SIZE` (default `0`) container/microVM khởi động sẵn theo image chuẩn (`--read-only`, cài sẵn MCP binaries). Khi nhận run, daemon claim sandbox từ pool, mount worktree động/bind và xóa hoàn toàn sau run (không tái sử dụng giữa 2 run để tránh cross-run leak).
+- **Egress Broker ngoài Sandbox (Agent Grid pattern):** khi `x-aegis.egressBroker.enabled = true`:
+  1. Gateway sinh **Workload Identity JWT ngắn hạn** (ký Ed25519, TTL = run timeout + 5m, `jti` lưu `worker_invocations.workload_jti`, claims: `{sub: run_id, ws: workspace_id, actor: principal_id, chain: authority_chain, worker, allowed_egress, allowed_mcp}`).
+  2. Container **không** nhận API key thật qua `pickEngineEnv`; chỉ nhận `AEGIS_BROKER_URL` (host/sidecar Unix socket hoặc loopback proxy ngoài sandbox) + `AEGIS_WORKLOAD_TOKEN` (dummy/session token).
+  3. Broker xác thực `AEGIS_WORKLOAD_TOKEN` (thay cho IP container), cưỡng chế `networkPolicy` + `mcpServers` allowlist + DLP check (chặn exfiltration), rồi tự inject credential thật (`authEnvFor(engine)`) trước khi forward ra LLM/MCP/GitHub.
+  4. Mọi request bị broker chặn đều ghi audit `egress.broker.denied` kèm `run_id` và `authority_chain`.
 
 ### 8.3. Budget
 
@@ -354,7 +382,9 @@ Quy ước: `E05xx` = diagnostic của F15 (validate/apply, reject definition); 
 | `E_PROMPT_TOO_LARGE` | vượt cap sau khi cắt skill/grounding | `Prepare` error; không enqueue |
 | `E_BUDGET_EXHAUSTED` | `Spent(budget_task_id) ≥ cap` | `Prepare` error; F16 → work item `blocked` |
 | `E_PROFILE_UNSUPPORTED` | `readonly` + engine cuối `toolRestriction: none` | `Prepare` error; không enqueue |
-| `E_NO_MATCHING_NODE` | không node nào đủ `runnerLabels` | Asynq retry → hết `MaxRetry` → invocation failed |
+| `E_NO_MATCHING_NODE` | không node nào đủ `runnerLabels` (hoặc runtime `isolation`) | Asynq retry → hết `MaxRetry` → invocation failed |
+| `E_SOVEREIGN_CLOUD_ROUTE_DENIED` | workspace `sovereign` nhưng router trả target `tier: cloud` | `Prepare` error; không enqueue |
+| `E_BROKER_POLICY_DENIED` | egress broker chặn request/MCP ngoài allowlist hoặc vi phạm DLP | trả 403 cho agent; ghi audit `egress.broker.denied` |
 | `E_ENQUEUE` | `queue.Enqueue` lỗi | F16 `MarkInvocation(failed)`; stage_run failed |
 | `E_SNAPSHOT_MISSING` / `E_WORKER_UNKNOWN` | thiếu snapshot và không resolve được từ `fdef_` | `Prepare` error |
 | run.failed (engine/auth/model) | daemon preflight/auth/model provider từ chối | đường run hiện có; invocation `failed` + `error_code` |
@@ -384,7 +414,8 @@ Quy ước: `E05xx` = diagnostic của F15 (validate/apply, reject definition); 
 - [ ] `GET /api/v1/workers` đúng auth/workspace scoping/404/400; không rò secret; response schema test.
 - [ ] Không thêm MCP tool F17; MCP registry + PolicyGate tests vẫn xanh.
 - [ ] Migration 0018 up-only, 1 transaction, bootstrap sạch; `go test -race ./...`, integration tests, `make lint` xanh.
-- [ ] Load-bearing rule mới (đề xuất: worker chỉ dispatch từ snapshot+engine matrix; readonly fail-closed sau router) có số R16+ do lead cấp và `Enforced by` trỏ test thật.
+- [ ] Load-bearing rule mới (R22: worker chỉ dispatch từ snapshot+engine matrix; readonly fail-closed sau router; R30: khi `egressBroker.enabled=true` container không nhận secret thật và không hạ cấp `isolation`) có `Enforced by` trỏ test thật.
+- [ ] Tiered isolation (`container|gvisor|microvm`) không downgrade âm thầm; hybrid router `local|cloud` chặn `tier: cloud` trên workspace `sovereign`; warm pool (khi bật) không tái sử dụng state giữa 2 run.
 
 ## 14. Task breakdown (ước lượng ~7–8 dev-days)
 
@@ -399,7 +430,8 @@ Quy ước: `E05xx` = diagnostic của F15 (validate/apply, reject definition); 
 | T7 | Daemon model/effort: engine_matrix modelArgs, daemon/agent-run/container/deepseek, doc mirror + tests | 1.0d | T6 |
 | T8 | `GET /api/v1/workers` route + wiring + tests | 0.5d | T2, F15 store |
 | T9 | `Prepare` orchestrator + `EnsureSnapshots`/`MarkInvocation` + integration tests | 1.0d | T1–T5 |
-| T10 | Load-bearing rules R16+, cross-doc, review/buffer | 0.5d | all |
+| T10 | Load-bearing rules R22/R30, cross-doc, review/buffer | 0.5d | all |
+| T11 | *(Bổ sung)* Tiered isolation runtime + Warm Sandbox Pool + Host Egress Broker (workload JWT + credential injection + `mcpServers`/`networkPolicy` gate) | 2.0d | T6, T7 |
 
 ## 15. Rủi ro & câu hỏi mở
 

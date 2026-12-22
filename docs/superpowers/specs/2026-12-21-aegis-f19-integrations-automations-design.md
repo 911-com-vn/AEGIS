@@ -45,6 +45,8 @@
 | D19.6 | Reply outbox at-least-once, dedupe bằng `dedupe_key`; reply lỗi **không** chặn transition của work item. | `reply_outbox_test.go` |
 | D19.7 | Chỉ `merged=true` mới transition `done`; unmerged close = no-op; không merge hộ, merge authority vẫn thuộc repo/branch protection. | `merge_notification_test.go` |
 | D19.8 | Factory MCP tool: args/result khớp F15/F16; qua PolicyGate (R13) + workspace theo principal; tool **visible** trong `tools/list`. | `factory_mcp_policy_test.go` |
+| D19.9 | *(Bổ sung 2026-12-22 — Microsoft Network/DB)* **Outbound Egress/DLP Gate & Workload Attribution:** mọi outbound call của adapter (`Reply`, GitHub PR/comment) phải qua `internal/redact` (chặn rò secret/PII) và gắn header/metadata truy vết (`X-AEGIS-Work-Item`, `X-AEGIS-Authority-Chain-Hash`). | `reply_egress_redaction_test.go` |
+| D19.10 | *(Bổ sung 2026-12-22 — Microsoft Database)* **DB Admission Control & Per-Agent Session Attribution:** fan-out webhook/automation có trần đồng thời (`AEGIS_INTEGRATION_MAX_CONCURRENT_FANOUT`, default 20) + `statement_timeout` per-workspace để chống nghẽn PostgreSQL primary; mọi tx ghi DB set `SET LOCAL application_name = 'aegis:<source>:<id>'` và `SET LOCAL aegis.authority_chain = ...` để truy vết trực tiếp trong log Postgres. | `db_admission_control_test.go` |
 
 ## 2. Open Factory Spec v0.2.0 — mapping (D1)
 
@@ -125,7 +127,7 @@ func Match(provider, event string, f Filter, ev Event) (bool, error)
 func ValidateFilter(provider, event string, f Filter) error
 ```
 
-**Config/env** (`cmd/gatewayd/main.go`): `AEGIS_GITHUB_WEBHOOK_SECRET`, `AEGIS_LINEAR_WEBHOOK_SECRET`, `AEGIS_SLACK_SIGNING_SECRET`; `AEGIS_INTEGRATION_SECRETS_FILE` (YAML `workspaces.<ws>.<name>: <secret|env:VAR>`); `AEGIS_GITHUB_TOKEN` (outbound), `AEGIS_LINEAR_API_KEY`, `AEGIS_SLACK_BOT_TOKEN`; `AEGIS_INTEGRATION_RETENTION_DAYS` (default 30); `AEGIS_PUBLIC_BASE_URL` (webhook URL trong `GET integrations`). Secret không lưu DB, không log.
+**Config/env** (`cmd/gatewayd/main.go`): `AEGIS_GITHUB_WEBHOOK_SECRET`, `AEGIS_LINEAR_WEBHOOK_SECRET`, `AEGIS_SLACK_SIGNING_SECRET`; `AEGIS_INTEGRATION_SECRETS_FILE` (YAML `workspaces.<ws>.<name>: <secret|env:VAR>`); `AEGIS_GITHUB_TOKEN` (outbound), `AEGIS_LINEAR_API_KEY`, `AEGIS_SLACK_BOT_TOKEN`; `AEGIS_INTEGRATION_RETENTION_DAYS` (default 30); `AEGIS_PUBLIC_BASE_URL` (webhook URL trong `GET integrations`); `AEGIS_INTEGRATION_MAX_CONCURRENT_FANOUT` (default 20, admission control chống bão DB); `AEGIS_INTEGRATION_DB_TIMEOUT_MS` (default 5000). Secret không lưu DB, không log.
 
 ## 4. Data model — `0020_automation_triggers.sql`
 
@@ -351,7 +353,7 @@ Derive từ active definition snapshot (F15): `integrations[]` + `codeForges[]` 
 `verify → insert(delivery) → 202 → worker normalize → resolve → filter match (AND) → mọi automation khớp → workitem.Create(F16 §7.1, idempotency_key `delivery:<dlv_id>:<automation_id>`) → cập nhật delivery → audit`. Work item mới: `state=queued`, `source` + `source_ref` object (kèm `automation_id`, `automation_name`, `trigger_index`, `delivery_id`), `definition_snapshot_id` = snapshot lúc fire (D3); event `work_item.created` payload theo F16 `{factory_id, definition_snapshot_id, source, source_ref}`; foreman nhận prompt automation + event context (title/body/labels/repo/link). Event lạ/không match → `ignored`, log mà không tạo gì; F16 4xx (`budget_required`, `definition_snapshot_mismatch`…) → delivery `failed` + audit.
 
 ### 7.2 Trả kết quả về nguồn (reply fan-out)
-F16 phát `work_item_events` (hook đồng bộ hoặc poll bù). `ReplyFanout` map: `work_item.created→ack`, `stage.completed→progress`, `gate.opened→question`, `work_item.completed→result`, `work_item.failed→error`, `work_item.cancelled→result`. `dedupe_key = wi:<id>:<event_seq>:<kind>` → `INSERT integration_replies ON CONFLICT DO NOTHING` → dispatcher gửi lại (worker `integration:reply`, max 5, backoff 30s→30m; 5xx/429 retry, 4xx permanent → `failed`). Chỉ work item có `source ∈ {github,linear,slack}` và `source_ref` parse được mới reply; còn lại `skipped`. Reply không bao giờ chặn transition (D19.6).
+F16 phát `work_item_events` (hook đồng bộ hoặc poll bù). `ReplyFanout` map: `work_item.created→ack`, `stage.completed→progress`, `gate.opened→question`, `work_item.completed→result`, `work_item.failed→error`, `work_item.cancelled→result`. `dedupe_key = wi:<id>:<event_seq>:<kind>` → `INSERT integration_replies ON CONFLICT DO NOTHING` → dispatcher gửi lại (worker `integration:reply`, max 5, backoff 30s→30m; 5xx/429 retry, 4xx permanent → `failed`). Trước khi gọi `Adapter.Reply`, body đi qua `internal/redact` (chặn rò secret/credential/nội dung nhạy cảm ra issue/PR/Slack bên ngoài) và gắn metadata truy vết `work_item_id` + hash `authority_chain` (D19.9). Chỉ work item có `source ∈ {github,linear,slack}` và `source_ref` parse được mới reply; còn lại `skipped`. Reply không bao giờ chặn transition (D19.6).
 
 ### 7.3 Merge notification
 `github.pull_request_closed` (merged=true → `github.pull_request_merged`; false → `pull_request_closed`) → `merge.go`. Resolve work item theo thứ tự: (1) artifact `kind='pr_link'` (F20; meta `{url,repo,number,branch,head_sha}`), (2) branch `aegis/wi_<id>`, (3) PR body trailer `AEGIS-Work-Item: wi_…`, (4) `work_items.source='github'` + `source_ref->>'repo'`/`->>'number'` (hoặc `result->>'pr_url'` = PR URL). Khớp đúng 1 → gọi F16 `workitem.Service.OnMergeNotification(ctx, MergeNotification{WorkItemID, Repo, PRURL, PRNumber, MergeCommitSHA})` (F16 §7.5): F16 lo transition `done` + `work_item.completed{reason:"merge_notified"}` + cancel run/gates + audit. F16 `ErrNotFound`/không khớp → `ignored`; nhiều candidate → `ignored` + `error="ambiguous_work_item"` + audit warning; đã `done` → no-op. Unmerged close = no-op (không cancel). **Không merge hộ** — D7.
@@ -364,8 +366,11 @@ F16 phát `work_item_events` (hook đồng bộ hoặc poll bù). `ReplyFanout` 
 - Thêm `CronTick(ctx, store, create, locker, now)`: đọc rows `trigger_kind='cron' AND enabled`, parse `trigger_spec.schedule.cron` (UTF-8 UTC; `robfig/cron/v3` đã có trong go.mod — hỗ trợ descriptor `@daily`, `@every`), occurrence = `id + ':' + next_scheduled_unix ≤ now`; acquire `locker.Acquire("aegis:auto:occ:"+occ, ttl)` (cùng namespace F13, `internal/automation/lock.go:39-41`); DB backstop: `UPDATE automations SET last_occurrence=$occ … WHERE id=$id AND last_occurrence IS DISTINCT FROM $occ`. Tick trễ → bỏ qua, **không bù**; tick mỗi phút trong goroutine hiện có (`cmd/gatewayd/main.go:388-406`).
 - Factory automation fire → `workitem.Service.Create` (nguồn `cron`, `source_ref` `{provider:"cron",automation_id,occurrence}`) — không gọi thẳng DispatchTask; stage run vẫn vào `queue.Enqueue` qua F16/F17 (invariant §3.10.1). Legacy interval vẫn dùng `DispatchTask` như cũ.
 
-### 7.6 Audit & metrics
-Audit `audit.Ledger.Append` (`internal/audit/ledger.go`): `integration.webhook.received` (ok/rejected), `integration.delivery.matched|done|failed`, `integration.reply.sent|failed`, `automation.fire`, `factory.work_item.merged`; `principal_id` = `usr_webhook` (delivery) / `usr_automation` (fire), `task_id` = `wi:<id>` hoặc `auto:<automation_id>`. Prometheus counters: `aegis_integration_deliveries_total{source,status}`, `aegis_integration_replies_total{source,result}`, `aegis_automation_fires_total{kind,result}`.
+### 7.6 Audit, DB Admission Control & Legacy Intake Pattern
+Audit `audit.Ledger.Append` (`internal/audit/ledger.go`): `integration.webhook.received` (ok/rejected), `integration.delivery.matched|done|failed`, `integration.reply.sent|failed`, `automation.fire`, `factory.work_item.merged`; `principal_id` = `usr_webhook` (delivery) / `usr_automation` (fire), `task_id` = `wi:<id>` hoặc `auto:<automation_id>`. Prometheus counters: `aegis_integration_deliveries_total{source,status}`, `aegis_integration_replies_total{source,result}`, `aegis_automation_fires_total{kind,result}`, `aegis_integration_admission_throttled_total{workspace}`.
+
+- **DB Admission Control & Session Attribution (D19.10):** worker `integration:deliver` và `CronTick` dùng semaphore giới hạn đồng thời theo workspace (`AEGIS_INTEGRATION_MAX_CONCURRENT_FANOUT`) để tránh bão `workitem.Create` làm nghẽn PostgreSQL primary; vượt ngưỡng → defer/re-enqueue backoff (không drop delivery). Mọi transaction ghi từ F19 set `SET LOCAL application_name = 'aegis:f19:<source>:<delivery_or_auto_id>'` và `SET LOCAL aegis.authority_chain = '<chain>'` + `statement_timeout = AEGIS_INTEGRATION_DB_TIMEOUT_MS` để truy vết 100% thao tác ghi ở tầng Postgres.
+- **Kết nối hệ thống cũ (Legacy Intake Pattern — tham khảo Azure Catalyst):** các hệ thống nội bộ cũ (.NET/Java/ERP trong trung tâm dữ liệu riêng) kết nối vào AEGIS thông qua `webhooks/<legacy-name>.yaml` (`authMode: signature`, `signatureScheme: aegis-v1`, chỉ outbound từ mạng nội bộ tới Gateway) kết hợp blueprint khảo sát phụ thuộc/lập kế hoạch hiện đại hóa — không cần mở cổng inbound vào hệ thống cũ.
 
 ## 8. Test plan
 
@@ -393,7 +398,8 @@ Audit `audit.Ledger.Append` (`internal/audit/ledger.go`): `integration.webhook.r
 - [ ] `github.pull_request_merged` → resolve link → gọi F16 `OnMergeNotification` → `done` + `work_item.completed{reason:"merge_notified"}`; merged=false → không đổi state; không code nào gọi merge API.
 - [ ] `POST /api/v1/factories/{id}/work-items` (F16 contract: `body`, `start_stage`, `source_ref` object, replay 200 `idempotent_replay`) + 5 MCP tool end-to-end; PolicyGate deny 403/ask 202; `hand_back` (note) → running trên cùng `wi_`.
 - [ ] `GET /api/v1/factories/{id}/automations` và `/integrations` trả đúng contract; không lộ secret; delivery ledger không trả payload cho non-admin.
-- [ ] R16–R19 có `Enforced by` trỏ test thật; `gitnexus detect_changes()` sạch; không thêm import cycle (R15).
+- [ ] R26 + R32 (DB session attribution & outbound reply redaction) có `Enforced by` trỏ test thật; `gitnexus detect_changes()` sạch; không thêm import cycle (R15).
+- [ ] Outbound reply qua `internal/redact` (không lộ secret); fan-out tôn trọng `AEGIS_INTEGRATION_MAX_CONCURRENT_FANOUT` và set `application_name`/`aegis.authority_chain` trên mọi tx ghi.
 
 ## 10. Task breakdown (ước lượng)
 
@@ -407,7 +413,7 @@ Audit `audit.Ledger.Append` (`internal/audit/ledger.go`): `integration.webhook.r
 | T6 | Filter engine + automation materialize/validate + cron tick | `integration/filter.go`, `automation/cron.go`, `materialize.go` | 2d | T1 |
 | T7 | Reply outbox + merge handler | `integration/reply.go`, `merge.go` | 1.5d | T1, T3–T5 |
 | T8 | Factory integration routes + MCP contract test (F15/F16 sở hữu handler) | `router/factory_integration_routes.go`, contract test §6.6 | 1.5d | F16 store; T1 |
-| T9 | Tests integration + authz/lint + load-bearing R16–R19 | `tests/integration/*`, `tests/authz/*` | 2d | T1–T8 |
+| T9 | Tests integration + authz/lint + load-bearing R26/R32 (kèm DB admission control & outbound redaction) | `tests/integration/*`, `tests/authz/*` | 2d | T1–T8 |
 | | **Tổng** | | **~15 ngày người** | |
 
 ## 11. Rủi ro & câu hỏi mở

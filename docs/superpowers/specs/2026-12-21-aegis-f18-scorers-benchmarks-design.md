@@ -32,6 +32,9 @@
 | B3 | Extension keys: `x-aegis.judge`, `x-aegis.judgeDefaults`, `x-aegis.evaluation`, config `x-aegis.runner`/`x-aegis.branch` | D4 + benchmark runner/branch. |
 | B4 | Route optional: `POST /api/v1/scorers/{slug}/results` (chấm on-demand), `POST /api/v1/benchmarks/runs/{id}/cancel` | Test rubric cho judge; huỷ benchmark tốn tiền. |
 | B5 | `scorer_results.budget_task_id`; task budget prefix `scor:` | Tách background/judge spend khỏi `tsk_` (F20 metrics). |
+| B6 | *(Bổ sung 2026-12-22)* Hybrid Rubric Evaluator (`x-aegis.evaluator`: `llm`\|`deterministic`) | Theo kiến trúc Microsoft Improvement Loop: tiêu chí khách quan (regex, JSON schema, exit code, policy compliance) kiểm tra bằng mã (0 token, 100% deterministic); tiêu chí định tính mới gọi LLM judge. |
+| B7 | *(Bổ sung 2026-12-22)* Trace → Golden Dataset Promotion (`POST /api/v1/factories/{id}/benchmarks/{suite}/tasks/promote`) | Chuyển nhanh một run/work item thất bại ngoài production thành ca kiểm thử trong *golden dataset* (pin 40-hex SHA + redacted prompt + draft `successCriteria`). |
+| B8 | *(Bổ sung 2026-12-22)* Ephemeral DB Practice Clone (`x-aegis.evaluation.practiceClone`) & Candidate Diff Mode (`candidate_definition_snapshot_id`/`proposal_id`) | Cho phép trial chạy migration/SQL thật trên bản clone tạm (bảo vệ DB chính) và hỗ trợ F20 chạy so sánh `baseline` vs `candidate` (trả `delta` + `regressions[]`). |
 
 ## 2. Phạm vi
 **Trong:** migration 0019; validate + compile scorer/benchmark definition (hook F15); sampling + terminal trigger; judge route client + worker Asynq; budget charge; scorer_results store; benchmark_run/trial orchestrator (song song có giới hạn); report aggregation; 5 route §3.7 + 2 optional; 6 default scorer templates (optional); audit + tests + rules.
@@ -171,6 +174,7 @@ Frontmatter + Markdown body (rubric) do F15 loader parse; F18 validate theo `sco
 | `output` | enum `classification` | only form F18 hỗ trợ. |
 | `model`, `runner`, `secrets`, `mcpServers`, `extends` | spec | `extends` xử lý ở F15; `model` → judge model nếu không có `x-aegis.judge`; `runner`/`secrets`/`mcpServers` được validate nhưng **không dùng** ở v1 (judge là gateway LLM call không tool, không sandbox — compat note). |
 | `x-aegis.judge` | `{provider, model, route}` optional | BỔ SUNG B3; override judge model/route (D4). |
+| `x-aegis.evaluator` | `llm` (default) \| `deterministic` + `rules[]` | BỔ SUNG B6; khi `deterministic`, chạy mã kiểm tra (`regex_match`, `json_schema`, `exit_code`, `required_artifact`) trực tiếp trên gateway, 0 chi phí LLM (`cost_tenths = 0`), kết quả vẫn map ra `labels[]`/`passingScore`. |
 
 Rubric (body) gửi judge cùng transcript; body rỗng chỉ hợp lệ khi `extends` (theo spec).
 
@@ -188,6 +192,9 @@ x-aegis:
   evaluation:
     benchmarkBudgetUsd: 10          # default nếu POST .../runs không truyền budget_usd
     maxParallel: 4                  # trial song song / benchmark run
+    practiceClone:                  # B8 — bản sao DB thực hành (optional, default false)
+      enabled: false
+      templateDb: aegis_bench_tpl   # Postgres template DB / CoW snapshot; tạo & huỷ per trial
 ```
 ```yaml
 # scorers/code-quality/scorer.md frontmatter
@@ -258,7 +265,8 @@ F18 đề xuất thêm 3 mã mới (nhờ F15 bổ sung bảng canonical): `E053
 1. **Sync:** khi F15 apply/sync definition, F18 `SyncBenchmarks(snapshot)` compile mọi suite/task → upsert `benchmark_suites`+`benchmark_tasks` theo `(definition_snapshot_id, suite_slug)` (idempotent, sha256).
 2. **POST .../runs:** validate suite/configs/scorers/repetitions/budget; `__correctness__` luôn thêm; snapshot params; tạo `benchmark_runs` (status `queued`) + toàn bộ `benchmark_trials` (`queued`) trong 1 tx; idempotency `(workspace, factory, idempotency_key)` → replay 200. Trả 202 `{id: brun_, status: queued, trials_total}`. Enqueue `benchmark:launch` (Asynq queue `eval`).
 3. **Launch/advance:** mỗi trial = một run thật đi qua F16 (điểm tắc `queue.Enqueue`/`DispatchTask`) → work item `source='benchmark'`, `source_ref {benchmark_run_id, trial_id}` (F16 đã thêm allowlist), `definition_snapshot_id`, `idempotency_key='trial:<trial_id>'`, `budget_usd = budget_usd / trials_total`: **stage** → `start_stage=<stage>` (leaf, kể cả nested); **task** → không `start_stage` (entry thường, foreman toàn tree); **worker** → `start_stage` của stage **đầu tiên theo document order** có `stages[stage].worker == <worker>`, không có → 422 `benchmark_worker_no_stage` (F16 chấp nhận mapping này, không thêm `start_worker`). Trial lưu `work_item_id` + `task_budget_task_id = work_item.budget_task_id` (tsk_) + `run_id`. **Song song có trần:** `max_parallel` (default 4, 1..16) trial `running` mỗi brun; trial `queued` → claim `dispatching` atomic → dispatch → `running`. Trial terminal → hook cập nhật `benchmark_trials` từ run terminal (run status → trial status; `blocked` giữ nguyên nhưng vẫn chấm evidence). Khi còn slot → dispatch tiếp. Chờ trial terminal → chấm: correctness + scorer được chọn (trigger `benchmark`, `subject_kind='trial'`, `subject_id=trial_id`, `trial_id=...`, `run_id=...`); mọi trial terminal + mọi scorer terminal → `benchmark_runs.status='completed'`.
-4. **Repo pin:** trial checkout đúng `startingRepoRefs` SHA (worktree lease F17/F8); SHA sai → validation error trước launch; không bao giờ dùng branch head.
+4. **Repo pin & DB Practice Clone (B8):** trial checkout đúng `startingRepoRefs` SHA (worktree lease F17/F8); SHA sai → validation error trước launch; không bao giờ dùng branch head. Khi `x-aegis.evaluation.practiceClone.enabled = true`, trial orchestrator tạo bản sao DB tạm (`aegis_trial_<trial_id>` từ `templateDb`/CoW snapshot), inject `AEGIS_PRACTICE_DB_URL` cho trial và `DROP DATABASE` ngay khi trial terminal (kể cả failed/cancelled) để không chạm DB thật.
+5. **Candidate Diff Mode (cho F20 Regression Gate):** khi `POST .../runs` truyền `candidate_definition_snapshot_id` hoặc `proposal_id` (kèm `baseline_definition_snapshot_id`), benchmark chạy song song 2 cấu hình `baseline` và `candidate` trên cùng bộ golden tasks/SHA và tính khối `delta` (`pass_rate_delta`, `avg_score_delta`, `cost_delta_tenths`, `duration_delta_ms`, `regressions[]` = các task pass ở baseline nhưng fail ở candidate).
 5. **Budget:** `budget_usd` bắt buộc (hoặc `x-aegis.evaluation.benchmarkBudgetUsd`); mỗi trial = work item riêng với `budget_usd / trials_total` (làm tròn xuống, tối thiểu 1 tenth) — F16 `SetLimit` cho `work_items.budget_task_id` (`tsk_`); F18 lưu `benchmark_trials.task_budget_task_id`; `judge_budget_usd` (optional, default `AEGIS_SCORER_BUDGET_USD`) → `scor:brun:<id>`; `task_budget.spent` là nguồn cost thật; tổng cost lưu `benchmark_runs.run_cost_tenths`/`judge_cost_tenths` (report; metrics F20 lấy `task_budget` — F20-D6). Hết budget → trial `blocked` (`budget_exhausted`), chấm evidence nếu có.
 6. **Báo cáo:** `GET /benchmarks/runs/{id}` tổng hợp từ trials + scorer_results — xem §6.5. `pass_rate = passed / scored` (chỉ `succeeded`); `unknown` đếm riêng, không tính pass, không tính fail; **không** impute.
 7. **Cancel:** option B4: mark run `cancelled`, trial `queued`→`cancelled`, gọi F16 cancel cho trial `running` (dùng `router.EmitRunCancel` pattern), không chấm thêm.
@@ -314,7 +322,8 @@ Header `Idempotency-Key` hoặc body `idempotency_key`. Body:
 ```json
 {"definition_snapshot_id":"fdef_...","configurations":["control","sonnet-default"],
  "scorers":["code-quality","efficiency"],"repetitions":2,"max_parallel":4,
- "budget_usd":10.0,"judge_budget_usd":2.0}
+ "budget_usd":10.0,"judge_budget_usd":2.0,
+ "candidate_definition_snapshot_id":null,"proposal_id":null}
 ```
 Default: `configurations` = tất cả; `scorers` = [] (chỉ correctness); `repetitions` 1 (1..10); `max_parallel` = `evaluation.maxParallel` (1..16); `budget_usd` = `evaluation.benchmarkBudgetUsd` (nếu vẫn không có → 422 `budget_required`); `judge_budget_usd` = `AEGIS_SCORER_BUDGET_USD`.
 202 `{"id":"brun_...","suite_slug":"...","status":"queued","trials_total":12,"configurations":[…],"scorers":["__correctness__","code-quality","efficiency"],"repetitions":2,"budget_usd":10.0,"judge_budget_usd":2.0,"created_at":"…"}` + `Location: /api/v1/benchmarks/runs/{id}`.
@@ -344,9 +353,10 @@ Idempotent replay → 200 cùng body + `"idempotent_replay":true`; cùng key kh�
 ```
 `pass_rate`/`avg_score` chỉ trên `succeeded`; `unknown` báo riêng (không phải fail). 404 `benchmark_run_not_found` (kể cả khác workspace).
 
-### 6.6 Route bổ sung (optional — B4)
+### 6.6 Route bổ sung (optional — B4, B7)
 - `POST /api/v1/scorers/{slug}/results` body `{factory_id, run_id}` → 202 `{scorer_result_id, status:"queued"}`; bỏ qua sampling, tạo `trigger='manual'`; run non-terminal → 409 `run_not_terminal`; judge unresolved → 422 `judge_unresolved`; rescore tạo row mới `supersedes_id` (row cũ `is_current=false`).
 - `POST /api/v1/benchmarks/runs/{id}/cancel` → 200 `{id, status:"cancelled"}`; 409 `benchmark_not_cancellable` nếu đã terminal.
+- `POST /api/v1/factories/{id}/benchmarks/{suite}/tasks/promote` *(B7 — human-only)* body `{work_item_id?, run_id?, scorer_result_id?, task_slug, title?}` → 201 `{task_slug, yaml, starting_repo_refs, draft_success_criteria}`: trích xuất trace thất bại thực tế (đã redact secret), pin đúng 40-hex commit SHA và gợi ý `successCriteria` từ `scorer_results.reasoning` để đưa vào *golden dataset* (tạo YAML sẵn cho PR hoặc managed definition; **không** sửa trực tiếp snapshot đang active).
 
 ### 6.7 MCP
 **F18 không thêm MCP tool** (anchor §3.8: chỉ F15/F16 thêm tool). `internal/router/mcp_tools.go` + registry giữ nguyên; policy gate R13 không đổi. Judge là gateway-internal, không gọi MCP. Tool read-only cho kết quả có thể bổ sung sau (không thuộc scope F18).
@@ -398,7 +408,8 @@ Idempotent replay → 200 cùng body + `"idempotent_replay":true`; cùng key kh�
 - [ ] Báo cáo cost + correctness + scorer + duration theo configuration/task; unknown không bị tính fail.
 - [ ] 5 route §3.7 (+ optional) đúng request/response/error; R1 auth; workspace isolation 404; audit.
 - [ ] Không thêm MCP tool; policy gate R13 tests vẫn xanh.
-- [ ] Load-bearing rules mới có `Enforced by` trỏ test thật: R16 judge isolation, R17 `scor:` budget, R18 spec-validate.
+- [ ] Load-bearing rules mới có `Enforced by` trỏ test thật: R23 judge isolation, R24 `scor:` budget, R25 spec-validate.
+- [ ] Deterministic rubric (`x-aegis.evaluator: deterministic`) chạy 0 token; `tasks/promote` redact secret và pin 40-hex SHA; Candidate Diff Mode trả đủ `delta` + `regressions[]` cho F20; Practice Clone (khi bật) luôn dọn DB tạm sau trial terminal.
 - [ ] `go test -race ./...`, `make lint`, `gitnexus detect_changes()` sạch.
 
 ## 10. Task breakdown (ước lượng ~12–13 dev-day)
@@ -413,6 +424,7 @@ Idempotent replay → 200 cùng body + `"idempotent_replay":true`; cùng key kh�
 | 7 | Report aggregation | `eval/report` | 0.5d |
 | 8 | HTTP routes 5 + optional; auth/errors | `internal/router/factory_eval_routes.go` | 1.0d |
 | 9 | Tests integration + load-bearing rules + docs | `tests/...`, rules | 1.5d |
+| 10 | *(Bổ sung)* Deterministic evaluator, `tasks/promote` (golden dataset), Candidate Diff Mode (`delta`/`regressions[]`), Ephemeral DB Practice Clone | `eval/deterministic`, `eval/bench`, `factory_eval_routes.go` | 1.5d |
 
 ## 11. Rủi ro & câu hỏi mở
 **Rủi ro**
