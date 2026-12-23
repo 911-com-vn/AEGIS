@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
+	"strconv"
+	"strings"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
@@ -92,14 +95,138 @@ func (p *PostgresLedger) Append(ctx context.Context, ev Event) (int64, error) {
 	return id, nil
 }
 
+// chainHashes computes the hash chain for a batch of events.
+//
+// It is pure: no database, no clock, no I/O. The invariant it encodes is
+// the one the whole ledger rests on - row i's prev_hash is row i-1's
+// row_hash, and row 0's prev_hash is the last committed hash - so it is
+// kept separate from the SQL and unit-tested on its own.
+//
+// prevs[i] is the prev_hash stored for evs[i]; hashes[i] is its row_hash.
+func chainHashes(prev []byte, evs []Event) (prevs, hashes [][]byte) {
+	prevs = make([][]byte, len(evs))
+	hashes = make([][]byte, len(evs))
+	for i, ev := range evs {
+		prevs[i] = prev
+		hashes[i] = HashChain(prev, ev)
+		prev = hashes[i]
+	}
+	return prevs, hashes
+}
+
+// AppendBatch appends a batch of events in ONE transaction: one advisory
+// lock, one prev_hash read, one multi-row INSERT.
+//
+// Append stays the row-at-a-time path; this is the batch-capable
+// counterpart that makes group commit possible (see batching.go). The
+// chain stays intact because the advisory lock is held for the whole
+// transaction and each row's prev_hash is the previous row's row_hash,
+// computed in process as the batch is assembled (see chainHashes).
+//
+// The returned seqs are in the same order as evs.
+func (p *PostgresLedger) AppendBatch(ctx context.Context, evs []Event) ([]int64, error) {
+	if len(evs) == 0 {
+		return nil, nil
+	}
+	tx, err := p.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+
+	// Same lock as Append: one cluster-wide advisory lock for the whole
+	// transaction, so no other appender can interleave between the
+	// prev_hash read and the INSERT.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(lock_key) FROM audit_chain_meta WHERE singleton = true`); err != nil {
+		// Fallback: hardcode the same lock key as migration 0009.
+		if _, err2 := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(4271977)`); err2 != nil {
+			return nil, fmt.Errorf("advisory lock: %w", err2)
+		}
+	}
+
+	// One prev_hash read for the whole batch.
+	var prev []byte
+	err = tx.QueryRowContext(ctx,
+		"SELECT COALESCE(row_hash, $1) FROM audit_ledger ORDER BY ledger_seq DESC LIMIT 1",
+		GenesisHash,
+	).Scan(&prev)
+	if errors.Is(err, sql.ErrNoRows) {
+		prev = GenesisHash
+	} else if err != nil {
+		return nil, fmt.Errorf("get prev hash: %w", err)
+	}
+
+	prevs, hashes := chainHashes(prev, evs)
+
+	const cols = 15
+	var sb strings.Builder
+	sb.WriteString(`INSERT INTO audit_ledger (
+            tenant_id, dept_id, workspace_id, task_id, run_id,
+            principal_id, authority_chain, action, feature_flag,
+            command, outcome, approval_id, occurred_at, prev_hash, row_hash
+         ) VALUES `)
+	args := make([]any, 0, len(evs)*cols)
+	for i, ev := range evs {
+		chain, _ := json.Marshal(ev.AuthorityChain)
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		sb.WriteByte('(')
+		for c := 0; c < cols; c++ {
+			if c > 0 {
+				sb.WriteByte(',')
+			}
+			sb.WriteByte('$')
+			sb.WriteString(strconv.Itoa(i*cols + c + 1))
+		}
+		sb.WriteByte(')')
+		args = append(args,
+			ev.TenantID, nullable(ev.DeptID), ev.WorkspaceID, nullable(ev.TaskID), nullable(ev.RunID),
+			ev.PrincipalID, chain, ev.Action, nullable(ev.FeatureFlag), nullable(ev.Command), ev.Outcome, nullable(ev.ApprovalID),
+			ev.OccurredAt, prevs[i], hashes[i])
+	}
+	sb.WriteString(" RETURNING ledger_seq")
+
+	rows, err := tx.QueryContext(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, fmt.Errorf("insert: %w", err)
+	}
+	var seqs []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan ledger_seq: %w", err)
+		}
+		seqs = append(seqs, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("insert: %w", err)
+	}
+	rows.Close()
+	if len(seqs) != len(evs) {
+		return nil, fmt.Errorf("insert: got %d ledger_seq for %d events", len(seqs), len(evs))
+	}
+	// ledger_seq is a BIGSERIAL, so the rows of one INSERT are numbered in
+	// insertion order. Sorting the returned ids makes the event -> seq
+	// mapping independent of the order RETURNING emits them in.
+	sort.Slice(seqs, func(i, j int) bool { return seqs[i] < seqs[j] })
+
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit: %w", err)
+	}
+	return seqs, nil
+}
+
 // ChainRow is a single row of the audit ledger returned by Replay.
 // P1-C5: includes prev_hash + row_hash so the verify CLI (and tests)
 // can recompute HashChain(prev, ev) and detect any drift.
 type ChainRow struct {
-	Seq       int64
-	Event     Event
-	PrevHash  []byte
-	RowHash   []byte
+	Seq      int64
+	Event    Event
+	PrevHash []byte
+	RowHash  []byte
 }
 
 // VerifyChain walks the chain returned by ReplayChain and reports the
@@ -192,3 +319,4 @@ func nullable(s string) any {
 }
 
 var _ Ledger = (*PostgresLedger)(nil)
+var _ BatchAppender = (*PostgresLedger)(nil)
