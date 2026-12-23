@@ -63,8 +63,8 @@ client sees stdout + completed. Two engines: deepseek (api) then claude (contain
 
 ### Task 2 - Config env + healthcheck gate
 1. Confirm NATS(4222), Redis(6380), pgvector-PG(5433) reachable.
-2. Run `node node-daemon/healthcheck.mjs` with AEGIS_NATS_URL / AEGIS_REDIS_URL / AEGIS_PG_URL
-   set -> expect 5/5 PASS.
+2. Run `node node-daemon/healthcheck.mjs` with AEGIS_NATS_URL / AEGIS_REDIS_ADDR / AEGIS_PG_DSN
+   set -> expect 5/5 PASS. (`AEGIS_REDIS_ADDR` la `host:port`, khong phai URL.)
 **Exit gate:** healthcheck all-pass.
 
 ### Task 3 - Auth: obtain a Bearer token with agent.admin.console

@@ -18,8 +18,8 @@
 1. Bật dependencies: NATS (PHẢI bật JetStream -js, xem §4), Redis, Postgres+pgvector.
 2. Migrate: bash db/migrations/run.sh (bất biến - một txn/file, sha256, R7).
 3. **healthcheck là cổng đi** - phải all-pass trước khi chạy gateway/daemon:
-   AEGIS_WORKSPACE_SRC=. AEGIS_NATS_URL=nats://... AEGIS_REDIS_URL=redis://...
-   AEGIS_PG_URL=postgres://... node node-daemon/healthcheck.mjs
+   AEGIS_WORKSPACE_SRC=. AEGIS_NATS_URL=nats://... AEGIS_REDIS_ADDR=host:port
+   AEGIS_PG_DSN=postgres://... node node-daemon/healthcheck.mjs
 4. Gateway: go run ./cmd/gateway (hoặc binary đã build).
 5. Mỗi node: node node-daemon/daemon.mjs --node-id=<id> --nats-url=nats://...
 
@@ -28,8 +28,9 @@
 | Biến | Dùng bởi | Bắt buộc |
 |---|---|---|
 | AEGIS_NATS_URL | daemon + gateway | có |
-| AEGIS_REDIS_URL | gateway (queue) | tuyến queue |
-| AEGIS_PG_URL | gateway (ledger/state) | có |
+| AEGIS_REDIS_ADDR | gateway (queue Asynq + occurrence lock) | tuyến queue |
+| AEGIS_PG_DSN | gateway (ledger/state) | có |
+| DATABASE_URL | db/migrations/run.sh | có (khi migrate) |
 | AEGIS_WORKSPACE_SRC | daemon | có |
 | AEGIS_AGENT_SESSIONS | daemon (session volume) | có |
 | AEGIS_WORKER_IMAGE | daemon (container engine) | nếu dùng claude/codex |
@@ -38,6 +39,20 @@
 
 Tuỳ chọn: AEGIS_PROFILE (readonly tool policy), AEGIS_PREFLIGHT_DISABLED (fail-open),
 AEGIS_READONLY_DISALLOWED_TOOLS, AEGIS_HOOK_LOG / AEGIS_HOOK_EVENTS (debug).
+
+**Định dạng giá trị - đọc kỹ, đã từng gây bug:**
+
+- `AEGIS_REDIS_ADDR` là **`host:port`** (ví dụ `127.0.0.1:6379`), KHÔNG phải URL.
+  Mọi consumer đều dùng dạng này: Asynq (`RedisClientOpt.Addr`), cycle detector
+  (`internal/budget/redis.go`), occurrence lock (`internal/automation/lock.go`),
+  healthcheck. Dạng `redis://user:pass@host:port` cũng được chấp nhận ở
+  occurrence lock và healthcheck, nhưng `host:port` là dạng chuẩn.
+  Sai dạng -> lock chống double-fire của automation fail lúc parse và gateway
+  chạy tiếp KHÔNG có lock (chỉ có 1 warning trong log).
+- `AEGIS_PG_DSN` là **URL** `postgres://user:pass@host:port/db`. Không cần mật
+  khẩu trong DSN nếu máy đã có file `.pgpass` (Windows: `%APPDATA%\postgresql\pgpass.conf`).
+- `DATABASE_URL` (dùng cho `db/migrations/run.sh`) và `AEGIS_PG_DSN` là **hai tên
+  khác nhau cho cùng một database** - đặt cùng giá trị.
 
 ## 4. NATS phải bật JetStream
 

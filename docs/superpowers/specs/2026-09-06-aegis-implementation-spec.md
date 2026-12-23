@@ -481,7 +481,7 @@ back via SSE with resume support.
 #### Configuration
 
 - `AEGIS_GATEWAY_HTTP_ADDR` (`:8443`)
-- `AEGIS_REDIS_URL`
+- `AEGIS_REDIS_ADDR` (`host:port`, KHÔNG phải URL - xem docs/operations/runbook.md §3)
 - `AEGIS_NATS_URL`
 - `AEGIS_NODE_REGISTRY` (initial static list of node IDs)
 
