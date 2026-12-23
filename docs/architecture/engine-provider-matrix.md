@@ -168,7 +168,7 @@ khi dispatch không gửi `model`/`reasoning_level` thì argv giữ nguyên như
 | claude | `--model <id>` | `--effort <low|medium|high>` | ✅ | ✅ |
 | codex | `-m <id>` | `-c model_reasoning_effort=<level>` | ✅ | ✅ |
 | deepseek | request body field `model` (discovery R12, không phải CLI flag) | — | ✅ | — |
-| agy | — | — | — | — |
+| agy | `--model <id>` (trước `-p`) | `--effort <low|medium|high>` (trước `-p`) | ✅ | ✅ |
 | qodercli | — | — | — | — |
 | acp | — | — | — | — |
 | mock | — | — | — | — |

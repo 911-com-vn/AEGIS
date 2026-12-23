@@ -32,6 +32,8 @@ function StatusBadge({ status }: { status: RunStatus }) {
 const SAMPLE_PROMPT =
   'Inspect /app/workspaces: read cmd/gatewayd/main.go and internal/router/http_router.go. Respond in Vietnamese with: (1) main /api/v1 route groups, (2) how auth & audit middleware work, and (3) 3 concrete security/reliability improvements.';
 
+const READONLY_CAPABLE_ENGINES = new Set(['claude', 'codex']);
+
 export default function Runs() {
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -62,6 +64,7 @@ export default function Runs() {
   );
   const availableModels = matchedNode?.models ?? [];
   const defaultModel = matchedNode?.default_model ?? '';
+  const supportsReadonly = READONLY_CAPABLE_ENGINES.has(engine);
 
   const create = useMutation({
     mutationFn: dispatchRun,
@@ -96,7 +99,7 @@ export default function Runs() {
       engine: wireEngine,
       prompt: p,
       ...(m ? { model: m } : {}),
-      ...(profile ? { profile } : {}),
+      ...(supportsReadonly && profile ? { profile } : {}),
       ...(sessionId.trim() ? { session_id: sessionId.trim() } : {}),
       ...(taskId.trim() ? { task_id: taskId.trim() } : {}),
       ...(Number.isFinite(budget) && budget > 0 ? { budget_usd: budget } : {}),
@@ -145,9 +148,15 @@ export default function Runs() {
               className="flex h-10 w-full rounded-md border border-border bg-background px-2 text-sm"
               value={engine}
               onChange={(e) => {
-                setEngine(e.target.value);
+                const next = e.target.value;
+                setEngine(next);
                 setModel('');
                 setCustomModel(false);
+                if (!READONLY_CAPABLE_ENGINES.has(next)) {
+                  setProfile('');
+                } else if (!profile) {
+                  setProfile('readonly');
+                }
               }}
             >
               <option value="claude">claude</option>
@@ -215,10 +224,12 @@ export default function Runs() {
             <select
               id="run-profile"
               className="flex h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
-              value={profile}
+              value={supportsReadonly ? profile : ''}
               onChange={(e) => setProfile(e.target.value)}
             >
-              <option value="readonly">readonly</option>
+              <option value="readonly" disabled={!supportsReadonly}>
+                {supportsReadonly ? 'readonly' : 'readonly (unsupported)'}
+              </option>
               <option value="">unrestricted</option>
             </select>
           </div>

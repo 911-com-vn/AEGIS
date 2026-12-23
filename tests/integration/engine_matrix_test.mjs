@@ -173,9 +173,10 @@ test('model/effort selector support matches the matrix (F17 §8.1)', () => {
   }
   assert.equal(supportsModel('claude'), true);
   assert.equal(supportsModel('codex'), true);
+  assert.equal(supportsModel('agy'), true);
   assert.equal(supportsModel('deepseek'), true);
   assert.equal(supportsEffort('deepseek'), false);
-  for (const name of ['mock', 'acp', 'agy', 'qodercli']) {
+  for (const name of ['mock', 'acp', 'qodercli']) {
     assert.equal(supportsModel(name), false, `${name} must refuse model selector`);
     assert.equal(supportsEffort(name), false, `${name} must refuse effort selector`);
   }
@@ -184,12 +185,14 @@ test('model/effort selector support matches the matrix (F17 §8.1)', () => {
 test('modelArgs/effortArgs build the verified argv and refuse unsupported engines', () => {
   assert.deepEqual(modelArgs('claude', 'claude-sonnet-4-6'), ['--model', 'claude-sonnet-4-6']);
   assert.deepEqual(modelArgs('codex', 'gpt-5-codex'), ['-m', 'gpt-5-codex']);
+  assert.deepEqual(modelArgs('agy', 'gemini-4-neon-low'), ['--model', 'gemini-4-neon-low']);
   assert.deepEqual(modelArgs('deepseek', 'deepseek-flash'), [], 'deepseek model rides the API body');
   assert.deepEqual(effortArgs('claude', 'high'), ['--effort', 'high']);
   assert.deepEqual(effortArgs('codex', 'medium'), ['-c', 'model_reasoning_effort=medium']);
+  assert.deepEqual(effortArgs('agy', 'high'), ['--effort', 'high']);
   assert.deepEqual(modelArgs('claude', ''), []);
   assert.deepEqual(effortArgs('codex', undefined), []);
-  for (const name of ['mock', 'acp', 'agy', 'qodercli']) {
+  for (const name of ['mock', 'acp', 'qodercli']) {
     assert.throws(() => modelArgs(name, 'm1'), /no verified model selector/, name);
     assert.throws(() => effortArgs(name, 'high'), /no verified reasoning-effort selector/, name);
   }
@@ -212,6 +215,14 @@ test('engineCommand + buildCodingAgentCommand thread model/effort before the pro
   assert.deepEqual(
     engineCommand('codex', 'hi', '', { model: 'gpt-5-codex', reasoningLevel: 'medium' }),
     { command: 'codex', args: ['exec', 'resume', '--last', '-m', 'gpt-5-codex', '-c', 'model_reasoning_effort=medium', 'hi'] },
+  );
+  assert.deepEqual(
+    engineCommand('agy', 'hi', '', { model: 'gemini-4-neon-low', reasoningLevel: 'low' }),
+    { command: 'agy', args: ['--continue', '--model', 'gemini-4-neon-low', '--effort', 'low', '-p', 'hi'] },
+  );
+  assert.deepEqual(
+    engineCommand('agy', 'hi', 'ses_1', { model: 'gemini-4-neon-high' }),
+    { command: 'agy', args: ['--conversation', 'ses_1', '--model', 'gemini-4-neon-high', '-p', 'hi'] },
   );
   assert.deepEqual(
     buildCodingAgentCommand('claude', 'p', 'ses_1', { model: 'm', reasoningLevel: 'high', args: ['--disallowedTools', 'Edit'] }),

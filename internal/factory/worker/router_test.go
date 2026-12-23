@@ -448,19 +448,18 @@ func TestRouterSelectorCapabilityE0524(t *testing.T) {
 		yaml string
 	}{
 		{"rule-engine-mock-with-model", "x-aegis:\n  type: prompt\n  default: d-model\n  rules:\n    - when: { stage: s }\n      engine: mock\n      model: m\n"},
-		{"rule-engine-agy-with-model", "x-aegis:\n  type: prompt\n  default: d-model\n  rules:\n    - when: { stage: s }\n      engine: agy\n      model: m\n"},
 		{"rule-engine-acp-with-model", "x-aegis:\n  type: prompt\n  default: d-model\n  rules:\n    - when: { stage: s }\n      engine: acp\n      model: m\n"},
 		{"rule-engine-qodercli-with-model", "x-aegis:\n  type: prompt\n  default: d-model\n  rules:\n    - when: { stage: s }\n      engine: qodercli\n      model: m\n"},
 		{"default-engine-mock-with-model", "x-aegis:\n  type: prompt\n  default: d-model\n  engine: mock\n"},
 		{"deepseek-effort-unsupported-in-rule", "x-aegis:\n  type: prompt\n  default: d-model\n  rules:\n    - when: { stage: s }\n      engine: deepseek\n      model: m\n      reasoningLevel: high\n"},
 		{"deepseek-effort-unsupported-router-level", "x-aegis:\n  type: prompt\n  default: d-model\n  engine: deepseek\n  reasoningLevel: low\n"},
-		{"base-engine-agy-fallback-with-model", "x-aegis:\n  type: prompt\n  default: d-model\n"},
+		{"base-engine-qodercli-fallback-with-model", "x-aegis:\n  type: prompt\n  default: d-model\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			in := RouterInput{RouterSlug: "by-task", Stage: "s", BaseEngine: "claude"}
-			if tc.name == "base-engine-agy-fallback-with-model" {
-				in.BaseEngine = "agy"
+			if tc.name == "base-engine-qodercli-fallback-with-model" {
+				in.BaseEngine = "qodercli"
 			}
 			_, err := ResolveRouter(routerSnap(tc.yaml), in)
 			expectCode(t, err, ErrRouterTargetInvalid)

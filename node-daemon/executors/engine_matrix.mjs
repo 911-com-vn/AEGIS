@@ -98,9 +98,11 @@ export const ENGINES = Object.freeze({
     freshArgs: ['--continue', '-p'],
     resumePrefix: ['--conversation'],
     resumeSuffix: ['-p'],
-    modelArgs: null,
-    effortArgs: null,
-    note: 'Native macOS binary — cannot be installed into the Linux worker image.',
+    // Verified live against agy 1.3.3: `--model <id>` / `--effort <level>`
+    // must appear BEFORE `-p <prompt>` (otherwise `-p` consumes the flag).
+    modelArgs: ['--model', '{model}'],
+    effortArgs: ['--effort', '{level}'],
+    note: 'Native binary; model/effort flags placed before -p.',
     capabilities: { toolRestriction: 'none' },
   },
   qodercli: {
@@ -264,9 +266,14 @@ export function engineCommand(engine, prompt, sessionId, opts = {}) {
     ...modelArgs(engine, opts.model),
     ...effortArgs(engine, opts.reasoningLevel),
   ];
-  const args = sessionId
-    ? [...spec.resumePrefix, sessionId, ...spec.resumeSuffix, ...selectors, prompt]
-    : [...spec.freshArgs, ...selectors, prompt];
+  const baseArgs = sessionId
+    ? [...spec.resumePrefix, sessionId, ...spec.resumeSuffix]
+    : [...spec.freshArgs];
+  // If the CLI ends its prefix with `-p` (like agy 1.3.3), keep `-p` adjacent
+  // to `prompt` so `-p` never swallows `--model`/`--effort`.
+  const args = selectors.length && baseArgs[baseArgs.length - 1] === '-p'
+    ? [...baseArgs.slice(0, -1), ...selectors, '-p', prompt]
+    : [...baseArgs, ...selectors, prompt];
   return { command: spec.command || ENGINES[DEFAULT_ENGINE].command, args };
 }
 

@@ -241,6 +241,38 @@ const initPromise = (async () => {
         console.warn('aegis-node: ACP model discovery failed:', err?.message ?? err);
       });
   }
+  // Discover selectable models from `agy models` (tab-separated "<id>\t<name>").
+  if (defaultNodeEngine === 'agy') {
+    import('node:child_process')
+      .then(({ execFile }) => {
+        execFile('agy', ['models'], { timeout: 15_000, windowsHide: true }, (err, stdout) => {
+          if (err) {
+            console.warn('aegis-node: agy model discovery skipped:', err?.message ?? err);
+            return;
+          }
+          const models = [];
+          const seen = new Set();
+          for (const rawLine of String(stdout ?? '').split(/\r?\n/)) {
+            const line = rawLine.trim();
+            if (!line || /^fetching\b/i.test(line)) continue;
+            const [idRaw, ...rest] = line.split('\t');
+            const id = (idRaw || '').trim();
+            const name = rest.join(' ').trim() || id;
+            if (!id || seen.has(id) || !/^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/.test(id)) continue;
+            seen.add(id);
+            models.push({ id, name });
+          }
+          if (models.length > 0) {
+            const def = process.env.AEGIS_MODEL || models[0].id;
+            console.log(`aegis-node: discovered ${models.length} agy model(s) (default=${def})`);
+            tunnel.updateIdentity({ models, defaultModel: def });
+          }
+        });
+      })
+      .catch((err) => {
+        console.warn('aegis-node: agy model discovery failed:', err?.message ?? err);
+      });
+  }
   try {
     nats = await createNatsClient({
       url: argv['nats-url'],

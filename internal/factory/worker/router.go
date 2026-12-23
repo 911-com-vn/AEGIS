@@ -44,8 +44,8 @@ func isConcreteTarget(model string) bool {
 // other combination is E0524 rather than a silently dropped parameter.
 func validateTargetSelectors(engine, model, reasoning string) error {
 	switch engine {
-	case EngineClaude, EngineCodex:
-		// Verified model + effort selectors.
+	case EngineClaude, EngineCodex, EngineAgy:
+		// Verified model + effort selectors (agy 1.3.3 supports --model/--effort).
 		return nil
 	case EngineDeepSeek:
 		// Model goes in the API request body (R12); no effort selector.
