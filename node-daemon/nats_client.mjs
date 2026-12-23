@@ -75,12 +75,15 @@ export async function createNatsClient(opts = {}) {
 
   const js = jetstream(nc);
 
-  // Subscribe to inbound dispatch subjects
-  // (aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch). The onMessage
-  // callback is invoked with (subject, payload) for each dispatch.
+  // Subscribe to inbound dispatch subjects scoped to THIS node when nodeId is
+  // supplied (`aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch`), preventing
+  // multi-node clusters from duplicating every run across all nodes.
   const onMessage = opts.onMessage;
   if (typeof onMessage === 'function') {
-    nc.subscribe('aegis.v1.*.run.*.*.dispatch', {
+    const dispatchSub = opts.nodeId
+      ? `aegis.v1.*.run.${opts.nodeId}.*.dispatch`
+      : 'aegis.v1.*.run.*.*.dispatch';
+    nc.subscribe(dispatchSub, {
       callback: (err, msg) => {
         if (err) return;
         onMessage(msg.subject, msg.data).catch((e) => {

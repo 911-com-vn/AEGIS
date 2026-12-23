@@ -251,3 +251,41 @@ test('checkACPAgent reports ok for protocolVersion=1 and rejects mismatch', asyn
   assert.equal(r2.ok, false);
   assert.match(r2.error, /unsupported ACP protocolVersion 99/);
 });
+
+test('checkACPAgent with listModels extracts configOptions models and cleans up session', async () => {
+  const script = `
+    let deleted = false;
+    require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
+      const m = JSON.parse(l);
+      if (m.method === 'initialize') {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: '2.0', id: m.id,
+          result: { protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { delete: {} } } }
+        }) + '\\n');
+      } else if (m.method === 'session/new') {
+        process.stdout.write(JSON.stringify({
+          jsonrpc: '2.0', id: m.id,
+          result: {
+            sessionId: 'ses_probe_1',
+            configOptions: [
+              { id: 'model', category: 'model', currentValue: 'opencode-go/deepseek-v4.1-flash', options: [
+                { value: 'opencode-go/deepseek-v4.1-flash', name: 'OpenCode Go / DeepSeek V4.1 Flash' },
+                { value: 'opencode-go/minimax-m4', name: 'OpenCode Go / MiniMax M4' }
+              ]},
+              { id: 'effort', category: 'thought_level', options: [{ value: 'low' }, { value: 'high' }] }
+            ]
+          }
+        }) + '\\n');
+      } else if (m.method === 'session/delete') {
+        deleted = true;
+      }
+    });
+  `;
+  const [cmd, args] = mockAgentArgs(script);
+  const r = await checkACPAgent({ command: cmd, args, listModels: true, timeoutMs: 3000 });
+  assert.equal(r.ok, true);
+  assert.equal(r.defaultModel, 'opencode-go/deepseek-v4.1-flash');
+  assert.equal(r.models.length, 2);
+  assert.equal(r.models[1].id, 'opencode-go/minimax-m4');
+  assert.deepEqual(r.efforts, ['low', 'high']);
+});

@@ -186,11 +186,11 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
     killProcessGroup(child, 1_000);
   };
 
-  const complete = (code) => {
+  const complete = (code, extra = {}) => {
     if (settled) return;
     settled = true;
     clearStall();
-    onAgentEvent({ kind: 'eof', code });
+    onAgentEvent({ kind: 'eof', code, ...extra });
     killProcessGroup(child, 1_000);
   };
 
@@ -394,34 +394,53 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
       const canLoad = Boolean(initResult?.agentCapabilities?.loadSession);
 
       const meta = flavor.sessionMeta ? { _meta: flavor.sessionMeta } : {};
+      let sessionSetup = null;
       if (opts.sessionId && canLoad) {
         try {
-          const loaded = await request('session/load', {
+          sessionSetup = await request('session/load', {
             sessionId: opts.sessionId,
             cwd,
             mcpServers: opts.mcpServers ?? [],
             ...meta,
           });
-          sessionId = loaded?.sessionId ?? opts.sessionId;
+          sessionId = sessionSetup?.sessionId ?? opts.sessionId;
         } catch (loadErr) {
           if (!flavor.sessionNotFound?.(loadErr, opts.sessionId)) throw loadErr;
-          const created = await request('session/new', { cwd, mcpServers: opts.mcpServers ?? [], ...meta });
-          sessionId = created?.sessionId ?? null;
+          sessionSetup = await request('session/new', { cwd, mcpServers: opts.mcpServers ?? [], ...meta });
+          sessionId = sessionSetup?.sessionId ?? null;
         }
       } else {
-        const created = await request('session/new', { cwd, mcpServers: opts.mcpServers ?? [], ...meta });
-        sessionId = created?.sessionId ?? null;
+        sessionSetup = await request('session/new', { cwd, mcpServers: opts.mcpServers ?? [], ...meta });
+        sessionId = sessionSetup?.sessionId ?? null;
       }
       if (!sessionId) {
         fail('acp: agent did not return a sessionId');
         return;
       }
+
+      const configOptions = Array.isArray(sessionSetup?.configOptions) ? sessionSetup.configOptions : [];
+      const modelConfigId = flavor.modelConfigId || 'model';
+      const modelOpt = configOptions.find((c) => c?.id === modelConfigId || c?.category === 'model');
+      let activeModel = typeof modelOpt?.currentValue === 'string' ? modelOpt.currentValue : '';
+      const requestedModel = typeof opts.model === 'string' ? opts.model.trim() : '';
+      if (requestedModel) {
+        const setRes = await request('session/set_config_option', {
+          sessionId,
+          configId: modelOpt?.id || modelConfigId,
+          value: requestedModel,
+        });
+        const updatedOpts = Array.isArray(setRes?.configOptions) ? setRes.configOptions : [];
+        const updatedModel = updatedOpts.find((c) => c?.id === (modelOpt?.id || modelConfigId) || c?.category === 'model');
+        activeModel = typeof updatedModel?.currentValue === 'string' ? updatedModel.currentValue : requestedModel;
+      }
+
       onAgentEvent({
         kind: 'stdout',
         event: {
           type: 'run.note',
           kind: 'init',
-          detail: `acp session ready (flavor=${flavor.id}, steering=${steeringSupported}, session=${sessionId})`,
+          detail: `acp session ready (flavor=${flavor.id}, steering=${steeringSupported}${activeModel ? ', model=' + activeModel : ''}, session=${sessionId})`,
+          ...(activeModel ? { model: activeModel } : {}),
         },
       });
 
@@ -449,7 +468,7 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
           fail(`acp: ${emptyErr}`);
           return;
         }
-        complete(0);
+        complete(0, result?.usage ? { usage: result.usage } : {});
       } else if (stopReason === 'cancelled') {
         complete(130);
       } else {

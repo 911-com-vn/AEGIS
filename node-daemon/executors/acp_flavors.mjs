@@ -10,6 +10,60 @@ import { spawn as nodeSpawn } from 'node:child_process';
 
 export const ACP_PROTOCOL_VERSION = 1;
 export const DEFAULT_MAX_LINE_BYTES = 4 * 1024 * 1024; // 4 MiB NDJSON cap
+export const MAX_DISCOVERED_MODELS = 128;
+
+/**
+ * Extract model list, default model, and reasoning effort options from an ACP
+ * `session/new` result (`configOptions` per ACP spec, falling back to legacy
+ * `models.availableModels`).
+ */
+export function extractACPModels(sessionResult) {
+  const models = [];
+  const efforts = [];
+  let defaultModel = '';
+  const seen = new Set();
+  const pushModel = (id, name) => {
+    const cleanId = String(id ?? '').trim();
+    if (!cleanId || seen.has(cleanId) || models.length >= MAX_DISCOVERED_MODELS) return;
+    seen.add(cleanId);
+    models.push({
+      id: cleanId.slice(0, 128),
+      name: String(name || cleanId).trim().slice(0, 160),
+    });
+  };
+
+  const configOptions = Array.isArray(sessionResult?.configOptions) ? sessionResult.configOptions : [];
+  const modelOpt = configOptions.find((c) => c?.id === 'model' || c?.category === 'model');
+  if (modelOpt && typeof modelOpt === 'object') {
+    if (typeof modelOpt.currentValue === 'string') defaultModel = modelOpt.currentValue.trim();
+    if (Array.isArray(modelOpt.options)) {
+      for (const opt of modelOpt.options) {
+        if (opt && typeof opt === 'object') pushModel(opt.value ?? opt.id, opt.name ?? opt.label ?? opt.value);
+      }
+    }
+  }
+
+  // Legacy ACP fallback: result.models.{currentModelId, availableModels}
+  if (models.length === 0 && isRecord(sessionResult?.models)) {
+    if (!defaultModel && typeof sessionResult.models.currentModelId === 'string') {
+      defaultModel = sessionResult.models.currentModelId.trim();
+    }
+    const avail = Array.isArray(sessionResult.models.availableModels) ? sessionResult.models.availableModels : [];
+    for (const m of avail) {
+      if (m && typeof m === 'object') pushModel(m.modelId ?? m.id ?? m.value, m.name ?? m.modelId ?? m.id);
+    }
+  }
+
+  const effortOpt = configOptions.find((c) => c?.category === 'thought_level');
+  if (effortOpt && Array.isArray(effortOpt.options)) {
+    for (const opt of effortOpt.options) {
+      const val = typeof opt?.value === 'string' ? opt.value.trim() : '';
+      if (val && !efforts.includes(val)) efforts.push(val);
+    }
+  }
+
+  return { models, defaultModel, efforts };
+}
 
 const TOOL_KINDS_WITH_EFFECTS = new Set(['execute', 'edit', 'delete', 'move']);
 
@@ -434,6 +488,7 @@ export async function checkACPAgent({
   cwd = process.cwd(),
   timeoutMs = 15_000,
   maxLineBytes = DEFAULT_MAX_LINE_BYTES,
+  listModels = false,
   spawn = nodeSpawn,
 } = {}) {
   if (!command) return { ok: false, error: 'command is required', stderrTail: '' };
@@ -443,6 +498,7 @@ export async function checkACPAgent({
     let stderrTail = '';
     let buf = '';
     let child;
+    let initSummary = null;
     const finish = (res) => {
       if (settled) return;
       settled = true;
@@ -475,7 +531,11 @@ export async function checkACPAgent({
     child.on('error', (err) => finish({ ok: false, error: `process error: ${err?.message ?? String(err)}` }));
     child.on('exit', (code, sig) => {
       if (!settled) {
-        finish({ ok: false, error: `acp agent exited before initialize response (code=${code}, signal=${sig})` });
+        if (initSummary) {
+          finish({ ...initSummary, models: [], defaultModel: '', efforts: [] });
+        } else {
+          finish({ ok: false, error: `acp agent exited before initialize response (code=${code}, signal=${sig})` });
+        }
       }
     });
     child.stdout?.on('data', (chunk) => {
@@ -491,29 +551,64 @@ export async function checkACPAgent({
         if (!line) continue;
         let msg;
         try { msg = JSON.parse(line); } catch { continue; }
-        if (msg.id !== 1) continue;
-        if (msg.error) {
-          finish({ ok: false, error: `initialize error: ${msg.error.message ?? 'unknown'}` });
-          return;
-        }
-        const res = msg.result ?? {};
-        if (res.protocolVersion !== ACP_PROTOCOL_VERSION) {
-          finish({
-            ok: false,
+        if (msg.id === 1) {
+          if (msg.error) {
+            finish({ ok: false, error: `initialize error: ${msg.error.message ?? 'unknown'}` });
+            return;
+          }
+          const res = msg.result ?? {};
+          if (res.protocolVersion !== ACP_PROTOCOL_VERSION) {
+            finish({
+              ok: false,
+              protocolVersion: res.protocolVersion,
+              error: `unsupported ACP protocolVersion ${res.protocolVersion} (expected ${ACP_PROTOCOL_VERSION})`,
+            });
+            return;
+          }
+          initSummary = {
+            ok: true,
             protocolVersion: res.protocolVersion,
-            error: `unsupported ACP protocolVersion ${res.protocolVersion} (expected ${ACP_PROTOCOL_VERSION})`,
-          });
+            agentInfo: res.agentInfo ?? null,
+            capabilities: res.agentCapabilities ?? {},
+            steeringSupported: acpSessionSteers(res),
+            loadSessionSupported: Boolean(res.agentCapabilities?.loadSession),
+          };
+          if (!listModels) {
+            finish(initSummary);
+            return;
+          }
+          try {
+            child.stdin.write(JSON.stringify({
+              jsonrpc: '2.0',
+              id: 2,
+              method: 'session/new',
+              params: { cwd, mcpServers: [] },
+            }) + '\n');
+          } catch {
+            finish({ ...initSummary, models: [], defaultModel: '', efforts: [] });
+          }
+          continue;
+        }
+        if (msg.id === 2 && initSummary) {
+          if (msg.error) {
+            finish({ ...initSummary, models: [], defaultModel: '', efforts: [], modelsError: msg.error.message ?? 'session/new failed' });
+            return;
+          }
+          const sessionId = msg.result?.sessionId;
+          const extracted = extractACPModels(msg.result);
+          if (sessionId && initSummary.capabilities?.sessionCapabilities?.delete) {
+            try {
+              child.stdin.write(JSON.stringify({
+                jsonrpc: '2.0',
+                id: 3,
+                method: 'session/delete',
+                params: { sessionId },
+              }) + '\n');
+            } catch { /* best-effort cleanup */ }
+          }
+          finish({ ...initSummary, ...extracted });
           return;
         }
-        finish({
-          ok: true,
-          protocolVersion: res.protocolVersion,
-          agentInfo: res.agentInfo ?? null,
-          capabilities: res.agentCapabilities ?? {},
-          steeringSupported: acpSessionSteers(res),
-          loadSessionSupported: Boolean(res.agentCapabilities?.loadSession),
-        });
-        return;
       }
     });
 

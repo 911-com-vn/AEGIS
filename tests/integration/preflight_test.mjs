@@ -14,7 +14,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { preflightDispatch, hostBinaryResolver } from '../../node-daemon/preflight.mjs';
 import { ENGINES } from '../../node-daemon/executors/engine_matrix.mjs';
@@ -74,8 +74,10 @@ test('hostBinaryResolver finds an executable, skips non-executable, null when ab
   writeFileSync(join(dir, 'not-exec'), 'data');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
 
-  const resolve = hostBinaryResolver({ PATH: dir + ':/usr/bin' });
+  const resolve = hostBinaryResolver({ PATH: dir + delimiter + '/usr/bin' });
   assert.equal(resolve('claude'), join(dir, 'claude'), 'executable found in first dir');
-  assert.equal(resolve('not-exec'), null, 'non-executable must be skipped');
+  if (process.platform !== 'win32') {
+    assert.equal(resolve('not-exec'), null, 'non-executable must be skipped');
+  }
   assert.equal(resolve('no-such-binary'), null);
 });

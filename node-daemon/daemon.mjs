@@ -24,7 +24,7 @@ import { createEventBuffer } from './event_buffer.mjs';
 import { runCodingAgent } from './executors/coding_agent.mjs';
 import { runDeepSeek } from './executors/deepseek.mjs';
 import { runMockEngine } from './executors/mock_engine.mjs';
-import { runACPAgent } from './executors/acp.mjs';
+import { runACPAgent, checkACPAgent, resolveACPPreset } from './executors/acp.mjs';
 import {
   buildAgentRunArgs,
   buildSandboxExecArgs,
@@ -185,10 +185,22 @@ let tunnel;
 let nats;
 let active = true;
 const initPromise = (async () => {
+  const defaultNodeEngine = process.env.AEGIS_ENGINE || '';
+  const initialModels = defaultNodeEngine === 'claude'
+    ? [
+        { id: 'sonnet', name: 'Sonnet (default)' },
+        { id: 'opus', name: 'Opus' },
+        { id: 'haiku', name: 'Haiku' },
+      ]
+    : [];
+  const initialDefaultModel = process.env.AEGIS_ACP_MODEL || process.env.AEGIS_MODEL || (defaultNodeEngine === 'claude' ? 'sonnet' : '');
+
   tunnel = createTunnel({
     url: argv['gateway-url'],
     nodeId: argv['node-id'],
     labels: runnerLabels,
+    models: initialModels,
+    defaultModel: initialDefaultModel,
     onEvent: (e) => {
       if (e.kind === 'error') {
         console.warn('aegis-node: tunnel:', e.error);
@@ -207,13 +219,39 @@ const initPromise = (async () => {
       }
     },
   });
+  // F17-Δ3: discover selectable models automatically for ACP nodes via a
+  // short-lived `session/new` probe in a temp dir, then advertise them over
+  // the tunnel identity frame so the Admin Console populates its dropdown.
+  if (defaultNodeEngine === 'acp') {
+    const acpPreset = resolveACPPreset(process.env.AEGIS_ACP_PRESET || '');
+    const probeCmd = process.env.AEGIS_ACP_COMMAND || acpPreset?.command || 'claude-code-acp';
+    const probeArgs = acpPreset?.args ? [...acpPreset.args] : [];
+    const probeDir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'aegis-acp-probe-'));
+    checkACPAgent({ command: probeCmd, args: probeArgs, cwd: probeDir, listModels: true, timeoutMs: 20_000 })
+      .then((res) => {
+        if (res.ok && Array.isArray(res.models) && res.models.length > 0) {
+          const def = process.env.AEGIS_ACP_MODEL || res.defaultModel || '';
+          console.log(`aegis-node: discovered ${res.models.length} ACP model(s) from ${probeCmd} (default=${def || '—'})`);
+          tunnel.updateIdentity({ models: res.models, defaultModel: def });
+        } else if (!res.ok) {
+          console.warn(`aegis-node: ACP model discovery skipped (${res.error})`);
+        }
+      })
+      .catch((err) => {
+        console.warn('aegis-node: ACP model discovery failed:', err?.message ?? err);
+      });
+  }
   try {
     nats = await createNatsClient({
       url: argv['nats-url'],
+      nodeId: argv['node-id'],
+      name: `aegis-node-${argv['node-id']}`,
       onMessage: async (subject, payload) => {
         // Subject MUST be aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch
         // (F1 D1 schema: aegis.v1.<ws>.<domain>.<node_id>.<run_id>.<type>).
-        if (!/^aegis\.v1\.[a-z0-9_-]+\.run\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.dispatch$/.test(subject)) return;
+        const match = /^aegis\.v1\.[a-z0-9_-]+\.run\.([a-zA-Z0-9_-]+)\.[a-zA-Z0-9_-]+\.dispatch$/.exec(subject);
+        if (!match) return;
+        if (match[1] !== argv['node-id']) return;
         if (!shouldSpawn(active)) {
           console.warn('aegis-node: dropping dispatch (standby) subject=' + subject);
           return;
@@ -303,7 +341,11 @@ const initPromise = (async () => {
         const onAgentEvent = (e) => {
           const kind = e.kind === 'raw_stdout' ? 'stdout' : e.kind;
           if (kind === 'stdout' || kind === 'turn_event') {
-            emitEnv('stdout', e.event ?? (e.line ? { line: e.line } : {}));
+            const ev = e.event ?? (e.line ? { line: e.line } : {});
+            const evType = typeof ev?.type === 'string' && ev.type.startsWith('run.')
+              ? ev.type
+              : 'stdout';
+            emitEnv(evType, ev);
           } else if (kind === 'eof') {
             emitEnv('completed', { status: 'COMPLETED', exit_code: e.code ?? 0 });
             console.log(`aegis-node: run ${run_id} completed (engine=${engine}, seq=${seq})`);
@@ -406,7 +448,7 @@ const initPromise = (async () => {
           console.warn(`aegis-node: ${e.message} (run ${run_id})`);
           return;
         }
-        if (model || reasoningLevel) {
+        if ((model || reasoningLevel) && engine !== 'acp') {
           try {
             if (model && !supportsModel(engine)) {
               throw new Error(`engine "${engine}" has no verified model selector; refusing model "${model}"`);
@@ -455,12 +497,14 @@ const initPromise = (async () => {
         if (engine === 'acp') {
           const acpPreset = d.acp_preset || d.context?.acp_preset || process.env.AEGIS_ACP_PRESET || '';
           const acpFlavor = d.acp_flavor || d.context?.acp_flavor || process.env.AEGIS_ACP_FLAVOR || '';
-          console.log(`aegis-node: run ${run_id} engine=acp (JSON-RPC${acpPreset ? ' preset=' + acpPreset : ''}${acpFlavor ? ' flavor=' + acpFlavor : ''})`);
+          const acpModel = model || d.context?.model || process.env.AEGIS_ACP_MODEL || process.env.AEGIS_MODEL || '';
+          console.log(`aegis-node: run ${run_id} engine=acp (JSON-RPC${acpPreset ? ' preset=' + acpPreset : ''}${acpFlavor ? ' flavor=' + acpFlavor : ''}${acpModel ? ' model=' + acpModel : ''})`);
           runACPAgent(prompt, onAgentEvent, {
             cwd: process.env.AEGIS_WORKSPACE_SRC || process.cwd(),
             sessionId: d.session_id || undefined,
             preset: acpPreset || undefined,
             flavor: acpFlavor || undefined,
+            model: acpModel || undefined,
           });
           return;
         }

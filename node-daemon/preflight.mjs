@@ -20,7 +20,7 @@
 // Fail-open knob: AEGIS_PREFLIGHT_DISABLED=1 skips everything.
 
 import { statSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, extname, join } from 'node:path';
 import { ENGINES, DEFAULT_ENGINE } from './executors/engine_matrix.mjs';
 
 /** True when an env var is set to a truthy value. */
@@ -35,14 +35,25 @@ function on(v) {
  * @returns {(binary: string) => string|null} absolute path or null
  */
 export function hostBinaryResolver(env = process.env) {
-  const dirs = (env.PATH || '').split(':').filter(Boolean);
+  const pathVal = env.PATH || env.Path || '';
+  const sep = process.platform === 'win32' ? delimiter : ':';
+  const dirs = pathVal.split(sep).filter(Boolean);
+  const exts = process.platform === 'win32'
+    ? (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
+    : [''];
   return (binary) => {
+    const candidates = process.platform === 'win32' && !extname(binary)
+      ? [binary, ...exts.map((e) => binary + e.toLowerCase()), ...exts.map((e) => binary + e)]
+      : [binary];
     for (const dir of dirs) {
-      const full = join(dir, binary);
-      try {
-        const st = statSync(full);
-        if (st.isFile() && (st.mode & 0o111)) return full;
-      } catch { /* next */ }
+      for (const name of candidates) {
+        const full = join(dir, name);
+        try {
+          const st = statSync(full);
+          if (!st.isFile()) continue;
+          if (process.platform === 'win32' || (st.mode & 0o111)) return full;
+        } catch { /* next */ }
+      }
     }
     return null;
   };
