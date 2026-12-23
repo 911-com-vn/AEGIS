@@ -35,4 +35,4 @@ Bám commit `6297f70` (`Spec-Rev 2026-12-23.2`) và giao thức `AGENTS.md`. Kh�
 
 - Hạ tầng thật: Redis/NATS/Asynq, Docker/runsc/Kata, judge provider, upstream tunnel cho preview proxy; `-race` trên CI Linux.
 - 3 câu hỏi F21 §10: `ws_records` JSONB vs PG schema riêng; CSV vs Google Sheets v1; preview `public` có bật v1 không (hiện vẫn yêu cầu bearer).
-- 15 finding bảo mật Cao F18–F20 chưa đối chiếu từng cái trên code chốt.
+- 15 finding bảo mật Cao F18–F20 đã được vá và đã đối chiếu/kiểm chứng trên code chốt (commit `8b563b9`, đã push `origin/main`; `go test ./...`, `go test -race ./...`, QA 181 PASS/0 FAIL/0 WARN). Còn hạ tầng thực tế chưa kiểm chứng: PG cluster riêng cho practice clone, GitHub App installation token.

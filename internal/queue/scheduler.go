@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/hibiken/asynq"
 )
@@ -79,11 +80,28 @@ type Scheduler struct {
 	client *asynq.Client
 }
 
+// ParseRedisConnOpt converts an AEGIS_REDIS_ADDR value ("host:port" or a
+// redis:// / rediss:// URI carrying credentials) into an asynq.RedisConnOpt.
+func ParseRedisConnOpt(redisAddr string) (asynq.RedisConnOpt, error) {
+	addr := strings.TrimSpace(redisAddr)
+	if addr == "" {
+		return nil, errors.New("empty redis address")
+	}
+	if strings.Contains(addr, "://") {
+		return asynq.ParseRedisURI(addr)
+	}
+	return asynq.RedisClientOpt{Addr: addr}, nil
+}
+
 // New creates a Scheduler for the given Redis address without opening a
 // connection. Connectivity is checked lazily on Enqueue or explicitly via
 // Scheduler.Ping, so an unavailable Redis instance cannot block Gateway startup.
 func New(redisAddr string) (*Scheduler, error) {
-	c := asynq.NewClient(asynq.RedisClientOpt{Addr: redisAddr})
+	opt, err := ParseRedisConnOpt(redisAddr)
+	if err != nil {
+		return nil, fmt.Errorf("queue/redis: %w", err)
+	}
+	c := asynq.NewClient(opt)
 	return &Scheduler{client: c}, nil
 }
 

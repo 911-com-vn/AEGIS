@@ -43,22 +43,34 @@ export async function createNatsClient(opts = {}) {
   const nc = await connect({ servers: url, name: opts.name ?? 'aegis-node' });
 
   const jsm = await jetstreamManager(nc);
-  // Idempotent stream creation: try info first; if it fails with NotFound, add.
-  let streamExists = true;
-  try {
-    await jsm.streams.info(STREAM_NAME);
-  } catch {
-    streamExists = false;
-  }
-  if (!streamExists) {
-    await jsm.streams.add({
-      name: STREAM_NAME,
-      subjects: STREAM_SUBJECTS,
-      retention: 'limits',
-      max_age: 7 * 24 * 60 * 60 * 1_000_000_000, // 7 days in ns
-      max_bytes: 20 * 1024 * 1024 * 1024,        // 20 GB
-      storage: 'file',
-    });
+  // Idempotent stream lookup: reuse AEGIS_RUNS or any existing stream that
+  // already covers aegis.v1.*.run.> (such as gatewayd's AEGIS_RUN_EVENTS).
+  const hasCoveringStream = async () => {
+    try {
+      await jsm.streams.info(STREAM_NAME);
+      return true;
+    } catch { /* check subject owner below */ }
+    try {
+      const existing = await jsm.streams.find(STREAM_SUBJECTS[0]);
+      if (existing) return true;
+    } catch { /* fall through to stream creation */ }
+    return false;
+  };
+  if (!(await hasCoveringStream())) {
+    try {
+      await jsm.streams.add({
+        name: STREAM_NAME,
+        subjects: STREAM_SUBJECTS,
+        retention: 'limits',
+        max_age: 7 * 24 * 60 * 60 * 1_000_000_000, // 7 days in ns
+        max_bytes: 20 * 1024 * 1024 * 1024,        // 20 GB
+        storage: 'file',
+      });
+    } catch (err) {
+      if (!/overlap/i.test(err?.message ?? '') || !(await hasCoveringStream())) {
+        throw err;
+      }
+    }
   }
 
   const js = jetstream(nc);

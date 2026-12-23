@@ -36,11 +36,20 @@ export function AuthProvider({ children }: AuthProviderProps) {
             user.access_token ?? null,
             user.profile?.email ?? null,
           );
+          return;
+        }
+        const devTok = window.sessionStorage.getItem('aegis.dev.token');
+        if (devTok) {
+          useAuthStore.getState().setToken(devTok, 'dev@local');
         }
       })
       .catch((err: unknown) => {
         // Logged but never thrown — UI still renders Login screen if no user.
         console.warn('AuthProvider.getUser failed', err);
+        const devTok = window.sessionStorage.getItem('aegis.dev.token');
+        if (devTok && !cancelled) {
+          useAuthStore.getState().setToken(devTok, 'dev@local');
+        }
       })
       .finally(() => {
         if (!cancelled) setReady(true);

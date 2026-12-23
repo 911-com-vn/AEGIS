@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -28,6 +29,7 @@ import (
 	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/capability"
@@ -202,6 +204,17 @@ func workloadTokenIssuer(stageTimeout time.Duration) func(string, string, string
 	return worker.NewWorkloadTokenIssuer(priv, ttl, "aegis-gateway", "aegis-egress-broker")
 }
 
+func redactAddrURL(raw string) string {
+	if !strings.Contains(raw, "://") {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "<invalid-url>"
+	}
+	return u.Redacted()
+}
+
 func main() {
 	cfg := config.FromEnv()
 
@@ -214,7 +227,7 @@ func main() {
 		if err := router.WireNATSCancel(cfg.NATSURL); err != nil {
 			log.Printf("aegis-gateway: cancel wire failed (will run in dev mode without NATS): %v", err)
 		} else {
-			log.Printf("aegis-gateway: F7 cancel channel wired to %s", cfg.NATSURL)
+			log.Printf("aegis-gateway: F7 cancel channel wired to %s", redactAddrURL(cfg.NATSURL))
 		}
 	}
 
@@ -588,9 +601,33 @@ func main() {
 		F21Deps:                f21Deps,
 	})
 
-	// F1 Task 3 / F2 Task 7: node tunnel WSS endpoint. Node daemons
-	// connect outbound and register via identity/heartbeat messages.
+	// F1 Task 3 / F2 Task 7: node registry shared by the tunnel endpoint (node
+	// registration + heartbeat) and the dispatch worker (PickNode).
 	router.RegisterTunnelRoute(app.App, reg)
+
+	// Admin Console /api/v1/nodes backed by live tunnel registry.
+	app.App.Get("/api/v1/nodes", auth.RequireBearerHandler(app.IDP), authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		online := reg.Online()
+		items := make([]fiber.Map, 0, len(online))
+		for _, n := range online {
+			status := "offline"
+			if n.Online {
+				if n.Active {
+					status = "active"
+				} else {
+					status = "standby"
+				}
+			}
+			items = append(items, fiber.Map{
+				"id":                n.NodeID,
+				"status":            status,
+				"region":            "local",
+				"last_heartbeat_at": n.LastHeartbeat.UTC().Format(time.RFC3339Nano),
+				"active_runs":       n.ActiveLoad,
+			})
+		}
+		return c.JSON(fiber.Map{"items": items})
+	})
 
 	// Status endpoint for the end-to-end test console. S3-compliant:
 	// requires a Bearer token via the same auth middleware as /api/v1.
@@ -735,7 +772,16 @@ func main() {
 	// Disabled when Redis or NATS is unavailable (dev mode).
 	var dispatchSrv *asynq.Server
 	var dispatchPub *queue.NatsDispatchPublisher
-	if cfg.RedisAddr != "" && cfg.NATSURL != "" {
+	var redisConnOpt asynq.RedisConnOpt
+	if cfg.RedisAddr != "" {
+		opt, rerr := queue.ParseRedisConnOpt(cfg.RedisAddr)
+		if rerr != nil {
+			log.Printf("aegis-gateway: invalid AEGIS_REDIS_ADDR (%v) — Redis queue/inspector disabled", rerr)
+		} else {
+			redisConnOpt = opt
+		}
+	}
+	if redisConnOpt != nil && cfg.NATSURL != "" {
 		disp := cluster.NewDispatcher(reg)
 		pub, err := queue.NewNatsDispatchPublisher(cfg.NATSURL)
 		if err != nil {
@@ -746,7 +792,7 @@ func main() {
 			depts := queue.ParseDeptRoster(os.Getenv("AEGIS_FAIRSHARE_DEPTS"))
 			weights := queue.ParseDeptWeights(os.Getenv("AEGIS_FAIRSHARE_WEIGHTS"))
 			dispatchSrv = asynq.NewServer(
-				asynq.RedisClientOpt{Addr: cfg.RedisAddr},
+				redisConnOpt,
 				asynq.Config{
 					Concurrency: 10,
 					Queues:      queue.BuildAsynqQueues(depts, weights),
@@ -758,7 +804,7 @@ func main() {
 				log.Printf("aegis-gateway: dispatch worker start failed: %v", err)
 				dispatchSrv = nil
 			} else {
-				log.Printf("aegis-gateway: dispatch worker started (Redis=%s, NATS=%s)", cfg.RedisAddr, cfg.NATSURL)
+				log.Printf("aegis-gateway: dispatch worker started (NATS=%s)", cfg.NATSURL)
 			}
 		}
 	}
@@ -768,8 +814,8 @@ func main() {
 		}
 	}()
 
-	if cfg.RedisAddr != "" {
-		insp := asynq.NewInspector(asynq.RedisClientOpt{Addr: cfg.RedisAddr})
+	if redisConnOpt != nil {
+		insp := asynq.NewInspector(redisConnOpt)
 		ctrl := cluster.NewStandbyController("cluster", nil)
 		go func() {
 			defer insp.Close()
@@ -856,7 +902,7 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("aegis-gateway listening on %s (NATS=%s, Redis=%s)", cfg.HTTPAddr, cfg.NATSURL, cfg.RedisAddr)
+		log.Printf("aegis-gateway listening on %s (NATS=%s, Redis=%s)", cfg.HTTPAddr, redactAddrURL(cfg.NATSURL), redactAddrURL(cfg.RedisAddr))
 		errCh <- app.Listen(cfg.HTTPAddr, listenCfg)
 	}()
 

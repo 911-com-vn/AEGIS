@@ -50,6 +50,7 @@ import { policyForProfile, resolveEnginePolicy } from './tool_policy.mjs';
 import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.mjs';
 import { parseStandbyPayload, shouldSpawn, standbySubject } from './standby_gate.mjs';
 import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -172,7 +173,7 @@ if (runnerLabels.length) {
 // Per-arch §11.1: reconnect with exponential backoff + jitter.
 // Heartbeats: 10s (3 missed = run.orphaned per arch §11.1).
 const buffer = createEventBuffer({
-  dir: mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-events-')),
+  dir: mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'aegis-events-')),
   maxBytes: 200 * 1024 * 1024, // 200MB ring
 });
 
@@ -452,7 +453,7 @@ const initPromise = (async () => {
           }
           // §15.3: spawn the worker container running agent-run, with the
           // agent sessions volume mounted so the session persists.
-          const workDir = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-run-'));
+          const workDir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'aegis-run-'));
           // Re-sync the host Claude config (skills/plugins/MCP) on EVERY
           // dispatch, so an MCP server added on the Mac is picked up by this
           // run. A run is a fresh container + fresh `claude` process, so

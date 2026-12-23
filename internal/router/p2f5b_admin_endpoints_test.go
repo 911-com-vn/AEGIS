@@ -9,7 +9,6 @@
 package router
 
 import (
-	"context"
 	"io"
 	"net/http/httptest"
 	"testing"
@@ -70,6 +69,47 @@ func TestAdminEndpointsExist(t *testing.T) {
 }
 
 func TestAdminEndpointsAuthorized(t *testing.T) {
-	_ = context.Background()
-	_ = time.Now()
+	idp := auth.NewMockProvider(
+		[]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test",
+	)
+	app := fiber.New()
+	RegisterRoutes(app, nil, nil, nil, idp, audit.NoopLedger{}, nil, nil, nil, nil, nil)
+
+	userTok, err := idp.Issue(auth.Principal{ID: "usr_plain", ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatalf("issue user token: %v", err)
+	}
+	adminTok, err := idp.IssueWithFlags(auth.Principal{ID: "usr_admin", ExpiresAt: time.Now().Add(time.Hour)}, []string{"agent.admin.console"})
+	if err != nil {
+		t.Fatalf("issue admin token: %v", err)
+	}
+
+	// Non-admin bearer must receive 403 on /admin/api/* and /api/v1/audit.
+	for _, path := range []string{"/admin/api/runs", "/admin/api/nodes", "/admin/api/audit", "/api/v1/audit"} {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Authorization", "Bearer "+userTok)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("app.Test %s: %v", path, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != fiber.StatusForbidden {
+			t.Errorf("non-admin %s: got %d want 403", path, resp.StatusCode)
+		}
+	}
+
+	// Admin bearer with agent.admin.console flag must succeed (200).
+	for _, path := range []string{"/admin/api/runs", "/admin/api/principals", "/admin/api/workspaces", "/admin/api/nodes", "/admin/api/audit", "/api/v1/audit"} {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Authorization", "Bearer "+adminTok)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("app.Test %s: %v", path, err)
+		}
+		bb, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != fiber.StatusOK {
+			t.Errorf("admin %s: got %d want 200 (body=%s)", path, resp.StatusCode, string(bb))
+		}
+	}
 }

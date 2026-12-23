@@ -1,6 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Button } from '~/components/ui/button';
+import { Input } from '~/components/ui/input';
 import { userManager } from '~/auth/oidcClient';
 import { useAuthStore } from '~/api/client';
 
@@ -10,8 +11,13 @@ import { useAuthStore } from '~/api/client';
 export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
+  const [devToken, setDevToken] = useState('');
 
   useEffect(() => {
+    if (useAuthStore.getState().token) {
+      navigate('/admin/approvals', { replace: true });
+      return;
+    }
     // If the user already has a session (e.g. after silent renew),
     // skip the login and route to the home.
     userManager.getUser().then((user) => {
@@ -29,6 +35,15 @@ export default function Login() {
     await userManager.signinRedirect({ state: location.pathname });
   }
 
+  function applyDevToken(e: React.FormEvent) {
+    e.preventDefault();
+    const tok = devToken.trim();
+    if (!tok) return;
+    window.sessionStorage.setItem('aegis.dev.token', tok);
+    useAuthStore.getState().setToken(tok, 'dev@local');
+    navigate('/admin/approvals', { replace: true });
+  }
+
   return (
     <main className="grid min-h-screen place-items-center p-8">
       <div className="w-full max-w-sm space-y-6 text-center">
@@ -38,6 +53,22 @@ export default function Login() {
           workspaces, nodes, and audit.
         </p>
         <Button onClick={startLogin} className="w-full">Sign in</Button>
+        <details className="text-left border border-border rounded-md p-3 text-sm">
+          <summary className="cursor-pointer text-muted-foreground">
+            Sign in with Bearer token (dev)
+          </summary>
+          <form onSubmit={applyDevToken} className="mt-3 space-y-2">
+            <Input
+              type="password"
+              value={devToken}
+              onChange={(e) => setDevToken(e.target.value)}
+              placeholder="Paste bearer token"
+            />
+            <Button type="submit" variant="outline" className="w-full">
+              Continue with token
+            </Button>
+          </form>
+        </details>
       </div>
     </main>
   );

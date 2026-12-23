@@ -32,3 +32,35 @@ test('createNatsClient connects and publishes', async (t) => {
     await client.close();
   }
 });
+
+test('createNatsClient reuses existing AEGIS_RUN_EVENTS stream without overlap error', async (t) => {
+  const { connect } = await import('@nats-io/transport-node');
+  const { jetstreamManager } = await import('@nats-io/jetstream');
+  const natsUrl = process.env.AEGIS_TEST_NATS_URL || 'nats://localhost:4222';
+  let nc;
+  try {
+    nc = await connect({ servers: natsUrl, name: 'test-precreate-stream' });
+  } catch (err) {
+    t.skip(`NATS not running (${err.message})`);
+    return;
+  }
+  try {
+    const jsm = await jetstreamManager(nc);
+    let hadExisting = false;
+    try {
+      await jsm.streams.find('aegis.v1.*.run.>');
+      hadExisting = true;
+    } catch { /* none yet */ }
+    if (!hadExisting) {
+      await jsm.streams.add({
+        name: 'AEGIS_RUN_EVENTS',
+        subjects: ['aegis.v1.*.run.>'],
+        storage: 'file',
+      });
+    }
+    const client = await createNatsClient({ url: natsUrl });
+    await client.close();
+  } finally {
+    await nc.close();
+  }
+});

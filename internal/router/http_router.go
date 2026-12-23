@@ -4,9 +4,11 @@ package router
 import (
 	"context"
 	"crypto/rand"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -292,22 +294,11 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 	// RunStore current as run events arrive, so this endpoint reflects the
 	// latest state of every run the gateway has dispatched or observed.
 	api.Get("/runs", func(c fiber.Ctx) error {
-		items := []fiber.Map{}
-		if approvalDeps != nil && approvalDeps.RunStore != nil {
-			if recs, err := approvalDeps.RunStore.ListAll(); err == nil {
-				for _, rec := range recs {
-					items = append(items, fiber.Map{
-						"id":             rec.RunID,
-						"workspace_id":   rec.WorkspaceID,
-						"status":         runStatusToSPA(rec.Status),
-						"lane":           rec.Lane,
-						"prompt_preview": rec.PromptPreview,
-						"created_at":     rec.UpdatedAt.UTC().Format(time.RFC3339Nano),
-					})
-				}
-			}
-		}
-		return c.JSON(fiber.Map{"items": items})
+		return c.JSON(fiber.Map{"items": listRunSummaries(runs, approvalDeps)})
+	})
+
+	api.Get("/audit", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		return c.JSON(fiber.Map{"items": listAuditItems(c, ledger)})
 	})
 
 	// GET /api/v1/runs/:id — run state (run completion: reads the
@@ -496,14 +487,129 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 	// on initial navigation); only /admin/api/* (the data plane) is
 	// gated. Internal-admin deployment must keep /admin behind a VPN
 	// or SSO gateway per the existing F4 design D3.
-	apiV1 := app.Group("/admin/api", authz.RequireAdminFlag)
-	apiV1.Get("/runs", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": []any{}}) })
+	apiV1 := app.Group("/admin/api", auth.RequireBearerHandler(idp), authz.RequireAdminFlag)
+	apiV1.Get("/runs", func(c fiber.Ctx) error {
+		return c.JSON(fiber.Map{"items": listRunSummaries(runs, approvalDeps)})
+	})
 	apiV1.Get("/principals", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": []any{}}) })
 	apiV1.Post("/principals/:id/suspend", func(c fiber.Ctx) error { return c.Status(fiber.StatusNoContent).SendString("") })
 	apiV1.Get("/workspaces", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": []any{}}) })
 	apiV1.Get("/nodes", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": []any{}}) })
-	apiV1.Get("/audit", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": []any{}}) })
+	apiV1.Get("/audit", func(c fiber.Ctx) error {
+		return c.JSON(fiber.Map{"items": listAuditItems(c, ledger)})
+	})
 	console.Mount(app, "/admin")
+}
+
+func listRunSummaries(runs cluster.RunStore, approvalDeps *ApprovalDeps) []fiber.Map {
+	items := []fiber.Map{}
+	store := runs
+	if approvalDeps != nil && approvalDeps.RunStore != nil {
+		store = approvalDeps.RunStore
+	}
+	if store == nil {
+		return items
+	}
+	if recs, err := store.ListAll(); err == nil {
+		for _, rec := range recs {
+			items = append(items, fiber.Map{
+				"id":             rec.RunID,
+				"workspace_id":   rec.WorkspaceID,
+				"status":         runStatusToSPA(rec.Status),
+				"lane":           rec.Lane,
+				"prompt_preview": rec.PromptPreview,
+				"created_at":     rec.UpdatedAt.UTC().Format(time.RFC3339Nano),
+			})
+		}
+	}
+	return items
+}
+
+func mapAuditOutcome(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "deny", "denied", "auto_deny", "forbidden":
+		return "deny"
+	case "error", "failed", "fail":
+		return "error"
+	default:
+		return "ok"
+	}
+}
+
+func listAuditItems(c fiber.Ctx, ledger audit.Ledger) []fiber.Map {
+	items := []fiber.Map{}
+	if ledger == nil {
+		return items
+	}
+	qFilter := strings.ToLower(strings.TrimSpace(c.Query("q")))
+	actorFilter := strings.TrimSpace(c.Query("actor"))
+	wsFilter := strings.TrimSpace(c.Query("workspace"))
+	var sinceTime, untilTime time.Time
+	if s := strings.TrimSpace(c.Query("since")); s != "" {
+		if t, err := time.Parse(time.RFC3339, s); err == nil {
+			sinceTime = t
+		} else if t, err := time.Parse("2006-01-02T15:04", s); err == nil {
+			sinceTime = t
+		}
+	}
+	if u := strings.TrimSpace(c.Query("until")); u != "" {
+		if t, err := time.Parse(time.RFC3339, u); err == nil {
+			untilTime = t
+		} else if t, err := time.Parse("2006-01-02T15:04", u); err == nil {
+			untilTime = t
+		}
+	}
+
+	type rowEntry struct {
+		id string
+		ev audit.Event
+	}
+	var rows []rowEntry
+	if chain, err := ledger.ReplayChain(c.Context(), 0, 500); err == nil && len(chain) > 0 {
+		for _, r := range chain {
+			rows = append(rows, rowEntry{id: "aud_" + strconv.FormatInt(r.Seq, 10), ev: r.Event})
+		}
+	} else if evs, err := ledger.Replay(c.Context(), 0, 500); err == nil {
+		for i, ev := range evs {
+			rows = append(rows, rowEntry{id: fmt.Sprintf("aud_%d", i+1), ev: ev})
+		}
+	}
+
+	for i := len(rows) - 1; i >= 0; i-- {
+		ev := rows[i].ev
+		if actorFilter != "" && ev.PrincipalID != actorFilter {
+			continue
+		}
+		if wsFilter != "" && ev.WorkspaceID != wsFilter {
+			continue
+		}
+		if !sinceTime.IsZero() && ev.OccurredAt.Before(sinceTime) {
+			continue
+		}
+		if !untilTime.IsZero() && ev.OccurredAt.After(untilTime) {
+			continue
+		}
+		detail := ev.Command
+		if detail == "" && ev.RunID != "" {
+			detail = ev.RunID
+		}
+		if qFilter != "" {
+			hay := strings.ToLower(ev.Action + " " + ev.PrincipalID + " " + ev.WorkspaceID + " " + detail + " " + ev.Outcome)
+			if !strings.Contains(hay, qFilter) {
+				continue
+			}
+		}
+		items = append(items, fiber.Map{
+			"id":           rows[i].id,
+			"ts":           ev.OccurredAt.UTC().Format(time.RFC3339Nano),
+			"principal_id": ev.PrincipalID,
+			"workspace_id": ev.WorkspaceID,
+			"action":       ev.Action,
+			"outcome":      mapAuditOutcome(ev.Outcome),
+			"detail":       detail,
+		})
+	}
+	return items
 }
 
 // ApprovalDeps carries the F5 approval dependencies for the RegisterRoutes

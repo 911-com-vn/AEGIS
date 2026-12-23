@@ -17,5 +17,6 @@ export function isAuthenticated(): boolean {
 }
 
 export function clearAuth(): void {
+  window.sessionStorage.removeItem('aegis.dev.token');
   useAuthStore.getState().setToken(null, null);
 }
