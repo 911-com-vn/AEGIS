@@ -304,14 +304,45 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 	// GET /api/v1/runs/:id — run state (run completion: reads the
 	// RunStore populated by the NATS consumer on run events).
 	api.Get("/runs/:id", func(c fiber.Ctx) error {
+		runID := c.Params("id")
 		status := "UNKNOWN"
+		store := runs
 		if approvalDeps != nil && approvalDeps.RunStore != nil {
-			if s, ok := approvalDeps.RunStore.Get(c.Params("id")); ok {
-				status = s
+			store = approvalDeps.RunStore
+		}
+		resp := fiber.Map{
+			"id":     runID,
+			"run_id": runID,
+			"status": status,
+		}
+		if store != nil {
+			if rec, ok := store.Record(runID); ok {
+				resp["status"] = rec.Status
+				if rec.WorkspaceID != "" {
+					resp["workspace_id"] = rec.WorkspaceID
+				}
+				if rec.Lane != "" {
+					resp["lane"] = rec.Lane
+				}
+				if rec.PromptPreview != "" {
+					resp["prompt_preview"] = rec.PromptPreview
+				}
+				ts := rec.CreatedAt
+				if ts.IsZero() {
+					ts = rec.UpdatedAt
+				}
+				if !ts.IsZero() {
+					resp["created_at"] = ts.UTC().Format(time.RFC3339Nano)
+				}
+			} else if s, ok := store.Get(runID); ok {
+				resp["status"] = s
 			}
 		}
-		return c.JSON(fiber.Map{"run_id": c.Params("id"), "status": status})
+		return c.JSON(resp)
 	})
+
+	// Admin Console /api/v1/principals & /api/v1/workspaces (gated by admin flag).
+	registerAdminConsoleDataRoutes(api, ledger)
 
 	// POST /api/v1/runs/:id/await — block until done
 	api.Post("/runs/:id/await", func(c fiber.Ctx) error {

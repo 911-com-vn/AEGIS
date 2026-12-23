@@ -3,6 +3,7 @@ package budget
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -17,9 +18,19 @@ type RedisCycleDetector struct {
 	rdb *redis.Client
 }
 
-// NewRedisCycleDetector connects to Redis at addr (host:port).
+// NewRedisCycleDetector connects to Redis at addr ("host:port" or a
+// redis:// / rediss:// URI carrying credentials).
 func NewRedisCycleDetector(ctx context.Context, addr string) (*RedisCycleDetector, error) {
-	rdb := redis.NewClient(&redis.Options{Addr: addr})
+	opts := &redis.Options{Addr: addr}
+	trimmed := strings.TrimSpace(addr)
+	if strings.HasPrefix(trimmed, "redis://") || strings.HasPrefix(trimmed, "rediss://") {
+		parsed, err := redis.ParseURL(trimmed)
+		if err != nil {
+			return nil, fmt.Errorf("budget/redis: %w", err)
+		}
+		opts = parsed
+	}
+	rdb := redis.NewClient(opts)
 	if err := rdb.Ping(ctx).Err(); err != nil {
 		return nil, fmt.Errorf("budget/redis: %w", err)
 	}
