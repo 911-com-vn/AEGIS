@@ -63,3 +63,21 @@ export function discardWorktree({ repoDir, path }) {
     /* gone */
   }
 }
+
+// F17-Δ5 #15: Multi-Worktree Binary & State Pinning.
+// Isolates staging, state, and binary version pins per (worktreePath, nodeId)
+// so concurrent nodes on one host never overwrite C:\tmp\aegis-claude or each
+// other's active CLI binary version.
+export function worktreeEnvPaths({ worktreePath, nodeId = 'default', baseStateDir }) {
+  const safeNode = String(nodeId).replace(/[^a-zA-Z0-9._-]/g, '_');
+  const root = baseStateDir
+    ? resolve(baseStateDir)
+    : join(resolve(worktreePath), '.aegis-state');
+  const nodeRoot = join(root, safeNode);
+  return {
+    nodeRoot,
+    stageDir: join(nodeRoot, 'claude-stage'),
+    stateDir: join(nodeRoot, 'state'),
+    binaryPinPath: join(nodeRoot, 'provider-pins.json'),
+  };
+}

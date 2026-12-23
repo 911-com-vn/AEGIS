@@ -796,6 +796,15 @@ func main() {
 		} else {
 			dispatchPub = pub
 			router.RegisterRunSteerRoutes(app.App, app.IDP, auditLedger, runStore, pub)
+			mcpReg := router.NewMCPServerRegistry()
+			router.RegisterMCPRegistryRoutes(app.App, app.IDP, mcpReg)
+			oauthRelay := router.NewOAuthRelayBroker(5 * time.Minute)
+			router.RegisterOAuthRelayRoutes(app.App, app.IDP, oauthRelay)
+			if orphaned, oerr := cluster.SweepOrphanedRuns(runStore, nil, 30*time.Minute, time.Now()); oerr != nil {
+				log.Printf("aegis-gateway: boot orphan sweep failed: %v", oerr)
+			} else if len(orphaned) > 0 {
+				log.Printf("aegis-gateway: boot orphan sweep marked %d stale run(s) orphaned", len(orphaned))
+			}
 			handler := queue.NewDispatchHandler(disp, pub).WithPrincipalGuard(func(_ context.Context, principalID string) error {
 				if router.IsPrincipalSuspended(principalID) {
 					return queue.ErrPrincipalSuspended
@@ -854,7 +863,7 @@ func main() {
 					}
 					depth := cluster.SlowQueueDepth(stats)
 					sig := ctrl.Tick(depth, nil)
-					cluster.ApplyStandby(reg, sig)
+					cluster.ApplyStandbyByLabel(reg, sig)
 					if sig.Event == "" || dispatchPub == nil {
 						continue
 					}

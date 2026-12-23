@@ -44,6 +44,7 @@ const EVENT_TYPES = [
   'cancelled',
   'orphaned',
   'retry',
+  'retryUpdate',
   'recovery',
   // Namespaced run.* event types
   'run.started',
@@ -82,6 +83,13 @@ function renderEventBody(e: SSEEvent): string {
         return role + content;
       })
       .join('\n');
+  }
+  if (e.type === 'retryUpdate') {
+    const tag = typeof e.tag === 'string' ? e.tag : 'provider.retry';
+    const att = e.attempt !== undefined ? `attempt ${e.attempt}/${e.max_attempts ?? '?'}` : '';
+    const dly = e.delay_ms !== undefined ? `wait ${e.delay_ms}ms` : '';
+    const errTxt = e.error ? ` — ${e.error}` : '';
+    return `[${tag}] ${[att, dly].filter(Boolean).join(', ')}${errTxt}`;
   }
   if (e.error) {
     const diag = e.diagnostic as { category?: string; retryable?: boolean } | undefined;

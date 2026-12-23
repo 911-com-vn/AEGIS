@@ -1,7 +1,7 @@
 # F17 — Workers + Skills + Model Router (AEGIS Software Factory)
 
-> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-24.1` · **Impl-Rev:** `2026-12-24.1 (v1 + Δ1/Δ2 + Δ3 P0 + Δ4 #1–#10)` · **Phase:** F17
-> **✅ Deltas đã implement:** `F17-Δ1` (Broker outbound call trace timeline, §8.2.1 #5) · `F17-Δ2` (Semantic Model Tiers `W16`, §7) · `F17-Δ3 P0` (`acp_flavors.mjs`, `acp.mjs`, OpenBot headless defaults, `CODEX_API_KEY`, auto model discovery cho ACP/`agy`) · **`F17-Δ4 #1–#10` (§17 hoàn tất toàn bộ: `provider_temp.mjs`, principal suspend guard, `diagnostics.mjs`, blocklist + `provider-cli-canary.yml`, `TurnSlots`, `POST /api/v1/runs/:id/steer` + `RunDetail` UI + `EventStream` diagnostic/question, `GET /api/v1/attention` + `AppShell` badge, `internal/budget/account_pool.go`, `compaction.mjs`, `skill_compat.go`, `mcp_discovery.go`).**
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-24.2` · **Impl-Rev:** `2026-12-24.2 (v1 + Δ1/Δ2 + Δ3 P0 + Δ4 #1–#10 + Δ5 #1–#20)` · **Phase:** F17
+> **✅ Deltas đã implement:** `F17-Δ1` (Broker outbound call trace timeline, §8.2.1 #5) · `F17-Δ2` (Semantic Model Tiers `W16`, §7) · `F17-Δ3 P0` (`acp_flavors.mjs`, `acp.mjs`, OpenBot headless defaults, `CODEX_API_KEY`, auto model discovery cho ACP/`agy`) · **`F17-Δ4 #1–#10` (§17 hoàn tất)** · **`F17-Δ5 #1–#20` (§18 hoàn tất).**
 > **Contract anchor:** [2026-12-21-aegis-software-factory-spec-index.md](2026-12-21-aegis-software-factory-spec-index.md) — D1–D7, §3.2, §3.6–3.10.
 > **Phụ thuộc:** F15 (definition + snapshot + validate), F16 (work item, blueprint, stage dispatch). **Migration:** `db/migrations/0018_worker_runtime.sql`.
 > **Chuẩn ngoài:** Open Factory Spec v0.2.0 (OFS) §2, §4, §5.2 + `schemas/worker.schema.json`; Agent Skills `SKILL.md`; Warp `routers/<name>.yaml`.
@@ -469,3 +469,42 @@ Nguồn tham chiếu: `openbot-hub/openbot` (`provider-temp.ts`, `openbot-mcp.md
 | 8 | **Quota-Aware Multi-Account Pool** | P1 | Chọn account/key theo `resetsAt` với buffer 15% (cửa sổ ≤24h) / 5% (dài hạn) và chế độ `spread` (`roomLeft / (activeRuns + 1)`), tích hợp trong Egress Broker (`W14`). | Egress Broker (`W14`), `internal/budget/` |
 | 9 | **Background Pre-Compaction & Cache-Expiry Compaction** | P2 | Nén nền khi context đạt 65% ngưỡng; với phiên ≥100k token & Prompt Cache TTL ≥60 phút, hẹn nén ở 90% TTL trước khi cache hết hạn. | `node-daemon/`, quản lý `session_id` dài hạn |
 | 10 | **Cross-Engine Skill Sync & MCP Tool Discovery** | P2 | Cảnh báo skill nằm sai thư mục khi đổi engine (`claude`/`codex`/`opencode`/`agy`); bọc schema MCP sau 3 meta-tool (`tool_search` → `tool_describe` → `tool_call`). | `internal/factory/worker/`, `internal/router/mcp_tools.go` |
+
+## 18. OpenBot Adoption Backlog — Wave 2 (20 hạng mục, `F17-Δ5`, `2026-12-24.2`)
+
+Nguồn tham chiếu: `openbot-hub/openbot` (`docs/routines.md`, `docs/hosted-servers.md`, `docs/architecture/providers.md`, `agent/memory-review.ts`, `src/main/local-skill-library.ts`, `mcp-oauth-redirect-server.ts`, `server-mode.ts`, `usage-pricing.ts`, `cua-driver`).
+
+### P0 — Độ tin cậy runtime & bảo mật cốt lõi (`#1`–`#4`)
+
+| # | Hạng mục | Ưu tiên | Hợp đồng kỹ thuật | Vị trí trong AEGIS |
+|---|---|---|---|---|
+| 1 | **Structured Session Handoff Packet (`32k` chars)** | **P0** | Gói bàn giao cố định trần `32.000` ký tự (`24k` recent messages, `4k` older excerpts, `2k` work steps, `2k` instructions/refs) khi thay phiên hoặc chuyển engine/model giữa chừng. | `node-daemon/handoff.mjs` |
+| 2 | **Single-Source MCP Injection & `MASKED_MCP_SECRET`** | **P0** | Registry DB/memory là SSOT (`projection_mcp_servers`), inject động cấu hình MCP theo từng engine (`claude`/`codex`/`opencode`/`agy`); che secret header/env thành `••••••••` với user thường. | `internal/router/mcp_registry.go` |
+| 3 | **Transient Provider Retry & Live `retryUpdate`** | **P0** | Retry lỗi tạm thời (`502`/`504`, timeout, `429`, tối đa 10 lần / 90s) và phát event `retryUpdate` (`provider.internal`, `provider.rate-limit`, `attempt`) lên `EventStream`. | `node-daemon/run_recovery.mjs`, `admin-console/src/components/EventStream.tsx` |
+| 4 | **Boot Orphan Recovery & CLI-Swap Drain Gate** | **P0** | `SweepOrphanedRuns` đánh dấu run/routine treo là `orphaned` khi boot; cờ drain/replacing-CLI trên node ngăn dispatch mới khi đang nâng cấp binary. | `internal/cluster/dispatcher.go`, `internal/cluster/node_registry.go` |
+
+### P1 — Đa node, tự động hóa & UX (`#5`–`#13`)
+
+| # | Hạng mục | Ưu tiên | Hợp đồng kỹ thuật | Vị trí trong AEGIS |
+|---|---|---|---|---|
+| 5 | **Scoped Work-Steps Capture (`provider-work-steps/v2`)** | P1 | Lưu bước thực thi tách theo `sha256(aegis_session_id)` tránh va chạm giữa các engine/node dùng chung `AEGIS_AGENT_SESSIONS`. | `node-daemon/work_steps.mjs` |
+| 6 | **Remote OAuth Callback Relay (`sign-in-relay-v1`)** | P1 | Relay callback OAuth từ trình duyệt local về node/VPS headless qua state nonce dùng một lần + loopback TTL. | `internal/router/oauth_relay.go` |
+| 7 | **Crash-Safe FIFO Follow-up Queue & Approval Reconnect** | P1 | Hàng đợi follow-up bền vững (enqueue/pause/resume/cancel/drain) và lưu trữ thẻ Approval mở qua reconnect/reload. | `internal/queue/followup_queue.go`, `internal/approval/card_state.go` |
+| 8 | **Subagent-Aware Idle State & Token Rollup** | P1 | Chỉ coi run `idle` khi cả turn chính và background subagent/shell hoàn tất; cộng dồn token subagent vào run cha. | `node-daemon/executors/subagent_tracker.mjs`, `internal/budget/run_accounting.go` |
+| 9 | **Daemon Heartbeat Watchdog (`10m` Dead-Man Switch)** | P1 | Chạm file heartbeat định kỳ; watcher phát hiện treo quá ngưỡng (mặc định `10m`) và kích hoạt thoát để supervisor restart. | `node-daemon/watchdog.mjs` |
+| 10 | **Immutable Local Skill Library & Revision Pinning** | P1 | Lưu revision bất biến `<uuid>/<rev>/bundle.zip` (hash SHA-256), `create`/`revise`/`install`, pin revision và không ghi đè file sửa cục bộ. | `internal/factory/worker/skill_library.go` |
+| 11 | **Quiet Routine Exit (`routine_no_update`) & Side-Thread** | P1 | Cho phép automation thoát im lặng (`routine_no_update`) khi không có thay đổi mới và gán `thread_scope='side'` để tránh làm trôi hội thoại chính. | `internal/automation/routine_policy.go` |
+| 12 | **Background Memory Review & LRU Curation** | P1 | Trigger review sau `20` turn, `15m` idle, reset chat hoặc đóng side-thread (bỏ qua routine/channel nhiễu); archive LRU mục không khóa khi vượt cap. | `internal/knowledge/memory_review.go` |
+| 13 | **Channel Event Triggers (`update_trigger`) & Approval Gate** | P1 | Bộ lọc kênh (Slack phrase/reaction/channel, Gmail allowed senders, GitHub PR checks) + cổng approval bắt buộc cho hành động gửi/ghi ra ngoài. | `internal/automation/channel_trigger.go` |
+
+### P2 — Chi phí, quy mô, bảo mật & multimodal (`#14`–`#20`)
+
+| # | Hạng mục | Ưu tiên | Hợp đồng kỹ thuật | Vị trí trong AEGIS |
+|---|---|---|---|---|
+| 14 | **Model Pricing Catalog (`usage-pricing.ts`) & Background Tier** | P2 | Bảng giá input/output tập trung cho `claude`/`codex`/`agy`/`opencode` + chọn model giá rẻ cho tác vụ nền. | `internal/budget/pricing.go` |
+| 15 | **Multi-Worktree Binary & State Pinning** | P2 | Cô lập binary version pin, staging dir và state path theo từng worktree/node. | `node-daemon/worktree.mjs` |
+| 16 | **Encrypted Credential Envelope (`0o600`) & Keyring Probe** | P2 | Bọc token AES-256-GCM mode `0600` + chẩn đoán mất keyring trên Linux headless. | `node-daemon/credential_envelope.mjs` |
+| 17 | **Privacy-First Telemetry Opt-Out (`DO_NOT_TRACK`)** | P2 | Heartbeat tối thiểu không PII/prompt/secret; `DO_NOT_TRACK=1` ưu tiên tắt tuyệt đối. | `internal/metrics/telemetry_policy.go` |
+| 18 | **Raw Media Attachment Pass-Through Limits** | P2 | Kiểm tra giới hạn `100 MB/file`, `250 MB/msg`, `10 files/msg`, không decode/chặn lúc import. | `internal/router/media_limits.go` |
+| 19 | **Screen Region Capture & Redaction Markup** | P2 | Helper crop/redact vùng nhạy cảm trước khi đính kèm ảnh vào prompt run trên console. | `admin-console/src/lib/image_redact.ts` |
+| 20 | **Optional Computer-Use Sidecar (`cua-driver`)** | P2 | Adapter tùy chọn cho node có `cap:computer-use`, scale ảnh ≤ `1568px` long-edge và map tọa độ ngược chính xác. | `node-daemon/executors/cua_driver.mjs` |

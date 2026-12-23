@@ -154,3 +154,62 @@ export function retryPolicyFromEnv(env = process.env) {
     maxTotalMs: n(env.AEGIS_RUN_RETRY_TOTAL_MS, 120000),
   });
 }
+
+// F17-Δ5 #3: Transient provider error retry & live retryUpdate emission.
+export const DEFAULT_TRANSIENT_POLICY = Object.freeze({
+  maxAttempts: 10,
+  baseDelayMs: 500,
+  maxDelayMs: 12000,
+  maxTotalMs: 90000,
+});
+
+/**
+ * Classify a provider/ACP error as transient (retryable) or fatal.
+ * @returns {{ retryable: boolean, tag: 'provider.rate-limit'|'provider.internal'|'provider.timeout'|'fatal' }}
+ */
+export function classifyTransientError(err) {
+  const status = Number(err?.status ?? err?.statusCode ?? 0);
+  const msg = String(err?.message ?? err ?? '').toLowerCase();
+  if (status === 429 || /\b429\b|rate[ _-]?limit|too many requests/.test(msg)) {
+    return { retryable: true, tag: 'provider.rate-limit' };
+  }
+  if (status === 502 || status === 503 || status === 504 || /\b(502|503|504)\b|bad gateway|overloaded|service unavailable/.test(msg)) {
+    return { retryable: true, tag: 'provider.internal' };
+  }
+  if (/etimedout|econnreset|socket hang up|timeout|timed out|network/.test(msg)) {
+    return { retryable: true, tag: 'provider.timeout' };
+  }
+  return { retryable: false, tag: 'fatal' };
+}
+
+/**
+ * Retry transient provider calls (502/504/timeout/429) up to ~10 attempts / ~90s,
+ * emitting typed `retryUpdate` events for the UI EventStream.
+ */
+export async function runTransientWithRetry({ fn, policy, sleep = defaultSleep, now = Date.now, onRetryUpdate = () => {} }) {
+  const pol = { ...DEFAULT_TRANSIENT_POLICY, ...(policy || {}) };
+  const startedAt = now();
+  let attempt = 0;
+  for (;;) {
+    attempt += 1;
+    try {
+      return await fn({ attempt });
+    } catch (err) {
+      const info = classifyTransientError(err);
+      const elapsed = now() - startedAt;
+      if (!info.retryable || attempt >= pol.maxAttempts || elapsed >= pol.maxTotalMs) {
+        throw err;
+      }
+      const delayMs = backoffDelay(attempt, pol);
+      onRetryUpdate({
+        type: 'retryUpdate',
+        tag: info.tag,
+        attempt,
+        max_attempts: pol.maxAttempts,
+        delay_ms: delayMs,
+        error: String(err?.message ?? err).slice(0, 240),
+      });
+      await sleep(delayMs);
+    }
+  }
+}

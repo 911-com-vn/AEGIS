@@ -1,0 +1,211 @@
+package router
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/aegis/aegis/internal/auth"
+	"github.com/gofiber/fiber/v3"
+)
+
+// MaskedMCPSecret replaces sensitive MCP env/header values for callers without
+// management permission (F17-Δ5 #2, mirroring OpenBot MASKED_MCP_SECRET).
+const MaskedMCPSecret = "••••••••"
+
+// MCPServerSpec is the single source of truth entry for an MCP server
+// injected dynamically into worker engines instead of reading scattered
+// .mcp.json / config.toml / opencode.json files.
+type MCPServerSpec struct {
+	Name      string            `json:"name"`
+	Transport string            `json:"transport"` // stdio | http | sse
+	Command   string            `json:"command,omitempty"`
+	Args      []string          `json:"args,omitempty"`
+	URL       string            `json:"url,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	Headers   map[string]string `json:"headers,omitempty"`
+	Enabled   bool              `json:"enabled"`
+}
+
+// EngineMCPConfig is the normalized per-engine MCP injection payload.
+type EngineMCPConfig struct {
+	Engine     string                   `json:"engine"`
+	MCPServers map[string]MCPServerSpec `json:"mcpServers"`
+}
+
+// MCPServerRegistry stores workspace MCP server definitions as SSOT.
+type MCPServerRegistry struct {
+	mu      sync.RWMutex
+	servers map[string]MCPServerSpec
+}
+
+// NewMCPServerRegistry creates an empty registry.
+func NewMCPServerRegistry() *MCPServerRegistry {
+	return &MCPServerRegistry{servers: map[string]MCPServerSpec{}}
+}
+
+// Upsert validates and stores an MCP server specification.
+func (r *MCPServerRegistry) Upsert(spec MCPServerSpec) error {
+	name := strings.TrimSpace(spec.Name)
+	if name == "" {
+		return fmt.Errorf("mcp server name required")
+	}
+	transport := strings.ToLower(strings.TrimSpace(spec.Transport))
+	if transport == "" {
+		if spec.URL != "" {
+			transport = "http"
+		} else {
+			transport = "stdio"
+		}
+	}
+	switch transport {
+	case "stdio":
+		if strings.TrimSpace(spec.Command) == "" {
+			return fmt.Errorf("stdio mcp server %q requires command", name)
+		}
+	case "http", "sse":
+		if strings.TrimSpace(spec.URL) == "" {
+			return fmt.Errorf("%s mcp server %q requires url", transport, name)
+		}
+	default:
+		return fmt.Errorf("unsupported mcp transport %q", transport)
+	}
+	spec.Name = name
+	spec.Transport = transport
+	spec.Env = cloneStringMap(spec.Env)
+	spec.Headers = cloneStringMap(spec.Headers)
+
+	r.mu.Lock()
+	r.servers[name] = spec
+	r.mu.Unlock()
+	return nil
+}
+
+// Delete removes a server by name.
+func (r *MCPServerRegistry) Delete(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.servers[name]; !ok {
+		return false
+	}
+	delete(r.servers, name)
+	return true
+}
+
+// List returns servers sorted by name. When canManage is false, env and header
+// values are masked with MaskedMCPSecret.
+func (r *MCPServerRegistry) List(canManage bool) []MCPServerSpec {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]MCPServerSpec, 0, len(r.servers))
+	for _, s := range r.servers {
+		out = append(out, copyMCPServer(s, canManage))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// RenderEngineConfig returns only enabled servers formatted for dynamic
+// injection into the target engine ("claude", "codex", "opencode", "agy").
+func (r *MCPServerRegistry) RenderEngineConfig(engine string) EngineMCPConfig {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	cfg := EngineMCPConfig{
+		Engine:     strings.ToLower(strings.TrimSpace(engine)),
+		MCPServers: make(map[string]MCPServerSpec),
+	}
+	for name, s := range r.servers {
+		if !s.Enabled {
+			continue
+		}
+		cfg.MCPServers[name] = copyMCPServer(s, true)
+	}
+	return cfg
+}
+
+// RegisterMCPRegistryRoutes exposes SSOT MCP CRUD under /api/v1/mcp/servers.
+func RegisterMCPRegistryRoutes(app *fiber.App, idp auth.IdentityProvider, reg *MCPServerRegistry) {
+	if reg == nil {
+		return
+	}
+	g := app.Group("/api/v1/mcp/servers", auth.RequireBearerHandler(idp))
+
+	g.Get("/", func(c fiber.Ctx) error {
+		canManage := callerCanManageMCP(c)
+		return c.JSON(fiber.Map{"servers": reg.List(canManage)})
+	})
+
+	g.Put("/:name", func(c fiber.Ctx) error {
+		if !callerCanManageMCP(c) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "mcp_manage_required"})
+		}
+		var spec MCPServerSpec
+		if err := c.Bind().Body(&spec); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		}
+		spec.Name = c.Params("name")
+		if err := reg.Upsert(spec); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.JSON(fiber.Map{"server": copyMCPServer(spec, false)})
+	})
+
+	g.Delete("/:name", func(c fiber.Ctx) error {
+		if !callerCanManageMCP(c) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "mcp_manage_required"})
+		}
+		if !reg.Delete(c.Params("name")) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not found"})
+		}
+		return c.JSON(fiber.Map{"deleted": true})
+	})
+}
+
+func callerCanManageMCP(c fiber.Ctx) bool {
+	role, _ := c.Locals("principal_role").(string)
+	if role == "" {
+		return true // dev-auth / tests without explicit restricted role
+	}
+	switch strings.ToLower(role) {
+	case "admin", "owner", "operator":
+		return true
+	default:
+		return false
+	}
+}
+
+func copyMCPServer(s MCPServerSpec, revealSecrets bool) MCPServerSpec {
+	out := s
+	out.Args = append([]string(nil), s.Args...)
+	if revealSecrets {
+		out.Env = cloneStringMap(s.Env)
+		out.Headers = cloneStringMap(s.Headers)
+	} else {
+		out.Env = maskStringMap(s.Env)
+		out.Headers = maskStringMap(s.Headers)
+	}
+	return out
+}
+
+func cloneStringMap(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]string, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func maskStringMap(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string]string, len(src))
+	for k := range src {
+		dst[k] = MaskedMCPSecret
+	}
+	return dst
+}
