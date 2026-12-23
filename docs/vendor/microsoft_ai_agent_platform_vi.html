@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Bản tóm lược tiếng Việt về kiến trúc nền tảng AI Agent của Microsoft, kèm các sơ đồ gốc.">
+<title>Bên trong nền tảng AI Agent của Microsoft — Tiếng Việt</title>
+<style>
+:root { color-scheme: light; --ink:#172033; --muted:#596579; --line:#e3e8ef; --blue:#2563eb; --paper:#ffffff; --wash:#f4f7fb; }
+* { box-sizing:border-box; }
+html { scroll-behavior:smooth; }
+body { margin:0; background:var(--wash); color:var(--ink); font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif; font-size:19px; line-height:1.78; }
+.hero { padding:58px 24px 44px; background:linear-gradient(135deg,#0f172a,#173c72); color:white; }
+.hero > *, main { max-width:900px; margin-left:auto; margin-right:auto; }
+.eyebrow { font-size:14px; letter-spacing:.14em; font-weight:800; color:#9ec5ff; }
+h1 { font-size:clamp(2.1rem,6vw,3.5rem); line-height:1.15; margin-top:14px; margin-bottom:14px; letter-spacing:-.035em; }
+.subtitle { font-size:1.18rem; line-height:1.5; color:#dce8fb; max-width:760px; }
+.meta { font-size:.9rem; color:#bdcce2; }
+.hero a { color:#c4dcff; }
+main { background:var(--paper); padding:34px clamp(20px,5vw,58px) 70px; box-shadow:0 12px 45px rgba(20,35,60,.07); }
+section { padding:12px 0 28px; }
+h2 { font-size:1.75rem; line-height:1.3; margin:1.35em 0 .55em; letter-spacing:-.02em; }
+h3 { font-size:1.25rem; line-height:1.4; margin:1.3em 0 .4em; }
+p { margin:.75em 0; }
+li { margin:.35em 0; }
+a { color:var(--blue); text-decoration-thickness:1px; text-underline-offset:3px; }
+.note { border-left:5px solid #3b82f6; background:#eff6ff; padding:16px 20px; border-radius:8px; margin:0 0 28px; font-size:.94rem; }
+figure { margin:28px 0 34px; }
+figure img { display:block; width:100%; height:auto; border:1px solid var(--line); border-radius:10px; background:#fff; }
+figcaption { color:var(--muted); font-size:.84rem; margin-top:8px; text-align:center; }
+footer { border-top:1px solid var(--line); margin-top:40px; padding-top:22px; font-size:.92rem; }
+.small { font-size:.82rem; color:var(--muted); }
+@media(max-width:600px) {
+ body { font-size:18px; line-height:1.75; }
+ .hero { padding:40px 20px 32px; }
+ main { padding:24px 18px 50px; }
+ h2 { font-size:1.5rem; }
+ h3 { font-size:1.18rem; }
+ figure { margin:22px 0 28px; }
+}
+@media print {
+ body { background:white; font-size:12pt; }
+ .hero { background:#173c72 !important; print-color-adjust:exact; }
+ main { box-shadow:none; }
+ figure { break-inside:avoid; }
+}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="eyebrow">PHÂN TÍCH KIẾN TRÚC AI</div>
+  <h1>Bên trong nền tảng AI Agent của Microsoft</h1>
+  <p class="subtitle">Cách vận hành hàng triệu tác nhân AI an toàn, có khả năng mở rộng và tự cải thiện</p>
+  <p class="meta">Tóm lược và biên soạn tiếng Việt từ bài viết của Alex Xu · 15/12/2026</p>
+  <p><a href="https://x.com/alexxubyte/status/2132884189729181988" target="_blank" rel="noopener">Mở bài đăng gốc trên X ↗</a> · <a href="https://digest.hustwj.com/articles/%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF%20AI%20%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" target="_blank" rel="noopener">Bản tham chiếu có hình ↗</a></p>
+</header>
+
+<main>
+  <aside class="note"><strong>Lưu ý về nội dung:</strong> Đây là bản tóm lược diễn giải bằng tiếng Việt, không phải bản dịch nguyên văn toàn bộ bài viết. Các hình minh họa gốc được giữ lại và nhúng trực tiếp từ nguồn tham chiếu; chữ nằm bên trong sơ đồ vẫn là tiếng Anh như bản gốc.</aside>
+
+  <section>
+    <h2>Bức tranh tổng thể</h2>
+    <p>Microsoft mô tả một nền tảng được thiết kế để vận hành AI Agent ở quy mô rất lớn. Khi có hàng triệu tác nhân hoạt động đồng thời, bài toán không còn đơn giản là gọi một mô hình ngôn ngữ lớn (LLM). Hệ thống còn phải cô lập mã, kiểm soát truy cập mạng, bảo vệ dữ liệu, ghi lại trách nhiệm và liên tục đánh giá chất lượng.</p>
+    <p>Kiến trúc được trình bày xoay quanh bốn lớp: <strong>Sandbox</strong> để chạy Agent; <strong>Network</strong> để kiểm soát việc gọi công cụ; <strong>Database</strong> để lưu dữ liệu và truy vết thay đổi; và <strong>Improvement Loop</strong> để đánh giá, tối ưu Agent qua từng phiên bản.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/e3253d8d590d2644855bf9be4b962928?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Tổng quan kiến trúc nền tảng AI Agent"><figcaption>Tổng quan kiến trúc nền tảng AI Agent</figcaption></figure>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/8fc127b2d2ceb52476eedd73540307d0?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Các lớp hạ tầng phối hợp với nhau"><figcaption>Các lớp hạ tầng phối hợp với nhau</figcaption></figure>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/2df20a577d14464ff15e67530fa9f0d8?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Azure: từ chip và trung tâm dữ liệu đến lớp dành cho Agent"><figcaption>Azure: từ chip và trung tâm dữ liệu đến lớp dành cho Agent</figcaption></figure>
+  </section>
+
+  <section>
+    <h2>1. Agent hoạt động như thế nào khi chạy ở quy mô lớn?</h2>
+    <p>Một Agent thường gồm LLM và một chương trình điều phối, thường gọi là <em>harness</em>. Harness gửi yêu cầu đến mô hình, nhận chỉ dẫn gọi công cụ, thực thi công cụ, chuyển kết quả về mô hình rồi lặp lại cho đến khi có câu trả lời cuối cùng.</p>
+    <p>Ví dụ, Agent duyệt công tác có thể đọc đơn xin đi công tác, tra cứu chính sách, kiểm tra ngân sách và đưa ra quyết định. Điểm khó là các bước tiếp theo thường do mô hình quyết định trong lúc chạy. Ở quy mô doanh nghiệp, không thể có người ngồi giám sát từng hành động của hàng nghìn Agent.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/1685350efecd2c1e3bc3b6ce2e5e37bc?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Vòng lặp gọi công cụ của một Agent"><figcaption>Vòng lặp gọi công cụ của một Agent</figcaption></figure>
+    <p>Vì vậy, nền tảng cần thay thế sự giám sát thủ công bằng các cơ chế bảo vệ ở cấp hạ tầng: Agent chỉ được chạy trong vùng cô lập, mọi kết nối ra ngoài phải được kiểm tra, mọi thay đổi dữ liệu phải truy vết được và mọi phiên bản cần được đánh giá.</p>
+  </section>
+
+  <section>
+    <h2>2. Sandbox — nơi Agent thực thi mã</h2>
+    <p>Nếu Agent chạy mã với toàn bộ quyền của người dùng, một lỗi hoặc chỉ dẫn độc hại trong email, tài liệu hay trang web có thể khiến nó đọc, sửa, xóa hoặc tải dữ liệu ra ngoài. Chỉ thêm câu “không được tải dữ liệu lên mạng” vào prompt không tạo ra một ranh giới bảo mật đáng tin cậy: mô hình có thể mắc lỗi hoặc bị prompt injection đánh lừa.</p>
+    <p>Giải pháp bền vững là thực thi chính sách bên ngoài mô hình, ở cấp hệ điều hành. Microsoft Execution Containers (MXC) trên Windows 11 được mô tả như một lớp kiểm soát quyền truy cập: nhà phát triển khai báo trước thư mục, máy chủ và tài nguyên mà Agent được phép sử dụng; các hành động ngoài danh sách sẽ bị chặn.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/ce6a06adc6a699089a856c3cf83688b9?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Rủi ro khi Agent chạy mã bằng quyền của người dùng"><figcaption>Rủi ro khi Agent chạy mã bằng quyền của người dùng</figcaption></figure>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/9e89e6582608cec3c1e0d372e9caf5a0?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Đặt quy tắc ở hệ điều hành thay vì chỉ dựa vào prompt"><figcaption>Đặt quy tắc ở hệ điều hành thay vì chỉ dựa vào prompt</figcaption></figure>
+    <h3>Chọn mức cô lập phù hợp</h3>
+    <p>Container tiến trình nhẹ và khởi động nhanh nhưng chia sẻ kernel với máy chủ. Nếu kernel có lỗ hổng, nguy cơ thoát khỏi container vẫn tồn tại. Máy ảo có kernel riêng nên tạo ranh giới cô lập mạnh hơn, đổi lại tốn tài nguyên và thời gian khởi động. Không có một lựa chọn phù hợp cho mọi Agent; nên chọn mức cô lập nhẹ nhất nhưng vẫn đáp ứng mô hình rủi ro.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/2316bc324357d6e05d702a0d56958440?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Container dùng chung kernel và máy ảo có kernel riêng"><figcaption>Container dùng chung kernel và máy ảo có kernel riêng</figcaption></figure>
+    <h3>Giảm thời gian khởi động và chi phí mô hình</h3>
+    <p>Máy ảo khởi động trễ có thể tạo ra “cold start”. Một pool máy ảo được khởi động sẵn giúp nền tảng cấp phát môi trường gần như ngay khi phiên làm việc bắt đầu.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/5db41541255b53ff2c44fdaebc852e6e?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Pool máy ảo khởi động sẵn giảm độ trễ"><figcaption>Pool máy ảo khởi động sẵn giảm độ trễ</figcaption></figure>
+    <p>Chi phí suy luận cũng cần được kiểm soát. Router có thể gửi tác vụ thường ngày đến mô hình cục bộ, còn tác vụ phức tạp mới chuyển lên mô hình đám mây mạnh hơn. Cách phân tuyến này cân bằng chất lượng, độ trễ và chi phí token.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/63aff455479bf577a85d85cc1f6ac2a5?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Bộ định tuyến chọn mô hình cục bộ hoặc mô hình đám mây"><figcaption>Bộ định tuyến chọn mô hình cục bộ hoặc mô hình đám mây</figcaption></figure>
+    <p><strong>Điểm cốt lõi:</strong> quy tắc phải được cưỡng chế bởi hệ điều hành và hạ tầng, không chỉ dựa vào việc mô hình “hứa” sẽ tuân thủ.</p>
+  </section>
+
+  <section>
+    <h2>3. Network — kiểm soát Agent khi gọi công cụ</h2>
+    <p>Sandbox kiểm soát những gì mã có thể làm bên trong môi trường chạy, nhưng Agent vẫn cần truy cập dịch vụ bên ngoài như hệ thống tài chính, chính sách nội bộ hay máy chủ công cụ. Vì vậy, lưu lượng đi ra cần được kiểm tra bởi một thành phần nằm ngoài quyền kiểm soát của Agent.</p>
+    <p>Gateway truyền thống có hai thái cực không lý tưởng: tạo gateway riêng cho từng kết nối làm tăng gánh nặng vận hành; dùng một gateway chung duy nhất có thể tạo nút thắt cổ chai.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/645988dd638dd304ae2c531d1a5366e0?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Hai cực đoan khi triển khai gateway"><figcaption>Hai cực đoan khi triển khai gateway</figcaption></figure>
+    <h3>Agent Grid và broker</h3>
+    <p>Agent Grid đặt một broker sát môi trường Agent nhưng ở bên ngoài sandbox. Các yêu cầu đi ra đều phải qua broker và dịch vụ kiểm tra chính sách. Nhờ vậy, nhóm vận hành có thể định nghĩa quy tắc tập trung, chẳng hạn cấm dữ liệu rời khỏi tổ chức, thay vì cấu hình thủ công ở từng kết nối.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/b7204c691d3425780f29d90e56c63308?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Kiến trúc Agent Grid"><figcaption>Kiến trúc Agent Grid</figcaption></figure>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/6802f4798504991427f6f800801ac9c1?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Agent Grid chặn yêu cầu vi phạm chính sách"><figcaption>Agent Grid chặn yêu cầu vi phạm chính sách</figcaption></figure>
+    <h3>Danh tính workload thay cho địa chỉ IP</h3>
+    <p>Địa chỉ IP không phải định danh đáng tin cậy cho Agent vì sandbox có thể được tạo và hủy rất nhanh, khiến IP được tái sử dụng. Thay vào đó, nền tảng cấp danh tính workload được xác minh bằng chứng thư số có thời hạn. Khi hai thành phần kết nối, chúng xác thực danh tính của nhau trước khi trao đổi dữ liệu. Chính sách vì thế có thể áp dụng theo danh tính Agent, không phụ thuộc nơi nó đang chạy.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/30453026feefac479d7e9a1a076e50b8?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Danh tính workload giúp xác thực Agent"><figcaption>Danh tính workload giúp xác thực Agent</figcaption></figure>
+    <h3>Kết nối với hệ thống cũ</h3>
+    <p>Nhiều doanh nghiệp vẫn có ứng dụng .NET hoặc Java chạy trong trung tâm dữ liệu riêng. Azure Catalyst được giới thiệu như hướng tiếp cận dùng Agent để khảo sát phụ thuộc, lập kế hoạch di chuyển và hỗ trợ hiện đại hóa mã nguồn, giúp những hệ thống cũ dễ được kết nối với nền tảng dịch vụ hiện đại hơn.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/cdd3937f753685eecc781798d866c11d?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Azure Catalyst hiện đại hóa ứng dụng cũ"><figcaption>Azure Catalyst hiện đại hóa ứng dụng cũ</figcaption></figure>
+  </section>
+
+  <section>
+    <h2>4. Database — lưu trữ tin cậy và truy vết trách nhiệm</h2>
+    <p>Agent không chỉ đọc mà còn ghi dữ liệu. Với các hệ thống ghi nhận chính thức của doanh nghiệp, yêu cầu quan trọng là không mất dữ liệu, không để lộ dữ liệu và vẫn phản hồi nhanh. Agent có thể tạo ra lượng truy vấn đột biến, đồng thời làm khó việc xác định ai đã thay đổi bản ghi nào.</p>
+    <h3>Đọc dễ mở rộng hơn ghi</h3>
+    <p>Các bản sao đọc (replica) giúp phân tán truy vấn đọc. Nhưng ghi thường phải đi qua một primary để duy trì thứ tự nhất quán, và primary có thể trở thành điểm nghẽn. Bài viết nêu ví dụ tải PostgreSQL phục vụ ChatGPT tăng mạnh; những workload có thể phân mảnh được chuyển sang Azure Cosmos DB để phân phối dữ liệu trên nhiều máy.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/1983d77b7fd5b91ae8162f61f20c6de9?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Primary và replica trong cơ sở dữ liệu"><figcaption>Primary và replica trong cơ sở dữ liệu</figcaption></figure>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/19694aab1726cc635dfe4bb09d199a48?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Phân tách tải ghi sang Cosmos DB"><figcaption>Phân tách tải ghi sang Cosmos DB</figcaption></figure>
+    <h3>HorizonDB giảm gánh nặng cho primary</h3>
+    <p>Azure HorizonDB được mô tả là PostgreSQL được thiết kế lại cho môi trường đám mây. Thay vì để primary tự gánh cả việc ghi dữ liệu, sao chép log và cập nhật trang dữ liệu, kiến trúc tách các phần việc này sang dịch vụ log và tầng lưu trữ.</p>
+    <p>Trong PostgreSQL truyền thống có standby đồng bộ, một lần commit có thể phải chờ primary ghi log, gửi log sang standby, standby ghi log rồi phản hồi xác nhận. HorizonDB chuyển việc lưu log sang dịch vụ chuyên dụng, đồng bộ qua nhiều vùng khả dụng; bài viết nêu độ trễ phản hồi commit dưới một mili giây.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/2740f122ba24c0b18cfe10a6bb8c586a?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Kiến trúc Azure HorizonDB"><figcaption>Kiến trúc Azure HorizonDB</figcaption></figure>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/b6051b07a7167ff56fb5a027a049a634?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="So sánh quy trình commit PostgreSQL và HorizonDB"><figcaption>So sánh quy trình commit PostgreSQL và HorizonDB</figcaption></figure>
+    <p>Các page server tái tạo dữ liệu bảng từ log ở tầng lưu trữ, còn việc phân phối log cho replica do dịch vụ log đảm nhiệm. Nhờ tách compute khỏi storage, primary nhẹ hơn, tài nguyên có thể mở rộng độc lập và replica có thể tiếp quản mà không phải sao chép lại toàn bộ dữ liệu.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/e74eb65ad9c1b115abfc8da5bf224679?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Tách log và lưu trữ khỏi primary"><figcaption>Tách log và lưu trữ khỏi primary</figcaption></figure>
+    <p>HorizonDB còn được tích hợp với Microsoft Fabric và OneLake. Ứng dụng có thể gửi truy vấn giao dịch và truy vấn phân tích qua cùng một điểm truy cập PostgreSQL; phần phân tích nặng được chuyển cho công cụ kho dữ liệu của Fabric. Cách kết hợp này được gọi là <em>translytical</em>.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/e429364d06f1bc6607b6a79da3648fbc?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Kết hợp giao dịch và phân tích trong Fabric"><figcaption>Kết hợp giao dịch và phân tích trong Fabric</figcaption></figure>
+    <h3>Biết chính xác Agent nào đã thay đổi dữ liệu</h3>
+    <p>Mỗi Agent nên có danh tính riêng và mọi thao tác ghi cần được ghi log gắn với danh tính đó. Khi có sự cố, nhóm vận hành có thể lần ngược từ bản ghi bị thay đổi đến Agent đã thực hiện hành động.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/f59013f1b088465fe228bf596c03cf37?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Nhật ký truy vết thay đổi do Agent tạo ra"><figcaption>Nhật ký truy vết thay đổi do Agent tạo ra</figcaption></figure>
+    <p>Ngoài kiểm toán sau sự cố, cần có hàng rào phòng ngừa. <strong>Admission control</strong> giới hạn lượng công việc đồng thời để một Agent lỗi không làm nghẽn cả cơ sở dữ liệu. <strong>Bản sao thực hành</strong> cho phép thử hành động trên bản clone của dữ liệu sản xuất trước khi tác động đến hệ thống thật.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/5ff2d6580e52cf53d4c7daeb3436c81b?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Admission control và bản sao thử nghiệm"><figcaption>Admission control và bản sao thử nghiệm</figcaption></figure>
+  </section>
+
+  <section>
+    <h2>5. Improvement Loop — vòng lặp cải tiến liên tục</h2>
+    <p>Ở quy mô lớn, không thể phân tích thủ công từng lần chạy của từng Agent. Nền tảng cần một pipeline đánh giá có thể đo chất lượng, phát hiện lỗi và kiểm chứng rằng phiên bản mới thực sự tốt hơn.</p>
+    <p>Pipeline thường bắt đầu từ dữ liệu sử dụng thực tế. Nhóm kỹ thuật xem lại trace, chọn các trường hợp tiêu biểu để tạo <em>golden dataset</em>, rồi định nghĩa rubric — bộ tiêu chí chấm điểm như tính chính xác, tuân thủ chính sách và mức độ hoàn thành. Một số tiêu chí có thể kiểm tra bằng mã; các tiêu chí khác có thể dùng một mô hình khác làm giám khảo.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/2e7850049f58e9bf58b6a7092b59c501?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Pipeline đánh giá Agent"><figcaption>Pipeline đánh giá Agent</figcaption></figure>
+    <h3>Tối ưu prompt</h3>
+    <p>Chỉnh prompt thủ công có thể sửa một lỗi nhưng vô tình tạo lỗi mới. Tối ưu prompt tự động dùng một vòng lặp: chạy prompt hiện tại trên bộ đánh giá, phân tích ca thất bại, sinh các phiên bản prompt thay thế, chấm điểm tất cả trên toàn bộ tập kiểm thử rồi giữ lại phiên bản tốt nhất.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/7477b24583c2b467db194abd93f2064f?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Ví dụ lỗi khi tinh chỉnh prompt thủ công"><figcaption>Ví dụ lỗi khi tinh chỉnh prompt thủ công</figcaption></figure>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/b7e7da906f52d81cf8011ae7a48504ac?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Vòng lặp tối ưu prompt tự động"><figcaption>Vòng lặp tối ưu prompt tự động</figcaption></figure>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/0793c22c1e18041ad548e9c265bc2287?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Điểm đánh giá tăng qua từng vòng tối ưu"><figcaption>Điểm đánh giá tăng qua từng vòng tối ưu</figcaption></figure>
+    <h3>Tối ưu cả harness, không chỉ prompt</h3>
+    <p>Hành vi Agent còn phụ thuộc công cụ được cung cấp, mô tả công cụ, skill được nạp, ngữ cảnh gửi cho mô hình và chính mô hình được chọn. Nếu Agent bỏ qua bước kiểm tra ngân sách vì mô tả công cụ không nói rõ khi nào cần gọi, sửa prompt có thể không giải quyết đúng nguyên nhân.</p>
+    <p>Harness optimization mở rộng quy trình tối ưu sang toàn bộ các thành phần này. Mỗi thay đổi vẫn phải được chấm trên cùng bộ đánh giá để tránh “sửa lỗi này, tạo lỗi khác”.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/ed9ab1d7a07b57059392e781b7e942b8?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Tối ưu toàn bộ harness: prompt, tools, skills và context"><figcaption>Tối ưu toàn bộ harness: prompt, tools, skills và context</figcaption></figure>
+    <p>Ví dụ minh họa trong Microsoft Foundry cho thấy Agent Optimizer điều chỉnh prompt, skill, cấu hình công cụ và cấu hình mô hình. Trong thử nghiệm được bài viết mô tả, điểm đánh giá tăng từ 0,692 lên 0,885 và Agent vượt qua 20/20 ca kiểm thử. Con người vẫn cần cân nhắc chất lượng, chi phí và độ trễ trước khi phát hành.</p>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/c2c5a450008325f4c9b46ec71f0f644e?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Kết quả minh họa của Agent Optimizer trong Foundry"><figcaption>Kết quả minh họa của Agent Optimizer trong Foundry</figcaption></figure>
+    <figure><img loading="lazy" src="https://digest.hustwj.com/img/b5b8e2a9c98d62b47276826969c6500a?a=articles%2F%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF+AI+%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" alt="Vòng cải tiến liên tục trong Microsoft Foundry"><figcaption>Vòng cải tiến liên tục trong Microsoft Foundry</figcaption></figure>
+  </section>
+
+  <section>
+    <h2>6. Kết luận: đặt cơ chế kiểm soát bên ngoài Agent</h2>
+    <p>Thông điệp xuyên suốt là <strong>không nên để Agent tự quyết định giới hạn an toàn của chính nó</strong>. Các quy tắc quan trọng phải nằm ngoài Agent:</p>
+    <ul>
+      <li><strong>Sandbox:</strong> hệ điều hành giới hạn quyền đọc, ghi và kết nối.</li>
+      <li><strong>Network:</strong> broker và chính sách mạng kiểm tra mọi yêu cầu đi ra.</li>
+      <li><strong>Database:</strong> danh tính riêng và nhật ký giúp truy vết mọi thay đổi.</li>
+      <li><strong>Improvement Loop:</strong> bộ đánh giá độc lập xác nhận chất lượng của từng phiên bản.</li>
+    </ul>
+    <p>Khi các lớp này phối hợp, doanh nghiệp có thể mở rộng số lượng Agent mà không phải đánh đổi toàn bộ khả năng kiểm soát. Nền tảng tốt không chỉ cần mô hình thông minh; nó cần những lớp hạ tầng đáng tin cậy để giới hạn quyền, bảo vệ dữ liệu và phát hiện sai sót.</p>
+  </section>
+
+  <footer>
+    <h2>Nguồn tham khảo</h2>
+    <p>Alex Xu, “Inside Microsoft’s AI Agent Platform” — bài đăng gốc trên X: <a href="https://x.com/alexxubyte/status/2132884189729181988" target="_blank" rel="noopener">x.com/alexxubyte</a>.</p>
+    <p>Bản tham chiếu nội dung và hình minh họa: <a href="https://digest.hustwj.com/articles/%E6%B7%B1%E5%85%A5%E5%BE%AE%E8%BD%AF%20AI%20%E6%99%BA%E8%83%BD%E4%BD%93%E5%B9%B3%E5%8F%B0" target="_blank" rel="noopener">Digest 文摘</a>.</p>
+    <p class="small">Các sơ đồ được nhúng từ nguồn tham chiếu để giữ nguyên hình ảnh gốc. Cần kết nối Internet để tải hình. Nội dung tiếng Việt là bản tóm lược biên soạn, thuật ngữ kỹ thuật tiếng Anh được giữ ở những chỗ cần thiết.</p>
+  </footer>
+</main>
+
+</body>
+</html>

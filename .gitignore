@@ -21,6 +21,13 @@
 # Build artifacts
 /bin/
 /dist/
+# Go binaries built into the repo root (`go build ./cmd/...` without -o)
+/*.exe
+/*.exe.map
+
+# Reference material downloaded for spec research, kept out of the repo root
+# (the vendored copy that IS tracked lives under docs/vendor/)
+/microsoft_ai_agent_platform_vi.html
 
 # Admin Console SPA build output (Task 13: go:embed picks this up)
 /admin-console/dist/
