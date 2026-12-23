@@ -1,6 +1,7 @@
 # F17 — Workers + Skills + Model Router (AEGIS Software Factory)
 
-> **Ngày:** 2026-12-21 · **Trạng thái:** Draft for review · **Phase:** F17
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-23.2` · **Impl-Rev:** `2026-12-22 (v1)` · **Phase:** F17
+> **⚠️ Pending Deltas (chưa implement — xem `progress.md` §1.5):** `F17-Δ1` (Broker outbound call trace timeline, §8.2.1 #5) · `F17-Δ2` (Semantic Model Tiers `W16`, §7). **R7:** không sửa `0018_worker_runtime.sql` đã ship; mọi DDL mới đưa vào `0022_f17_f20_zite_deltas.sql`.
 > **Contract anchor:** [2026-12-21-aegis-software-factory-spec-index.md](2026-12-21-aegis-software-factory-spec-index.md) — D1–D7, §3.2, §3.6–3.10.
 > **Phụ thuộc:** F15 (definition + snapshot + validate), F16 (work item, blueprint, stage dispatch). **Migration:** `db/migrations/0018_worker_runtime.sql`.
 > **Chuẩn ngoài:** Open Factory Spec v0.2.0 (OFS) §2, §4, §5.2 + `schemas/worker.schema.json`; Agent Skills `SKILL.md`; Warp `routers/<name>.yaml`.
@@ -37,6 +38,7 @@
 | **W13** | **Tiered Sandbox Isolation & Warm Pool** *(bổ sung 2026-12-22 từ Microsoft AI Agent Platform)*: thêm `x-aegis.isolation` (`container`\|`gvisor`\|`microvm`, default `container`) kế thừa factory→workerDefaults→worker; node-daemon hỗ trợ pre-warmed sandbox pool (`AEGIS_SANDBOX_WARM_POOL_SIZE`, default 0). | Chọn mức cô lập nhẹ nhất đáp ứng rủi ro; giảm cold-start cho stage ngắn/F18 trial; workspace `sovereign` có thể cưỡng chế ≥ `gvisor`. |
 | **W14** | **External Egress Broker & Per-Run Workload Identity** *(bổ sung 2026-12-22)*: tùy chọn `x-aegis.egressBroker` (`enabled`, `injectCredentials`, `enforceNetworkPolicy`). Khi bật, container **không** nhận API key thật mà chỉ nhận short-lived `AEGIS_WORKLOAD_TOKEN` (JWT gắn `run_id`/`authority_chain`) gọi qua host/sidecar broker ngoài sandbox; broker kiểm tra policy + inject credential thật. | Đóng lỗ hổng lộ credential trong sandbox (§11.2.2), giải quyết `mcpServers`/`networkPolicy` per-run (Q5), thay thế xác thực bằng IP container. |
 | **W15** | **Hybrid Local/SLM ↔ Cloud Routing** *(bổ sung 2026-12-22)*: router `x-aegis.rules` hỗ trợ `when.complexity` và target `tier` (`local`\|`cloud`) để phân tuyến tác vụ thường ngày về model cục bộ/VPC và tác vụ phức tạp lên cloud model, ghi `tier` vào `router_decision`. | Cân bằng chất lượng, độ trễ và chi phí token ngay ở tầng router deterministic. |
+| **W16** | **Semantic Model Tiers (`tier:<slug>`)** *(bổ sung 2026-12-23 — Zite `ai-fields`/`model-selection`)*: cho phép `model` dùng bí danh tier ổn định (`tier:local-fast`, `tier:mini`, `tier:pro`, `tier:max`) được map tập trung qua env Gateway `AEGIS_MODEL_TIERS` (JSON `{tier: {engine?, model, tierKind: "local"|"cloud"}}`). | Đổi/nâng cấp model toàn tổ chức tại 1 chỗ khi provider retire model cũ mà không phải sửa từng `worker.md`/`scorer.md`/`ws_fields`. |
 
 ## 3. Hợp đồng Open Factory Spec v0.2.0 ↔ AEGIS
 
@@ -278,7 +280,7 @@ x-aegis:
 1. **RouteInput** = `{stage, taskClass, complexity, workerRole, requestedModel}`; `taskClass` = `StageRequest.TaskClass` (nếu F16 truyền) → stage `x-aegis.taskClass` → `x-aegis.taskClass` hiệu lực (worker ∈ chain factory→workerDefaults→worker) → rỗng; `complexity` = stage `x-aegis.complexity` → hiệu lực worker; `requestedModel` = `harness.model` nếu có, else `StageRequest.ModelHint` (optional, F18 benchmark); worker chỉ trỏ `router:<slug>` thì rỗng.
 2. Nếu có `x-aegis.rules`: duyệt theo thứ tự; rule match khi **mọi** khoá `when` có mặt đều khớp (string exact; list = any-of); **first match thắng**. Workspace chế độ `sovereign` (§0.5) từ chối target có `tier: cloud` (`E_SOVEREIGN_CLOUD_ROUTE_DENIED`).
 3. Không match → `type: complexity`: level = `x-aegis.complexity` (stage → hiệu lực workerDefaults/worker/factory); map `easy/medium/hard → model` (OFS/Warp fallback: easy/hard thiếu → medium; medium thiếu → default; không có level → default). `type: prompt`: → `default` (decision `via:"default"`, `reason:"prompt_classifier_deferred"`).
-4. Target cuối = `{engine: rule.engine > router.engine > worker effective engine, model, reasoningLevel}`. **Không chain**: target `model` bắt đầu `router:` hoặc `auto` → `E0524_ROUTER_TARGET` (OFS: target phải concrete). Thiếu `default`/sai kiểu `routing` → `E0524`/`E0526_ROUTER_RULE_INVALID`.
+4. Target cuối = `{engine: rule.engine > router.engine > worker effective engine, model, reasoningLevel}`. Nếu `model` bắt đầu bằng `tier:` (W16, vd `tier:mini`), Gateway resolve qua bảng `AEGIS_MODEL_TIERS` thành concrete `{engine?, model, tier}` và vẫn áp luật chặn `tier: cloud` trên workspace `sovereign`; tier không tồn tại → `E0524_ROUTER_TARGET`. **Không chain**: target `model` bắt đầu `router:` hoặc `auto` → `E0524_ROUTER_TARGET` (OFS: target phải concrete). Thiếu `default`/sai kiểu `routing` → `E0524`/`E0526_ROUTER_RULE_INVALID`.
 5. **Fallback mặc định** = `default`. Không có fallback im lặng sang model/engine khác khi engine không khả dụng: node thiếu binary/auth → `run.failed` (preflight/auth probe là hint, không gate). Router default sai model → lỗi provider.
 6. **Decision evidence** ghi `worker_invocations.router_decision`: `{router, via:"rule"|"complexity"|"default", ruleIndex, matched, requested:{engine,model}, resolved:{engine,model,reasoningLevel}}`. Không ghi audit_ledger riêng mỗi dispatch (F16 đã ghi work_item_events; nếu lead muốn audit router decision, thêm action `worker.route.selected` — Q9).
 
@@ -324,6 +326,7 @@ type DispatchTask struct {
   2. Container **không** nhận API key thật qua `pickEngineEnv`; chỉ nhận `AEGIS_BROKER_URL` (host/sidecar Unix socket hoặc loopback proxy ngoài sandbox) + `AEGIS_WORKLOAD_TOKEN` (dummy/session token).
   3. Broker xác thực `AEGIS_WORKLOAD_TOKEN` (thay cho IP container), cưỡng chế `networkPolicy` + `mcpServers` allowlist + DLP check (chặn exfiltration), rồi tự inject credential thật (`authEnvFor(engine)`) trước khi forward ra LLM/MCP/GitHub.
   4. Mọi request bị broker chặn đều ghi audit `egress.broker.denied` kèm `run_id` và `authority_chain`.
+  5. *(Bổ sung 2026-12-23 — Zite observability)* Mọi outbound call đi qua broker (LLM/MCP/HTTP) ghi bản ghi trace nhẹ `{run_id, stage_run_id, target_host, method, status_code, duration_ms, blocked}` (không lưu secret/body nhạy cảm) để hiển thị thành timeline trên trang chi tiết run History.
 
 ### 8.3. Budget
 

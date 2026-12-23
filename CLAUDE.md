@@ -42,3 +42,12 @@ This project is indexed by GitNexus as **AEGIS** (3501 symbols, 8228 relationshi
 | Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus/gitnexus-cli/SKILL.md` |
 
 <!-- gitnexus:end -->
+
+## Spec-Driven Implementation Protocol (F15–F21)
+
+When implementing or reviewing Software Factory phases (F15–F21):
+
+1. **Always check the Spec Delta Queue first:** Read `docs/superpowers/specs/2026-12-22-aegis-software-factory-progress.md` (**§1** and **§1.5 Spec Delta Queue**) before assuming a phase is complete.
+2. **Compare `Spec-Rev` vs `Impl-Rev`:** Every updated spec declares `Spec-Rev` and `Impl-Rev` plus a `⚠️ Pending Deltas` block at the top of the file. Whenever `Spec-Rev > Impl-Rev`, implement all listed pending delta IDs (`F17-Δ*`, `F19-Δ*`, `F20-Δ*`, etc.) and their tests.
+3. **Never edit shipped migrations (R7):** Migrations `0005`–`0021` are shipped and checksum-verified in Postgres. Any DDL for post-v1 spec deltas MUST go into a new up-only migration (`0022_f17_f20_zite_deltas.sql` for F17–F20 deltas, `0023_workspace_apps_workflows.sql` for F21).
+4. **Close the loop after coding:** After implementing and verifying a delta/phase (`go test ./...`, `make lint`), update `Impl-Rev` in the spec header, remove completed items from its `Pending Deltas` line, and mark the row `✅` in `docs/superpowers/specs/2026-12-22-aegis-software-factory-progress.md` (§1 & §1.5).

@@ -31,7 +31,9 @@ Chuyển AEGIS từ "gateway điều phối agent run" thành **Platform Softwar
 | F17 | `docs/superpowers/specs/2026-12-21-aegis-f17-workers-skills-router-design.md` | Workers, skills, model router | `0018_worker_runtime.sql` | F15, F16 |
 | F18 | `docs/superpowers/specs/2026-12-21-aegis-f18-scorers-benchmarks-design.md` | Scorers + Benchmarks | `0019_scorers_benchmarks.sql` | F16, F17 |
 | F19 | `docs/superpowers/specs/2026-12-21-aegis-f19-integrations-automations-design.md` | Integrations + event automations + Factory endpoints/MCP | `0020_automation_triggers.sql` | F16 |
-| F20 | `docs/superpowers/specs/2026-12-21-aegis-f20-self-improvement-metrics-design.md` | Self-improvement + metrics + artifacts/preview | `0021_self_improvement.sql` | F18, F19 |
+| F20 | `docs/superpowers/specs/2026-12-21-aegis-f20-self-improvement-metrics-design.md` | Self-improvement + metrics + artifacts/preview | `0021_self_improvement.sql` (+ `0022` Δ) | F18, F19 |
+| F17–F20 Δ | *Spec Delta Queue trong `progress.md` §1.5* | Post-v1 Zite addenda (`F17-Δ1..Δ2`, `F19-Δ1..Δ2`, `F20-Δ1`) — giữ nguyên migration đã ship (R7) | `0022_f17_f20_zite_deltas.sql` | F17–F20 v1 |
+| F21 | `docs/superpowers/specs/2026-12-23-aegis-f21-workspace-apps-workflows-design.md` | Workspace Business Systems (Zite-inspired): 3-tier integrations, 4 agent modes, Dynamic DB + Formula/Lookup/Rollup/Auto-ID + AI fields (`test-sample`), Named/Safety Backups, Safe Clone, `db_change` & outbound webhooks, Security Scan, Preview proxy | `0023_workspace_apps_workflows.sql` | F15–F20 + `0022` |
 
 ## 3. Hợp đồng dùng chung (normative)
 
@@ -113,6 +115,8 @@ Một definition dùng một gốc duy nhất: `workers/` (hiện hành) hoặc 
 | F18 | `0019_scorers_benchmarks.sql` | `scorer_results`, `benchmark_suites`, `benchmark_tasks`, `benchmark_trials` |
 | F19 | `0020_automation_triggers.sql` | mở rộng `automations` (factory_id, filters, target) + `integration_deliveries` |
 | F20 | `0021_self_improvement.sql` | `improvement_proposals`, `metrics_snapshots` (+ `artifacts` nếu F20 sở hữu) |
+| F17–F20 Δ | `0022_f17_f20_zite_deltas.sql` | `principal_spend_limits`, cột bổ sung (`skip_reason`, `is_test`, `purged_at`, broker call traces) — không sửa `0016`–`0021` (R7) |
+| F21 | `0023_workspace_apps_workflows.sql` | `org_connections`, `workspace_connections`, `ws_tables`, `ws_fields`, `ws_records`, `ws_change_outbox`, `ws_db_snapshots`, `outbound_webhooks`, `workspace_security_scans`, `security_findings` |
 
 Quy tắc migration: filename `[0-9]{4}_*.sql`, up-only, mỗi file một transaction, không sửa file đã ship (R7). Migration mới phải tự đủ (không phụ thuộc file mới song song).
 
@@ -247,6 +251,10 @@ F15 → F16 → (F17 song song F18) → F19 → F20. Mỗi phase spec tự chứ
 | R30 | Khi `x-aegis.egressBroker.enabled=true`, container không nhận API key thật (chỉ nhận short-lived `AEGIS_WORKLOAD_TOKEN`) và `isolation` không bị downgrade âm thầm | (F17 test) |
 | R31 | Khi `x-aegis.selfImprovement.regressionGate.enabled=true`, proposal fail benchmark/regression bị chặn mở PR/proposal (`regression_gate_failed`) | (F20 test) |
 | R32 | Mọi outbound reply qua `internal/redact` và mọi tx ghi F19 set `application_name` + `aegis.authority_chain` với admission control cap | (F19 test) |
+| R33 | 3-tier integrations (`org_connections` → `workspace_connections`): API/App/Factory không trả plaintext secret; non-admin không cấp được connection sang workspace khác | (F21 test) |
+| R34 | Security Scan chạy với `profile: readonly`; `fix` tạo work item qua `workitem.Service.Create`; `ignore` bắt buộc `reason` + audit ledger | (F21 test) |
+| R35 | Agent Mode presets (`chat|plan|build|auto`): `chat`/`plan` không ghi worktree; `auto` vẫn bắt buộc Approval Broker cho `destructive` (S4/S7) | (F21 test) |
+| R36 | Safe Import/Clone & Restore: mọi automation từ import/clone mặc định `enabled=false` (`unpublished`); mọi DB restore phải chụp `pre_restore_safety` trước khi ghi đè; `principal_spend_limits = 0` chặn chi tiêu AI mới ngay lập tức | (F19/F20/F21 test) |
 
 ### 5.4. Follow-up (không chặn review)
 

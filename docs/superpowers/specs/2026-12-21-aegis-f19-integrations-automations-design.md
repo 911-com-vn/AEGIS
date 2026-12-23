@@ -1,6 +1,7 @@
 # F19 — Integrations + Automations (event-driven) + Factory endpoints/MCP
 
-> **Ngày:** 2026-12-21 · **Trạng thái:** Draft for review (spec, chưa phải plan triển khai)
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-23.2` · **Impl-Rev:** `2026-12-22 (v1)` · **Phase:** F19
+> **⚠️ Pending Deltas (chưa implement — xem `progress.md` §1.5):** `F19-Δ1` (Automation DX `D19.11`: `/fire` `mode=test`/`use_last_delivery`/`skip_waits`/`resume_from_stage`, `skip_reason`, `paused_connection`, cron timezone, `db_change`) · `F19-Δ2` (Safe Import/Clone Unpublished `D19.12`). **R7:** không sửa `0020_automation_triggers.sql` đã ship; mọi DDL bổ sung đưa vào `0022_f17_f20_zite_deltas.sql`.
 > **Contract anchor:** [spec index](./2026-12-21-aegis-software-factory-spec-index.md) — D1–D7, §3; direction: [aegis-software-factory-direction.md](../../architecture/aegis-software-factory-direction.md)
 > **Phụ thuộc:** F15 (`0016`), F16 (`0017`), F17 (`0018`), F13 (`0015`); F20 dùng lại PR event của F19
 > **Migration:** `db/migrations/0020_automation_triggers.sql` (up-only, một transaction; **không sửa** `0015_automations.sql` — R7)
@@ -47,6 +48,8 @@
 | D19.8 | Factory MCP tool: args/result khớp F15/F16; qua PolicyGate (R13) + workspace theo principal; tool **visible** trong `tools/list`. | `factory_mcp_policy_test.go` |
 | D19.9 | *(Bổ sung 2026-12-22 — Microsoft Network/DB)* **Outbound Egress/DLP Gate & Workload Attribution:** mọi outbound call của adapter (`Reply`, GitHub PR/comment) phải qua `internal/redact` (chặn rò secret/PII) và gắn header/metadata truy vết (`X-AEGIS-Work-Item`, `X-AEGIS-Authority-Chain-Hash`). | `reply_egress_redaction_test.go` |
 | D19.10 | *(Bổ sung 2026-12-22 — Microsoft Database)* **DB Admission Control & Per-Agent Session Attribution:** fan-out webhook/automation có trần đồng thời (`AEGIS_INTEGRATION_MAX_CONCURRENT_FANOUT`, default 20) + `statement_timeout` per-workspace để chống nghẽn PostgreSQL primary; mọi tx ghi DB set `SET LOCAL application_name = 'aegis:<source>:<id>'` và `SET LOCAL aegis.authority_chain = ...` để truy vết trực tiếp trong log Postgres. | `db_admission_control_test.go` |
+| D19.11 | *(Bổ sung 2026-12-23 — Zite Automations)* **Automation DX (`test run`, `skip_reason`, `paused_connection`, `resume_from_stage`):** (a) `POST .../automations/{id}/fire` hỗ trợ `mode: "test"`, `use_last_delivery`, `sample_payload`, `skip_waits` (gắn cờ test, không tính vào metrics prod); (b) delivery/run bị bỏ qua phải ghi rõ `skip_reason` (`bot_filtered`, `label_mismatch`, `connection_missing`…); (c) mất credential/connection (từ F21 `org_connections`) chuyển automation sang `last_status='paused_connection'` (tự phục hồi khi reconnect + `Try again`); (d) retry work item hỗ trợ `resume_from_stage` tái sử dụng output stage đã `succeeded` (gắn nhãn `reused: true`). | `automation_dx_test.go` |
+| D19.12 | *(Bổ sung 2026-12-23 — Zite Safe Clone/Import)* **Automation từ template/import mặc định `Unpublished`:** khi materialize automation từ bản import/clone Workspace hoặc Solution template mới (F15/F21), mọi hàng `automations` mặc định `enabled=false` và `last_status='unpublished'` cho tới khi admin xác nhận connections và bấm Publish tường minh — tránh tự bắn email/webhook ngoài ý muốn ngay khi vừa import. | `automation_safe_import_test.go` |
 
 ## 2. Open Factory Spec v0.2.0 — mapping (D1)
 
@@ -239,7 +242,8 @@ Verify theo pattern `approval.WebhookVerifier` (`internal/approval/notifier.go:6
 | linear | `issue_created`, `issue_labeled`, `issue_assigned`, `issue_state_changed`, `comment_created`, `agent_session_created` | `team_ids` (`teams`), `project_ids` (`projects`), `labels`, `state_ids` (`states`), `assignee_ids`, `creator_ids`, `mentioned_user_ids`, `issue_ids` (`issues`), `keywords` |
 | slack | `app_mentioned`, `message_dm`, `message_channel`, `reaction_added`, `member_joined_channel` | `channels`, `authors`, `keywords`, `emojis`, `members` |
 | webhook | `received` | `webhook_ids` (đúng 1 tên webhook), `payload` (JSON pattern) |
-| schedule | `cron_fired` | `schedule` (không filter) |
+| schedule | `cron_fired` | `schedule` (timezone optional, default `UTC`; không filter) |
+| db_change *(F21)* | `record_inserted`, `record_updated`, `record_deleted` | `table`, `fields_changed`, `op` (đọc từ `ws_change_outbox` của F21) |
 
 *`repos` bắt buộc với mọi GitHub event. Raw→canonical: GitHub `issues.opened→issue_created`, `issues.labeled→issue_labeled`, `pull_request.opened→pull_request_opened`, `pull_request.closed` + `merged`→`pull_request_merged`/`pull_request_closed`, `pull_request_review.submitted→pull_request_review_submitted`, `issue_comment.created→issue_comment_created`, `workflow_run.completed→workflow_run_completed`, `status→commit_status`; Linear `type:Issue|Comment` + `action`; Slack `event.type`. F20 đọc `integration_deliveries` (mọi delivery kể cả không match automation đều có dòng).
 
@@ -304,7 +308,8 @@ Derive từ active definition snapshot (F15): `integrations[]` + `codeForges[]` 
 ### 6.4 Bổ sung route (ngoài bảng anchor — nêu rõ là bổ sung)
 
 - `GET /api/v1/factories/{id}/integrations/deliveries?source=&status=&since=&limit=` — delivery ledger (bỏ `payload`; `include_payload=true` chỉ admin, đã redact); trả `{items:[{id,source,delivery_id,event_kind,signature_ok,received_at,processed,process_status,work_item_id,work_item_ids,error}],next_cursor}`.
-- `POST /api/v1/factories/{id}/automations/{automation_id}/fire` — test fire thủ công (enabled only; body `{delivery_key?}`); synthetic delivery id `manual:<automation_id>:<key|ulid>`; trả `{fired:1,work_item_ids:[…]}` hoặc `{fired:0}` khi trùng. 404 automation ngoài factory; 409 disabled.
+- `POST /api/v1/factories/{id}/automations/{automation_id}/fire` — test fire thủ công (enabled only; body `{delivery_key?, mode?: "live"|"test", use_last_delivery?: bool, sample_payload?: object, skip_waits?: bool, resume_from_stage?: string}`); synthetic delivery id `manual:<automation_id>:<key|ulid>`; khi `use_last_delivery=true` tự lấy payload của delivery thật gần nhất; `mode="test"` bỏ qua tính vào metrics sản xuất F20 và đánh dấu `is_test=true` (cảnh báo UI: có thể tác động dữ liệu thật trừ khi chạy `readonly`). Trả `{fired:1,work_item_ids:[…],mode,reused_stages?:[]}` hoặc `{fired:0}` khi trùng. 404 automation ngoài factory; 409 disabled.
+- **Outbound Webhooks (n8n / Make / Zapier):** xem F21 §5.4 (`outbound_webhooks` ký HMAC `X-AEGIS-Signature: v1=`, chặn SSRF). F19 không tự viết 60+ native connector trong v1; các nền tảng automation ngoài nối vào qua `POST /api/v1/webhooks/{source}` và nhận event ra qua F21 outbound webhook.
 - F13 routes `/api/v1/automations*` (`internal/router/automation_routes.go`) **giữ nguyên**, không đổi contract.
 
 **Source/source_ref canonical (JSON object — `work_items.source_ref`):** `github` `{"provider":"github","repo":"owner/repo","number":123,"kind":"issue|pr","url":"…"}` · `linear` `{"provider":"linear","issue_id":"…","identifier":"ENG-42","team_id":"…","url":"…"}` · `slack` `{"provider":"slack","channel":"C…","thread_ts":"…","team_id":"…"}` · `webhook` `{"provider":"webhook","name":"sentry","delivery_id":"…"}` · `cron` `{"provider":"cron","automation_id":"aut_…","occurrence":"…"}` · `api|mcp` object tuỳ caller. F19 đính kèm `automation_id`, `automation_name`, `trigger_index`, `delivery_id` vào object nguồn (attribution; F16 lưu nguyên JSONB). Adapter reply chỉ hỗ trợ `github|linear|slack`; còn lại `skipped`.
@@ -424,7 +429,7 @@ Audit `audit.Ledger.Append` (`internal/audit/ledger.go`): `integration.webhook.r
 4. **F16/F15 contract đã chốt (2026-12-21):** F19 align §6.1/§6.6 theo F16 §7–§8 & F15 §9 (`body`, `start_stage`, `source_ref` object, DB unique idempotency, `OnMergeNotification` seam). Còn mở: capability scope names (F16 mới enforce PolicyGate + workspace) và map `target_worker`→`start_stage` (§6.1); lead chốt.
 5. **PR link:** F20 đã chốt artifact `pr_link` meta `{url,repo,number,branch,head_sha}` + fallback branch `aegis/wi_<id>`/trailer — F19 dùng đúng thứ tự §7.3; vẫn cần thống nhất thực thể tạo `pr_link` (stage output hay F20 API).
 6. **Retention/PII:** payload webhook chứa nội dung người dùng; default 30 ngày có hợp lý không, có cần workspace setting? Payload của delivery lỗi chữ ký có nên lưu không (hiện không lưu).
-7. **Auto-disable khi dispatch lỗi liên tiếp:** F13 interval có quy tắc 3 lần → disable + escalation; F19 event delivery đề xuất chỉ `failed` + alert, không tự disable automation (lỗi một delivery không nên tắt cả route). Cần chốt.
+7. **Auto-disable khi mất connection / lỗi liên tiếp:** *(đã cập nhật 2026-12-23 theo Zite)* Khi lỗi do mất credential/kết nối (`org_connections` hết hạn/revoked từ F21), tạm chuyển automation sang `last_status='paused_connection'` (giữ `enabled=true` ở definition để user *Reconnect → Try again* không cần sửa git). Lỗi delivery ngẫu nhiên vẫn giữ `failed` + alert, không tự disable route.
 8. **Policy/scope:** thêm rule allow cho 5 tool mới vào `deploy/aegis_permissions.yaml` (F15/F16 cũng nêu); capability scope names (`factory.read`, `work_item.*`) là đề xuất F19, chưa có trong F16 — lead chốt có enforce không. Automation writes: v1 chỉ qua definition apply (API read-only + fire/manual).
 
 ## 12. Cross-phase contract
