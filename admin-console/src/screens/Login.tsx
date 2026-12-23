@@ -12,27 +12,53 @@ export default function Login() {
   const navigate = useNavigate();
   const location = useLocation();
   const [devToken, setDevToken] = useState('');
+  const [oidcError, setOidcError] = useState<string | null>(null);
+  const [oidcLoading, setOidcLoading] = useState(false);
+  const [devOpen, setDevOpen] = useState(false);
+
+  const fromState = (location.state as { from?: string } | null)?.from;
+  const targetPath =
+    fromState && fromState.startsWith('/admin/') && !fromState.startsWith('/admin/login')
+      ? fromState
+      : '/admin/approvals';
 
   useEffect(() => {
     if (useAuthStore.getState().token) {
-      navigate('/admin/approvals', { replace: true });
+      navigate(targetPath, { replace: true });
       return;
     }
     // If the user already has a session (e.g. after silent renew),
     // skip the login and route to the home.
-    userManager.getUser().then((user) => {
-      if (user && !user.expired) {
-        useAuthStore.getState().setToken(
-          user.access_token ?? null,
-          user.profile?.email ?? null,
-        );
-        navigate('/admin/approvals', { replace: true });
-      }
-    });
-  }, [navigate]);
+    userManager
+      .getUser()
+      .then((user) => {
+        if (user && !user.expired) {
+          useAuthStore.getState().setToken(
+            user.access_token ?? null,
+            user.profile?.email ?? null,
+          );
+          navigate(targetPath, { replace: true });
+        }
+      })
+      .catch(() => {
+        // Ignore discovery/storage errors on initial check
+      });
+  }, [navigate, targetPath]);
 
   async function startLogin() {
-    await userManager.signinRedirect({ state: location.pathname });
+    setOidcError(null);
+    setOidcLoading(true);
+    try {
+      await userManager.signinRedirect({ state: targetPath });
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
+      setOidcError(
+        `OIDC sign-in failed (${detail}). Ensure Keycloak/OIDC is running (or pass ?authority=...) — or use Bearer token (dev) below.`,
+      );
+      setDevOpen(true);
+    } finally {
+      setOidcLoading(false);
+    }
   }
 
   function applyDevToken(e: React.FormEvent) {
@@ -41,7 +67,7 @@ export default function Login() {
     if (!tok) return;
     window.sessionStorage.setItem('aegis.dev.token', tok);
     useAuthStore.getState().setToken(tok, 'dev@local');
-    navigate('/admin/approvals', { replace: true });
+    navigate(targetPath, { replace: true });
   }
 
   return (
@@ -52,8 +78,22 @@ export default function Login() {
           Sign in with your AEGIS identity to manage approvals, principals,
           workspaces, nodes, and audit.
         </p>
-        <Button onClick={startLogin} className="w-full">Sign in</Button>
-        <details className="text-left border border-border rounded-md p-3 text-sm">
+        <Button onClick={startLogin} disabled={oidcLoading} className="w-full">
+          {oidcLoading ? 'Redirecting…' : 'Sign in'}
+        </Button>
+        {oidcError ? (
+          <div
+            role="alert"
+            className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-left text-xs text-destructive"
+          >
+            {oidcError}
+          </div>
+        ) : null}
+        <details
+          open={devOpen}
+          onToggle={(e) => setDevOpen(e.currentTarget.open)}
+          className="text-left border border-border rounded-md p-3 text-sm"
+        >
           <summary className="cursor-pointer text-muted-foreground">
             Sign in with Bearer token (dev)
           </summary>

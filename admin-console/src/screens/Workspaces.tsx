@@ -1,16 +1,18 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { listWorkspaces, registerWorkspace } from '~/api/workspaces';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
 import { Badge } from '~/components/ui/badge';
+import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 
 const DATASOURCES = ['pg-main', 'mysql-billing', 's3-archive', 'bigquery-warehouse'];
 
 export default function Workspaces() {
   const qc = useQueryClient();
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error: loadError } = useQuery({
     queryKey: ['workspaces'],
     queryFn: listWorkspaces,
   });
@@ -36,6 +38,7 @@ export default function Workspaces() {
   }
 
   if (isLoading) return <p className="text-muted-foreground">Loading workspaces…</p>;
+  if (loadError) return <QueryErrorBanner resource="workspaces" error={loadError} />;
   const items = data?.items ?? [];
 
   return (
@@ -49,6 +52,7 @@ export default function Workspaces() {
               <th className="px-3 py-2">ID</th>
               <th className="px-3 py-2">Display name</th>
               <th className="px-3 py-2">DataSource</th>
+              <th className="px-3 py-2 text-right">Apps</th>
             </tr>
           </thead>
           <tbody>
@@ -57,6 +61,11 @@ export default function Workspaces() {
                 <td className="px-3 py-2"><code>{w.id}</code></td>
                 <td className="px-3 py-2">{w.display_name}</td>
                 <td className="px-3 py-2"><Badge variant="outline">{w.datasource_id}</Badge></td>
+                <td className="px-3 py-2 text-right">
+                  <Link className="text-primary underline" to={`/admin/workspaces/${w.id}/apps`}>
+                    Apps &amp; Data
+                  </Link>
+                </td>
               </tr>
             ))}
           </tbody>

@@ -6,7 +6,10 @@ export const queryClient = new QueryClient({
     queries: {
       staleTime: 30_000,
       retry: (failureCount, error) => {
-        if (error instanceof ApiError && (error.isUnauthorized || error.isForbidden)) {
+        if (
+          error instanceof ApiError &&
+          (error.isUnauthorized || error.isForbidden || error.status === 404)
+        ) {
           return false;
         }
         return failureCount < 2;

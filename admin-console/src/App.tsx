@@ -15,6 +15,8 @@ import LoginCallback from '~/screens/LoginCallback';
 import FactoryMetrics from '~/screens/FactoryMetrics';
 import FactoryImprovements from '~/screens/FactoryImprovements';
 import WorkspaceApps from '~/screens/WorkspaceApps';
+import Factories from '~/screens/Factories';
+import NotFound from '~/screens/NotFound';
 
 const router = createBrowserRouter([
   { path: '/admin/login', element: <Login /> },
@@ -23,6 +25,7 @@ const router = createBrowserRouter([
   {
     path: '/admin',
     element: <AppShell />,
+    errorElement: <NotFound />,
     children: [
       { index: true, element: <Approvals /> },
       { path: 'approvals', element: <Approvals /> },
@@ -32,11 +35,14 @@ const router = createBrowserRouter([
       { path: 'workspaces', element: <Workspaces /> },
       { path: 'nodes', element: <Nodes /> },
       { path: 'audit', element: <Audit /> },
+      { path: 'factories', element: <Factories /> },
       { path: 'factories/:id/metrics', element: <FactoryMetrics /> },
       { path: 'factories/:id/improvements', element: <FactoryImprovements /> },
       { path: 'workspaces/:id/apps', element: <WorkspaceApps /> },
+      { path: '*', element: <NotFound /> },
     ],
   },
+  { path: '*', element: <NotFound /> },
 ]);
 
 export default function App() {

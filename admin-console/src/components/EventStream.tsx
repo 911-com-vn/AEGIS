@@ -2,9 +2,24 @@ import { useEffect, useRef, useState } from 'react';
 import { EventDedup } from '~/lib/event-dedup';
 
 export interface SSEEvent {
+  seq?: number;
   type: string;
-  ts: string;
-  data: unknown;
+  ts?: string;
+  occurred_at?: string;
+  data?: unknown;
+  line?: string;
+  text?: string;
+  delta?: string;
+  detail?: string;
+  status?: string;
+  error?: string;
+  engine?: string;
+  tool?: string;
+  input?: string;
+  exit_code?: number;
+  attempts?: number;
+  messages?: Array<{ role?: string; content?: unknown }>;
+  [key: string]: unknown;
 }
 
 interface EventStreamProps {
@@ -16,61 +31,128 @@ interface EventStreamProps {
 // per spec). Buffers up to MAX events for the parent to render.
 const MAX = 500;
 
+const EVENT_TYPES = [
+  // Catch-all for unnamed SSE messages
+  'message',
+  // Native node-daemon envelope event types
+  'auth_probe',
+  'stdout',
+  'stderr',
+  'started',
+  'completed',
+  'failed',
+  'cancelled',
+  'orphaned',
+  'retry',
+  'recovery',
+  // Namespaced run.* event types
+  'run.started',
+  'run.output.delta',
+  'run.tool.invoked',
+  'run.approval.requested',
+  'run.approval.decided',
+  'run.note',
+  'run.output.collapsed',
+  'run.completed',
+  'run.failed',
+  'run.cancelled',
+];
+
+function formatTime(e: SSEEvent): string {
+  const raw = e.ts || e.occurred_at;
+  if (!raw) return '—';
+  const ms = Date.parse(raw);
+  if (Number.isNaN(ms)) return '—';
+  return new Date(ms).toLocaleTimeString();
+}
+
+function renderEventBody(e: SSEEvent): string {
+  if (e.tool) {
+    return e.input ? `${e.tool} ${e.input}` : e.tool;
+  }
+  if (typeof e.line === 'string' && e.line.length > 0) return e.line;
+  if (typeof e.text === 'string' && e.text.length > 0) return e.text;
+  if (typeof e.delta === 'string' && e.delta.length > 0) return e.delta;
+  if (Array.isArray(e.messages) && e.messages.length > 0) {
+    return e.messages
+      .map((m) => {
+        const role = m?.role ? `${m.role}: ` : '';
+        const content = typeof m?.content === 'string' ? m.content : JSON.stringify(m?.content ?? '');
+        return role + content;
+      })
+      .join('\n');
+  }
+  if (e.error) return `error: ${e.error}`;
+  if (e.detail) return e.status ? `${e.status} — ${e.detail}` : e.detail;
+  if (e.data !== undefined) {
+    return typeof e.data === 'string' ? e.data : JSON.stringify(e.data);
+  }
+  const summary: Record<string, unknown> = {};
+  for (const k of ['engine', 'status', 'exit_code', 'attempts', 'direction', 'turn_id']) {
+    if (e[k] !== undefined) summary[k] = e[k];
+  }
+  return Object.keys(summary).length > 0 ? JSON.stringify(summary) : JSON.stringify(e);
+}
+
 export function EventStream({ url, onEvent }: EventStreamProps) {
   const [, setTick] = useState(0);
   const eventsRef = useRef<SSEEvent[]>([]);
   // F-learnings Task 6: a fresh dedup per stream - reconnect replays the
   // hub tail (R2), so duplicate events must not render twice.
-
-  // New EventDedup per url so a stream switch starts clean.
   const dedupRef = useRef(new EventDedup());
+
   useEffect(() => {
+    eventsRef.current = [];
     dedupRef.current = new EventDedup();
-  }, [url]);
-  useEffect(() => {
+    setTick((n) => n + 1);
+
     const es = new EventSource(url);
-    // The gateway frames every event with an `event:` line (run.output.delta,
-    // run.completed, ...), and the browser dispatches NAMED events to
-    // per-type listeners — `onmessage` only fires for events WITHOUT an
-    // `event:` field. Listen to the envelope's event types explicitly; the
-    // type is also carried in the JSON payload, so unknown future types fall
-    // into the catch-all 'message' listener via the same path.
+    // The gateway frames every event with an `event:` line (`auth_probe`,
+    // `stdout`, `completed`, `run.output.delta`, ...), and the browser
+    // dispatches NAMED events only to matching addEventListener handlers.
     const onEvt = (ev: MessageEvent) => {
       try {
-        const e = JSON.parse(ev.data) as SSEEvent;
-        if (!dedupRef.current.accept(e)) return; // replayed event (R2 tail) - skip
-        eventsRef.current.push(e);
+        const parsed = JSON.parse(ev.data) as SSEEvent;
+        const normalized: SSEEvent = {
+          ...parsed,
+          type: parsed.type || ev.type || 'message',
+          ts: parsed.ts || parsed.occurred_at || '',
+        };
+        if (!dedupRef.current.accept({
+          seq: normalized.seq,
+          type: normalized.type,
+          ts: normalized.ts || '',
+          data: normalized.data ?? normalized.line ?? normalized.messages ?? normalized.status,
+        })) {
+          return;
+        }
+        eventsRef.current.push(normalized);
         if (eventsRef.current.length > MAX) eventsRef.current = eventsRef.current.slice(-MAX);
         setTick((n) => n + 1);
-        onEvent?.(e);
+        onEvent?.(normalized);
       } catch {
         // ignore non-JSON keepalives
       }
     };
-    const TYPES = [
-      'run.started', 'run.output.delta', 'run.tool.invoked',
-      'run.approval.requested', 'run.approval.decided', 'run.note',
-      'run.output.collapsed', 'run.completed', 'run.failed', 'run.cancelled',
-    ];
-    TYPES.forEach((t) => es.addEventListener(t, onEvt as EventListener));
+    EVENT_TYPES.forEach((t) => es.addEventListener(t, onEvt as EventListener));
     es.onerror = () => {
-      // EventSource auto-reconnects; close on hard failure after a few
-      // attempts by leaving the listener attached — callers see a duplicate
-      // event count via the rate.
+      // EventSource auto-reconnects natively.
     };
     return () => es.close();
   }, [url, onEvent]);
 
   return (
-    <div className="rounded-md border border-border bg-muted/30 p-3 text-xs font-mono h-80 overflow-y-auto">
+    <div className="rounded-md border border-border bg-muted/30 p-3 text-xs font-mono h-[28rem] overflow-y-auto">
       {eventsRef.current.length === 0 ? (
         <p className="text-muted-foreground">Waiting for events…</p>
       ) : (
         eventsRef.current.map((e, i) => (
-          <div key={i} className="border-b border-border/40 py-1">
-            <span className="text-muted-foreground">{new Date(e.ts).toLocaleTimeString()}</span>{' '}
-            <span className="text-foreground">{e.type}</span>
-            <pre className="ml-4 text-muted-foreground">{JSON.stringify(e.data)}</pre>
+          <div key={e.seq ?? i} className="border-b border-border/40 py-1.5">
+            <span className="text-muted-foreground">{formatTime(e)}</span>{' '}
+            <span className="font-semibold text-foreground">{e.type}</span>
+            <pre className="ml-4 whitespace-pre-wrap break-words text-muted-foreground">
+              {renderEventBody(e)}
+            </pre>
           </div>
         ))
       )}

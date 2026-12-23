@@ -5,6 +5,32 @@ export const listRuns = () => apiFetch<ListResponse<RunSummary>>(api('/runs'));
 
 export const getRun = (id: string) => apiFetch<RunSummary>(api('/runs/' + id));
 
+export interface DispatchRunInput {
+  workspace_id: string;
+  engine: string;
+  prompt: string;
+  profile?: string;
+  session_id?: string;
+  task_id?: string;
+  budget_usd?: number;
+}
+
+export interface DispatchRunResponse {
+  run_id: string;
+  task_id?: string;
+  status: string;
+  lane?: string;
+}
+
+export const dispatchRun = (input: DispatchRunInput) => {
+  const idem = `ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  return apiFetch<DispatchRunResponse>(api('/runs'), {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idem },
+    body: JSON.stringify(input),
+  });
+};
+
 // runStreamURL feeds a browser EventSource, which cannot set headers — the
 // gateway accepts the bearer in the access_token query parameter, so the
 // live SSE stream authenticates the same way the REST calls do.

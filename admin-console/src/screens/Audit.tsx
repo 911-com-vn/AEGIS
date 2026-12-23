@@ -5,6 +5,7 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { EmptyState } from '~/components/EmptyState';
+import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 
 function OutcomeBadge({ o }: { o: 'ok' | 'deny' | 'error' }) {
   if (o === 'ok') return <Badge variant="success">ok</Badge>;
@@ -15,12 +16,22 @@ function OutcomeBadge({ o }: { o: 'ok' | 'deny' | 'error' }) {
 export default function Audit() {
   const [q, setQ] = useState({ q: '', actor: '', workspace: '', since: '', until: '' });
   const [submitted, setSubmitted] = useState(q);
-  const { data, isLoading, isFetching } = useQuery({
+  const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: ['audit', submitted],
     queryFn: () => searchAudit(submitted),
   });
   function search() {
-    setSubmitted({ ...q });
+    const same =
+      q.q === submitted.q &&
+      q.actor === submitted.actor &&
+      q.workspace === submitted.workspace &&
+      q.since === submitted.since &&
+      q.until === submitted.until;
+    if (same) {
+      void refetch();
+    } else {
+      setSubmitted({ ...q });
+    }
   }
   const items = data?.items ?? [];
   return (
@@ -47,7 +58,8 @@ export default function Audit() {
       </div>
 
       {isLoading ? <p className="text-muted-foreground">Loading…</p> : null}
-      {!isLoading && items.length === 0 ? <EmptyState message="No matching events." /> : null}
+      {error ? <div className="mb-4"><QueryErrorBanner resource="audit events" error={error} /></div> : null}
+      {!isLoading && !error && items.length === 0 ? <EmptyState message="No matching events." /> : null}
 
       <div className="rounded-md border border-border overflow-hidden">
         <table className="w-full text-sm">

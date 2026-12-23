@@ -1,8 +1,13 @@
-import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { listRuns } from '~/api/runs';
+import { useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { dispatchRun, listRuns } from '~/api/runs';
 import { Badge } from '~/components/ui/badge';
+import { Button } from '~/components/ui/button';
+import { Input } from '~/components/ui/input';
+import { Label } from '~/components/ui/label';
 import { EmptyState } from '~/components/EmptyState';
+import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import type { RunStatus } from '~/api/types';
 
 function StatusBadge({ status }: { status: RunStatus }) {
@@ -23,44 +28,209 @@ function StatusBadge({ status }: { status: RunStatus }) {
   }
 }
 
+const SAMPLE_PROMPT =
+  'Inspect /app/workspaces: read cmd/gatewayd/main.go and internal/router/http_router.go. Respond in Vietnamese with: (1) main /api/v1 route groups, (2) how auth & audit middleware work, and (3) 3 concrete security/reliability improvements.';
+
 export default function Runs() {
-  const { data, isLoading } = useQuery({
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const { data, isLoading, error } = useQuery({
     queryKey: ['runs'],
     queryFn: listRuns,
     refetchInterval: 10_000,
   });
-  if (isLoading) return <p className="text-muted-foreground">Loading runs…</p>;
+
+  const [workspaceId, setWorkspaceId] = useState('ws_default');
+  const [engine, setEngine] = useState('claude');
+  const [profile, setProfile] = useState('readonly');
+  const [budgetUsd, setBudgetUsd] = useState('1.5');
+  const [sessionId, setSessionId] = useState('');
+  const [taskId, setTaskId] = useState('');
+  const [prompt, setPrompt] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const create = useMutation({
+    mutationFn: dispatchRun,
+    onSuccess: (res) => {
+      setFormError(null);
+      setPrompt('');
+      void qc.invalidateQueries({ queryKey: ['runs'] });
+      navigate(`/admin/runs/${res.run_id}`);
+    },
+    onError: (e: unknown) => {
+      setFormError(e instanceof Error ? e.message : String(e));
+    },
+  });
+
+  function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const p = prompt.trim();
+    if (!p) {
+      setFormError('Prompt is required.');
+      return;
+    }
+    const budget = parseFloat(budgetUsd);
+    create.mutate({
+      workspace_id: workspaceId.trim() || 'ws_default',
+      engine,
+      prompt: p,
+      ...(profile ? { profile } : {}),
+      ...(sessionId.trim() ? { session_id: sessionId.trim() } : {}),
+      ...(taskId.trim() ? { task_id: taskId.trim() } : {}),
+      ...(Number.isFinite(budget) && budget > 0 ? { budget_usd: budget } : {}),
+    });
+  }
+
   const items = data?.items ?? [];
-  if (items.length === 0) return <EmptyState message="No runs yet." hint="POST /api/v1/runs to dispatch a run; it appears here." />;
+
   return (
-    <>
-      <h1 className="text-2xl font-semibold mb-4">Runs</h1>
-      <div className="rounded-md border border-border overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-muted/50 text-left">
-            <tr>
-              <th className="px-3 py-2">ID</th>
-              <th className="px-3 py-2">Workspace</th>
-              <th className="px-3 py-2">Status</th>
-              <th className="px-3 py-2">Lane</th>
-              <th className="px-3 py-2">Prompt</th>
-              <th className="px-3 py-2">Created</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((r) => (
-              <tr key={r.id} className="border-t hover:bg-muted/30">
-                <td className="px-3 py-2"><Link className="text-primary underline" to={`/admin/runs/${r.id}`}><code>{r.id}</code></Link></td>
-                <td className="px-3 py-2">{r.workspace_id}</td>
-                <td className="px-3 py-2"><StatusBadge status={r.status} /></td>
-                <td className="px-3 py-2"><Badge variant="outline">{r.lane}</Badge></td>
-                <td className="px-3 py-2 truncate max-w-md">{r.prompt_preview}</td>
-                <td className="px-3 py-2 text-xs text-muted-foreground">{new Date(r.created_at).toLocaleString()}</td>
+    <div className="space-y-6">
+      <h1 className="text-2xl font-semibold">Runs</h1>
+
+      <form
+        onSubmit={onSubmit}
+        className="rounded-md border border-border p-4 space-y-3 bg-muted/20"
+      >
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold">Dispatch new run</h2>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setPrompt(SAMPLE_PROMPT)}
+          >
+            Fill sample analysis prompt
+          </Button>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-2">
+          <div>
+            <Label htmlFor="run-ws" className="text-xs">Workspace</Label>
+            <Input
+              id="run-ws"
+              value={workspaceId}
+              onChange={(e) => setWorkspaceId(e.target.value)}
+              placeholder="ws_default"
+            />
+          </div>
+          <div>
+            <Label htmlFor="run-engine" className="text-xs">Engine</Label>
+            <select
+              id="run-engine"
+              className="flex h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+              value={engine}
+              onChange={(e) => setEngine(e.target.value)}
+            >
+              <option value="claude">claude</option>
+              <option value="codex">codex</option>
+              <option value="deepseek">deepseek</option>
+              <option value="mock">mock</option>
+            </select>
+          </div>
+          <div>
+            <Label htmlFor="run-profile" className="text-xs">Profile</Label>
+            <select
+              id="run-profile"
+              className="flex h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+              value={profile}
+              onChange={(e) => setProfile(e.target.value)}
+            >
+              <option value="readonly">readonly</option>
+              <option value="">unrestricted</option>
+            </select>
+          </div>
+          <div>
+            <Label htmlFor="run-budget" className="text-xs">Budget (USD)</Label>
+            <Input
+              id="run-budget"
+              type="number"
+              step="0.1"
+              min="0.1"
+              value={budgetUsd}
+              onChange={(e) => setBudgetUsd(e.target.value)}
+            />
+          </div>
+          <div>
+            <Label htmlFor="run-session" className="text-xs">Session ID (optional)</Label>
+            <Input
+              id="run-session"
+              value={sessionId}
+              onChange={(e) => setSessionId(e.target.value)}
+              placeholder="ses_demo_01"
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-2 items-end">
+          <div className="md:col-span-4">
+            <Label htmlFor="run-prompt" className="text-xs">Prompt</Label>
+            <textarea
+              id="run-prompt"
+              rows={3}
+              className="flex w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              placeholder="Describe a multi-step analysis or coding task for the agent…"
+            />
+          </div>
+          <div className="space-y-2">
+            <div>
+              <Label htmlFor="run-task" className="text-xs">Task ID (optional)</Label>
+              <Input
+                id="run-task"
+                value={taskId}
+                onChange={(e) => setTaskId(e.target.value)}
+                placeholder="tsk_…"
+              />
+            </div>
+            <Button type="submit" className="w-full" disabled={create.isPending}>
+              {create.isPending ? 'Dispatching…' : 'Dispatch run'}
+            </Button>
+          </div>
+        </div>
+        {formError ? (
+          <p role="alert" className="text-sm text-destructive">{formError}</p>
+        ) : null}
+      </form>
+
+      {isLoading ? (
+        <p className="text-muted-foreground">Loading runs…</p>
+      ) : error ? (
+        <QueryErrorBanner resource="runs" error={error} />
+      ) : items.length === 0 ? (
+        <EmptyState message="No runs yet." hint="Use the form above or POST /api/v1/runs to dispatch a run." />
+      ) : (
+        <div className="rounded-md border border-border overflow-hidden">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/50 text-left">
+              <tr>
+                <th className="px-3 py-2">ID</th>
+                <th className="px-3 py-2">Workspace</th>
+                <th className="px-3 py-2">Status</th>
+                <th className="px-3 py-2">Lane</th>
+                <th className="px-3 py-2">Prompt</th>
+                <th className="px-3 py-2">Created</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </>
+            </thead>
+            <tbody>
+              {items.map((r) => (
+                <tr key={r.id} className="border-t hover:bg-muted/30">
+                  <td className="px-3 py-2">
+                    <Link className="text-primary underline" to={`/admin/runs/${r.id}`}>
+                      <code>{r.id}</code>
+                    </Link>
+                  </td>
+                  <td className="px-3 py-2">{r.workspace_id}</td>
+                  <td className="px-3 py-2"><StatusBadge status={r.status} /></td>
+                  <td className="px-3 py-2"><Badge variant="outline">{r.lane}</Badge></td>
+                  <td className="px-3 py-2 truncate max-w-md">{r.prompt_preview}</td>
+                  <td className="px-3 py-2 text-xs text-muted-foreground">
+                    {new Date(r.created_at).toLocaleString()}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }

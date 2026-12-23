@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { listNodes } from '~/api/nodes';
 import { isNoNode, selectActiveNode } from '~/api/node-selection';
 import { Badge } from '~/components/ui/badge';
+import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import type { NodeStatus } from '~/api/types';
 
 function NodeStatusBadge({ status }: { status: NodeStatus }) {
@@ -23,16 +24,19 @@ function ageOf(iso: string): string {
 }
 
 export default function Nodes() {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ['nodes'],
     queryFn: listNodes,
-    refetchInterval: 15_000,
+    staleTime: 0,
+    refetchInterval: 10_000,
   });
   if (isLoading) return <p className="text-muted-foreground">Loading nodes…</p>;
+  if (error) return <QueryErrorBanner resource="nodes" error={error} />;
   const items = data?.items ?? [];
   // F-learnings Task 5: healthy-first active selection; the NO_NODE sentinel
   // is never persisted and only ever used for display.
-  const active = selectActiveNode(items, { now: new Date() });
+  // Allow 45s freshness window (10s heartbeat + 10s poll + jitter).
+  const active = selectActiveNode(items, { now: new Date(), freshnessMs: 45_000 });
   return (
     <>
       <h1 className="text-2xl font-semibold mb-4">Nodes</h1>

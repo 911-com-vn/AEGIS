@@ -4,10 +4,11 @@ import { grantFlag, listPrincipals, revokeFlag, suspendPrincipal } from '~/api/p
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
+import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 
 export default function Principals() {
   const qc = useQueryClient();
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error } = useQuery({
     queryKey: ['principals'],
     queryFn: listPrincipals,
   });
@@ -28,6 +29,7 @@ export default function Principals() {
   });
 
   if (isLoading) return <p className="text-muted-foreground">Loading principals…</p>;
+  if (error) return <QueryErrorBanner resource="principals" error={error} />;
   const items = data?.items ?? [];
 
   return (

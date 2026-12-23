@@ -18,5 +18,17 @@ export function isAuthenticated(): boolean {
 
 export function clearAuth(): void {
   window.sessionStorage.removeItem('aegis.dev.token');
+  for (const store of [window.localStorage, window.sessionStorage]) {
+    try {
+      for (let i = store.length - 1; i >= 0; i--) {
+        const k = store.key(i);
+        if (k && k.startsWith('oidc.user:')) {
+          store.removeItem(k);
+        }
+      }
+    } catch {
+      // ignore storage errors in restricted contexts
+    }
+  }
   useAuthStore.getState().setToken(null, null);
 }

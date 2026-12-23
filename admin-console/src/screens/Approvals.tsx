@@ -3,6 +3,7 @@ import { decideApproval, listApprovals } from '~/api/approvals';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { EmptyState } from '~/components/EmptyState';
+import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import type { Approval } from '~/api/types';
 
 function RiskBadge({ risk }: { risk: Approval['risk_class'] }) {
@@ -34,7 +35,7 @@ export default function Approvals() {
   });
 
   if (isLoading) return <p className="text-muted-foreground">Loading pending approvals…</p>;
-  if (error) return <p className="text-destructive">Failed to load approvals: {String(error)}</p>;
+  if (error) return <QueryErrorBanner resource="approvals" error={error} />;
   const items = data?.items ?? [];
   if (items.length === 0) return <EmptyState message="No pending approvals." hint="When an agent requests a risky action, it appears here." />;
 
