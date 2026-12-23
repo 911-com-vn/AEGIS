@@ -153,7 +153,10 @@ func main() {
 
 	// F5: build the idempotency store (24h Redis primary, in-memory
 	// fallback per design D6). Real Redis would replace this with
-	// approval.NewRedisStore(redisURL, 24h).
+	// approval.NewRedisStore(redisAddr, 24h) — where redisAddr is the
+	// AEGIS_REDIS_ADDR value, i.e. "host:port" (a redis:// URL is also
+	// accepted, but host:port is what the variable means everywhere
+	// else; see internal/automation/lock.go for the same rule).
 	idem := approval.NewInMemoryStore(24 * time.Hour)
 
 	// F5: build the notifier (Email dev-mode no-op + Webhook HMAC).
