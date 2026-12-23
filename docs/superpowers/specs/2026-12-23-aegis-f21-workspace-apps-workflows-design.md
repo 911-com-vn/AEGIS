@@ -1,6 +1,6 @@
 # F21 — Workspace Business Systems, Workflow DX & Security Scan (Zite-inspired)
 
-> **Ngày:** 2026-12-23 · **Spec-Rev:** `2026-12-23.2` · **Impl-Rev:** `⬜ Chưa implement` · **Phase:** F21
+> **Ngày:** 2026-12-23 · **Spec-Rev:** `2026-12-23.2` · **Impl-Rev:** `2026-12-23.2 (v1)` · **Phase:** F21
 > **Contract anchor:** [2026-12-21-aegis-software-factory-spec-index.md](./2026-12-21-aegis-software-factory-spec-index.md) — D1–D7, §3
 > **Nguồn tham khảo:** Zite Help Center (`zite.com/help/home` — Workspaces, Database, Automations, Agent Modes, Integrations 3-tier, Security Scans, Backups, Safe Clone, n8n/Make/Zapier)
 > **Phụ thuộc:** F15 (`0016`), F16 (`0017`), F17 (`0018`), F18 (`0019`), F19 (`0020`), F20 (`0021`), F17–F20 Deltas (`0022`)
@@ -270,8 +270,8 @@ CREATE INDEX IF NOT EXISTS security_findings_ws_status_idx ON security_findings 
 | T7 | Preview URL Proxy (hoàn thiện F20.1) + auth cookie/scope | 2d | F20 |
 | T8 | Integration tests + load-bearing rules R33–R35 + docs | 1.5d | all |
 
-## 10. Câu hỏi mở
+## 10. Quyết định đã chốt (2026-12-23)
 
-1. **Dynamic DB storage:** bắt đầu với bảng chung `ws_records` (JSONB + GIN index) cho gọn, hay tạo PostgreSQL schema riêng từng workspace (`ws_<slug>`) để hỗ trợ SQL báo cáo trực tiếp cho Profile A?
-2. **CSV/Sheets Import:** v1 chỉ hỗ trợ upload CSV, hay tích hợp đọc thẳng Google Sheets qua `org_connections`?
-3. **Preview URL public:** có cho phép chế độ `public` (không đăng nhập) ngay v1 không, hay chỉ `private | team` nội bộ?
+1. **Dynamic DB storage:** **bảng chung `ws_records` (JSONB + GIN)** cho v1; không tách PostgreSQL schema riêng từng workspace.
+2. **CSV/Sheets Import:** **v1 chỉ upload CSV**; chưa đọc trực tiếp Google Sheets qua `org_connections`.
+3. **Preview URL public:** **không bật `public` ở v1**; mọi `/preview/:art_id/*` vẫn yêu cầu bearer + scope `private | team`.

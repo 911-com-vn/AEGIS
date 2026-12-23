@@ -1,0 +1,18 @@
+{
+  "case": "E0202_YAML_DUPLICATE_KEY",
+  "target_code": "E0202_YAML_DUPLICATE_KEY",
+  "reason": "A mapping key is defined twice; SPEC 3 requires duplicate keys to be rejected.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0202_YAML_DUPLICATE_KEY",
+      "path": "factory.yaml",
+      "line": 4,
+      "column": 1,
+      "severity": "error",
+      "pointer": "/description"
+    }
+  ]
+}

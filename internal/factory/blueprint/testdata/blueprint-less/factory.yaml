@@ -1,0 +1,8 @@
+schemaVersion: "0.2.0"
+name: No blueprint fixture
+description: A factory without a blueprint at all.
+repositories:
+  - owner: acme
+    name: demo-app
+workerDefaults:
+  model: demo-model

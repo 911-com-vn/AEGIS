@@ -1,0 +1,18 @@
+{
+  "case": "E0408_SPAWNABLEBY_UNKNOWN",
+  "target_code": "E0408_SPAWNABLEBY_UNKNOWN",
+  "reason": "spawnableBy allows a worker that does not exist.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0408_SPAWNABLEBY_UNKNOWN",
+      "path": "workers/foreman/worker.md",
+      "line": 5,
+      "column": 5,
+      "severity": "error",
+      "pointer": "/spawnableBy/0"
+    }
+  ]
+}

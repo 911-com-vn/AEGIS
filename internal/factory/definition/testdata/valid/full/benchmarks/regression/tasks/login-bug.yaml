@@ -1,0 +1,8 @@
+title: Fix the login bug
+prompt: The login form rejects valid credentials since the last release.
+successCriteria: A user can log in and the full test suite passes.
+tags:
+  - bug
+  - auth
+startingRepoRefs:
+  - github.com:acme/demo-app@1111111111111111111111111111111111111111

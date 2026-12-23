@@ -12,11 +12,11 @@
 | Nghiên cứu & định hướng | ✅ Xong (2026-12-21) |
 | Contract anchor + quyết định D1–D7 + lead review L1–L20 + rules R16–R36 | ✅ Xong (cập nhật 2026-12-23) |
 | 7 spec thiết kế F15–F21 | ✅ Xong (F17/F19/F20 có **Spec Delta 2026-12-23.2**; thêm **F21**) |
-| **Implementation** | 🔄 **F15–F20 v1 ✅ · Còn Pending Deltas `F17-Δ1..F20-Δ1` (`0022`) + F21 (`0023`)** |
-| Plan implement (writing-plans) | F15–F20 v1 đã implement; kế tiếp: implement Delta Queue §1.5 (`0022`) → F21 (`0023`) |
-| Test/acceptance | `go test ./...` toàn xanh với Postgres thật (`aegis_test`, 18 migration `0005`–`0021` checksum khớp), R1–R32 2/2, QA gate 179 PASS/0 FAIL |
+| **Implementation** | ✅ **F15–F21 gồm toàn bộ Spec Delta Queue (`0022`) và F21 (`0023`)** |
+| Plan implement (writing-plans) | F15–F21 đã implement theo `Spec-Rev 2026-12-23.2`; không sửa migration đã ship (R7) |
+| Test/acceptance | `go test ./...` toàn xanh với Postgres thật (`aegis_test`, 20 migration `0005`–`0023` checksum khớp), R1–R36 2/2, QA gate 181 PASS/0 FAIL/0 WARN, admin-console `build:embed` + vitest 19/19 + `tsc --noEmit` xanh |
 
-**Giai đoạn hiện tại: F15–F20 v1 xong → triển khai Spec Delta Queue §1.5 (`0022_f17_f20_zite_deltas.sql`) và F21 (`0023_workspace_apps_workflows.sql`).**
+**Giai đoạn hiện tại: F15–F21 + Delta Queue xong → kiểm chứng hạ tầng thật (Redis/NATS/Docker/CI Linux) và rà soát bảo mật.**
 
 ## 1. Bảng tiến độ theo phase
 
@@ -24,11 +24,11 @@
 |---|---|---|---|---|---|---|---|---|---|
 | **F15** | Factory Definition as Code | [F15](./2026-12-21-aegis-f15-factory-definition-design.md) | `2026-12-21` | `2026-12-22` | ✅ | ✅ | `0016_factories.sql` | ~8 người-ngày (13 task) | — |
 | **F16** | Work Item + Blueprint runtime + Foreman + Gates | [F16](./2026-12-21-aegis-f16-work-item-blueprint-design.md) | `2026-12-21` | `2026-12-22` | ✅ | ✅ | `0017_work_items.sql` | ~9.75 ngày (10 task) | F15 |
-| **F17** | Workers + Skills + Model Router | [F17](./2026-12-21-aegis-f17-workers-skills-router-design.md) | `2026-12-23.2` | `2026-12-22` | 🔄 `v1 ✅ · Δ ⬜` | 🔄 | `0018` *(shipped)* + `0022` | v1 xong + ~1.5d Δ | F15, F16 |
+| **F17** | Workers + Skills + Model Router | [F17](./2026-12-21-aegis-f17-workers-skills-router-design.md) | `2026-12-23.2` | `2026-12-23.2` | ✅ `v1 + Δ1/Δ2` | ✅ | `0018` *(shipped)* + `0022` | v1 xong + ~1.5d Δ | F15, F16 |
 | **F18** | Scorers + Benchmarks | [F18](./2026-12-21-aegis-f18-scorers-benchmarks-design.md) | `2026-12-22` | `2026-12-22` | ✅ | ✅ | `0019_scorers_benchmarks.sql` | ~12–13 ngày (9 task) | F16, F17 |
-| **F19** | Integrations + Event automations + Factory endpoints/MCP | [F19](./2026-12-21-aegis-f19-integrations-automations-design.md) | `2026-12-23.2` | `2026-12-22` | 🔄 `v1 ✅ · Δ ⬜` | 🔄 | `0020` *(shipped)* + `0022` | v1 xong + ~2.5d Δ | F16 |
-| **F20** | Self-improvement + Metrics + Artifacts | [F20](./2026-12-21-aegis-f20-self-improvement-metrics-design.md) | `2026-12-23.2` | `2026-12-22` | 🔄 `v1 ✅ · Δ ⬜` | 🔄 | `0021` *(shipped)* + `0022` | v1 xong + ~2d Δ | F18, F19 |
-| **F21** | Workspace Business Systems, Workflow DX & Security Scan *(Zite-inspired)* | [F21](./2026-12-23-aegis-f21-workspace-apps-workflows-design.md) | `2026-12-23.2` | `—` | ⬜ | ⬜ | `0023_workspace_apps_workflows.sql` | ~16–18 ngày (8 task) | F15–F20 + `0022` |
+| **F19** | Integrations + Event automations + Factory endpoints/MCP | [F19](./2026-12-21-aegis-f19-integrations-automations-design.md) | `2026-12-23.2` | `2026-12-23.2` | ✅ `v1 + Δ1/Δ2` | ✅ | `0020` *(shipped)* + `0022` | v1 xong + ~2.5d Δ | F16 |
+| **F20** | Self-improvement + Metrics + Artifacts | [F20](./2026-12-21-aegis-f20-self-improvement-metrics-design.md) | `2026-12-23.2` | `2026-12-23.2` | ✅ `v1 + Δ1` | ✅ | `0021` *(shipped)* + `0022` | v1 xong + ~2d Δ | F18, F19 |
+| **F21** | Workspace Business Systems, Workflow DX & Security Scan *(Zite-inspired)* | [F21](./2026-12-23-aegis-f21-workspace-apps-workflows-design.md) | `2026-12-23.2` | `2026-12-23.2` | ✅ | ✅ | `0023_workspace_apps_workflows.sql` | ~16–18 ngày (8 task) | F15–F20 + `0022` |
 
 ## 1.5. Spec Delta Queue (Post-v1 Addenda — Điểm vào cho AI Coding)
 
@@ -36,12 +36,12 @@
 
 | Delta ID | Phase | Spec-Rev | Trạng thái | Migration (R7) | Nội dung cần implement | Tham chiếu Spec |
 |---|---|---|---|---|---|---|
-| **F17-Δ1** | F17 | `2026-12-23.1` | ⬜ | `0022` (optional) | Egress Broker ghi trace nhẹ outbound call `{run_id, stage_run_id, target_host, method, status_code, duration_ms, blocked}` phục vụ timeline History | F17 §8.2.1 #5 |
-| **F17-Δ2** | F17 | `2026-12-23.2` | ⬜ | — (env/code) | **Semantic Model Tiers (`W16`)**: resolve `model: tier:<slug>` qua `AEGIS_MODEL_TIERS`, vẫn chặn `tier: cloud` trên workspace `sovereign` | F17 `W16`, §7 |
-| **F19-Δ1** | F19 | `2026-12-23.1` | ⬜ | `0022` | **Automation DX (`D19.11`)**: `/fire` hỗ trợ `mode="test"`, `use_last_delivery`, `sample_payload`, `skip_waits`, `resume_from_stage`; ghi `skip_reason`; `paused_connection`; cron timezone; trigger kind `db_change` | F19 `D19.11`, §5.2, §6.4 |
-| **F19-Δ2** | F19 | `2026-12-23.2` | ⬜ | `0022` | **Safe Import/Clone (`D19.12`)**: automation từ import/clone template mới mặc định `enabled=false` + `last_status='unpublished'` | F19 `D19.12` |
-| **F20-Δ1** | F20 | `2026-12-23.2` | ⬜ | `0022` | **Per-Member Rolling Spend Ceiling (`F20-D11`)** (`principal_spend_limits`, `GET/PUT /api/v1/workspaces/{id}/spend-limits`, `limit=0` khóa ngay) + **Hard-delete artifact purge** (`POST /api/v1/artifacts/{id}/purge`) | F20 `F20-D11`, §6.2, §7 |
-| **F21** | F21 | `2026-12-23.2` | ⬜ | `0023` | Triển khai toàn bộ phase F21 (3-tier integrations, 4 agent modes, Dynamic DB + Formula/Lookup/Rollup/Auto-ID + AI Field `test-sample`, Named/Safety Backups, Safe Clone, Outbound Webhooks, Security Scan, Preview Proxy F20.1) | F21 §1–§9 |
+| **F17-Δ1** | F17 | `2026-12-23.1` | ✅ | `0022` (optional) | Egress Broker ghi trace nhẹ outbound call `{run_id, stage_run_id, target_host, method, status_code, duration_ms, blocked}` phục vụ timeline History | F17 §8.2.1 #5 |
+| **F17-Δ2** | F17 | `2026-12-23.2` | ✅ | — (env/code) | **Semantic Model Tiers (`W16`)**: resolve `model: tier:<slug>` qua `AEGIS_MODEL_TIERS`, vẫn chặn `tier: cloud` trên workspace `sovereign` | F17 `W16`, §7 |
+| **F19-Δ1** | F19 | `2026-12-23.1` | ✅ | `0022` | **Automation DX (`D19.11`)**: `/fire` hỗ trợ `mode="test"`, `use_last_delivery`, `sample_payload`, `skip_waits`, `resume_from_stage`; ghi `skip_reason`; `paused_connection`; cron timezone; trigger kind `db_change` | F19 `D19.11`, §5.2, §6.4 |
+| **F19-Δ2** | F19 | `2026-12-23.2` | ✅ | `0022` | **Safe Import/Clone (`D19.12`)**: automation từ import/clone template mới mặc định `enabled=false` + `last_status='unpublished'` | F19 `D19.12` |
+| **F20-Δ1** | F20 | `2026-12-23.2` | ✅ | `0022` | **Per-Member Rolling Spend Ceiling (`F20-D11`)** (`principal_spend_limits`, `GET/PUT /api/v1/workspaces/{id}/spend-limits`, `limit=0` khóa ngay) + **Hard-delete artifact purge** (`POST /api/v1/artifacts/{id}/purge`) | F20 `F20-D11`, §6.2, §7 |
+| **F21** | F21 | `2026-12-23.2` | ✅ | `0023` | Triển khai toàn bộ phase F21 (3-tier integrations, 4 agent modes, Dynamic DB + Formula/Lookup/Rollup/Auto-ID + AI Field `test-sample`, Named/Safety Backups, Safe Clone, Outbound Webhooks, Security Scan, Preview Proxy F20.1) | F21 §1–§9 |
 
 ## 2. Milestones
 
@@ -53,7 +53,8 @@
 | **M3 — F17 Workers** | worker.md → engine/model/skills/router → DispatchTask; worker snapshot bất biến | ✅ (chưa test Postgres/Docker/broker thật) | 2026-12-22 |
 | **M4 — F18 Evaluation** | LLM judge scorers + benchmark suite trên task pin SHA | ✅ (chưa test Postgres/judge thật) | 2026-12-22 |
 | **M5 — F19 Integrations** | webhook → automation filter → work item; reply về nguồn; Factory MCP tool; endpoint `POST /factories/{id}/work-items` | ✅ (chưa test Postgres/webhook provider thật) | 2026-12-22 |
-| **M6 — F20 Improvement** | self-improvement 2 mode + metrics dashboard + artifacts | ✅ (preview serving → F20.1; chưa test Postgres/vitest) | 2026-12-22 |
+| **M6 — F20 Improvement** | self-improvement 2 mode + metrics dashboard + artifacts | ✅ (Postgres + SPA embed + vitest 19/19 xanh) | 2026-12-22 |
+| **M7 — F17–F20 Deltas + F21** | `0022` Zite deltas + `0023` Workspace Business Systems, R33–R36 | ✅ (chưa test Redis/NATS/Docker thật) | 2026-12-23 |
 
 ## 3. Deliverables đã có
 
@@ -108,10 +109,9 @@
 
 ## 7. Việc tiếp theo (next actions)
 
-1. Implement toàn bộ **Spec Delta Queue §1.5** (`F17-Δ1`, `F17-Δ2`, `F19-Δ1`, `F19-Δ2`, `F20-Δ1`) kèm migration additive `db/migrations/0022_f17_f20_zite_deltas.sql` (không sửa `0016`–`0021`).
-2. Cập nhật `Impl-Rev` ở đầu spec F17/F19/F20 và đổi trạng thái delta sang `✅` trong §1.5.
-3. Viết plan + implement **F21** kèm `db/migrations/0023_workspace_apps_workflows.sql` (bao gồm Preview Proxy F20.1).
-4. **Sau mỗi delta/phase**: cập nhật bảng §1, §1.5, milestone §2, mục §8.
+1. ✅ Đã implement Spec Delta Queue §1.5 (`0022_f17_f20_zite_deltas.sql`) và F21 (`0023_workspace_apps_workflows.sql`), cập nhật `Impl-Rev` + R33–R36.
+2. Kế tiếp: kiểm chứng hạ tầng thật (Redis/NATS/Asynq/Docker/runsc/Kata/judge provider), `-race` trên CI Linux, rà soát 15 finding bảo mật Cao F18–F20 trên code chốt.
+3. ✅ Đã chốt F21 §10 (2026-12-23): giữ `ws_records` JSONB + GIN, CSV-only v1, preview bắt bearer (`private|team`, không `public`).
 
 ## 8. Lịch sử cập nhật
 
@@ -127,6 +127,8 @@
 | 2026-12-22 | Hoàn tất F18 ✅, F19 ✅, F20 ✅ v1 (migrations `0019`–`0021`, R23–R32, wiring gateway/gatewayd, console + daemon executor); bàn giao `docs/runbooks/F18-F20-integration-handoff.md` |
 | 2026-12-23 | Kiểm chứng Postgres thật: DB `aegis` có 18 migration checksum khớp; tạo `aegis_test` chạy `go test ./...` toàn xanh; sửa 3 lỗi baseline + lỗi cô lập schema test F19 |
 | 2026-12-23 | Rà soát đợt 2 Zite (toàn bộ 199 trang `/llms.txt`): bổ sung Semantic Model Tiers `W16` (F17), Safe Import/Clone `Unpublished` `D19.12` (F19), Per-Member Rolling Spend Ceiling `F20-D11` + Artifact `/purge` (F20), Formula/Lookup/Rollup/Auto-ID + AI Field `test-sample` + Named/Safety DB Backups + Safe Clone (F21); tách migration `0022_f17_f20_zite_deltas.sql` (tuân thủ R7) + `0023_workspace_apps_workflows.sql`; bổ sung **Spec Delta Queue §1.5** + `Spec-Rev`/`Impl-Rev` + giao thức AI Coding trong `AGENTS.md`/`CLAUDE.md` |
+| 2026-12-23 | Hoàn tất triển khai `F17-Δ1/Δ2`, `F19-Δ1/Δ2`, `F20-Δ1` (`0022`) và F21 (`0023`); apply 20 migration lên `aegis` + `aegis_test`; `go test ./...` toàn xanh với Postgres thật, R1–R36 2/2, QA gate 179 PASS/0 FAIL; bàn giao `docs/runbooks/F21-deltas-and-workspace-handoff.md` |
+| 2026-12-23 | Dọn tồn đọng: build SPA thật vào `internal/console/dist` (`build:embed`), vitest 19/19 + `tsc --noEmit`; lọc `is_test` test-run F19-Δ1 khỏi F20 metrics production (`postgres_source.go` + test Postgres thật); đồng bộ spec F18 §4.1 `x-aegis.evaluator = {mode, rules[]}`; bổ sung 3 test-plan artifact `f18_routes_test.go`, `f18_migration_test.go`, `f19_webhook_github_intake_test.go` → QA gate 181 PASS/0 FAIL/0 WARN |
 
 ## 9. Cách cập nhật file này
 

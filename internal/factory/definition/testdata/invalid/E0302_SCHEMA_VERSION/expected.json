@@ -1,0 +1,42 @@
+{
+  "case": "E0302_SCHEMA_VERSION",
+  "target_code": "E0302_SCHEMA_VERSION",
+  "reason": "schemaVersion is not the pinned Open Factory Spec version 0.2.0.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "factory.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "factory.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "factory.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0302_SCHEMA_VERSION",
+      "path": "factory.yaml",
+      "line": 1,
+      "column": 16,
+      "severity": "error",
+      "pointer": "/schemaVersion"
+    }
+  ]
+}

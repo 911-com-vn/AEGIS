@@ -1,0 +1,7 @@
+name: Regression Suite
+description: Regression benchmark for the demo app.
+configurations:
+  - name: baseline
+    workers:
+      - worker: foreman
+        model: demo-model

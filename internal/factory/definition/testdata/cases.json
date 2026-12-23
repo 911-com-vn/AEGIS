@@ -1,0 +1,803 @@
+[
+  {
+    "target_code": "E0101",
+    "reason": "No factory.yaml at the definition root: L0 cannot resolve the root document.",
+    "options": {},
+    "inject_files": [],
+    "notes": "The case directory holds only expected.json (the oracle file), so the tree itself is empty.",
+    "name": "E0101_FACTORY_YAML_MISSING",
+    "expected_json": "invalid/E0101_FACTORY_YAML_MISSING/expected.json",
+    "expected_codes": [
+      "E0101_FACTORY_YAML_MISSING"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0102",
+    "reason": "A file path escapes the definition root (segment \"..\"), so L0 rejects the path.",
+    "options": {},
+    "inject_files": [
+      {
+        "path": "../escape.yaml",
+        "content": "schemaVersion: \"0.2.0\"\n"
+      }
+    ],
+    "notes": "An unsafe relative path cannot exist on disk, so the harness must inject it through Parse([]File).",
+    "name": "E0102_TREE_PATH_UNSAFE",
+    "expected_json": "invalid/E0102_TREE_PATH_UNSAFE/expected.json",
+    "expected_codes": [
+      "E0102_TREE_PATH_UNSAFE"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0103",
+    "reason": "A symlink inside the tree is rejected without being followed.",
+    "options": {},
+    "inject_files": [],
+    "notes": "Windows cannot store symlinks in git; the harness creates the symlink at runtime.",
+    "runtime_setup": {
+      "symlink": {
+        "path": "link.yaml",
+        "target": "factory.yaml"
+      }
+    },
+    "name": "E0103_TREE_SYMLINK",
+    "expected_json": "invalid/E0103_TREE_SYMLINK/expected.json",
+    "expected_codes": [
+      "E0103_TREE_SYMLINK"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0105",
+    "reason": "workers/ and agents/ roots are mixed in one tree; F15 accepts one root only.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0105_TREE_MIXED_ROOTS",
+    "expected_json": "invalid/E0105_TREE_MIXED_ROOTS/expected.json",
+    "expected_codes": [
+      "E0105_TREE_MIXED_ROOTS"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0201",
+    "reason": "factory.yaml is not valid YAML: the flow sequence is never closed.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0201_YAML_SYNTAX",
+    "expected_json": "invalid/E0201_YAML_SYNTAX/expected.json",
+    "expected_codes": [
+      "E0201_YAML_SYNTAX"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0202",
+    "reason": "A mapping key is defined twice; SPEC 3 requires duplicate keys to be rejected.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0202_YAML_DUPLICATE_KEY",
+    "expected_json": "invalid/E0202_YAML_DUPLICATE_KEY/expected.json",
+    "expected_codes": [
+      "E0202_YAML_DUPLICATE_KEY"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0301",
+    "reason": "factory.yaml declares a key outside the v0.2.0 schema and outside the ^x- extension pattern.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0301_SCHEMA_UNKNOWN_FIELD",
+    "expected_json": "invalid/E0301_SCHEMA_UNKNOWN_FIELD/expected.json",
+    "expected_codes": [
+      "E0301_SCHEMA_UNKNOWN_FIELD"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0302",
+    "reason": "schemaVersion is not the pinned Open Factory Spec version 0.2.0.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0302_SCHEMA_VERSION",
+    "expected_json": "invalid/E0302_SCHEMA_VERSION/expected.json",
+    "expected_codes": [
+      "E0301_SCHEMA_UNKNOWN_FIELD",
+      "E0302_SCHEMA_VERSION"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0303",
+    "reason": "x-aegis carries a key that is not in the F15 registry.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0303_XAEGIS_UNKNOWN_KEY",
+    "expected_json": "invalid/E0303_XAEGIS_UNKNOWN_KEY/expected.json",
+    "expected_codes": [
+      "E0303_XAEGIS_UNKNOWN_KEY"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0401",
+    "reason": "The blueprint root worker \"ghost\" has no workers/ghost/worker.md.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0401_REF_WORKER_MISSING",
+    "expected_json": "invalid/E0401_REF_WORKER_MISSING/expected.json",
+    "expected_codes": [
+      "E0401_REF_WORKER_MISSING"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0402",
+    "reason": "The worker references runner \"nope\" but runners/nope.yaml does not exist.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0402_REF_RUNNER_MISSING",
+    "expected_json": "invalid/E0402_REF_RUNNER_MISSING/expected.json",
+    "expected_codes": [
+      "E0402_REF_RUNNER_MISSING"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0403",
+    "reason": "The automation targets blueprint stage \"ghost\" which does not exist.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0403_REF_STAGE_MISSING",
+    "expected_json": "invalid/E0403_REF_STAGE_MISSING/expected.json",
+    "expected_codes": [
+      "E0403_REF_STAGE_MISSING"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0404",
+    "reason": "The stage prompt file stages/missing.md does not exist in the tree.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0404_STAGE_PROMPT_FILE",
+    "expected_json": "invalid/E0404_STAGE_PROMPT_FILE/expected.json",
+    "expected_codes": [
+      "E0404_STAGE_PROMPT_FILE"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0405",
+    "reason": "requiredRepos points at a repository that factory.yaml does not declare.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0405_REF_REPO_NOT_DECLARED",
+    "expected_json": "invalid/E0405_REF_REPO_NOT_DECLARED/expected.json",
+    "expected_codes": [
+      "E0405_REF_REPO_NOT_DECLARED"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0406",
+    "reason": "The scorer targets worker \"ghost\" which does not exist.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0406_REF_SCORER_TARGET",
+    "expected_json": "invalid/E0406_REF_SCORER_TARGET/expected.json",
+    "expected_codes": [
+      "E0406_REF_SCORER_TARGET"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0407",
+    "reason": "suite.yaml lists benchmark task \"missing-task\" but there is no tasks/missing-task.yaml file.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0407_BENCHMARK_TASK_SET",
+    "expected_json": "invalid/E0407_BENCHMARK_TASK_SET/expected.json",
+    "expected_codes": [
+      "E0407_BENCHMARK_TASK_SET"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0408",
+    "reason": "spawnableBy allows a worker that does not exist.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0408_SPAWNABLEBY_UNKNOWN",
+    "expected_json": "invalid/E0408_SPAWNABLEBY_UNKNOWN/expected.json",
+    "expected_codes": [
+      "E0408_SPAWNABLEBY_UNKNOWN"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0409",
+    "reason": "The worker model points at local router \"ghost\" but routers/ghost.yaml does not exist.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0409_REF_ROUTER_MISSING",
+    "expected_json": "invalid/E0409_REF_ROUTER_MISSING/expected.json",
+    "expected_codes": [
+      "E0409_REF_ROUTER_MISSING"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0410",
+    "reason": "F15 v1 validates the import shape but never resolves shared components, so an import is rejected.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0410_IMPORT_UNRESOLVED",
+    "expected_json": "invalid/E0410_IMPORT_UNRESOLVED/expected.json",
+    "expected_codes": [
+      "E0410_IMPORT_UNRESOLVED"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0501",
+    "reason": "Two workers declare workerRole foreman; exactly one foreman must exist.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0501_FOREMAN_COUNT",
+    "expected_json": "invalid/E0501_FOREMAN_COUNT/expected.json",
+    "expected_codes": [
+      "E0501_FOREMAN_COUNT"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0502",
+    "reason": "Stage name \"spec\" is declared twice; stage names are unique across the whole blueprint.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0502_STAGE_NAME_DUPLICATE",
+    "expected_json": "invalid/E0502_STAGE_NAME_DUPLICATE/expected.json",
+    "expected_codes": [
+      "E0502_STAGE_NAME_DUPLICATE"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0503",
+    "reason": "Stage \"spec\" transitions to \"ghost\", which is not a sibling stage and not end.",
+    "options": {},
+    "inject_files": [],
+    "notes": "start.to uses an ordered conditional list so that end stays reachable and only E0503 fires.",
+    "name": "E0503_STAGE_EDGE_INVALID",
+    "expected_json": "invalid/E0503_STAGE_EDGE_INVALID/expected.json",
+    "expected_codes": [
+      "E0503_STAGE_EDGE_INVALID"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0504",
+    "reason": "The two stages form a cycle, so end is not reachable from start.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0504_STAGE_END_UNREACHABLE",
+    "expected_json": "invalid/E0504_STAGE_END_UNREACHABLE/expected.json",
+    "expected_codes": [
+      "E0504_STAGE_END_UNREACHABLE"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0505",
+    "reason": "Worker \"impl\" already staffs the enclosing scope and staffs a nested scope again.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0505_SCOPE_CONTAINMENT_CYCLE",
+    "expected_json": "invalid/E0505_SCOPE_CONTAINMENT_CYCLE/expected.json",
+    "expected_codes": [
+      "E0505_SCOPE_CONTAINMENT_CYCLE"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0506",
+    "reason": "The foreman worker staffs a nested scope; foreman must stay at the root.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0506_FOREMAN_IN_NESTED_SCOPE",
+    "expected_json": "invalid/E0506_FOREMAN_IN_NESTED_SCOPE/expected.json",
+    "expected_codes": [
+      "E0506_FOREMAN_IN_NESTED_SCOPE"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0507",
+    "reason": "The blueprint root worker \"impl\" is not the foreman.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0507_FOREMAN_NOT_ROOT",
+    "expected_json": "invalid/E0507_FOREMAN_NOT_ROOT/expected.json",
+    "expected_codes": [
+      "E0507_FOREMAN_NOT_ROOT"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0508",
+    "reason": "spawnableBy is disallowed once factory.yaml declares a blueprint.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0508_SPAWNABLEBY_WITH_BLUEPRINT",
+    "expected_json": "invalid/E0508_SPAWNABLEBY_WITH_BLUEPRINT/expected.json",
+    "expected_codes": [
+      "E0508_SPAWNABLEBY_WITH_BLUEPRINT"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0509",
+    "reason": "workerDefaults declares both model and harness; the two are mutually exclusive.",
+    "options": {},
+    "inject_files": [],
+    "notes": "The JSON Schema \"not\" rule is reported by the current classifier as E0301, so both codes appear.",
+    "name": "E0509_MODEL_HARNESS_XOR",
+    "expected_json": "invalid/E0509_MODEL_HARNESS_XOR/expected.json",
+    "expected_codes": [
+      "E0301_SCHEMA_UNKNOWN_FIELD",
+      "E0509_MODEL_HARNESS_XOR"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0510",
+    "reason": "Two code forges are declared, so every repository must name its codeForge.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0510_CODEFORGE_AMBIGUOUS",
+    "expected_json": "invalid/E0510_CODEFORGE_AMBIGUOUS/expected.json",
+    "expected_codes": [
+      "E0510_CODEFORGE_AMBIGUOUS"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0511",
+    "reason": "The scorer declares both workers and scopeMode; exactly one target is allowed.",
+    "options": {},
+    "inject_files": [],
+    "notes": "The JSON Schema \"not\" rule is reported by the current classifier as E0301, so both codes appear.",
+    "name": "E0511_SCORER_TARGET_COUNT",
+    "expected_json": "invalid/E0511_SCORER_TARGET_COUNT/expected.json",
+    "expected_codes": [
+      "E0301_SCHEMA_UNKNOWN_FIELD",
+      "E0511_SCORER_TARGET_COUNT"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0512",
+    "reason": "All scorer labels score at or above passingScore; one label must score below it.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0512_SCORER_LABELS",
+    "expected_json": "invalid/E0512_SCORER_LABELS/expected.json",
+    "expected_codes": [
+      "E0512_SCORER_LABELS"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0513",
+    "reason": "The suite declares none of worker, stage or scopeMode; exactly one is required.",
+    "options": {},
+    "inject_files": [],
+    "notes": "The JSON Schema oneOf failure is reported by the current classifier as E0301, so both codes appear.",
+    "name": "E0513_BENCHMARK_TARGET_COUNT",
+    "expected_json": "invalid/E0513_BENCHMARK_TARGET_COUNT/expected.json",
+    "expected_codes": [
+      "E0301_SCHEMA_UNKNOWN_FIELD",
+      "E0513_BENCHMARK_TARGET_COUNT"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0514",
+    "reason": "startingRepoRefs must pin an exact 40 hex character commit SHA.",
+    "options": {},
+    "inject_files": [],
+    "notes": "The JSON Schema ref pattern is reported by the current classifier as E0301, so both codes appear.",
+    "name": "E0514_BENCHMARK_REPO_SHA",
+    "expected_json": "invalid/E0514_BENCHMARK_REPO_SHA/expected.json",
+    "expected_codes": [
+      "E0301_SCHEMA_UNKNOWN_FIELD",
+      "E0514_BENCHMARK_REPO_SHA"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0515",
+    "reason": "The automation declares both worker and stage; the two targets are mutually exclusive.",
+    "options": {},
+    "inject_files": [],
+    "notes": "The JSON Schema \"not\" rule is reported by the current classifier as E0301, so both codes appear.",
+    "name": "E0515_AUTOMATION_TARGET",
+    "expected_json": "invalid/E0515_AUTOMATION_TARGET/expected.json",
+    "expected_codes": [
+      "E0301_SCHEMA_UNKNOWN_FIELD",
+      "E0515_AUTOMATION_TARGET"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0516",
+    "reason": "The scorer judge budget is outside the allowed bounds (maxUsdPerTask 0..100000).",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0516_SCORER_BUDGET_INVALID",
+    "expected_json": "invalid/E0516_SCORER_BUDGET_INVALID/expected.json",
+    "expected_codes": [
+      "E0516_SCORER_BUDGET_INVALID"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0517",
+    "reason": "The factory budget value maxRunsPerTask is outside 1..1000.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0517_BUDGET_BOUNDS",
+    "expected_json": "invalid/E0517_BUDGET_BOUNDS/expected.json",
+    "expected_codes": [
+      "E0517_BUDGET_BOUNDS"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0518",
+    "reason": "x-aegis.workspaceId does not match the workspace the definition is validated against.",
+    "options": {
+      "workspace_id": "ws-acme"
+    },
+    "inject_files": [],
+    "notes": "",
+    "name": "E0518_XAEGIS_WORKSPACE_MISMATCH",
+    "expected_json": "invalid/E0518_XAEGIS_WORKSPACE_MISMATCH/expected.json",
+    "expected_codes": [
+      "E0518_XAEGIS_WORKSPACE_MISMATCH"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0519",
+    "reason": "The worker declares both a core model and x-aegis.model; the two are mutually exclusive.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0519_HARNESS_CONFLICT",
+    "expected_json": "invalid/E0519_HARNESS_CONFLICT/expected.json",
+    "expected_codes": [
+      "E0519_HARNESS_CONFLICT"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0520",
+    "reason": "x-aegis.engine is not one of the engine matrix ids.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0520_ENGINE_OR_PROFILE_UNKNOWN",
+    "expected_json": "invalid/E0520_ENGINE_OR_PROFILE_UNKNOWN/expected.json",
+    "expected_codes": [
+      "E0520_ENGINE_OR_PROFILE_UNKNOWN"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0521",
+    "reason": "x-aegis.selfImprovement.mode must be definition_pr or console_proposal.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0521_SELFIMPROVEMENT_MODE",
+    "expected_json": "invalid/E0521_SELFIMPROVEMENT_MODE/expected.json",
+    "expected_codes": [
+      "E0521_SELFIMPROVEMENT_MODE"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0522",
+    "reason": "x-aegis.alias must be a lowercase slug.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0522_ALIAS_INVALID",
+    "expected_json": "invalid/E0522_ALIAS_INVALID/expected.json",
+    "expected_codes": [
+      "E0522_ALIAS_INVALID"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0523",
+    "reason": "The referenced stage prompt file exists but is empty.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0523_STAGE_PROMPT_MISSING",
+    "expected_json": "invalid/E0523_STAGE_PROMPT_MISSING/expected.json",
+    "expected_codes": [
+      "E0523_STAGE_PROMPT_MISSING"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0524",
+    "reason": "The router file declares no default model.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0524_ROUTER_TARGET",
+    "expected_json": "invalid/E0524_ROUTER_TARGET/expected.json",
+    "expected_codes": [
+      "E0524_ROUTER_TARGET"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0525",
+    "reason": "Reserved: skill shape validation is declared in errors.go but the validator does not emit it yet.",
+    "options": {},
+    "inject_files": [],
+    "notes": "No fixture can trigger E0525_SKILL_INVALID: the code is declared in errors.go but never emitted. Kept so the gap is visible.",
+    "implemented": false,
+    "name": "E0525_SKILL_INVALID",
+    "expected_json": "invalid/E0525_SKILL_INVALID/expected.json",
+    "expected_codes": [],
+    "target_reported": false
+  },
+  {
+    "target_code": "E0526",
+    "reason": "The router type must be prompt or complexity.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0526_ROUTER_RULE_INVALID",
+    "expected_json": "invalid/E0526_ROUTER_RULE_INVALID/expected.json",
+    "expected_codes": [
+      "E0526_ROUTER_RULE_INVALID"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0527",
+    "reason": "Reserved: harness support validation is declared in errors.go but the validator does not emit it yet.",
+    "options": {},
+    "inject_files": [],
+    "notes": "No fixture can trigger E0527_HARNESS_UNSUPPORTED: the code is declared in errors.go but never emitted. Kept so the gap is visible.",
+    "implemented": false,
+    "name": "E0527_HARNESS_UNSUPPORTED",
+    "expected_json": "invalid/E0527_HARNESS_UNSUPPORTED/expected.json",
+    "expected_codes": [],
+    "target_reported": false
+  },
+  {
+    "target_code": "E0528",
+    "reason": "Reserved: hook support validation is declared in errors.go but the validator does not emit it yet.",
+    "options": {},
+    "inject_files": [],
+    "notes": "No fixture can trigger E0528_HOOKS_UNSUPPORTED: the code is declared in errors.go but never emitted. Kept so the gap is visible.",
+    "implemented": false,
+    "name": "E0528_HOOKS_UNSUPPORTED",
+    "expected_json": "invalid/E0528_HOOKS_UNSUPPORTED/expected.json",
+    "expected_codes": [],
+    "target_reported": false
+  },
+  {
+    "target_code": "E0529",
+    "reason": "Reserved: harness auth secret forwarding validation is declared in errors.go but the validator does not emit it yet.",
+    "options": {},
+    "inject_files": [],
+    "notes": "No fixture can trigger E0529_AUTH_SECRET_NOT_FORWARDABLE: the code is declared in errors.go but never emitted. Kept so the gap is visible.",
+    "implemented": false,
+    "name": "E0529_AUTH_SECRET_NOT_FORWARDABLE",
+    "expected_json": "invalid/E0529_AUTH_SECRET_NOT_FORWARDABLE/expected.json",
+    "expected_codes": [],
+    "target_reported": false
+  },
+  {
+    "target_code": "E0530",
+    "reason": "Two benchmark configurations share the same name.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0530_BENCHMARK_CONFIG_INVALID",
+    "expected_json": "invalid/E0530_BENCHMARK_CONFIG_INVALID/expected.json",
+    "expected_codes": [
+      "E0530_BENCHMARK_CONFIG_INVALID"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0531",
+    "reason": "A benchmark worker override combines x-aegis.branch with a model override.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0531_BENCHMARK_BRANCH_OVERRIDES",
+    "expected_json": "invalid/E0531_BENCHMARK_BRANCH_OVERRIDES/expected.json",
+    "expected_codes": [
+      "E0531_BENCHMARK_BRANCH_OVERRIDES"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0532",
+    "reason": "The scorer has frontmatter but no rubric body.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0532_SCORER_RUBRIC_MISSING",
+    "expected_json": "invalid/E0532_SCORER_RUBRIC_MISSING/expected.json",
+    "expected_codes": [
+      "E0532_SCORER_RUBRIC_MISSING"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "W0302",
+    "reason": "A stage prompt file exists that no blueprint stage references.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "W0302_STAGE_PROMPT_UNUSED",
+    "expected_json": "invalid/W0302_STAGE_PROMPT_UNUSED/expected.json",
+    "expected_codes": [
+      "W0302_STAGE_PROMPT_UNUSED"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "W0305",
+    "reason": "Neither the scorer nor the factory declares a judge budget, so the deployment default is used.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "W0305_SCORER_BUDGET_DEFAULTED",
+    "expected_json": "invalid/W0305_SCORER_BUDGET_DEFAULTED/expected.json",
+    "expected_codes": [
+      "W0305_SCORER_BUDGET_DEFAULTED"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0106",
+    "reason": "A worker file does not start with the YAML frontmatter fence.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0106_FRONTMATTER_MISSING",
+    "expected_json": "invalid/E0106_FRONTMATTER_MISSING/expected.json",
+    "expected_codes": [
+      "E0106_FRONTMATTER_MISSING"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0107",
+    "reason": "A file in the tree is not valid UTF-8.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "binary_files": [
+      {
+        "path": "skills/broken/SKILL.md",
+        "encoding": "latin-1"
+      }
+    ],
+    "name": "E0107_FILE_NOT_UTF8",
+    "expected_json": "invalid/E0107_FILE_NOT_UTF8/expected.json",
+    "expected_codes": [
+      "E0107_FILE_NOT_UTF8"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0203",
+    "reason": "The YAML frontmatter fence is never closed.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0203_FRONTMATTER_UNCLOSED",
+    "expected_json": "invalid/E0203_FRONTMATTER_UNCLOSED/expected.json",
+    "expected_codes": [
+      "E0203_FRONTMATTER_UNCLOSED"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "E0304",
+    "reason": "x-aegis.runnerLabels must be an array of at most 8 label strings.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "E0304_EXTENSION_SHAPE",
+    "expected_json": "invalid/E0304_EXTENSION_SHAPE/expected.json",
+    "expected_codes": [
+      "E0304_EXTENSION_SHAPE"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "W0301",
+    "reason": "A file sits outside the v0.2.0 directory layout.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "W0301_UNKNOWN_PATH",
+    "expected_json": "invalid/W0301_UNKNOWN_PATH/expected.json",
+    "expected_codes": [
+      "W0301_UNKNOWN_PATH"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "W0303",
+    "reason": "routers/ is an AEGIS extension and is ignored because factory.yaml has no x-aegis block.",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "W0303_EXTENSION_GATED",
+    "expected_json": "invalid/W0303_EXTENSION_GATED/expected.json",
+    "expected_codes": [
+      "W0303_EXTENSION_GATED"
+    ],
+    "target_reported": true
+  },
+  {
+    "target_code": "W0304",
+    "reason": "The worker body contains a token shaped string (best effort secret scan).",
+    "options": {},
+    "inject_files": [],
+    "notes": "",
+    "name": "W0304_SECRET_LIKE_CONTENT",
+    "expected_json": "invalid/W0304_SECRET_LIKE_CONTENT/expected.json",
+    "expected_codes": [
+      "W0304_SECRET_LIKE_CONTENT"
+    ],
+    "target_reported": true
+  }
+]

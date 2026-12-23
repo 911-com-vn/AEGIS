@@ -1,0 +1,14 @@
+name: Implementation Bench
+worker: impl
+configurations:
+  - name: control
+    workers:
+      - worker: impl
+        model: claude-haiku-4-5
+  - name: alt
+    workers:
+      - worker: impl
+        model: claude-sonnet-4-5
+tasks:
+  - fix-webhook-idempotency
+  - add-rate-limit

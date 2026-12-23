@@ -1,0 +1,18 @@
+{
+  "case": "E0530_BENCHMARK_CONFIG_INVALID",
+  "target_code": "E0530_BENCHMARK_CONFIG_INVALID",
+  "reason": "Two benchmark configurations share the same name.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0530_BENCHMARK_CONFIG_INVALID",
+      "path": "benchmarks/regression/suite.yaml",
+      "line": 9,
+      "column": 11,
+      "severity": "error",
+      "pointer": "/configurations/1/name"
+    }
+  ]
+}

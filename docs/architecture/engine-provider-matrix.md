@@ -155,3 +155,63 @@ not-logged-in first), unknown means show-key-form - never guess.
 | deepseek | none | - | env-key driven, no CLI |
 | acp | none | - | auth qua agentMethods (initialize); probe không áp dụng |
 | mock | none | - | test engine |
+
+## 9. Model & reasoning selectors (F17 §8.1)
+
+Nguồn sự thật: `modelArgs`/`effortArgs` trong `node-daemon/executors/engine_matrix.mjs`
+(`supportsModel(engine)`, `supportsEffort(engine)`, `modelArgs(engine, model)`,
+`effortArgs(engine, level)`). Selector được chèn sau flag session và trước prompt;
+khi dispatch không gửi `model`/`reasoning_level` thì argv giữ nguyên như cũ.
+
+| engine | model selector | effort selector | supportsModel | supportsEffort |
+|---|---|---|---|---|
+| claude | `--model <id>` | `--effort <low|medium|high>` | ✅ | ✅ |
+| codex | `-m <id>` | `-c model_reasoning_effort=<level>` | ✅ | ✅ |
+| deepseek | request body field `model` (discovery R12, không phải CLI flag) | — | ✅ | — |
+| agy | — | — | — | — |
+| qodercli | — | — | — | — |
+| acp | — | — | — | — |
+| mock | — | — | — | — |
+
+Engine không có selector đã verify mà dispatch vẫn yêu cầu `model`/`reasoning_level`
+thì daemon fail-closed bằng `run.failed` — không âm thầm bỏ selector. Daemon truyền
+selector theo từng run (`opts.model`/`opts.reasoningLevel`, env `AEGIS_MODEL`/
+`AEGIS_REASONING_LEVEL` vào container, `opts.model` vào DeepSeek); **không** mutate
+`process.env` vì nhiều run chạy đồng thời.
+
+## 10. Tiered isolation + warm sandbox pool (W13)
+
+| isolation | docker runtime args | node label cần có |
+|---|---|---|
+| container | (không thêm flag — `docker run` chuẩn) | — |
+| gvisor | `--runtime=runsc` | `isolation:gvisor` |
+| microvm | `--runtime=kata-runtime` (Kata/Firecracker) | `isolation:microvm` |
+
+- Node khai báo label qua `AEGIS_RUNNER_LABELS` (vd `linux,docker,isolation:gvisor`);
+  daemon gửi trong `identity` message của tunnel, gateway lưu `NodeStatus.Labels`.
+- `DispatchHandler` gọi `PickNodeFor(ctx, labels)`: subset match (`RunnerLabels` +
+  `isolation:<tier>` cho gvisor/microvm), chọn node active/nhẹ tải nhất; không khớp →
+  `ErrNoMatchingNode` (Asynq retry, hết retry → `E_NO_MATCHING_NODE`), **không** gửi
+  sang node khác. Unknown isolation → từ chối.
+- Daemon kiểm lại label của chính node trước khi spawn; thiếu runtime → `run.failed`,
+  không hạ cấp âm thầm về container thường.
+- `AEGIS_SANDBOX_WARM_POOL_SIZE` mặc định `0` (tắt, giữ đường container cũ). Khi > 0,
+  node pre-warm tối đa `min(N, 64)` sandbox (`--read-only` + image chuẩn); mỗi run
+  claim một sandbox, chạy qua `docker exec`, rồi `docker rm -f` — sandbox không bao giờ
+  được trả lại pool hay dùng cho run khác (chống cross-run state leak). Warm pool chỉ
+  dùng cho tier `container`; gvisor/microvm luôn tạo container mới với runtime tương ứng.
+
+## 11. External egress broker (W14)
+
+Khi `DispatchTask.egress_broker = true` (`x-aegis.egressBroker.enabled`):
+
+- `resolveContainerEnv` trong `container.mjs` trả **đúng hai** biến cho container:
+  `AEGIS_BROKER_URL` + `AEGIS_WORKLOAD_TOKEN` (short-lived JWT per-run do gateway cấp).
+  Không gọi `pickEngineEnv`, không forward API key thật vào sandbox.
+- Broker nằm ngoài sandbox (Unix socket/loopback proxy), xác thực workload token, cưỡng
+  chế `networkPolicy`/`mcpServers`/DLP rồi tự inject credential thật.
+- Fail-closed: thiếu `AEGIS_BROKER_URL` (hoặc không phải `http(s)://`/`unix://`),
+  thiếu workload token, hoặc engine không phải `container` placement (host CLI/API) →
+  `run.failed`, không fallback sang key thật.
+- Chưa có broker service trong repo: đây là seam env boundary + test chặn leak; token và
+  URL không được log/scrub khỏi stdout (workload token nằm trong secret scrubber).

@@ -31,7 +31,7 @@ func TestAutomationRoutesRequireAuthAndFire(t *testing.T) {
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
 	store := automation.NewInMemoryAutomationStore()
 	enq := &fakeDispatchEnqueuer{}
-	router.RegisterAutomationRoutes(app, idp, audit.NoopLedger{}, store, enq)
+	router.RegisterAutomationRoutes(app, idp, audit.NoopLedger{}, store, enq, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/automations", nil)
 	resp, err := app.Test(req)
@@ -58,8 +58,26 @@ func TestAutomationRoutesRequireAuthAndFire(t *testing.T) {
 	var created automation.Automation
 	_ = json.NewDecoder(resp2.Body).Decode(&created)
 
+	// Non-admin cannot manually fire (F19-F5).
+	req3NonAdmin := httptest.NewRequest(http.MethodPost, "/api/v1/automations/"+created.ID+"/fire", nil)
+	req3NonAdmin.Header.Set("Authorization", "Bearer "+tok)
+	resp3NonAdmin, err := app.Test(req3NonAdmin)
+	if err != nil {
+		t.Fatalf("fire non-admin: %v", err)
+	}
+	if resp3NonAdmin.StatusCode != http.StatusForbidden {
+		t.Fatalf("non-admin fire must be 403, got %d", resp3NonAdmin.StatusCode)
+	}
+
+	adminTok, err := idp.Issue(auth.Principal{
+		ID: "usr_admin", Kind: auth.KindHuman, Workspaces: []string{"ws_x", "ws_dispatch"},
+		Flags: []string{"admin"}, DisplayName: "admin",
+	})
+	if err != nil {
+		t.Fatalf("issue admin token: %v", err)
+	}
 	req3 := httptest.NewRequest(http.MethodPost, "/api/v1/automations/"+created.ID+"/fire", nil)
-	req3.Header.Set("Authorization", "Bearer "+tok)
+	req3.Header.Set("Authorization", "Bearer "+adminTok)
 	resp3, err := app.Test(req3)
 	if err != nil {
 		t.Fatalf("fire: %v", err)

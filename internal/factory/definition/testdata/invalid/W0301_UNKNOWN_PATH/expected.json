@@ -1,0 +1,18 @@
+{
+  "case": "W0301_UNKNOWN_PATH",
+  "target_code": "W0301_UNKNOWN_PATH",
+  "reason": "A file sits outside the v0.2.0 directory layout.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "W0301_UNKNOWN_PATH",
+      "path": "notes/readme.md",
+      "line": 1,
+      "column": 1,
+      "severity": "warning",
+      "pointer": ""
+    }
+  ]
+}

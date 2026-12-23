@@ -1,0 +1,18 @@
+{
+  "case": "W0303_EXTENSION_GATED",
+  "target_code": "W0303_EXTENSION_GATED",
+  "reason": "routers/ is an AEGIS extension and is ignored because factory.yaml has no x-aegis block.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "W0303_EXTENSION_GATED",
+      "path": "routers/main.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "warning",
+      "pointer": ""
+    }
+  ]
+}

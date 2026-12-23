@@ -9,6 +9,16 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
+// auditWorkspaceID resolves the workspace for an audit event. Routes with
+// named ws_id params keep working; routes that resolve workspace from the
+// principal/body may set audit.workspace_id in Locals (F15 /factories).
+func auditWorkspaceID(c fiber.Ctx) string {
+	if v, ok := c.Locals("audit.workspace_id").(string); ok && v != "" {
+		return v
+	}
+	return c.Params("ws_id")
+}
+
 // RecordMiddlewareFor returns a Fiber handler that records every
 // authenticated request to the Ledger. The handler is suitable for
 // registering as middleware on a Fiber group via app.Group(prefix, ...)
@@ -42,10 +52,10 @@ func RecordMiddlewareFor(l Ledger) fiber.Handler {
 			outcome = "failed"
 		}
 		ev := Event{
-			OccurredAt:     timeNow(),
-			TenantID:       "tnt_" + extractSuffix(p.ID, 0), // simplified; F3.5+ uses OIDC tenant claim
-			WorkspaceID:    c.Params("ws_id"),
-			PrincipalID:    p.ID,
+			OccurredAt:  timeNow(),
+			TenantID:    "tnt_" + extractSuffix(p.ID, 0), // simplified; F3.5+ uses OIDC tenant claim
+			WorkspaceID: auditWorkspaceID(c),
+			PrincipalID: p.ID,
 			// TODO(F6): replace with full N5 authority chain tracking from
 			// internal/identity/authority_chain.go. Recording OIDC Groups here
 			// would conflate RBAC groups with the human→agent provenance chain.

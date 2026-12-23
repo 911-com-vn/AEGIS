@@ -45,6 +45,19 @@ type DispatchTask struct {
 	SessionID string       `json:"session_id,omitempty"`
 	Context map[string]any `json:"context,omitempty"`
 	DeptID    string       `json:"dept_id,omitempty"`
+	// F17 §8.1: worker/runtime selectors resolved by the F17 WorkerResolver.
+	Profile      string   `json:"profile,omitempty"`
+	Model        string   `json:"model,omitempty"`
+	ReasoningLevel string `json:"reasoning_level,omitempty"`
+	// Isolation tiers (W13): container | gvisor | microvm. Never downgraded.
+	Isolation string `json:"isolation,omitempty"`
+	// EgressBroker (W14): container receives no real credential, only the
+	// short-lived WorkloadToken + broker endpoint.
+	EgressBroker  bool     `json:"egress_broker,omitempty"`
+	WorkloadToken string   `json:"workload_token,omitempty"` // short-lived JWT; never log/persist
+	RunnerLabels  []string `json:"runner_labels,omitempty"`
+	// WorkerInvocationID links the dispatch to worker_invocations (F17).
+	WorkerInvocationID string `json:"worker_invocation_id,omitempty"`
 }
 
 // Enqueuer is the dispatch enqueue surface. *Scheduler implements it.

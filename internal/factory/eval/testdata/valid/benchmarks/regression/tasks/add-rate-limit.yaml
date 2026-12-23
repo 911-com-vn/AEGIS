@@ -1,0 +1,10 @@
+title: Add rate limit
+prompt: Add a per-token rate limit to the API.
+successCriteria: Requests above the threshold return 429 with retry-after.
+tags:
+  - api
+startingRepoRefs:
+  - codeForge: github.com
+    owner: acme
+    repo: widget
+    ref: fedcba9876543210fedcba9876543210fedcba98

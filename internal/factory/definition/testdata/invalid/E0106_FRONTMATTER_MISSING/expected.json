@@ -1,0 +1,18 @@
+{
+  "case": "E0106_FRONTMATTER_MISSING",
+  "target_code": "E0106_FRONTMATTER_MISSING",
+  "reason": "A worker file does not start with the YAML frontmatter fence.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0106_FRONTMATTER_MISSING",
+      "path": "workers/foreman/worker.md",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    }
+  ]
+}

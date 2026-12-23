@@ -1,0 +1,24 @@
+schemaVersion: "0.2.0"
+name: Bad gate target fixture
+description: A gate whose x-aegis target is no stage of the scope.
+repositories:
+  - owner: acme
+    name: demo-app
+workerDefaults:
+  model: demo-model
+blueprint:
+  worker: foreman
+  start:
+    to: spec
+  stages:
+    spec:
+      worker: foreman
+      prompt: |
+        Write the specification.
+      to: end
+      gates:
+        review_gate:
+          prompt: Approve?
+          outputs: approved
+          x-aegis:
+            onApprove: nowhere

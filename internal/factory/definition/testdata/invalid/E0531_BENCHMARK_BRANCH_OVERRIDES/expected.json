@@ -1,0 +1,18 @@
+{
+  "case": "E0531_BENCHMARK_BRANCH_OVERRIDES",
+  "target_code": "E0531_BENCHMARK_BRANCH_OVERRIDES",
+  "reason": "A benchmark worker override combines x-aegis.branch with a model override.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0531_BENCHMARK_BRANCH_OVERRIDES",
+      "path": "benchmarks/regression/suite.yaml",
+      "line": 10,
+      "column": 19,
+      "severity": "error",
+      "pointer": "/configurations/0/workers/0/x-aegis/branch"
+    }
+  ]
+}

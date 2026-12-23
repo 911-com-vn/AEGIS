@@ -49,10 +49,13 @@ export async function runDeepSeek(prompt, onEvent, opts = {}) {
   // Discover the VALID model id from the provider instead of trusting a
   // hard-coded name; DEEPSEEK_MODEL, if set, is validated against the catalog
   // (a marketing name warns before the run, not with HTTP 400 mid-run).
+  // F17 §8.1/R12: a per-run model (from DispatchTask.model) overrides the
+  // node-wide DEEPSEEK_MODEL, still validated against the discovered catalog.
+  // Passed as an option, never by mutating process.env (concurrent runs).
   const modelCtx = await resolveModel({
     base,
     apiKey,
-    envModel: process.env.DEEPSEEK_MODEL,
+    envModel: opts.model || process.env.DEEPSEEK_MODEL,
     cache: deepseekModelCache,
   });
   const model = modelCtx.model;

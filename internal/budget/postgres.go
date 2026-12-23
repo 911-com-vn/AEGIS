@@ -38,10 +38,11 @@ func NewPostgresTaskBudget(ctx context.Context, dsn string) (*PostgresTaskBudget
 func (p *PostgresTaskBudget) Close() { p.pool.Close() }
 
 func (p *PostgresTaskBudget) SetLimit(taskID string, limit int) {
+	// First-writer-wins: never overwrite an existing budget ceiling (F18-F5).
 	_, _ = p.pool.Exec(context.Background(),
 		`INSERT INTO task_budget (task_id, limit_cents, spent_cents)
 		 VALUES ($1, $2, 0)
-		 ON CONFLICT (task_id) DO UPDATE SET limit_cents = $2, updated_at = now()`,
+		 ON CONFLICT (task_id) DO NOTHING`,
 		taskID, limit)
 }
 

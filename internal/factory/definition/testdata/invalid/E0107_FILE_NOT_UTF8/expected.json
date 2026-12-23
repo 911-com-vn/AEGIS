@@ -1,0 +1,18 @@
+{
+  "case": "E0107_FILE_NOT_UTF8",
+  "target_code": "E0107_FILE_NOT_UTF8",
+  "reason": "A file in the tree is not valid UTF-8.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0107_FILE_NOT_UTF8",
+      "path": "skills/broken/SKILL.md",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    }
+  ]
+}

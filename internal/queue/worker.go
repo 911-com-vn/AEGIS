@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/hibiken/asynq"
@@ -68,14 +69,37 @@ func NewDispatchHandler(disp *cluster.Dispatcher, publisher DispatchPublisher) *
 	return &DispatchHandler{disp: disp, publisher: publisher}
 }
 
+// runnerLabelsFor builds the node selector for a dispatch: the task's
+// RunnerLabels plus the W13 isolation marker for non-container tiers. The
+// default "container" tier needs no label because every node runs the standard
+// docker runtime; gvisor/microvm must be advertised as isolation:<tier> so a
+// node without the runtime is never picked (no silent downgrade).
+func runnerLabelsFor(task DispatchTask) ([]string, error) {
+	labels := make([]string, 0, len(task.RunnerLabels)+1)
+	labels = append(labels, task.RunnerLabels...)
+	switch iso := strings.ToLower(strings.TrimSpace(task.Isolation)); iso {
+	case "", "container":
+	case "gvisor", "microvm":
+		labels = append(labels, "isolation:"+iso)
+	default:
+		return nil, fmt.Errorf("%w: unsupported isolation %q", cluster.ErrNoMatchingNode, task.Isolation)
+	}
+	return labels, nil
+}
+
 // ProcessTask implements asynq.Handler. A nil/empty node (no online
-// nodes) returns an error so Asynq retries the task.
+// nodes) or no node matching RunnerLabels/Isolation returns an error so Asynq
+// retries the task (MaxRetry(3)); it never dispatches to an unmatched node.
 func (h *DispatchHandler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 	var task DispatchTask
 	if err := json.Unmarshal(t.Payload(), &task); err != nil {
 		return fmt.Errorf("unmarshal dispatch task: %w", err)
 	}
-	nodeID, err := h.disp.PickNode(ctx)
+	labels, err := runnerLabelsFor(task)
+	if err != nil {
+		return fmt.Errorf("pick node: %w", err)
+	}
+	nodeID, err := h.disp.PickNodeFor(ctx, labels)
 	if err != nil {
 		return fmt.Errorf("pick node: %w", err)
 	}

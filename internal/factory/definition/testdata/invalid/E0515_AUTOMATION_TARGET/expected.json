@@ -1,0 +1,43 @@
+{
+  "case": "E0515_AUTOMATION_TARGET",
+  "target_code": "E0515_AUTOMATION_TARGET",
+  "reason": "The automation declares both worker and stage; the two targets are mutually exclusive.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "automations/nightly/automation.md",
+      "line": 2,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "automations/nightly/automation.md",
+      "line": 2,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "automations/nightly/automation.md",
+      "line": 2,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0515_AUTOMATION_TARGET",
+      "path": "automations/nightly/automation.md",
+      "line": 4,
+      "column": 1,
+      "severity": "error",
+      "pointer": "/stage"
+    }
+  ],
+  "notes": "The JSON Schema \"not\" rule is reported by the current classifier as E0301, so both codes appear."
+}

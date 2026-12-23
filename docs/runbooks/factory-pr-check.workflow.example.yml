@@ -1,0 +1,87 @@
+# Example workflow: validate AEGIS Factory Definition on PR.
+# Copy/adapt to .github/workflows/ in the factory-definition repo if desired.
+# This file is an example only (.example.yml) and is NOT active in AEGIS CI.
+#
+# Source: F15 spec §8 (PR check v1) / runbook docs/runbooks/factory-definition.md
+# Contract: `aegis factory validate <path> --github-annotations` exits 0 (valid), 1 (invalid), 2 (usage/IO).
+
+name: Factory Definition Validate (example)
+
+on:
+  pull_request:
+    paths:
+      - "factory.yaml"
+      - "workers/**"
+      - "stages/**"
+      - "automations/**"
+      - "runners/**"
+      - "webhooks/**"
+      - "scorers/**"
+      - "benchmarks/**"
+      - "routers/**"
+      - "self-improvement/**"
+      - "skills/**"
+      - "imports/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: aegis factory validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Option A (preferred when aegis-cli is available): install/build aegis-cli, then validate.
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          # If this workflow lives in the factory-definition repo (not AEGIS repo),
+          # replace with an explicit Go version and install a released aegis-cli binary.
+
+      - name: Build aegis-cli (AEGIS repo checkout)
+        if: ${{ hashFiles('cmd/aegis-cli/main.go') != '' }}
+        run: go build -o ./bin/aegis ./cmd/aegis-cli
+
+      - name: Validate factory definition
+        run: |
+          set -euo pipefail
+          FACTORY_PATH="${FACTORY_PATH:-.}"
+          if [ -x ./bin/aegis ]; then
+            ./bin/aegis factory validate "$FACTORY_PATH" --github-annotations
+          else
+            echo "::error::aegis CLI not found. Install a released aegis-cli or run this workflow from the AEGIS repo."
+            exit 2
+          fi
+        env:
+          FACTORY_PATH: .
+
+      # Option B (optional): call API validate endpoint for a git-backed definition.
+      # Requires AEGIS_API_URL and a token with workspace read access. Do NOT store tokens in the definition.
+      # - name: Validate via AEGIS API (optional)
+      #   if: ${{ env.AEGIS_API_URL != '' && env.AEGIS_API_TOKEN != '' && env.AEGIS_FACTORY_ID != '' }}
+      #   env:
+      #     AEGIS_API_URL: ${{ secrets.AEGIS_API_URL }}
+      #     AEGIS_API_TOKEN: ${{ secrets.AEGIS_API_TOKEN }}
+      #     AEGIS_FACTORY_ID: ${{ secrets.AEGIS_FACTORY_ID }}
+      #   run: |
+      #     set -euo pipefail
+      #     COMMIT_SHA="${{ github.sha }}"
+      #     BODY=$(jq -n --arg commit "$COMMIT_SHA" '{source:"git", commit:$commit}')
+      #     RESP=$(curl -sS -w "\n%{http_code}" -X POST \
+      #       -H "Authorization: Bearer ${AEGIS_API_TOKEN}" \
+      #       -H "Content-Type: application/json" \
+      #       "${AEGIS_API_URL}/api/v1/factories/${AEGIS_FACTORY_ID}/definitions/validate" \
+      #       -d "$BODY")
+      #     CODE=$(echo "$RESP" | tail -n1)
+      #     JSON=$(echo "$RESP" | sed '$d')
+      #     echo "$JSON" | jq .
+      #     OK=$(echo "$JSON" | jq -r '.ok // false')
+      #     if [ "$CODE" != "200" ] || [ "$OK" != "true" ]; then
+      #       echo "::error::Factory definition validation failed (http=$CODE ok=$OK)"
+      #       exit 1
+      #     fi

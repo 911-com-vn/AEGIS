@@ -20,6 +20,12 @@ import (
 // missing approval indistinguishable from a zero-valued one.
 var ErrApprovalNotFound = errors.New("approval: not found")
 
+// ErrApprovalConflict is returned by Update when the row exists but is no
+// longer pending or has already expired (F20-F3 optimistic CAS). Without it
+// two concurrent decisions could overwrite each other and an expired approval
+// could still be flipped to approved.
+var ErrApprovalConflict = errors.New("approval: conflict")
+
 // PostgresApprovalStore is the production router.ApprovalStore.
 //
 // Before this existed the gateway ran approvalStoreAdapter, a no-op whose own
@@ -149,11 +155,30 @@ func (s *PostgresApprovalStore) List(ctx context.Context, state capability.Appro
 // nil here, so a decision against an approval that had been deleted or never
 // written looked like it worked.
 func (s *PostgresApprovalStore) Update(ctx context.Context, a capability.Approval) error {
-	tag, err := s.db.ExecContext(ctx, `
+	return s.updateCAS(ctx, a, nil)
+}
+
+// UpdateWithHook performs the pending-only CAS transition and invokes hook
+// inside the same database transaction (F20-F3). If hook returns an error the
+// transaction is rolled back, so the approval stays pending instead of being
+// approved while the bound proposal was never updated.
+func (s *PostgresApprovalStore) UpdateWithHook(ctx context.Context, a capability.Approval, hook func(context.Context) error) error {
+	return s.updateCAS(ctx, a, hook)
+}
+
+func (s *PostgresApprovalStore) updateCAS(ctx context.Context, a capability.Approval, hook func(context.Context) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("approval/pg: begin update %s: %w", a.ID, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	tag, err := tx.ExecContext(ctx, `
 		UPDATE approvals
 		   SET state = $2, decision_by = $3, decision_at = $4, decision_reason = $5,
 		       updated_at = now()
-		 WHERE approval_id = $1`,
+		 WHERE approval_id = $1
+		   AND state = 'pending'
+		   AND (expires_at IS NULL OR expires_at > now())`,
 		a.ID, string(a.State), nullIfEmpty(a.DecisionBy), nullTime(a.DecisionAt), nullIfEmpty(a.DecisionReason))
 	if err != nil {
 		return fmt.Errorf("approval/pg: update %s: %w", a.ID, err)
@@ -165,7 +190,22 @@ func (s *PostgresApprovalStore) Update(ctx context.Context, a capability.Approva
 		return fmt.Errorf("approval/pg: update %s: rows affected: %w", a.ID, raErr)
 	}
 	if n == 0 {
-		return ErrApprovalNotFound
+		var exists bool
+		if qerr := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM approvals WHERE approval_id = $1)`, a.ID).Scan(&exists); qerr != nil {
+			return fmt.Errorf("approval/pg: update %s: %w", a.ID, qerr)
+		}
+		if !exists {
+			return ErrApprovalNotFound
+		}
+		return ErrApprovalConflict
+	}
+	if hook != nil {
+		if herr := hook(ctx); herr != nil {
+			return herr
+		}
+	}
+	if cerr := tx.Commit(); cerr != nil {
+		return fmt.Errorf("approval/pg: commit update %s: %w", a.ID, cerr)
 	}
 	return nil
 }

@@ -1,0 +1,59 @@
+{
+  "case": "E0511_SCORER_TARGET_COUNT",
+  "target_code": "E0511_SCORER_TARGET_COUNT",
+  "reason": "The scorer declares both workers and scopeMode; exactly one target is allowed.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "scorers/quality/scorer.md",
+      "line": 2,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "scorers/quality/scorer.md",
+      "line": 2,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "scorers/quality/scorer.md",
+      "line": 2,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "scorers/quality/scorer.md",
+      "line": 2,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "scorers/quality/scorer.md",
+      "line": 2,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0511_SCORER_TARGET_COUNT",
+      "path": "scorers/quality/scorer.md",
+      "line": 2,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    }
+  ],
+  "notes": "The JSON Schema \"not\" rule is reported by the current classifier as E0301, so both codes appear."
+}

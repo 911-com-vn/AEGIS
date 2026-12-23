@@ -1,0 +1,5 @@
+description: macOS sandbox for design work.
+platform:
+  os: macos
+  mac:
+    version: "14.0"

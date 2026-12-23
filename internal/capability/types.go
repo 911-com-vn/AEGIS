@@ -54,6 +54,13 @@ type Claims struct {
     // which resources a capability can reach.
     Roles []string `json:"roles,omitempty"`
     Tags  []string `json:"tags,omitempty"`
+
+    // F20-F5: pin a capability token to one factory/work item/run so an
+    // artifact write or decision cannot cross scope.
+    FactoryID  string `json:"factory_id,omitempty"`
+    WorkItemID string `json:"work_item_id,omitempty"`
+    StageRunID string `json:"stage_run_id,omitempty"`
+    RunID      string `json:"run_id,omitempty"`
 }
 
 var (

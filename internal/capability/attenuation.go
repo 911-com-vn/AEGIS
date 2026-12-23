@@ -48,6 +48,11 @@ func Attenuate(parent, derived *Claims) error {
 	if _, err := AttenuateStrings(parent.Tags, derived.Tags); err != nil {
 		return fmt.Errorf("%w: %v", ErrAttenuateTag, err)
 	}
+	// F20-F5: a derived token cannot widen or change the artifact/run pin.
+	if derived.FactoryID != parent.FactoryID || derived.WorkItemID != parent.WorkItemID ||
+		derived.StageRunID != parent.StageRunID || derived.RunID != parent.RunID {
+		return fmt.Errorf("%w: derived pin scope must equal parent", ErrAttenuateScope)
+	}
 	return nil
 }
 

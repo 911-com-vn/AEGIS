@@ -1,0 +1,18 @@
+{
+  "case": "E0404_STAGE_PROMPT_FILE",
+  "target_code": "E0404_STAGE_PROMPT_FILE",
+  "reason": "The stage prompt file stages/missing.md does not exist in the tree.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0404_STAGE_PROMPT_FILE",
+      "path": "factory.yaml",
+      "line": 17,
+      "column": 15,
+      "severity": "error",
+      "pointer": "/blueprint/stages/spec/prompt/file"
+    }
+  ]
+}

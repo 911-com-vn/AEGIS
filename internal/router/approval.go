@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"log"
@@ -12,6 +13,7 @@ import (
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/capability"
+	"github.com/aegis/aegis/internal/factory/selfimprove"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -32,6 +34,10 @@ type DecisionRequest struct {
 	Decision string `json:"decision"` // "approve" | "deny"
 	Reason   string `json:"reason,omitempty"`
 }
+
+// F20ApprovalDeps is set by the gateway when F20 is wired. It enables the
+// reviewer-pool guard and decision hook for factory.improvement approvals.
+var F20ApprovalDeps *F20Deps
 
 // RegisterApprovalRoutes attaches /api/v1/approvals.
 // store is the persistence layer (interface so tests can inject in-memory).
@@ -57,6 +63,15 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 		}
 		if !req.RiskClass.Valid() {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid risk_class"})
+		}
+		if req.Action == "factory.gate" || req.Action == selfimprove.ActionImprovement {
+			// F16-D5 / F20-F3: gate and improvement approvals are created only by
+			// their owning services, never via the generic public endpoint.
+			code := "gate_create_forbidden"
+			if req.Action == selfimprove.ActionImprovement {
+				code = "improvement_create_forbidden"
+			}
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "approval cannot be created via generic approvals endpoint", "code": code})
 		}
 		ttl := time.Duration(req.TTLSeconds) * time.Second
 		if ttl <= 0 {
@@ -94,12 +109,21 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 		if err != nil {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
 		}
+		before := a
 		a.MarkExpiredIfDue()
 		// P0-C3 fix: derive the decider from the verified principal
 		// and run a typed authorization check (S7, N4, workspace scoping)
 		// BEFORE letting the decision through. Replaces the prior
 		// hardcoded "usr_webhook" / "usr_webui".
 		principal, _ := auth.PrincipalFrom(c)
+		if F20ApprovalDeps != nil {
+			if err := F20ApprovalGuard(c.Context(), *F20ApprovalDeps, principal, a); err != nil {
+				if de, ok := err.(*DecisionAuthError); ok {
+					return c.Status(de.StatusCode).JSON(fiber.Map{"error": de.Message, "code": de.Code})
+				}
+				return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "reviewer_not_eligible"})
+			}
+		}
 		if err := AuthorizeDecision(principal, a); err != nil {
 			if de, ok := err.(*DecisionAuthError); ok {
 				return c.Status(de.StatusCode).JSON(fiber.Map{
@@ -145,8 +169,8 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 		}
 		// P1-C4: persist the state transition. Without this the decision existed
 		// only in the local copy `a` and was discarded at function return.
-		if err := store.Update(c.Context(), a); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "persist: " + err.Error()})
+		if err := applyApprovalUpdate(c, store, a, before, F20ApprovalDeps); err != nil {
+			return approvalUpdateErr(c, err)
 		}
 		// F4 design D4: rejection propagates as run.cancel via F7 NATS subject.
 		if action == "approval.deny" && a.RunID != "" {
@@ -164,6 +188,65 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 		}
 		return c.JSON(fiber.Map{"items": items})
 	})
+}
+
+// approvalUpdateWithHook is implemented by stores that can run the F20
+// improvement decision hook inside the same transaction as the pending-only
+// CAS update (PostgresApprovalStore).
+type approvalUpdateWithHook interface {
+	UpdateWithHook(ctx context.Context, a capability.Approval, hook func(context.Context) error) error
+}
+
+var errF20HookFailed = errors.New("f20 decision hook failed")
+
+// applyApprovalUpdate persists the decision and runs the F20 improvement hook
+// fail-closed (F20-F3). Stores implementing UpdateWithHook run the CAS update
+// and the hook in one transaction; other stores get a compensating revert when
+// the hook fails so the approval is never left approved while its proposal was
+// not updated.
+func applyApprovalUpdate(c fiber.Ctx, store ApprovalStore, a, before capability.Approval, deps *F20Deps) error {
+	var hook func(context.Context) error
+	if deps != nil && a.Action == selfimprove.ActionImprovement {
+		hook = func(ctx context.Context) error {
+			if err := F20ApprovalDecisionHook(ctx, *deps, a); err != nil {
+				log.Printf("router: F20 improvement decision hook %s: %v", a.ID, err)
+				return fmt.Errorf("%w: %v", errF20HookFailed, err)
+			}
+			return nil
+		}
+	}
+	if uh, ok := store.(approvalUpdateWithHook); ok {
+		return uh.UpdateWithHook(c.Context(), a, hook)
+	}
+	if err := store.Update(c.Context(), a); err != nil {
+		return err
+	}
+	if hook != nil {
+		if err := hook(c.Context()); err != nil {
+			before.State = capability.ApprovalPending
+			before.DecisionBy, before.DecisionReason = "", ""
+			before.DecisionAt = time.Time{}
+			_ = store.Update(c.Context(), before)
+			return err
+		}
+	}
+	return nil
+}
+
+func approvalUpdateErr(c fiber.Ctx, err error) error {
+	switch {
+	case errors.Is(err, errF20HookFailed):
+		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+			"error": "self-improvement decision hook unavailable; decision not recorded",
+			"code":  "self_improvement.hook_failed",
+		})
+	case errors.Is(err, approval.ErrApprovalConflict):
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "approval state changed", "code": "approval.conflict"})
+	case errors.Is(err, approval.ErrApprovalNotFound):
+		return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error(), "code": "approval.not_found"})
+	default:
+		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "persist: " + err.Error()})
+	}
 }
 
 // emitRunCancel is defined in approve.go (F4 Task 11 — real NATS publish
@@ -255,6 +338,15 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 		if !req.RiskClass.Valid() {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid risk_class"})
 		}
+		if req.Action == "factory.gate" || req.Action == selfimprove.ActionImprovement {
+			// F16-D5 / F20-F3: gate and improvement approvals are created only by
+			// their owning services, never via the generic public endpoint.
+			code := "gate_create_forbidden"
+			if req.Action == selfimprove.ActionImprovement {
+				code = "improvement_create_forbidden"
+			}
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "approval cannot be created via generic approvals endpoint", "code": code})
+		}
 		ttl := time.Duration(req.TTLSeconds) * time.Second
 		if ttl <= 0 {
 			ttl = 1 * time.Hour
@@ -330,9 +422,18 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 		if err != nil {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
 		}
+		before := a
 		a.MarkExpiredIfDue()
 		// P0-C3 fix (F5 deps variant): same authz path as the F4 baseline.
 		principal, _ := auth.PrincipalFrom(c)
+		if F20ApprovalDeps != nil {
+			if err := F20ApprovalGuard(c.Context(), *F20ApprovalDeps, principal, a); err != nil {
+				if de, ok := err.(*DecisionAuthError); ok {
+					return c.Status(de.StatusCode).JSON(fiber.Map{"error": de.Message, "code": de.Code})
+				}
+				return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "reviewer_not_eligible"})
+			}
+		}
 		if err := AuthorizeDecision(principal, a); err != nil {
 			if de, ok := err.(*DecisionAuthError); ok {
 				return c.Status(de.StatusCode).JSON(fiber.Map{
@@ -388,8 +489,8 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 				})
 			}
 		}
-		if err := store.Update(c.Context(), a); err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "persist: " + err.Error()})
+		if err := applyApprovalUpdate(c, store, a, before, F20ApprovalDeps); err != nil {
+			return approvalUpdateErr(c, err)
 		}
 		if action == "approval.deny" && a.RunID != "" {
 			_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
@@ -470,6 +571,11 @@ func RegisterApprovalRoutesUI(app *fiber.App, store ApprovalStore) {
 		// back to the list (UI cannot render JSON error). The redirect
 		// carries an error query param for human display.
 		principal, _ := auth.PrincipalFrom(c)
+		if F20ApprovalDeps != nil {
+			if err := F20ApprovalGuard(c.Context(), *F20ApprovalDeps, principal, a); err != nil {
+				return c.Redirect().To("/admin/approvals?err=reviewer_not_eligible")
+			}
+		}
 		if err := AuthorizeDecision(principal, a); err != nil {
 			if de, ok := err.(*DecisionAuthError); ok {
 				return c.Redirect().To("/admin/approvals?err=" + de.Code)
@@ -485,8 +591,13 @@ func RegisterApprovalRoutesUI(app *fiber.App, store ApprovalStore) {
 				_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
 			}
 		}
-		// P1-C4: persist the UI-side decision too.
-		_ = store.Update(c.Context(), a)
+		// P1-C4: persist the UI-side decision too (fail-closed on conflict).
+		if err := store.Update(c.Context(), a); err != nil {
+			if errors.Is(err, approval.ErrApprovalConflict) {
+				return c.Redirect().To("/admin/approvals?err=conflict")
+			}
+			return c.Redirect().To("/admin/approvals?err=persist")
+		}
 		return c.Redirect().To("/admin/approvals")
 	})
 }

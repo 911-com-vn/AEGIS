@@ -174,7 +174,7 @@ Frontmatter + Markdown body (rubric) do F15 loader parse; F18 validate theo `sco
 | `output` | enum `classification` | only form F18 hỗ trợ. |
 | `model`, `runner`, `secrets`, `mcpServers`, `extends` | spec | `extends` xử lý ở F15; `model` → judge model nếu không có `x-aegis.judge`; `runner`/`secrets`/`mcpServers` được validate nhưng **không dùng** ở v1 (judge là gateway LLM call không tool, không sandbox — compat note). |
 | `x-aegis.judge` | `{provider, model, route}` optional | BỔ SUNG B3; override judge model/route (D4). |
-| `x-aegis.evaluator` | `llm` (default) \| `deterministic` + `rules[]` | BỔ SUNG B6; khi `deterministic`, chạy mã kiểm tra (`regex_match`, `json_schema`, `exit_code`, `required_artifact`) trực tiếp trên gateway, 0 chi phí LLM (`cost_tenths = 0`), kết quả vẫn map ra `labels[]`/`passingScore`. |
+| `x-aegis.evaluator` | object `{mode: "llm" \| "deterministic", rules?: []}` (canonical, đồng bộ F15 `xaegis.go` + F18 `eval/validate.go`; default `mode = "llm"` nếu bỏ qua) | BỔ SUNG B6; khi `mode: deterministic`, `rules[]` là mảng bắt buộc, chạy mã kiểm tra (`regex_match`, `json_schema`, `exit_code`, `required_artifact`) trực tiếp trên gateway, 0 chi phí LLM (`cost_tenths = 0`), kết quả vẫn map ra `labels[]`/`passingScore`. Scalar `evaluator: deterministic` + `rules[]` ở bản nháp đầu đã bị thay bởi object này (chốt 2026-12-23). |
 
 Rubric (body) gửi judge cùng transcript; body rỗng chỉ hợp lệ khi `extends` (theo spec).
 
@@ -409,7 +409,7 @@ Idempotent replay → 200 cùng body + `"idempotent_replay":true`; cùng key kh�
 - [ ] 5 route §3.7 (+ optional) đúng request/response/error; R1 auth; workspace isolation 404; audit.
 - [ ] Không thêm MCP tool; policy gate R13 tests vẫn xanh.
 - [ ] Load-bearing rules mới có `Enforced by` trỏ test thật: R23 judge isolation, R24 `scor:` budget, R25 spec-validate.
-- [ ] Deterministic rubric (`x-aegis.evaluator: deterministic`) chạy 0 token; `tasks/promote` redact secret và pin 40-hex SHA; Candidate Diff Mode trả đủ `delta` + `regressions[]` cho F20; Practice Clone (khi bật) luôn dọn DB tạm sau trial terminal.
+- [ ] Deterministic rubric (`x-aegis.evaluator: {mode: deterministic, rules[]}`) chạy 0 token; `tasks/promote` redact secret và pin 40-hex SHA; Candidate Diff Mode trả đủ `delta` + `regressions[]` cho F20; Practice Clone (khi bật) luôn dọn DB tạm sau trial terminal.
 - [ ] `go test -race ./...`, `make lint`, `gitnexus detect_changes()` sạch.
 
 ## 10. Task breakdown (ước lượng ~12–13 dev-day)

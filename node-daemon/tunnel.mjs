@@ -5,6 +5,11 @@
 // Gateway URL provided by AEGIS_GATEWAY_WSS_URL env or --gateway-url flag.
 
 import WebSocket from 'ws';
+import { parseRunnerLabels } from './container.mjs';
+
+// F17 §8.1 / W13: runner labels advertised by the node (AEGIS_RUNNER_LABELS),
+// e.g. "linux,docker,isolation:gvisor". Parsing lives in container.mjs so it
+// is testable without the ws package and mirrors Go's cluster.SanitizeLabels.
 
 /**
  * Compute reconnect delay with exponential backoff + jitter.
@@ -23,10 +28,11 @@ export function computeBackoff(attempt, opts = {}) {
 
 /**
  * Create a tunnel. Connects, sends heartbeats, reconnects on failure.
- * @param {{url: string, nodeId: string, onEvent: Function, heartbeatMs?: number}} opts
+ * @param {{url: string, nodeId: string, labels?: string[], onEvent: Function, heartbeatMs?: number}} opts
  */
 export function createTunnel(opts) {
   const heartbeatMs = opts.heartbeatMs ?? 10_000;
+  const labels = parseRunnerLabels(opts.labels);
   let ws = null;
   let attempt = 0;
   let closed = false;
@@ -39,8 +45,9 @@ export function createTunnel(opts) {
     ws.on('open', () => {
       attempt = 0;
       opts.onEvent({ kind: 'open' });
-      // Send identity on open
-      ws.send(JSON.stringify({ kind: 'identity', node_id: opts.nodeId }));
+      // Send identity on open (F17 §8.1: labels let the gateway's PickNodeFor
+      // match runnerLabels / isolation:* to this node).
+      ws.send(JSON.stringify({ kind: 'identity', node_id: opts.nodeId, labels }));
       heartbeatTimer = setInterval(() => {
         if (ws?.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ kind: 'heartbeat', ts: Date.now() }));

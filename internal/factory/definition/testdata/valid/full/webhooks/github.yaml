@@ -1,0 +1,5 @@
+secretName: github-webhook-token
+authMode: signature
+signatureScheme: standard-webhooks
+deliveryIdHeader: X-GitHub-Delivery
+enabled: true

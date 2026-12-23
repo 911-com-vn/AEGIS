@@ -1,0 +1,18 @@
+{
+  "case": "E0502_STAGE_NAME_DUPLICATE",
+  "target_code": "E0502_STAGE_NAME_DUPLICATE",
+  "reason": "Stage name \"spec\" is declared twice; stage names are unique across the whole blueprint.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0502_STAGE_NAME_DUPLICATE",
+      "path": "factory.yaml",
+      "line": 23,
+      "column": 9,
+      "severity": "error",
+      "pointer": "/blueprint/stages/review/stages/spec"
+    }
+  ]
+}

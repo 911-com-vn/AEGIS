@@ -1,0 +1,27 @@
+schemaVersion: "0.2.0"
+name: Fixture Factory
+description: Base fixture factory definition.
+repositories:
+  - owner: acme
+    name: demo-app
+workerDefaults: {}
+blueprint:
+  worker: foreman
+  start:
+    to: spec
+  stages:
+    spec:
+      worker: foreman
+      prompt: Write the specification.
+      to: end
+    review:
+      worker: foreman
+      to: end
+      start:
+        to: leaf
+      stages:
+        leaf:
+          worker: impl
+          prompt: Review leaf.
+          to: end
+

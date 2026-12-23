@@ -1,0 +1,18 @@
+schemaVersion: "0.2.0"
+name: Fixture Factory
+description: Base fixture factory definition.
+repositories:
+  - owner: acme
+    name: demo-app
+workerDefaults: {}
+blueprint:
+  worker: foreman
+  start:
+    to: spec
+  stages:
+    spec:
+      worker: foreman
+      to: end
+      prompt:
+        file: stages/missing.md
+

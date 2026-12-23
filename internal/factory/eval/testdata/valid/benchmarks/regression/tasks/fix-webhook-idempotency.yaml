@@ -1,0 +1,7 @@
+title: Fix webhook idempotency
+prompt: Make webhook delivery idempotent using the delivery ID.
+successCriteria: Duplicate delivery IDs must not create duplicate records.
+tags:
+  - reliability
+startingRepoRefs:
+  - github.com:acme/widget@0123456789abcdef0123456789abcdef01234567

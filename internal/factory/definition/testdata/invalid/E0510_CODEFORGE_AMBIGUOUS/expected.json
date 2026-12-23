@@ -1,0 +1,18 @@
+{
+  "case": "E0510_CODEFORGE_AMBIGUOUS",
+  "target_code": "E0510_CODEFORGE_AMBIGUOUS",
+  "reason": "Two code forges are declared, so every repository must name its codeForge.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0510_CODEFORGE_AMBIGUOUS",
+      "path": "factory.yaml",
+      "line": 8,
+      "column": 5,
+      "severity": "error",
+      "pointer": "/repositories/0/codeForge"
+    }
+  ]
+}

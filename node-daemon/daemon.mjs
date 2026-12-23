@@ -25,15 +25,26 @@ import { runCodingAgent } from './executors/coding_agent.mjs';
 import { runDeepSeek } from './executors/deepseek.mjs';
 import { runMockEngine } from './executors/mock_engine.mjs';
 import { runACPAgent } from './executors/acp.mjs';
-import { buildAgentRunArgs, spawnContainer } from './container.mjs';
+import {
+  buildAgentRunArgs,
+  buildSandboxExecArgs,
+  createDockerWarmPool,
+  nodeSupportsIsolation,
+  normalizeIsolation,
+  resolveContainerEnv,
+  parseRunnerLabels,
+  spawnContainer,
+  warmPoolSize,
+} from './container.mjs';
 import { streamWrapperEvents, watchChild } from './interceptors/wrapper.mjs';
 import { runWithRecovery, retryPolicyFromEnv } from './run_recovery.mjs';
 import { syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
-import { runsInContainer } from './executors/engine_matrix.mjs';
+import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
 import { pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
 import { preflightDispatch } from './preflight.mjs';
 import { hasAuthProbe, probeAuthStatus } from './auth_probe.mjs';
+import { buildSelfImprovePrompt } from './executors/self_improve.mjs';
 import { handleHookEventLine, startHookEventTail } from './hook_events.mjs';
 import { policyForProfile, resolveEnginePolicy } from './tool_policy.mjs';
 import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.mjs';
@@ -114,6 +125,36 @@ console.log(`aegis-node starting
   workspace-mount: ${argv['workspace-mount']}
   nats-url:       ${argv['nats-url']}`);
 
+// F17 §8.1 / W13: node runner labels (advertised over the tunnel so the
+// gateway's PickNodeFor can match runnerLabels + isolation:*) and the optional
+// pre-warmed sandbox pool. AEGIS_SANDBOX_WARM_POOL_SIZE defaults to 0, which
+// keeps the existing per-run container path completely unchanged.
+const runnerLabels = parseRunnerLabels(process.env.AEGIS_RUNNER_LABELS);
+const warmPoolTarget = warmPoolSize(process.env);
+let warmPool = null;
+if (warmPoolTarget > 0) {
+  let warmClaudeMount = '';
+  try {
+    warmClaudeMount = syncClaudeStaging({ engine: 'claude', log: () => {} }).mount;
+  } catch (err) {
+    console.warn('aegis-node: warm pool claude staging failed:', err?.message ?? err);
+  }
+  warmPool = createDockerWarmPool({
+    size: warmPoolTarget,
+    image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0',
+    workspaceMount: argv['workspace-mount'],
+    agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
+    claudeConfigMount: warmClaudeMount,
+    network: 'bridge',
+    onWarn: (m) => console.warn('aegis-node: ' + m),
+  });
+  warmPool.start();
+  console.log(`aegis-node: sandbox warm pool enabled size=${warmPoolTarget}`);
+}
+if (runnerLabels.length) {
+  console.log(`aegis-node: runner labels: ${runnerLabels.join(',')}`);
+}
+
 // Preflight: a bind mount succeeds even when the container uid cannot READ
 // the file (host ~/.claude.json is 0600), and Docker silently creates an empty
 // directory when a mount source is missing. Both only surface later as "the
@@ -146,6 +187,7 @@ const initPromise = (async () => {
   tunnel = createTunnel({
     url: argv['gateway-url'],
     nodeId: argv['node-id'],
+    labels: runnerLabels,
     onEvent: (e) => {
       if (e.kind === 'error') {
         console.warn('aegis-node: tunnel:', e.error);
@@ -176,11 +218,37 @@ const initPromise = (async () => {
           return;
         }
         const d = JSON.parse(payload.toString());
-        const { workspace_id, run_id, prompt } = d;
+        const { workspace_id, run_id } = d;
+        // F20 self-improvement runs: render the follow-up prompt from claimed
+        // failures + guidance (data only, escaped). No apply/merge path exists.
+        const contextKind = d.context?.kind || '';
+        const prompt = contextKind === 'self_improvement'
+          ? buildSelfImprovePrompt({
+              failures: d.context.failures || [],
+              guidance: d.context.guidance || '',
+              target: d.context.target || 'definition',
+              proposalID: d.context.proposal_id || '',
+            })
+          : d.prompt || '';
         const taskId = d.task_id || ('tsk_' + makeUlid());
         const tenantId = d.tenant_id || 'tnt_default';
         const engine = d.engine || process.env.AEGIS_ENGINE || 'claude';
         const nodeId = argv['node-id'];
+        // F17 §8.1: per-run selectors + W13-W14 runtime controls. Read only
+        // from the dispatch payload — process.env is NEVER mutated, because
+        // several runs execute concurrently on one node.
+        const model = d.model || '';
+        const reasoningLevel = d.reasoning_level || '';
+        // F20-F1: self-improvement runs MUST traverse the egress broker
+        // boundary regardless of what the dispatch payload says.
+        const egressBroker = d.egress_broker === true || contextKind === 'self_improvement';
+        const workloadToken = d.workload_token || '';
+        const rawIsolation = d.isolation || '';
+        // F18 B8: ephemeral practice DB URL for benchmark trials. In W14 broker
+        // mode the container never receives raw DB credentials directly.
+        const practiceDBURL = !egressBroker
+          ? (d.AEGIS_PRACTICE_DB_URL || d.context?.AEGIS_PRACTICE_DB_URL || d.context?.aegis_practice_db_url || '')
+          : '';
         // What this run will ACTUALLY do. The interceptor table declares
         // CAPABILITY (interceptors/select.mjs, mirrored in
         // docs/architecture/interceptor-matrix.md); the plan is EXECUTION.
@@ -201,7 +269,9 @@ const initPromise = (async () => {
         // The set is the union of what this run forwards and every
         // credential-looking variable the node itself holds.
         const scrub = createSecretScrubber(
-          collectSecrets({ ...process.env, ...pickEngineEnv(engine) }),
+          // Include the per-run workload token so it can never leak through
+          // stdout into NATS/audit (W14).
+          collectSecrets({ ...process.env, ...pickEngineEnv(engine), AEGIS_WORKLOAD_TOKEN: workloadToken }),
         );
         let seq = 0;
         const emitEnv = (type, extra = {}) => {
@@ -282,12 +352,59 @@ const initPromise = (async () => {
         // system enforces it - a proxy can be bypassed, the CLI is the last line
         // the agent obeys. Fail-closed: an engine with no verified native
         // mechanism is refused at dispatch, never silently run unrestricted.
-        const toolProfile = process.env.AEGIS_PROFILE || d.profile || '';
+        // F20-F1: the dispatch payload's profile wins over the node env.
+        // A remote dispatch must not be overridden by process.env.AEGIS_PROFILE.
+        const toolProfile = d.profile || process.env.AEGIS_PROFILE || '';
         const toolPolicy = policyForProfile(toolProfile, process.env);
         const toolPlan = toolPolicy ? resolveEnginePolicy(engine, toolPolicy) : { ok: true, args: [] };
         if (!toolPlan.ok) {
           emitEnv('failed', { status: 'FAILED', error: toolPlan.reason, tool_policy: { profile: toolProfile, engine } });
           console.warn(`aegis-node: ${toolPlan.reason} (run ${run_id})`);
+          return;
+        }
+        // F17 §8.1: per-run model/effort selectors are validated BEFORE any
+        // runtime exists. An engine with no verified selector fails closed
+        // instead of silently dropping the requested model/reasoning level;
+        // mock/acp/agy/qodercli reject both selectors.
+        let isolation = 'container';
+        try {
+          isolation = normalizeIsolation(rawIsolation);
+        } catch (e) {
+          emitEnv('failed', { status: 'FAILED', error: e.message, isolation: rawIsolation });
+          console.warn(`aegis-node: ${e.message} (run ${run_id})`);
+          return;
+        }
+        if (model || reasoningLevel) {
+          try {
+            if (model && !supportsModel(engine)) {
+              throw new Error(`engine "${engine}" has no verified model selector; refusing model "${model}"`);
+            }
+            if (reasoningLevel && !supportsEffort(engine)) {
+              throw new Error(`engine "${engine}" has no verified reasoning-effort selector; refusing level "${reasoningLevel}"`);
+            }
+            modelArgs(engine, model);
+            effortArgs(engine, reasoningLevel);
+          } catch (e) {
+            emitEnv('failed', { status: 'FAILED', error: e.message, model, reasoning_level: reasoningLevel });
+            console.warn(`aegis-node: ${e.message} (run ${run_id})`);
+            return;
+          }
+        }
+        // W13: never downgrade isolation silently. The gateway's PickNodeFor
+        // already filters on isolation:<tier>; re-check the node's own labels
+        // here so a stale label can never turn gvisor/microvm into plain docker.
+        if (!nodeSupportsIsolation(isolation, runnerLabels)) {
+          const msg = `E_NO_MATCHING_NODE: node does not advertise isolation:${isolation}; refusing to downgrade to container`;
+          emitEnv('failed', { status: 'FAILED', error: msg, isolation });
+          console.warn(`aegis-node: ${msg} (run ${run_id})`);
+          return;
+        }
+        // W14: the broker boundary only exists for container-placed engines;
+        // host/API paths would use the node's real credential, so fail closed.
+        if (egressBroker && !runsInContainer(engine)) {
+          const msg = `egress_broker_unsupported: engine "${engine}" is not container-placed and cannot use the broker boundary`;
+          emitEnv('failed', { status: 'FAILED', error: msg, egress_broker: true });
+          console.warn(`aegis-node: ${msg} (run ${run_id})`);
           return;
         }
         // F-learnings Task 10: the mock engine is the keyless test path -
@@ -311,13 +428,28 @@ const initPromise = (async () => {
         // DeepSeek V4.1 Flash -> direct OpenAI-compatible chat-completions API.
         if (engine === 'deepseek') {
           console.log(`aegis-node: run ${run_id} engine=deepseek (API)`);
-          runDeepSeek(prompt, onAgentEvent, { sessionId: d.session_id });
+          runDeepSeek(prompt, onAgentEvent, { sessionId: d.session_id, model });
           return;
         }
         if (!runsInContainer(engine)) {
           console.log(`aegis-node: run ${run_id} engine=${engine} (host CLI)`);
-          runCodingAgent(engine, prompt, onAgentEvent, { sessionId: d.session_id, toolArgs: toolPlan.args });
+          runCodingAgent(engine, prompt, onAgentEvent, { sessionId: d.session_id, toolArgs: toolPlan.args, model, reasoningLevel });
         } else {
+          // W14: resolve the container credential env BEFORE staging/spawning.
+          // With egressBroker=true this returns ONLY AEGIS_BROKER_URL +
+          // AEGIS_WORKLOAD_TOKEN — no provider API key enters the sandbox; the
+          // broker outside injects the real credential after policy/DLP.
+          const resolvedEnv = resolveContainerEnv(engine, process.env, {
+            egressBroker,
+            contextKind,
+            brokerUrl: process.env.AEGIS_BROKER_URL || '',
+            workloadToken,
+          });
+          if (!resolvedEnv.ok) {
+            emitEnv('failed', { status: 'FAILED', error: resolvedEnv.error, egress_broker: egressBroker });
+            console.warn(`aegis-node: ${resolvedEnv.error} (run ${run_id})`);
+            return;
+          }
           // §15.3: spawn the worker container running agent-run, with the
           // agent sessions volume mounted so the session persists.
           const workDir = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'aegis-run-'));
@@ -341,47 +473,82 @@ const initPromise = (async () => {
           // still-terminating container cannot collide with its replacement.
           const policy = retryPolicyFromEnv();
           const runAttempt = async ({ attempt }) => {
-            const agentArgs = buildAgentRunArgs({
-              name: `aegis-${run_id}-a${attempt}`,
-              image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0',
-              workspaceMount: argv['workspace-mount'],
-              agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
-              claudeConfigMount,
-              network: 'bridge',
-              env: Object.assign({
-                AEGIS_ENGINE: engine,
-                AEGIS_PROMPT: prompt,
-                AEGIS_SESSION_ID: d.session_id || '',
-                ...(toolPlan.args.length ? { AEGIS_TOOL_ARGS: JSON.stringify(toolPlan.args) } : {}),
-                // Hook-originated events (hook strategy) are written to a
-                // per-attempt JSONL feed inside the sessions volume, which the
-                // daemon tails on the host side (see runAttempt below).
-                ...(engine === 'claude' ? { AEGIS_HOOK_EVENTS: '/home/agent/.sessions/hooks/' + run_id + '.a' + attempt + '.ndjson' } : {}),
-              }, pickEngineEnv(engine)),
-            });
-            console.log(`aegis-node: container attempt ${attempt}/${policy.maxAttempts} for ${run_id} engine=${engine}`);
-            const child = await spawnContainer(agentArgs);
-            const watched = watchChild(child);
-            streamWrapperEvents(child, onAgentStreamEvent);
-            // Tail the hook-event feed the container is writing (one file per
-            // attempt) and fold each recognized hook event into the envelope via
-            // the same turn_event path the wrapper uses, so a hook Stop reaches
-            // the run's stream instead of dying inside the container (§11.5.2).
-            const hostHooks = join(
-              process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions',
-              'hooks', run_id + '.a' + attempt + '.ndjson');
-            const hookTail = engine === 'claude'
-              ? startHookEventTail(hostHooks, {
-                  onLine: (line) => handleHookEventLine(line, {
-                    engine, runId: run_id, taskId, workspaceId: workspace_id,
-                    emitTurn: (ev) => onAgentStreamEvent({ kind: 'turn_event', event: ev }),
-                  }),
-                })
-              : null;
-            return await watched.then((res) => {
+            const baseEnv = {
+              AEGIS_ENGINE: engine,
+              AEGIS_PROMPT: prompt,
+              AEGIS_SESSION_ID: d.session_id || '',
+              ...(toolPlan.args.length ? { AEGIS_TOOL_ARGS: JSON.stringify(toolPlan.args) } : {}),
+              // F17 §8.1: per-run selectors; empty means engine default.
+              ...(model ? { AEGIS_MODEL: model } : {}),
+              ...(reasoningLevel ? { AEGIS_REASONING_LEVEL: reasoningLevel } : {}),
+              ...(practiceDBURL ? { AEGIS_PRACTICE_DB_URL: practiceDBURL } : {}),
+              // Hook-originated events (hook strategy) are written to a
+              // per-attempt JSONL feed inside the sessions volume, which the
+              // daemon tails on the host side (see runAttempt below).
+              ...(engine === 'claude' ? { AEGIS_HOOK_EVENTS: '/home/agent/.sessions/hooks/' + run_id + '.a' + attempt + '.ndjson' } : {}),
+            };
+            // W14: resolvedEnv.env is either the engine allowlist OR (broker
+            // mode) just AEGIS_BROKER_URL + AEGIS_WORKLOAD_TOKEN. Never merge
+            // pickEngineEnv over it in broker mode.
+            const agentEnv = Object.assign(baseEnv, resolvedEnv.env);
+            // W13 warm pool: claim a pre-warmed sandbox, run via docker exec,
+            // then destroy it completely after the run (never reused). Default
+            // AEGIS_SANDBOX_WARM_POOL_SIZE=0 leaves warmPool null -> unchanged
+            // fresh-container path.
+            let claimed = null;
+            let hookTail = null;
+            try {
+              claimed = isolation === 'container' && warmPool ? await warmPool.claim() : null;
+              let child;
+              if (claimed) {
+                child = await spawnContainer(buildSandboxExecArgs({ name: claimed.name, env: agentEnv }));
+              } else {
+                if (isolation === 'container' && warmPool) {
+                  console.warn(`aegis-node: warm pool empty for ${run_id}; creating fresh container`);
+                }
+                const agentArgs = buildAgentRunArgs({
+                  name: `aegis-${run_id}-a${attempt}`,
+                  image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0',
+                  workspaceMount: argv['workspace-mount'],
+                  agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
+                  claudeConfigMount,
+                  network: 'bridge',
+                  isolation,
+                  env: agentEnv,
+                });
+                child = await spawnContainer(agentArgs);
+              }
+              console.log(`aegis-node: container attempt ${attempt}/${policy.maxAttempts} for ${run_id} engine=${engine} isolation=${isolation}${claimed ? ' sandbox=warm' : ''}`);
+              const watched = watchChild(child);
+              streamWrapperEvents(child, onAgentStreamEvent);
+              // Tail the hook-event feed the container is writing (one file per
+              // attempt) and fold each recognized hook event into the envelope via
+              // the same turn_event path the wrapper uses, so a hook Stop reaches
+              // the run's stream instead of dying inside the container (§11.5.2).
+              const hostHooks = join(
+                process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions',
+                'hooks', run_id + '.a' + attempt + '.ndjson');
+              hookTail = engine === 'claude'
+                ? startHookEventTail(hostHooks, {
+                    onLine: (line) => handleHookEventLine(line, {
+                      engine, runId: run_id, taskId, workspaceId: workspace_id,
+                      emitTurn: (ev) => onAgentStreamEvent({ kind: 'turn_event', event: ev }),
+                    }),
+                  })
+                : null;
+              return await watched;
+            } finally {
               if (hookTail) { try { hookTail.stop(); } catch { /* best effort */ } }
-              return res;
-            });
+              // W13: a claimed warm sandbox is single-use: destroy it after the
+              // run, whether spawn failed, the run succeeded, or it was interrupted.
+              if (claimed) {
+                try {
+                  await warmPool.release(claimed);
+                } catch (err) {
+                  console.warn('aegis-node: warm sandbox release failed:', err?.message ?? err);
+                }
+              }
+            }
           };
           const result = await runWithRecovery({
             attempt: runAttempt,
@@ -423,6 +590,7 @@ process.on('SIGINT', () => {
     Promise.resolve(tunnel?.close?.()),
     Promise.resolve(nats?.close?.()),
     Promise.resolve(buffer?.close?.()),
+    Promise.resolve(warmPool?.close?.()),
   ]).finally(() => process.exit(0));
 });
 
@@ -432,5 +600,6 @@ process.on('SIGTERM', () => {
     Promise.resolve(tunnel?.close?.()),
     Promise.resolve(nats?.close?.()),
     Promise.resolve(buffer?.close?.()),
+    Promise.resolve(warmPool?.close?.()),
   ]).finally(() => process.exit(0));
 });

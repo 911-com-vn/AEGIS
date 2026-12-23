@@ -1,0 +1,18 @@
+{
+  "case": "E0505_SCOPE_CONTAINMENT_CYCLE",
+  "target_code": "E0505_SCOPE_CONTAINMENT_CYCLE",
+  "reason": "Worker \"impl\" already staffs the enclosing scope and staffs a nested scope again.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0505_SCOPE_CONTAINMENT_CYCLE",
+      "path": "factory.yaml",
+      "line": 32,
+      "column": 19,
+      "severity": "error",
+      "pointer": "/blueprint/stages/review/stages/inner/worker"
+    }
+  ]
+}

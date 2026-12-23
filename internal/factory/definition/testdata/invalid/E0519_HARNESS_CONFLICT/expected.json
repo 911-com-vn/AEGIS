@@ -1,0 +1,18 @@
+{
+  "case": "E0519_HARNESS_CONFLICT",
+  "target_code": "E0519_HARNESS_CONFLICT",
+  "reason": "The worker declares both a core model and x-aegis.model; the two are mutually exclusive.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0519_HARNESS_CONFLICT",
+      "path": "workers/foreman/worker.md",
+      "line": 6,
+      "column": 3,
+      "severity": "error",
+      "pointer": "/x-aegis/model"
+    }
+  ]
+}

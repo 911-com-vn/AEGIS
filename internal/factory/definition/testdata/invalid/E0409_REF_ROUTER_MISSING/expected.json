@@ -1,0 +1,18 @@
+{
+  "case": "E0409_REF_ROUTER_MISSING",
+  "target_code": "E0409_REF_ROUTER_MISSING",
+  "reason": "The worker model points at local router \"ghost\" but routers/ghost.yaml does not exist.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0409_REF_ROUTER_MISSING",
+      "path": "workers/foreman/worker.md",
+      "line": 4,
+      "column": 8,
+      "severity": "error",
+      "pointer": "/model"
+    }
+  ]
+}

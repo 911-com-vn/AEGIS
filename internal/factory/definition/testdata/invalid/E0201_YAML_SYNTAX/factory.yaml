@@ -1,0 +1,6 @@
+schemaVersion: "0.2.0"
+name: [broken
+repositories:
+  - owner: acme
+    name: demo-app
+workerDefaults: {}

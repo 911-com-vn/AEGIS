@@ -112,3 +112,17 @@ func PrincipalFrom(c fiber.Ctx) (Principal, bool) {
 	p, ok := v.(Principal)
 	return p, ok
 }
+
+type principalContextKey struct{}
+
+// WithPrincipal attaches a verified Principal to a context so MCP tool
+// handlers can read the authenticated caller (F15/F16, finding F3).
+func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, principalContextKey{}, p)
+}
+
+// PrincipalFromContext retrieves the Principal set by WithPrincipal.
+func PrincipalFromContext(ctx context.Context) (Principal, bool) {
+	p, ok := ctx.Value(principalContextKey{}).(Principal)
+	return p, ok
+}

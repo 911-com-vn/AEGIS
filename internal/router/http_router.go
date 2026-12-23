@@ -15,6 +15,7 @@ import (
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/budget"
+	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/console"
 	"github.com/aegis/aegis/internal/idempotency"
@@ -259,7 +260,9 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 			Prompt:    body.Prompt,
 			Engine:    body.Engine,
 			SessionID: body.SessionID,
-			Context:   ctxMap,
+			// F17 §8.1: profile used to be parsed then silently dropped.
+			Profile: body.Profile,
+			Context: ctxMap,
 		}
 		if p, ok := auth.PrincipalFrom(c); ok {
 			task.DeptID = p.DeptID
@@ -527,6 +530,10 @@ type ApprovalDeps struct {
 	// RunStore (run completion): optional per-run status store read by
 	// GET /runs/:id. Nil degrades the endpoint to the UNKNOWN stub.
 	RunStore cluster.RunStore
+
+	// GateHook (F16-D5): called after a gate approval decision is persisted.
+	// Never fabricate a gate approval via the generic /approvals endpoint.
+	GateHook func(ctx context.Context, a capability.Approval) error
 }
 
 func cloneContext(in map[string]any) map[string]any {

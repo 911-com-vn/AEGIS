@@ -17,7 +17,12 @@ import { engineCommand } from './engine_matrix.mjs';
 // Build the CLI args for an engine + optional sessionId. Delegates to the
 // canonical matrix so code and docs cannot drift apart.
 export function buildCodingAgentCommand(engine, prompt, sessionId, extra = {}) {
-  const { command, args } = engineCommand(engine, prompt, sessionId);
+  // F17 §8.1: per-run model/reasoning selectors ride on the same matrix call;
+  // without them the argv is unchanged.
+  const { command, args } = engineCommand(engine, prompt, sessionId, {
+    model: extra.model,
+    reasoningLevel: extra.reasoningLevel,
+  });
   // Tool-restriction argv (AO AllowedTools/DisallowedTools) appended AFTER the
   // engine's own flags, so a restricted profile's policy is what reaches the
   // CLI last - the fail-closed guarantee lives in tool_policy.mjs.
@@ -32,7 +37,19 @@ export function buildCodingAgentCommand(engine, prompt, sessionId, extra = {}) {
  *   {kind:'error', error}  on spawn error
  */
 export function runCodingAgent(engine, prompt, onEvent, opts = {}) {
-  const { command, args } = buildCodingAgentCommand(engine, prompt, opts.sessionId, { args: opts.toolArgs });
+  let built;
+  try {
+    // F17 §8.1: selectors are per-run options, never process.env mutations.
+    built = buildCodingAgentCommand(engine, prompt, opts.sessionId, {
+      args: opts.toolArgs,
+      model: opts.model,
+      reasoningLevel: opts.reasoningLevel,
+    });
+  } catch (e) {
+    onEvent({ kind: 'error', error: e.message });
+    return null;
+  }
+  const { command, args } = built;
   let child;
   try {
     child = spawn(command, args, {

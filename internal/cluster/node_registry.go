@@ -2,9 +2,21 @@
 package cluster
 
 import (
+	"context"
+	"errors"
+	"regexp"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 )
+
+// MaxRunnerLabels bounds a node's advertised label set (F17 §8.1 / W13).
+const MaxRunnerLabels = 64
+
+// reRunnerLabel accepts safe label tokens such as "linux", "docker",
+// "gpu:a100" or the W13 isolation markers "isolation:gvisor"/"isolation:microvm".
+var reRunnerLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,63}$`)
 
 // NodeStatus describes a node's current state.
 type NodeStatus struct {
@@ -14,6 +26,55 @@ type NodeStatus struct {
 	LastHeartbeat time.Time `json:"last_heartbeat"`
 	Workspaces   []string  `json:"workspaces,omitempty"` // node's workspaces
 	Active       bool      `json:"active"`               // F9.1 standby; false = do not dispatch
+	// Labels are the node's advertised runner labels (F17 §8.1 / W13),
+	// e.g. ["linux","docker","isolation:gvisor"]. PickNodeFor subset-matches them.
+	Labels       []string  `json:"labels,omitempty"`
+}
+
+// SanitizeLabels trims, lowercases, dedupes and bounds runner labels. Invalid
+// tokens are dropped rather than trusted, because labels come off the tunnel.
+func SanitizeLabels(labels []string) []string {
+	if len(labels) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(labels))
+	out := make([]string, 0, len(labels))
+	for _, raw := range labels {
+		l := strings.ToLower(strings.TrimSpace(raw))
+		if l == "" || !reRunnerLabel.MatchString(l) {
+			continue
+		}
+		if _, dup := seen[l]; dup {
+			continue
+		}
+		seen[l] = struct{}{}
+		out = append(out, l)
+		if len(out) >= MaxRunnerLabels {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// hasAllLabels reports whether nodeLabels is a superset of wanted (both already
+// sanitized/lowercased). Empty wanted matches every node.
+func hasAllLabels(nodeLabels, wanted []string) bool {
+	if len(wanted) == 0 {
+		return true
+	}
+	set := make(map[string]struct{}, len(nodeLabels))
+	for _, l := range nodeLabels {
+		set[l] = struct{}{}
+	}
+	for _, w := range wanted {
+		if _, ok := set[w]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // RunPlacement tracks which run is on which node. A run whose node
@@ -69,6 +130,19 @@ func (r *Registry) TouchHeartbeat(nodeID string, now time.Time) {
 	}
 	s.Online = true
 	s.LastHeartbeat = now
+	r.nodes[nodeID] = s
+}
+
+// SetLabels replaces a node's advertised runner labels (sanitized). Unknown
+// nodes are a no-op, mirroring SetActive. An empty slice clears the labels.
+func (r *Registry) SetLabels(nodeID string, labels []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.nodes[nodeID]
+	if !ok {
+		return
+	}
+	s.Labels = SanitizeLabels(labels)
 	r.nodes[nodeID] = s
 }
 
@@ -193,6 +267,47 @@ func (i *RunIndex) SweepOrphans(reg *Registry, heartbeatAge time.Duration, now t
 		}
 	}
 	return orphans
+}
+
+// ErrNoMatchingNode is returned when active online nodes exist but none
+// advertise every runner label the dispatch requires (F17 §11
+// E_NO_MATCHING_NODE). It is deliberately distinct from ErrNoNodesAvailable so
+// callers can tell a capacity problem from a placement mismatch.
+var ErrNoMatchingNode = errors.New("no node matches runner labels")
+
+// PickNodeFor returns the least-loaded online, active node whose Labels are a
+// superset of labels (F17 §8.1). An empty label list behaves like PickNode.
+// Nodes that do not match are skipped, never used as a fallback: silently
+// downgrading isolation/labels is forbidden (W13).
+func (d *Dispatcher) PickNodeFor(_ context.Context, labels []string) (string, error) {
+	wanted := SanitizeLabels(labels)
+	nodes := d.reg.Online()
+	// Deterministic least-loaded selection: node_id breaks ties instead of
+	// map iteration order.
+	sort.Slice(nodes, func(i, j int) bool { return nodes[i].NodeID < nodes[j].NodeID })
+	best := ""
+	bestLoad := -1
+	activeSeen := false
+	for _, s := range nodes {
+		if !s.Active {
+			continue
+		}
+		activeSeen = true
+		if !hasAllLabels(SanitizeLabels(s.Labels), wanted) {
+			continue
+		}
+		if bestLoad < 0 || s.ActiveLoad < bestLoad {
+			bestLoad = s.ActiveLoad
+			best = s.NodeID
+		}
+	}
+	if best == "" {
+		if !activeSeen {
+			return "", ErrNoNodesAvailable
+		}
+		return "", ErrNoMatchingNode
+	}
+	return best, nil
 }
 
 // SweepOffline marks nodes as offline if their last heartbeat is older

@@ -1,0 +1,19 @@
+name: Regression Suite
+description: Nightly regression benchmark for the demo app.
+worker: impl
+correctnessScorer:
+  runner: linux
+  model: demo-model
+configurations:
+  - name: baseline
+    workers:
+      - worker: impl
+        model: demo-model
+  - name: fast
+    workers:
+      - worker: impl
+        harness:
+          type: claude-code
+          model: demo-model
+tasks:
+  - login-bug

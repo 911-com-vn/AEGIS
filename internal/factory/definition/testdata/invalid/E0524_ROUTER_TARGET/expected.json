@@ -1,0 +1,18 @@
+{
+  "case": "E0524_ROUTER_TARGET",
+  "target_code": "E0524_ROUTER_TARGET",
+  "reason": "The router file declares no default model.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0524_ROUTER_TARGET",
+      "path": "routers/main.yaml",
+      "line": 2,
+      "column": 3,
+      "severity": "error",
+      "pointer": "/x-aegis/default"
+    }
+  ]
+}

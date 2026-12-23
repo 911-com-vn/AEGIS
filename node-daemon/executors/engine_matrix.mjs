@@ -42,6 +42,11 @@ export const DEFAULT_ENGINE = 'claude';
  * @property {string[]} freshArgs  argv prefix for a NEW session (prompt appended)
  * @property {string[]} resumePrefix argv before the session id when resuming
  * @property {string[]} resumeSuffix argv between the session id and the prompt
+ * @property {string[]|'api'|null} modelArgs argv template for the model selector
+ *   ('api' = the model id is sent in the request body, not argv; null = no
+ *   verified selector, so a dispatch asking for a model is refused - F17 §8.1)
+ * @property {string[]|null} effortArgs argv template for reasoning effort
+ *   (null = no verified effort selector; a dispatch asking for one is refused)
  * @property {string} note         non-obvious facts worth keeping next to the data
  * @property {{toolRestriction: 'allow+deny'|'sandbox'|'none'}} capabilities
  *   Optional capability surface (AO-style, data-driven): what this engine can
@@ -63,6 +68,9 @@ export const ENGINES = Object.freeze({
     freshArgs: ['-p', '--continue'],
     resumePrefix: ['-p', '--resume'],
     resumeSuffix: [],
+    // F17 §8.1 verified selectors: claude 2.1.270 --model <id> / --effort <level>.
+    modelArgs: ['--model', '{model}'],
+    effortArgs: ['--effort', '{level}'],
     note: 'Runs in the worker image; inherits host ~/.claude (skills/plugins/MCP) via the staging step.',
     capabilities: { toolRestriction: 'allow+deny' }, // claude 2.1.270 --disallowedTools/--allowedTools
   },
@@ -75,6 +83,9 @@ export const ENGINES = Object.freeze({
     freshArgs: ['exec', 'resume', '--last'],
     resumePrefix: ['exec', 'resume'],
     resumeSuffix: [],
+    // F17 §8.1 verified selectors: codex exec -m <id> / -c model_reasoning_effort=<level>.
+    modelArgs: ['-m', '{model}'],
+    effortArgs: ['-c', 'model_reasoning_effort={level}'],
     note: 'Requires the Responses API. Providers exposing only /v1/chat/completions (e.g. MiniMax) need a translation proxy.',
     capabilities: { toolRestriction: 'sandbox' }, // codex exec 0.153.4 --sandbox read-only|workspace-write|danger-full-access
   },
@@ -87,6 +98,8 @@ export const ENGINES = Object.freeze({
     freshArgs: ['--continue', '-p'],
     resumePrefix: ['--conversation'],
     resumeSuffix: ['-p'],
+    modelArgs: null,
+    effortArgs: null,
     note: 'Native macOS binary — cannot be installed into the Linux worker image.',
     capabilities: { toolRestriction: 'none' },
   },
@@ -99,6 +112,8 @@ export const ENGINES = Object.freeze({
     freshArgs: ['-p', '--continue'],
     resumePrefix: ['-p', '--resume'],
     resumeSuffix: [],
+    modelArgs: null,
+    effortArgs: null,
     note: 'Native macOS binary; authenticates against the Qoder account, not an API key.',
     capabilities: { toolRestriction: 'none' },
   },
@@ -111,6 +126,8 @@ export const ENGINES = Object.freeze({
     freshArgs: [],
     resumePrefix: [],
     resumeSuffix: [],
+    modelArgs: null,
+    effortArgs: null,
     note: 'ACP wire engine: the daemon speaks JSON-RPC via executors/acp.mjs (initialize/session-new/session-prompt measured live 2026-09-14). Placement api = nothing to gate at preflight; session resume rides protocol loadSession. Pin claude-code-acp deps - SDK renamed to @agentclientprotocol/sdk.',
     capabilities: { toolRestriction: 'none' },
   },
@@ -123,6 +140,8 @@ export const ENGINES = Object.freeze({
     freshArgs: [],
     resumePrefix: [],
     resumeSuffix: [],
+    modelArgs: null,
+    effortArgs: null,
     note: 'Keyless test engine: the daemon special-cases engine=mock before placement routing and runs executors/mock_engine.mjs (scripted events). Placement api = nothing to gate at preflight.',
     capabilities: { toolRestriction: 'none' },
   },
@@ -135,10 +154,93 @@ export const ENGINES = Object.freeze({
     freshArgs: [],
     resumePrefix: [],
     resumeSuffix: [],
+    // R12: the model id is discovered from GET /models and sent in the request
+    // body (deepseek.mjs); it is not a CLI flag. Effort is not supported.
+    modelArgs: 'api',
+    effortArgs: null,
     note: 'No CLI: node-daemon/executors/deepseek.mjs calls the HTTP API and persists history for §15.3 continuity.',
     capabilities: { toolRestriction: 'none' }, // no CLI, so no native tool restriction
   },
 });
+
+/** Reasoning levels accepted by the worker config (F17 §2). */
+export const REASONING_LEVELS = Object.freeze(['low', 'medium', 'high']);
+
+/** Safe model-id token: provider ids (dots, slashes, colon for tags, @). */
+const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
+
+function engineSpec(engine) {
+  return ENGINES[engine] ?? ENGINES[DEFAULT_ENGINE];
+}
+
+/**
+ * True when the engine has a verifiable way to receive a model id: either a
+ * CLI selector (claude/codex) or the API request body (deepseek, R12).
+ * mock/acp/agy/qodercli have no verified selector and must be refused.
+ * @param {string} engine
+ */
+export function supportsModel(engine) {
+  const sel = engineSpec(engine).modelArgs;
+  return sel === 'api' || Array.isArray(sel);
+}
+
+/**
+ * True when the engine has a verified reasoning-effort selector (claude/codex).
+ * @param {string} engine
+ */
+export function supportsEffort(engine) {
+  return Array.isArray(engineSpec(engine).effortArgs);
+}
+
+/**
+ * Build the model-selector argv for an engine (F17 §8.1).
+ * - claude: `--model <id>`
+ * - codex:  `-m <id>`
+ * - deepseek: [] — the model id travels in the request body, not argv
+ * - mock/acp/agy/qodercli: throws (no verified selector, never silently dropped)
+ * Empty/absent model returns [] so the default argv is unchanged.
+ * @param {string} engine
+ * @param {string} [model]
+ * @returns {string[]}
+ */
+export function modelArgs(engine, model) {
+  if (model === undefined || model === null) return [];
+  const m = String(model).trim();
+  if (!m) return [];
+  if (!supportsModel(engine)) {
+    throw new Error(`engine "${engine}" has no verified model selector; refusing model "${m}"`);
+  }
+  if (!MODEL_ID_RE.test(m)) {
+    throw new Error(`invalid model id "${m}"`);
+  }
+  const spec = engineSpec(engine);
+  if (spec.modelArgs === 'api') return [];
+  return spec.modelArgs.map((t) => t.replace('{model}', m));
+}
+
+/**
+ * Build the reasoning-effort argv for an engine (F17 §8.1).
+ * - claude: `--effort <level>`
+ * - codex:  `-c model_reasoning_effort=<level>`
+ * - any other engine: throws (no verified selector)
+ * Empty/absent level returns [] so the default argv is unchanged.
+ * @param {string} engine
+ * @param {string} [level] low|medium|high
+ * @returns {string[]}
+ */
+export function effortArgs(engine, level) {
+  if (level === undefined || level === null) return [];
+  const lv = String(level).trim().toLowerCase();
+  if (!lv) return [];
+  const spec = engineSpec(engine);
+  if (!Array.isArray(spec.effortArgs)) {
+    throw new Error(`engine "${engine}" has no verified reasoning-effort selector; refusing level "${level}"`);
+  }
+  if (!REASONING_LEVELS.includes(lv)) {
+    throw new Error(`invalid reasoning level "${level}" (expected ${REASONING_LEVELS.join('|')})`);
+  }
+  return spec.effortArgs.map((t) => t.replace('{level}', lv));
+}
 
 /**
  * Build the CLI argv for an engine + optional session id (§15.3 resume).
@@ -146,16 +248,25 @@ export const ENGINES = Object.freeze({
  * Using this instead of a per-engine switch is what keeps the code and
  * docs/architecture/engine-provider-matrix.md from drifting apart.
  *
+ * F17 §8.1: opts.model / opts.reasoningLevel are inserted after the session
+ * flags and before the prompt. With no opts the argv is byte-for-byte the old
+ * argv (engine_matrix_test asserts this).
+ *
  * @param {string} engine
  * @param {string} prompt
  * @param {string} [sessionId] empty/absent ⇒ fresh session
+ * @param {{model?: string, reasoningLevel?: string}} [opts]
  * @returns {{command: string, args: string[]}}
  */
-export function engineCommand(engine, prompt, sessionId) {
-  const spec = ENGINES[engine] ?? ENGINES[DEFAULT_ENGINE];
+export function engineCommand(engine, prompt, sessionId, opts = {}) {
+  const spec = engineSpec(engine);
+  const selectors = [
+    ...modelArgs(engine, opts.model),
+    ...effortArgs(engine, opts.reasoningLevel),
+  ];
   const args = sessionId
-    ? [...spec.resumePrefix, sessionId, ...spec.resumeSuffix, prompt]
-    : [...spec.freshArgs, prompt];
+    ? [...spec.resumePrefix, sessionId, ...spec.resumeSuffix, ...selectors, prompt]
+    : [...spec.freshArgs, ...selectors, prompt];
   return { command: spec.command || ENGINES[DEFAULT_ENGINE].command, args };
 }
 

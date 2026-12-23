@@ -44,8 +44,9 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry) {
 					break
 				}
 				var msg struct {
-					Kind   string `json:"kind"`
-					NodeID string `json:"node_id"`
+					Kind   string   `json:"kind"`
+					NodeID string   `json:"node_id"`
+					Labels []string `json:"labels,omitempty"`
 				}
 				if err := json.Unmarshal(data, &msg); err != nil {
 					continue
@@ -54,7 +55,10 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry) {
 				case "identity":
 					nodeID = msg.NodeID
 					reg.Register(nodeID, time.Now())
-					log.Printf("aegis-gateway: node %s registered via tunnel", nodeID)
+					// F17 §8.1 / W13: runner labels (incl. isolation:*) are
+					// sanitized by the registry before PickNodeFor sees them.
+					reg.SetLabels(nodeID, msg.Labels)
+					log.Printf("aegis-gateway: node %s registered via tunnel (%d labels)", nodeID, len(cluster.SanitizeLabels(msg.Labels)))
 				case "heartbeat":
 					if nodeID != "" {
 						reg.TouchHeartbeat(nodeID, time.Now())

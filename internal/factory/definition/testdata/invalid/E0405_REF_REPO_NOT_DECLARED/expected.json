@@ -1,0 +1,18 @@
+{
+  "case": "E0405_REF_REPO_NOT_DECLARED",
+  "target_code": "E0405_REF_REPO_NOT_DECLARED",
+  "reason": "requiredRepos points at a repository that factory.yaml does not declare.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0405_REF_REPO_NOT_DECLARED",
+      "path": "workers/foreman/worker.md",
+      "line": 5,
+      "column": 5,
+      "severity": "error",
+      "pointer": "/requiredRepos/0"
+    }
+  ]
+}

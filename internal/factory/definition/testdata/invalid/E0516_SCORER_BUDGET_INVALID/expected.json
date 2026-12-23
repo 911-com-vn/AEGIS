@@ -1,0 +1,18 @@
+{
+  "case": "E0516_SCORER_BUDGET_INVALID",
+  "target_code": "E0516_SCORER_BUDGET_INVALID",
+  "reason": "The scorer judge budget is outside the allowed bounds (maxUsdPerTask 0..100000).",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0516_SCORER_BUDGET_INVALID",
+      "path": "scorers/quality/scorer.md",
+      "line": 14,
+      "column": 20,
+      "severity": "error",
+      "pointer": "/x-aegis/budget/maxUsdPerTask"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "case": "E0407_BENCHMARK_TASK_SET",
+  "target_code": "E0407_BENCHMARK_TASK_SET",
+  "reason": "suite.yaml lists benchmark task \"missing-task\" but there is no tasks/missing-task.yaml file.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0407_BENCHMARK_TASK_SET",
+      "path": "benchmarks/regression/suite.yaml",
+      "line": 10,
+      "column": 5,
+      "severity": "error",
+      "pointer": "/tasks/0"
+    }
+  ]
+}

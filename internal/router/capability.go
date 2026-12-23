@@ -26,6 +26,11 @@ type MintCapabilityRequest struct {
 	MaxDepth       int                  `json:"max_depth,omitempty"`
 	ParentTokenID  string               `json:"parent_token_id,omitempty"`
 	AuthorityChain []string             `json:"authority_chain,omitempty"`
+	// F20-F5: pinned artifact scope (workspace/factory/work_item/run).
+	FactoryID  string `json:"factory_id,omitempty"`
+	WorkItemID string `json:"work_item_id,omitempty"`
+	StageRunID string `json:"stage_run_id,omitempty"`
+	RunID      string `json:"run_id,omitempty"`
 }
 
 // CapabilityIssuer is the contract RegisterCapabilityRoutes needs from
@@ -89,6 +94,10 @@ func RegisterCapabilityRoutes(api fiber.Router, issuer CapabilityIssuer, ledger 
 			MaxDepth:       req.MaxDepth,
 			ParentTokenID:  req.ParentTokenID,
 			AuthorityChain: chain,
+			FactoryID:      req.FactoryID,
+			WorkItemID:     req.WorkItemID,
+			StageRunID:     req.StageRunID,
+			RunID:          req.RunID,
 		}
 		if !claims.RiskClass.Valid() {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid risk_class"})

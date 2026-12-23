@@ -1,0 +1,18 @@
+{
+  "case": "E0504_STAGE_END_UNREACHABLE",
+  "target_code": "E0504_STAGE_END_UNREACHABLE",
+  "reason": "The two stages form a cycle, so end is not reachable from start.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0504_STAGE_END_UNREACHABLE",
+      "path": "factory.yaml",
+      "line": 11,
+      "column": 5,
+      "severity": "error",
+      "pointer": "/blueprint/start"
+    }
+  ]
+}

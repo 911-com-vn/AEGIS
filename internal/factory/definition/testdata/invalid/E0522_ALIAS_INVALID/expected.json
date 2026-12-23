@@ -1,0 +1,18 @@
+{
+  "case": "E0522_ALIAS_INVALID",
+  "target_code": "E0522_ALIAS_INVALID",
+  "reason": "x-aegis.alias must be a lowercase slug.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0522_ALIAS_INVALID",
+      "path": "factory.yaml",
+      "line": 9,
+      "column": 10,
+      "severity": "error",
+      "pointer": "/x-aegis/alias"
+    }
+  ]
+}

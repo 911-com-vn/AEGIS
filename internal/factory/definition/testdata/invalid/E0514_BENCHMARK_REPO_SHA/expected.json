@@ -1,0 +1,67 @@
+{
+  "case": "E0514_BENCHMARK_REPO_SHA",
+  "target_code": "E0514_BENCHMARK_REPO_SHA",
+  "reason": "startingRepoRefs must pin an exact 40 hex character commit SHA.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "benchmarks/regression/tasks/login-bug.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "benchmarks/regression/tasks/login-bug.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "benchmarks/regression/tasks/login-bug.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "benchmarks/regression/tasks/login-bug.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": "/0"
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "benchmarks/regression/tasks/login-bug.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": "/ref"
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "benchmarks/regression/tasks/login-bug.yaml",
+      "line": 4,
+      "column": 1,
+      "severity": "error",
+      "pointer": "/startingRepoRefs"
+    },
+    {
+      "code": "E0514_BENCHMARK_REPO_SHA",
+      "path": "benchmarks/regression/tasks/login-bug.yaml",
+      "line": 8,
+      "column": 10,
+      "severity": "error",
+      "pointer": "/startingRepoRefs/0/ref"
+    }
+  ],
+  "notes": "The JSON Schema ref pattern is reported by the current classifier as E0301, so both codes appear."
+}

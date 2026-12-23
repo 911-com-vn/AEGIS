@@ -1,0 +1,11 @@
+{
+  "case": "E0529_AUTH_SECRET_NOT_FORWARDABLE",
+  "target_code": "E0529_AUTH_SECRET_NOT_FORWARDABLE",
+  "reason": "Reserved: harness auth secret forwarding validation is declared in errors.go but the validator does not emit it yet.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [],
+  "notes": "No fixture can trigger E0529_AUTH_SECRET_NOT_FORWARDABLE: the code is declared in errors.go but never emitted. Kept so the gap is visible. Expected diagnostic list is empty because the validator never emits this code.",
+  "implemented": false
+}

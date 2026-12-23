@@ -1,0 +1,18 @@
+{
+  "case": "E0517_BUDGET_BOUNDS",
+  "target_code": "E0517_BUDGET_BOUNDS",
+  "reason": "The factory budget value maxRunsPerTask is outside 1..1000.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0517_BUDGET_BOUNDS",
+      "path": "factory.yaml",
+      "line": 10,
+      "column": 21,
+      "severity": "error",
+      "pointer": "/x-aegis/budget/maxRunsPerTask"
+    }
+  ]
+}

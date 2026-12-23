@@ -1,0 +1,18 @@
+{
+  "case": "E0520_ENGINE_OR_PROFILE_UNKNOWN",
+  "target_code": "E0520_ENGINE_OR_PROFILE_UNKNOWN",
+  "reason": "x-aegis.engine is not one of the engine matrix ids.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0520_ENGINE_OR_PROFILE_UNKNOWN",
+      "path": "factory.yaml",
+      "line": 9,
+      "column": 11,
+      "severity": "error",
+      "pointer": "/x-aegis/engine"
+    }
+  ]
+}

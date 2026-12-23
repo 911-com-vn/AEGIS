@@ -1,0 +1,5 @@
+source: github.com:acme/shared-components@v1.4.0
+path: factories
+workers:
+  include:
+    - reviewer

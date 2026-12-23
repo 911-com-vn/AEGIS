@@ -1,0 +1,12 @@
+description: Linux sandbox with the demo toolchain.
+setupCommands:
+  - apt-get update
+instanceShape:
+  vcpus: 2
+  memoryGb: 4
+capabilities:
+  computerUse: false
+platform:
+  os: linux
+  linux:
+    dockerImage: ghcr.io/acme/demo-runner:1.4.0

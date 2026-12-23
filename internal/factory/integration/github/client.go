@@ -1,0 +1,190 @@
+// Package github provides the outbound GitHub REST client used by F19 replies
+// and F20 self-improvement definition PRs. Every call passes through
+// internal/redact and attaches work-item attribution headers (D19.9).
+// There is deliberately NO merge API here: merge authority stays with the repo
+// and its branch protection (D7 / R21).
+package github
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/aegis/aegis/internal/redact"
+)
+
+const (
+	HeaderWorkItem           = "X-AEGIS-Work-Item"
+	HeaderAuthorityChainHash = "X-AEGIS-Authority-Chain-Hash"
+)
+
+// Transport is the narrow HTTP seam for tests.
+type Transport interface {
+	Do(*http.Request) (*http.Response, error)
+}
+
+// Client talks to the GitHub REST API with a static token (v1; GitHub App
+// installation tokens are a later follow-up).
+type Client struct {
+	BaseURL   string
+	Token     string
+	Transport Transport
+	Timeout   time.Duration
+}
+
+// NewClient reads AEGIS_GITHUB_TOKEN; an empty token fails closed on use.
+func NewClient() *Client {
+	return &Client{
+		BaseURL: "https://api.github.com",
+		Token:   os.Getenv("AEGIS_GITHUB_TOKEN"),
+		Timeout: 10 * time.Second,
+	}
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body any, workItemID, authorityChain string) ([]byte, int, error) {
+	if c.Token == "" {
+		return nil, 0, fmt.Errorf("github outbound token not configured")
+	}
+	base := c.BaseURL
+	if base == "" {
+		base = "https://api.github.com"
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return nil, 0, err
+	}
+	// D19.9: redact PII/secrets in string fields of the outbound JSON body.
+	var generic any
+	if err := json.Unmarshal(payload, &generic); err == nil {
+		payload, _ = json.Marshal(redactValue(generic))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(payload))
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(HeaderWorkItem, workItemID)
+	chainHash := sha256.Sum256([]byte(authorityChain))
+	req.Header.Set(HeaderAuthorityChainHash, hex.EncodeToString(chainHash[:]))
+	tr := c.Transport
+	if tr == nil {
+		tr = &http.Client{Timeout: c.Timeout}
+	}
+	resp, err := tr.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return out, resp.StatusCode, err
+}
+
+func redactValue(v any) any {
+	switch t := v.(type) {
+	case string:
+		clean, _ := redact.Redact(t)
+		return clean
+	case []any:
+		out := make([]any, len(t))
+		for i, item := range t {
+			out[i] = redactValue(item)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, item := range t {
+			out[k] = redactValue(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+func checkStatus(status int, body []byte) error {
+	if status >= 200 && status < 300 {
+		return nil
+	}
+	return fmt.Errorf("github api http %d: %s", status, string(body))
+}
+
+// CreatePullRequest opens a PR (never merges it).
+func (c *Client) CreatePullRequest(ctx context.Context, repo, title, head, base, body, workItemID, chain string) (map[string]any, error) {
+	raw, status, err := c.do(ctx, http.MethodPost, "/repos/"+repo+"/pulls", map[string]any{
+		"title": title, "head": head, "base": base, "body": body,
+	}, workItemID, chain)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(status, raw); err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	return out, json.Unmarshal(raw, &out)
+}
+
+// RequestReviewers requests reviewers on an existing PR.
+func (c *Client) RequestReviewers(ctx context.Context, repo string, number int, reviewers []string, workItemID, chain string) error {
+	raw, status, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/pulls/%d/requested_reviewers", repo, number),
+		map[string]any{"reviewers": reviewers}, workItemID, chain)
+	if err != nil {
+		return err
+	}
+	return checkStatus(status, raw)
+}
+
+// CreateBranch creates ref from the given SHA.
+func (c *Client) CreateBranch(ctx context.Context, repo, branch, fromSHA, workItemID, chain string) error {
+	raw, status, err := c.do(ctx, http.MethodPost, "/repos/"+repo+"/git/refs", map[string]any{
+		"ref": "refs/heads/" + branch, "sha": fromSHA,
+	}, workItemID, chain)
+	if err != nil {
+		return err
+	}
+	return checkStatus(status, raw)
+}
+
+// CommitFile creates or updates one file on a branch via the Contents API.
+func (c *Client) CommitFile(ctx context.Context, repo, branch, path, message, contentBase64, sha, workItemID, chain string) (map[string]any, error) {
+	payload := map[string]any{
+		"message": message, "content": contentBase64, "branch": branch,
+	}
+	if sha != "" {
+		payload["sha"] = sha
+	}
+	raw, status, err := c.do(ctx, http.MethodPut, "/repos/"+repo+"/contents/"+path, payload, workItemID, chain)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(status, raw); err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	return out, json.Unmarshal(raw, &out)
+}
+
+// CreateComment posts a comment on an issue or PR.
+func (c *Client) CreateComment(ctx context.Context, repo string, number int, body, workItemID, chain string) (string, error) {
+	raw, status, err := c.do(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%d/comments", repo, number),
+		map[string]any{"body": body}, workItemID, chain)
+	if err != nil {
+		return "", err
+	}
+	if err := checkStatus(status, raw); err != nil {
+		return "", err
+	}
+	var out struct {
+		HTMLURL string `json:"html_url"`
+	}
+	_ = json.Unmarshal(raw, &out)
+	return out.HTMLURL, nil
+}

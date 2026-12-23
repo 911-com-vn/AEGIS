@@ -27,6 +27,10 @@ type customClaims struct {
 	MaxDepth       int      `json:"max_depth"`
 	ParentTokenID  string   `json:"parent_token_id,omitempty"`
 	AuthorityChain []string `json:"authority_chain"`
+	FactoryID      string   `json:"factory_id,omitempty"`
+	WorkItemID     string   `json:"work_item_id,omitempty"`
+	StageRunID     string   `json:"stage_run_id,omitempty"`
+	RunID          string   `json:"run_id,omitempty"`
 }
 
 // JWTIssuer signs and verifies RS256 capability tokens. It carries one
@@ -100,6 +104,10 @@ func (j *JWTIssuer) Issue(_ context.Context, in Claims) (string, error) {
 		MaxDepth:       in.MaxDepth,
 		ParentTokenID:  in.ParentTokenID,
 		AuthorityChain: in.AuthorityChain,
+		FactoryID:      in.FactoryID,
+		WorkItemID:     in.WorkItemID,
+		StageRunID:     in.StageRunID,
+		RunID:          in.RunID,
 	}
 
 	raw, err := jwt.Signed(j.signer).Claims(std).Claims(custom).CompactSerialize()
@@ -177,6 +185,10 @@ func (j *JWTIssuer) Verify(_ context.Context, raw string) (Claims, error) {
 		MaxDepth:       custom.MaxDepth,
 		ParentTokenID:  custom.ParentTokenID,
 		AuthorityChain: custom.AuthorityChain,
+		FactoryID:      custom.FactoryID,
+		WorkItemID:     custom.WorkItemID,
+		StageRunID:     custom.StageRunID,
+		RunID:          custom.RunID,
 		IssuedAt:       std.IssuedAt.Time(),
 		ExpiresAt:      exp,
 	}

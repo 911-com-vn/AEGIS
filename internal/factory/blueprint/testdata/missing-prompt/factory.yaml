@@ -1,0 +1,18 @@
+schemaVersion: "0.2.0"
+name: Missing prompt fixture
+description: A stage whose prompt file is not part of the snapshot.
+repositories:
+  - owner: acme
+    name: demo-app
+workerDefaults:
+  model: demo-model
+blueprint:
+  worker: foreman
+  start:
+    to: spec
+  stages:
+    spec:
+      worker: foreman
+      prompt:
+        file: stages/absent.md
+      to: end

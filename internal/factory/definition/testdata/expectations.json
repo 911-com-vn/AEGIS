@@ -1,0 +1,36 @@
+{
+  "note": "Expectations for the valid fixture trees of F15. The invalid cases carry their own expected.json inside each case directory.",
+  "validator_version": "f15.1",
+  "schema_version": "0.2.0",
+  "valid": {
+    "valid/minimal": {
+      "sha256": "a213433bf99cc4a99d7008cb6bdf8528449ddf9cb8dacfbbb41e23bbf49c7a16",
+      "ok": true,
+      "expected_diagnostics": []
+    },
+    "valid/crlf": {
+      "sha256": "a213433bf99cc4a99d7008cb6bdf8528449ddf9cb8dacfbbb41e23bbf49c7a16",
+      "ok": true,
+      "expected_diagnostics": []
+    },
+    "valid/full": {
+      "sha256": "93052a082bd1e183a60f2411008554b55569eabb93d243a54f422658f7d7ac91",
+      "ok": false,
+      "expected_diagnostics": [
+        {
+          "code": "E0410_IMPORT_UNRESOLVED",
+          "path": "imports/shared.yaml",
+          "line": 1,
+          "column": 1,
+          "severity": "error",
+          "pointer": ""
+        }
+      ]
+    },
+    "valid/full-no-imports": {
+      "sha256": "ede62ffae2143522007423fa9c461846039ec169da043d816b0a960d1d0e85c4",
+      "ok": true,
+      "expected_diagnostics": []
+    }
+  }
+}

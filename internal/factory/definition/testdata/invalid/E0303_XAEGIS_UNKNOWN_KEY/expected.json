@@ -1,0 +1,18 @@
+{
+  "case": "E0303_XAEGIS_UNKNOWN_KEY",
+  "target_code": "E0303_XAEGIS_UNKNOWN_KEY",
+  "reason": "x-aegis carries a key that is not in the F15 registry.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0303_XAEGIS_UNKNOWN_KEY",
+      "path": "factory.yaml",
+      "line": 10,
+      "column": 3,
+      "severity": "error",
+      "pointer": "/x-aegis/mysteryKey"
+    }
+  ]
+}

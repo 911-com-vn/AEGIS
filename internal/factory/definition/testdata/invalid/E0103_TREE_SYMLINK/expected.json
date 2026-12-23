@@ -1,0 +1,25 @@
+{
+  "case": "E0103_TREE_SYMLINK",
+  "target_code": "E0103_TREE_SYMLINK",
+  "reason": "A symlink inside the tree is rejected without being followed.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0103_TREE_SYMLINK",
+      "path": "link.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    }
+  ],
+  "runtime_setup": {
+    "symlink": {
+      "path": "link.yaml",
+      "target": "factory.yaml"
+    }
+  },
+  "notes": "Windows cannot store symlinks in git; the harness creates the symlink at runtime."
+}

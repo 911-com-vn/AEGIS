@@ -1,0 +1,18 @@
+{
+  "case": "E0201_YAML_SYNTAX",
+  "target_code": "E0201_YAML_SYNTAX",
+  "reason": "factory.yaml is not valid YAML: the flow sequence is never closed.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0201_YAML_SYNTAX",
+      "path": "factory.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "case": "E0105_TREE_MIXED_ROOTS",
+  "target_code": "E0105_TREE_MIXED_ROOTS",
+  "reason": "workers/ and agents/ roots are mixed in one tree; F15 accepts one root only.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0105_TREE_MIXED_ROOTS",
+      "path": "agents/",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    }
+  ]
+}

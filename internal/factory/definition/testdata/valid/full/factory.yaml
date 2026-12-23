@@ -1,0 +1,78 @@
+schemaVersion: "0.2.0"
+name: Full Factory
+description: Complete Open Factory Spec v0.2.0 tree including the AEGIS extensions.
+codeForges:
+  - github
+repositories:
+  - owner: acme
+    name: demo-app
+secrets:
+  - demo-token
+mcpServers:
+  demo-mcp:
+    command: demo-mcp-server
+    args:
+      - --stdio
+networkPolicy:
+  allowedHosts:
+    - api.github.com
+  deniedHosts:
+    - evil.example.com
+integrations:
+  - type: slack
+scorerDefaults:
+  model: demo-model
+workerDefaults:
+  model: demo-model
+  runner: linux
+x-aegis:
+  alias: full-factory
+  engine: claude
+  profile: readonly
+  taskClass: backend
+  complexity: medium
+  reasoningLevel: high
+  budget:
+    maxUsdPerTask: 25.0
+    maxRunsPerTask: 100
+    maxDepth: 2
+  scorerBudget:
+    maxUsdPerTask: 10.0
+  selfImprovement:
+    mode: definition_pr
+    failedRunThreshold: 5
+    reviewerType: team
+  judgeDefaults:
+    provider: anthropic
+    model: demo-judge
+    route: primary
+  evaluation:
+    scorerBudgetUsd: 10.0
+    benchmarkBudgetUsd: 50.0
+    maxParallel: 4
+  metrics:
+    platformHourlyRateUSD: 12.5
+    agentLogins:
+      foreman: 1
+blueprint:
+  worker: foreman
+  start:
+    to: spec
+  stages:
+    spec:
+      worker: foreman
+      prompt:
+        file: stages/spec.md
+      to: review
+      x-aegis:
+        taskClass: backend
+        complexity: medium
+    review:
+      worker: reviewer
+      prompt:
+        file: stages/review.md
+      to: end
+      gates:
+        human-signoff:
+          prompt: Ask the reviewer to approve the change.
+          outputs: approved, changes_requested

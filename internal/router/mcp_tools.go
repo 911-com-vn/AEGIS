@@ -3,9 +3,12 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/factory/definition"
+	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/gofiber/fiber/v3"
 )
@@ -134,15 +137,39 @@ func RegisterMCPToolRoutesWithPolicy(app *fiber.App, idp auth.IdentityProvider, 
 	})
 	app.Post("/mcp/tools/:name", auth.RequireBearerHandler(idp), func(c fiber.Ctx) error {
 		name := c.Params("name")
+		p, _ := auth.PrincipalFrom(c)
+		// F3 fix: attribute the policy gate and tool dispatch to the verified
+		// bearer principal, never to caller-supplied workspace_id/principal_id.
+		args, ok := sanitizeMCPArgs(c.Body(), p)
+		if !ok {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		}
 		if gate != nil {
-			allowed, status, body := gate.Wrap(name, c.Body())
+			allowed, status, body := gate.Wrap(name, args)
 			if !allowed {
 				return c.Status(status).JSON(body)
 			}
 		}
-		out, err := reg.Dispatch(c.Context(), name, c.Body())
+		ctx := auth.WithPrincipal(c.Context(), p)
+		out, err := reg.Dispatch(ctx, name, args)
 		if err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+			status := fiber.StatusBadRequest
+			code := err.Error()
+			var ge *definition.GitError
+			if errors.As(err, &ge) {
+				status = ge.HTTPStatus
+				if status == 0 {
+					status = fiber.StatusBadGateway
+				}
+				code = ge.Code
+			} else if errors.Is(err, errMCPNotFound) || errors.Is(err, workitem.ErrNotFound) || errors.Is(err, workitem.ErrFactoryNotFound) {
+				status = fiber.StatusNotFound
+			} else if errors.Is(err, workitem.ErrWorkItemClosed) || errors.Is(err, workitem.ErrWorkItemTerminal) || errors.Is(err, workitem.ErrWorkItemBusy) || errors.Is(err, workitem.ErrGatePending) {
+				status = fiber.StatusConflict
+			} else if errors.Is(err, workitem.ErrSnapshotMismatch) || errors.Is(err, workitem.ErrUnknownStage) || errors.Is(err, workitem.ErrBlueprintInvalid) || errors.Is(err, workitem.ErrBudgetNotIncrease) {
+				status = fiber.StatusUnprocessableEntity
+			}
+			return c.Status(status).JSON(fiber.Map{"error": code})
 		}
 		// S8 — agent-facing serialization when the consumer is an agent.
 		wrapped, err := stream.SendAsAgent(out, true)

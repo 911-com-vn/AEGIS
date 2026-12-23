@@ -8,24 +8,37 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join, dirname, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const REPO = join(here, '..', '..');
 
+function goFiles(dir) {
+  const out = [];
+  const walk = (d) => {
+    for (const ent of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, ent.name);
+      if (ent.isDirectory()) walk(p);
+      else if (p.endsWith('.go') && !p.endsWith('_test.go')) out.push(p);
+    }
+  };
+  if (existsSync(dir)) walk(dir);
+  return out;
+}
+
 test('R13: PolicyConfig.Evaluate has at least one non-test production caller', () => {
-  let out = '';
-  try {
-    out = execFileSync('grep', ['-rn', '--include=*.go', '--exclude=*_test.go', '--', '.Evaluate(', join(REPO, 'internal'), join(REPO, 'cmd')], { encoding: 'utf8' });
-  } catch (err) {
-    // grep exits 1 when nothing matches: that is exactly the regression.
-    assert.fail('no non-test production caller of PolicyConfig.Evaluate found - the policy went unwired again');
+  const lines = [];
+  for (const root of ['internal', 'cmd']) {
+    for (const f of goFiles(join(REPO, root))) {
+      const rel = relative(REPO, f).replace(/\\/g, '/');
+      readFileSync(f, 'utf8').split(/\r?\n/).forEach((line, idx) => {
+        if (line.includes('.Evaluate(')) lines.push(rel + ':' + (idx + 1));
+      });
+    }
   }
-  const lines = out.trim().split('\n').filter((l) => l.includes('.Evaluate('));
-  assert.ok(lines.length >= 1, 'expected >= 1 production caller, got ' + lines.length);
+  assert.ok(lines.length >= 1, 'no non-test production caller of PolicyConfig.Evaluate found - the policy went unwired again');
   assert.ok(
     lines.some((l) => l.includes('internal/router/policy_gate.go')),
     'expected the MCP dispatch gate (internal/router/policy_gate.go) to call Evaluate; callers: ' + lines.join(' | '),

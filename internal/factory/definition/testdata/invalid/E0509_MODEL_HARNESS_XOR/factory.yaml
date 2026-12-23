@@ -1,0 +1,11 @@
+schemaVersion: "0.2.0"
+name: Fixture Factory
+description: Base fixture factory definition.
+repositories:
+  - owner: acme
+    name: demo-app
+workerDefaults:
+  model: demo-model
+  harness:
+    type: claude-code
+    model: demo-model

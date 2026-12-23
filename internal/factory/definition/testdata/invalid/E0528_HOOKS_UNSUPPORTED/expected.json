@@ -1,0 +1,11 @@
+{
+  "case": "E0528_HOOKS_UNSUPPORTED",
+  "target_code": "E0528_HOOKS_UNSUPPORTED",
+  "reason": "Reserved: hook support validation is declared in errors.go but the validator does not emit it yet.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [],
+  "notes": "No fixture can trigger E0528_HOOKS_UNSUPPORTED: the code is declared in errors.go but never emitted. Kept so the gap is visible. Expected diagnostic list is empty because the validator never emits this code.",
+  "implemented": false
+}

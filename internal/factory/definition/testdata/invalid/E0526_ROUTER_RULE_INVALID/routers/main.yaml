@@ -1,0 +1,4 @@
+x-aegis:
+  name: main-router
+  type: magic
+  default: demo-model

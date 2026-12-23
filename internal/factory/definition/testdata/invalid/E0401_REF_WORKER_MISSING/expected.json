@@ -1,0 +1,18 @@
+{
+  "case": "E0401_REF_WORKER_MISSING",
+  "target_code": "E0401_REF_WORKER_MISSING",
+  "reason": "The blueprint root worker \"ghost\" has no workers/ghost/worker.md.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0401_REF_WORKER_MISSING",
+      "path": "factory.yaml",
+      "line": 9,
+      "column": 11,
+      "severity": "error",
+      "pointer": "/blueprint/worker"
+    }
+  ]
+}

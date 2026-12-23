@@ -1,0 +1,18 @@
+{
+  "case": "E0532_SCORER_RUBRIC_MISSING",
+  "target_code": "E0532_SCORER_RUBRIC_MISSING",
+  "reason": "The scorer has frontmatter but no rubric body.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0532_SCORER_RUBRIC_MISSING",
+      "path": "scorers/quality/scorer.md",
+      "line": 16,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    }
+  ]
+}

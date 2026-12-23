@@ -1,0 +1,10 @@
+x-aegis:
+  name: main-router
+  type: complexity
+  default: demo-model
+  routing:
+    easy: demo-small
+    medium: demo-model
+    hard: demo-large
+  engine: claude
+  reasoningLevel: medium

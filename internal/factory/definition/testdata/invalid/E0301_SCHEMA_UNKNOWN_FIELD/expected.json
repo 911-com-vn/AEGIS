@@ -1,0 +1,42 @@
+{
+  "case": "E0301_SCHEMA_UNKNOWN_FIELD",
+  "target_code": "E0301_SCHEMA_UNKNOWN_FIELD",
+  "reason": "factory.yaml declares a key outside the v0.2.0 schema and outside the ^x- extension pattern.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "factory.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "factory.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "factory.yaml",
+      "line": 8,
+      "column": 1,
+      "severity": "error",
+      "pointer": "/unexpectedField"
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "factory.yaml",
+      "line": 8,
+      "column": 1,
+      "severity": "error",
+      "pointer": "/unexpectedField"
+    }
+  ]
+}

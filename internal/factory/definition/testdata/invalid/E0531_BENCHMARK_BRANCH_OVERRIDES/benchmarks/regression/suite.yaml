@@ -1,0 +1,10 @@
+name: Regression Suite
+description: Regression benchmark for the demo app.
+worker: foreman
+configurations:
+  - name: baseline
+    workers:
+      - worker: foreman
+        model: demo-model
+        x-aegis:
+          branch: feature/demo

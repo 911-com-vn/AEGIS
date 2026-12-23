@@ -1,0 +1,18 @@
+{
+  "case": "E0521_SELFIMPROVEMENT_MODE",
+  "target_code": "E0521_SELFIMPROVEMENT_MODE",
+  "reason": "x-aegis.selfImprovement.mode must be definition_pr or console_proposal.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0521_SELFIMPROVEMENT_MODE",
+      "path": "factory.yaml",
+      "line": 10,
+      "column": 11,
+      "severity": "error",
+      "pointer": "/x-aegis/selfImprovement/mode"
+    }
+  ]
+}

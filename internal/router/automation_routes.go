@@ -4,7 +4,6 @@
 package router
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"math/rand"
@@ -13,6 +12,7 @@ import (
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/automation"
+	"github.com/aegis/aegis/internal/factory/integration"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/gofiber/fiber/v3"
 )
@@ -32,33 +32,43 @@ func randRunID() string {
 //	PATCH /api/v1/automations/:id/enabled   toggle
 //	POST  /api/v1/automations/:id/fire      fire once now (manual/console)
 func RegisterAutomationRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, store automation.AutomationStore, enq queue.Enqueuer, locker automation.OccurrenceLocker) {
-	g := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger))
+	g := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger), factoryAuditWorkspace)
+	limiter := integration.NewFireLimiterFromEnv()
 
 	g.Post("/automations", func(c fiber.Ctx) error {
+		p, ok := auth.PrincipalFrom(c)
+		if !ok {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
+		if len(p.Workspaces) == 0 {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "workspace_required"})
+		}
+		// F19-F2: workspace_id and principal_id are strictly derived from the
+		// verified bearer principal; any caller-supplied body values are ignored.
 		var req struct {
-			WorkspaceID     string `json:"workspace_id"`
 			Prompt          string `json:"prompt"`
 			Engine          string `json:"engine,omitempty"`
 			Lane            string `json:"lane,omitempty"`
 			IntervalSeconds int    `json:"interval_seconds"`
-			PrincipalID     string `json:"principal_id,omitempty"`
 		}
 		if err := json.Unmarshal(c.Body(), &req); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad json"})
 		}
-		if req.WorkspaceID == "" || req.Prompt == "" {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "workspace_id and prompt required"})
+		if req.Prompt == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "prompt required"})
 		}
 		if req.IntervalSeconds <= 0 {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "interval_seconds must be positive (v1 trigger)"})
 		}
+		ws := p.Workspaces[0]
+		c.Locals("audit.workspace_id", ws)
 		now := time.Now()
 		a := automation.Automation{
 			ID:          randAutomationID(now),
-			WorkspaceID: req.WorkspaceID,
+			WorkspaceID: ws,
 			Enabled:     true,
 			Trigger:     automation.Trigger{Kind: automation.TriggerInterval, IntervalSeconds: req.IntervalSeconds},
-			Template:    automation.TaskTemplate{WorkspaceID: req.WorkspaceID, PrincipalID: req.PrincipalID, Prompt: req.Prompt, Lane: req.Lane, Engine: req.Engine},
+			Template:    automation.TaskTemplate{WorkspaceID: ws, PrincipalID: p.ID, Prompt: req.Prompt, Lane: req.Lane, Engine: req.Engine},
 			CreatedAt:   now,
 		}
 		if err := store.Create(c.Context(), a); err != nil {
@@ -67,41 +77,95 @@ func RegisterAutomationRoutes(app *fiber.App, idp auth.IdentityProvider, ledger 
 		if ledger != nil {
 			_, _ = ledger.Append(c.Context(), audit.Event{
 				WorkspaceID: a.WorkspaceID, TaskID: "auto:" + a.ID,
-				PrincipalID: a.Template.PrincipalID, Action: "automation.create", OccurredAt: now,
+				PrincipalID: p.ID, Action: "automation.create", Outcome: "ok", OccurredAt: now,
 			})
 		}
 		return c.Status(fiber.StatusCreated).JSON(a)
 	})
 
 	g.Get("/automations", func(c fiber.Ctx) error {
+		p, ok := auth.PrincipalFrom(c)
+		if !ok {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
 		items, err := store.List(c.Context())
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		return c.JSON(fiber.Map{"items": items})
+		scoped := make([]automation.Automation, 0, len(items))
+		for _, a := range items {
+			if p.HasWorkspaceAccess(a.WorkspaceID) {
+				scoped = append(scoped, a)
+			}
+		}
+		return c.JSON(fiber.Map{"items": scoped})
 	})
 
 	g.Patch("/automations/:id/enabled", func(c fiber.Ctx) error {
+		p, ok := auth.PrincipalFrom(c)
+		if !ok {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
 		var req struct {
-			Enabled bool `json:"enabled"`
+			Enabled *bool `json:"enabled"`
 		}
 		if err := json.Unmarshal(c.Body(), &req); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad json"})
 		}
-		if err := store.SetEnabled(c.Context(), c.Params("id"), req.Enabled); err != nil {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
+		if req.Enabled == nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "enabled is required"})
+		}
+		a, err := store.Get(c.Context(), c.Params("id"))
+		if err != nil || !p.HasWorkspaceAccess(a.WorkspaceID) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "automation_not_found"})
+		}
+		c.Locals("audit.workspace_id", a.WorkspaceID)
+		if err := store.SetEnabled(c.Context(), a.ID, *req.Enabled); err != nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "automation_not_found"})
+		}
+		if ledger != nil {
+			_, _ = ledger.Append(c.Context(), audit.Event{
+				WorkspaceID: a.WorkspaceID, TaskID: "auto:" + a.ID,
+				PrincipalID: p.ID, Action: "automation.toggle", Outcome: "ok", OccurredAt: time.Now(),
+			})
 		}
 		return c.JSON(fiber.Map{"ok": true})
 	})
 
 	g.Post("/automations/:id/fire", func(c fiber.Ctx) error {
-		ctx := context.Background()
-		if _, gerr := store.Get(c.Context(), c.Params("id")); gerr != nil {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": gerr.Error()})
+		p, ok := auth.PrincipalFrom(c)
+		if !ok {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
 		}
-		n, err := automation.FireOnce(ctx, store, enq, locker, c.Params("id"), randRunID, time.Now())
+		if !f20IsAdmin(p) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "automations.admin_required"})
+		}
+		a, gerr := store.Get(c.Context(), c.Params("id"))
+		if gerr != nil || !p.HasWorkspaceAccess(a.WorkspaceID) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "automation_not_found"})
+		}
+		c.Locals("audit.workspace_id", a.WorkspaceID)
+		if a.Trigger.Kind != automation.TriggerInterval {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "automation_not_found"})
+		}
+		if err := limiter.Allow(a.WorkspaceID, a.ID); err != nil {
+			if ledger != nil {
+				_, _ = ledger.Append(c.Context(), audit.Event{
+					WorkspaceID: a.WorkspaceID, TaskID: "auto:" + a.ID,
+					PrincipalID: p.ID, Action: "automation.fire", Outcome: "throttled", OccurredAt: time.Now(),
+				})
+			}
+			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": err.Error()})
+		}
+		n, err := automation.FireOnce(c.Context(), store, enq, locker, a.ID, randRunID, time.Now())
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		if ledger != nil && n > 0 {
+			_, _ = ledger.Append(c.Context(), audit.Event{
+				WorkspaceID: a.WorkspaceID, TaskID: "auto:" + a.ID,
+				PrincipalID: p.ID, Action: "automation.fire", Outcome: "ok", OccurredAt: time.Now(),
+			})
 		}
 		return c.JSON(fiber.Map{"fired": n})
 	})

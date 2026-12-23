@@ -18,6 +18,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/aegis/aegis/internal/budget"
@@ -30,7 +33,198 @@ const (
 	runEventsStream   = "AEGIS_RUN_EVENTS"
 	runEventsSubjects = "aegis.v1.*.run.>"
 	runEventsConsumer = "gateway_run_consumer"
+
+	// tapStdoutMaxBytes bounds the per-run stdout tail kept for the F16
+	// output capture (design §5.3g). tapMaxBufferedRuns bounds the map so a
+	// long-lived gateway cannot leak memory on abandoned runs.
+	tapStdoutMaxBytes  = 256 << 10
+	tapMaxBufferedRuns = 4096
 )
+
+// wireRunEvent is the run envelope emitted by the node daemon. The extra
+// fields below are only read by the optional F16 tap; RunObserver/SSE keep
+// consuming the same base fields.
+type wireRunEvent struct {
+	RunID      string    `json:"run_id"`
+	Seq        int64     `json:"seq"`
+	Type       string    `json:"type"`
+	TaskID     string    `json:"task_id"`
+	CostUSD    float64   `json:"cost_usd"`
+	OccurredAt time.Time `json:"occurred_at"`
+	// WorkspaceID is needed to authorise GET /tasks/:id and to address the
+	// run.cancel subject, so the record keeps it rather than guessing later.
+	WorkspaceID string `json:"workspace_id"`
+	Error       string `json:"error"`
+	ResultText  string `json:"result_text"`
+	Line        string `json:"line"`
+	Text        string `json:"text"`
+	Delta       string `json:"delta"`
+	Content     string `json:"content"`
+}
+
+// RunEvent is the normalized view of one run event consumed from NATS and
+// handed to a RunEventListener. OutputText is the bounded stdout tail buffered
+// for that run (plus any result_text on the terminal event).
+type RunEvent struct {
+	RunID       string
+	TaskID      string
+	WorkspaceID string
+	Type        string
+	Seq         int64
+	Terminal    bool
+	State       string // "completed" | "failed" when Terminal is true
+	OutputText  string
+	ErrCode     string
+	ErrMsg      string
+	Data        []byte
+}
+
+// RunEventListener receives run events from a trusted NATS bus. It is
+// registered with SetRunEventListener before StartNatsConsumer.
+type RunEventListener func(ev RunEvent)
+
+var (
+	runEventListenerMu sync.RWMutex
+	runEventListener   RunEventListener
+)
+
+// SetRunEventListener installs a process-wide tap that STARTNatsConsumer feeds
+// run events to. It must be called before StartNatsConsumer/gateway.NewApp.
+// Pass nil to clear it. Events are only delivered when the NATS URL carries
+// both TLS (tls://) and credentials; otherwise the tap is disabled loudly.
+func SetRunEventListener(fn RunEventListener) {
+	runEventListenerMu.Lock()
+	runEventListener = fn
+	runEventListenerMu.Unlock()
+}
+
+func currentRunEventListener() RunEventListener {
+	runEventListenerMu.RLock()
+	defer runEventListenerMu.RUnlock()
+	return runEventListener
+}
+
+// IsTrustedNatsBus reports whether a NATS URL provides both transport
+// encryption (tls://) and authentication credentials. F16-F5: terminal run
+// events must not be trusted from a plaintext, unauthenticated bus.
+func IsTrustedNatsBus(rawURL string) (bool, string) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false, "invalid NATS URL"
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "tls":
+	case "nats":
+		return false, "plaintext nats:// transport (no TLS)"
+	default:
+		return false, "NATS URL scheme is not tls://"
+	}
+	if u.User == nil || u.User.Username() == "" {
+		return false, "no credentials in NATS URL"
+	}
+	return true, ""
+}
+
+// runStdoutBuffer is a bounded per-run tail buffer for stdout events.
+type runStdoutBuffer struct {
+	mu   sync.Mutex
+	runs map[string][]byte
+}
+
+func (b *runStdoutBuffer) append(runID, text string) {
+	if runID == "" || text == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.runs == nil {
+		b.runs = make(map[string][]byte)
+	}
+	if _, ok := b.runs[runID]; !ok && len(b.runs) >= tapMaxBufferedRuns {
+		for k := range b.runs {
+			delete(b.runs, k)
+			break
+		}
+	}
+	buf := append(b.runs[runID], text...)
+	if len(buf) > tapStdoutMaxBytes {
+		buf = buf[len(buf)-tapStdoutMaxBytes:]
+	}
+	b.runs[runID] = buf
+}
+
+func (b *runStdoutBuffer) take(runID string) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	buf := b.runs[runID]
+	delete(b.runs, runID)
+	return string(buf)
+}
+
+func normalizeRunEventType(t string) string {
+	return strings.ToLower(strings.TrimPrefix(t, "run."))
+}
+
+// deliverTap feeds the optional listener. It is a no-op when no listener is
+// registered or when the bus connection is not trusted (TLS + credentials).
+func (c *NatsConsumer) deliverTap(ev wireRunEvent, data []byte) {
+	if c.tap == nil || !c.tapTrusted || ev.RunID == "" {
+		return
+	}
+	typ := normalizeRunEventType(ev.Type)
+	switch typ {
+	case "stdout", "turn_event", "output.delta", "output.chunk":
+		// Line-based stdout gets a newline separator; streaming deltas are
+		// appended verbatim so fenced blocks split across chunks survive.
+		raw := typ == "output.delta" || typ == "output.chunk"
+		chunk := ev.Line
+		if chunk == "" {
+			chunk = ev.Text
+		}
+		if chunk == "" {
+			chunk = ev.Delta
+		}
+		if chunk == "" {
+			chunk = ev.Content
+		}
+		if chunk != "" {
+			if !raw && !strings.HasSuffix(chunk, "\n") {
+				chunk += "\n"
+			}
+			c.stdout.append(ev.RunID, chunk)
+		}
+		return
+	}
+	var state string
+	switch typ {
+	case "completed", "finished":
+		state = "completed"
+	case "failed", "orphaned":
+		state = "failed"
+	default:
+		return
+	}
+	out := c.stdout.take(ev.RunID)
+	if ev.ResultText != "" {
+		if out != "" && !strings.HasSuffix(out, "\n") {
+			out += "\n"
+		}
+		out += ev.ResultText
+	}
+	code := ""
+	if state == "failed" {
+		code = "run_failed"
+	}
+	errMsg := ev.Error
+	if len(errMsg) > 2048 {
+		errMsg = errMsg[:2048]
+	}
+	c.tap(RunEvent{
+		RunID: ev.RunID, TaskID: ev.TaskID, WorkspaceID: ev.WorkspaceID,
+		Type: typ, Seq: ev.Seq, Terminal: true, State: state,
+		OutputText: out, ErrCode: code, ErrMsg: errMsg, Data: data,
+	})
+}
 
 // NatsConsumer wraps a JetStream durable subscription that pushes
 // events into the Hub. Falls back to core NATS if JetStream is not
@@ -44,6 +238,11 @@ type NatsConsumer struct {
 	// the task budget is charged (internal/budget/run_accounting.go). Nil
 	// keeps the consumer usable without accounting.
 	observer budget.RunObserver
+	// tap is the optional F16 run-event listener. It is only invoked when
+	// tapTrusted is true (TLS + credentials in the NATS URL).
+	tap        RunEventListener
+	tapTrusted bool
+	stdout     runStdoutBuffer
 }
 
 // StartNatsConsumer connects to NATS at url and starts consuming
@@ -53,6 +252,17 @@ type NatsConsumer struct {
 // cursor that the F2 spec requires. If JetStream is unavailable on the
 // server, falls back to core NATS with a loud warning log.
 func StartNatsConsumer(url string, hub *stream.Hub, runStore cluster.RunStore, observer budget.RunObserver) (*NatsConsumer, error) {
+	listener := currentRunEventListener()
+	trusted := false
+	if listener != nil {
+		var reason string
+		trusted, reason = IsTrustedNatsBus(url)
+		if !trusted {
+			log.Printf("nats_consumer: F16 run-event tap DISABLED — NATS bus is untrusted (%s); require tls:// with credentials", reason)
+		} else {
+			log.Printf("nats_consumer: F16 run-event tap enabled (TLS + credentials present in NATS URL)")
+		}
+	}
 	nc, err := nats.Connect(url,
 		nats.MaxReconnects(-1),
 		nats.ReconnectWait(2*time.Second),
@@ -61,7 +271,7 @@ func StartNatsConsumer(url string, hub *stream.Hub, runStore cluster.RunStore, o
 		return nil, fmt.Errorf("nats connect: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &NatsConsumer{ctx: ctx, cancel: cancel, hub: hub, runStore: runStore, observer: observer}
+	c := &NatsConsumer{ctx: ctx, cancel: cancel, hub: hub, runStore: runStore, observer: observer, tap: listener, tapTrusted: trusted}
 	go c.run(nc)
 	return c, nil
 }
@@ -73,17 +283,7 @@ func (c *NatsConsumer) Close() {
 // publishToHub is the local callback used by both the JetStream and
 // the core-NATS paths; shared shape.
 func (c *NatsConsumer) publishToHub(data []byte) {
-	var ev struct {
-		RunID   string    `json:"run_id"`
-		Seq     int64     `json:"seq"`
-		Type    string    `json:"type"`
-		TaskID  string    `json:"task_id"`
-		CostUSD float64   `json:"cost_usd"`
-		At      time.Time `json:"occurred_at"`
-		// WorkspaceID is needed to authorise GET /tasks/:id and to address the
-		// run.cancel subject, so the record keeps it rather than guessing later.
-		WorkspaceID string `json:"workspace_id"`
-	}
+	var ev wireRunEvent
 	if err := json.Unmarshal(data, &ev); err != nil {
 		log.Printf("nats_consumer: bad payload: %v", err)
 		return
@@ -124,9 +324,12 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 			TaskID:     ev.TaskID,
 			Type:       ev.Type,
 			CostUSD:    ev.CostUSD,
-			OccurredAt: ev.At,
+			OccurredAt: ev.OccurredAt,
 		})
 	}
+	// F16 tap rides next to the observer. It only receives events from a
+	// trusted (TLS + credentials) bus and is nil unless registered.
+	c.deliverTap(ev, data)
 
 	c.hub.Publish(stream.Event{
 		RunID: ev.RunID,

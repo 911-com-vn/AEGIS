@@ -1,0 +1,254 @@
+package workitem
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/aegis/aegis/internal/factory/blueprint"
+	"github.com/aegis/aegis/internal/factory/definition"
+	"github.com/aegis/aegis/internal/queue"
+)
+
+var (
+	reOutputFence   = regexp.MustCompile("(?s)```aegis-output\\s*\\n(.*?)\\n```")
+	reDecisionFence = regexp.MustCompile("(?s)```aegis-decision\\s*\\n(.*?)\\n```")
+)
+
+// ParseOutputEnvelope extracts the LAST valid aegis-output fenced JSON block.
+func ParseOutputEnvelope(text string) (map[string]any, bool) {
+	matches := reOutputFence.FindAllStringSubmatch(text, -1)
+	for i := len(matches) - 1; i >= 0; i-- {
+		var m map[string]any
+		if json.Unmarshal([]byte(strings.TrimSpace(matches[i][1])), &m) == nil {
+			return m, true
+		}
+	}
+	return nil, false
+}
+
+// ParseDecisionEnvelope extracts the LAST valid aegis-decision fenced JSON block.
+func ParseDecisionEnvelope(text string) (map[string]any, bool) {
+	matches := reDecisionFence.FindAllStringSubmatch(text, -1)
+	for i := len(matches) - 1; i >= 0; i-- {
+		var m map[string]any
+		if json.Unmarshal([]byte(strings.TrimSpace(matches[i][1])), &m) == nil {
+			return m, true
+		}
+	}
+	return nil, false
+}
+
+// ValidateDecisionEnvelope checks action/rule_index/to against ordered candidates (D11).
+func ValidateDecisionEnvelope(env map[string]any, candidates []blueprint.Edge) (string, int, string, error) {
+	action, _ := env["action"].(string)
+	if action == "ask_human" {
+		q, _ := env["question"].(string)
+		if strings.TrimSpace(q) == "" {
+			return action, -1, "", fmt.Errorf("%w: ask_human missing question", ErrInvalidForeman)
+		}
+		return action, -1, q, nil
+	}
+	if action != "advance" {
+		return "", -1, "", fmt.Errorf("%w: invalid action %q", ErrInvalidForeman, action)
+	}
+	idx, ok := env["rule_index"].(float64)
+	if !ok || idx < 0 || int(idx) >= len(candidates) {
+		return "", -1, "", fmt.Errorf("%w: rule_index out of range", ErrInvalidForeman)
+	}
+	target, _ := env["to"].(string)
+	i := int(idx)
+	if target != candidates[i].Target {
+		return "", -1, "", fmt.Errorf("%w: to %q does not match candidate[%d] %q", ErrInvalidForeman, target, i, candidates[i].Target)
+	}
+	return action, i, target, nil
+}
+
+func svcNewRunPair() (stageRunID, runID string, err error) {
+	id, err := svcNewID("")
+	if err != nil {
+		return "", "", err
+	}
+	suffix := strings.TrimPrefix(id, "")
+	return "stgr_" + suffix, "run_" + suffix, nil
+}
+
+func svcStageRunIDForRun(runID string) string {
+	if strings.HasPrefix(runID, "run_") {
+		return "stgr_" + strings.TrimPrefix(runID, "run_")
+	}
+	return ""
+}
+
+func svcStageTimeoutBlock(ctx context.Context, s *Service, wi *WorkItem, sr StageRun, reason string, actorID string) error {
+	claimed, err := s.cfg.Store.ClaimStageRunTerminal(ctx, sr.ID, "failed", "", nil, reason, reason)
+	if err != nil {
+		return err
+	}
+	if claimed == nil {
+		return nil
+	}
+	if err := s.svcTransition(ctx, wi, "", StateBlocked, reason, sr.Stage, "", "system", actorID, map[string]any{"stage_run_id": sr.ID}); err != nil {
+		return err
+	}
+	_, _ = s.svcAppendEvent(ctx, wi.ID, "stage.failed", "system", actorID, sr.ID, "", "", map[string]any{
+		"stage_run_id": sr.ID, "run_id": sr.RunID, "error_code": reason, "error_message": reason,
+	})
+	s.svcAudit(ctx, *wi, actorID, "work_item.transition", sr.RunID, "failed", "blocked="+reason)
+	return nil
+}
+
+// svcCheckBudget returns true when dispatch must be blocked (limit exhausted or
+// maxRunsPerTask cap reached).
+func (s *Service) svcCheckBudget(ctx context.Context, wi WorkItem, snap definition.Snapshot) (string, error) {
+	if s.cfg.Budget != nil && wi.BudgetLimitTenths > 0 && int64(s.cfg.Budget.Spent(wi.BudgetTaskID)) >= wi.BudgetLimitTenths {
+		return "budget_exhausted", nil
+	}
+	maxRuns := svcMaxRuns(snap)
+	if maxRuns > 0 {
+		n, err := s.cfg.Store.StageRunCount(ctx, wi.ID)
+		if err == nil && n >= maxRuns {
+			return "runs_cap_exhausted", nil
+		}
+	}
+	return "", nil
+}
+
+func svcMaxRuns(snap definition.Snapshot) int {
+	tree, _ := definition.Parse(snap.Files)
+	if tree == nil || tree.Factory.XAegis == nil {
+		return 0
+	}
+	budget, ok := tree.Factory.XAegis["budget"].(map[string]any)
+	if !ok {
+		return 0
+	}
+	v, ok := budget["maxRunsPerTask"].(float64)
+	if !ok || v <= 0 {
+		return 0
+	}
+	return int(v)
+}
+
+func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, kind, purpose, worker, actorID string, attempt int) (*StageRun, string, error) {
+	if s.cfg.Enqueuer == nil {
+		return nil, "dispatch_failed", fmt.Errorf("no enqueuer")
+	}
+	srID, runID, err := svcNewRunPair()
+	if err != nil {
+		return nil, "dispatch_failed", err
+	}
+	prepared, prepErr := s.svcPrepare(ctx, *wi, snap, stageName, spec, attempt, srID, runID)
+	if prepErr != nil {
+		return nil, "dispatch_failed", prepErr
+	}
+	scopePath := strings.Join(wi.CurrentScopeNames(), "/")
+	sr := StageRun{
+		ID: srID, WorkItemID: wi.ID, Stage: stageName, Kind: kind, Purpose: purpose,
+		Worker: worker, Attempt: attempt, RunID: runID, TaskID: wi.BudgetTaskID,
+		Lane: "slow", SessionKey: fmt.Sprintf("%s|%s|%s", wi.ID, scopePath, worker),
+		PromptSHA256: prepared.PromptSHA256, CreatedAt: s.cfg.Now().UTC(),
+	}
+	task := queue.DispatchTask{
+		WorkspaceID: wi.WorkspaceID, PrincipalID: wi.CreatedBy, TaskID: wi.BudgetTaskID,
+		TenantID: "tnt_default", RunID: runID, Lane: "slow", Prompt: prepared.Prompt, Engine: prepared.Engine,
+		SessionID: prepared.SessionID, Model: prepared.Model, ReasoningLevel: prepared.ReasoningLevel,
+		Profile: prepared.Profile, RunnerLabels: prepared.RunnerLabels,
+		Isolation: prepared.Isolation, EgressBroker: prepared.EgressBroker,
+		WorkloadToken: prepared.WorkloadToken, WorkerInvocationID: prepared.WorkerInvocationID,
+		Context: map[string]any{
+			"work_item_id": wi.ID, "stage_run_id": srID, "stage": stageName, "kind": kind,
+			"model": prepared.Model, "profile": prepared.Profile,
+			"worker_invocation_id": prepared.WorkerInvocationID,
+		},
+	}
+	if _, err := s.cfg.Enqueuer.Enqueue(ctx, task); err != nil {
+		sr.State = "failed"
+		sr.ErrorCode = "enqueue_failed"
+		sr.ErrorMessage = err.Error()
+		t := s.cfg.Now().UTC()
+		sr.EndedAt = &t
+		if cerr := s.cfg.Store.CreateStageRun(ctx, sr); cerr != nil {
+			return nil, "dispatch_failed", cerr
+		}
+		return nil, "dispatch_failed", err
+	}
+	sr.State = "running"
+	now := s.cfg.Now().UTC()
+	sr.StartedAt = &now
+	if err := s.cfg.Store.CreateStageRun(ctx, sr); err != nil {
+		return nil, "dispatch_failed", err
+	}
+	wi.ActiveStageRunID = sr.ID
+	wi.CurrentStage = stageName
+	wi.State = StateRunning
+	wi.UpdatedAt = now
+	if err := s.cfg.Store.Save(ctx, *wi); err != nil {
+		return nil, "dispatch_failed", err
+	}
+	if kind == KindStage {
+		if _, err := s.svcAppendEvent(ctx, wi.ID, "stage.started", "foreman", "system:foreman", sr.ID, "", "", map[string]any{
+			"stage_run_id": sr.ID, "stage": stageName, "worker": worker, "run_id": runID, "attempt": attempt,
+		}); err != nil {
+			return nil, "dispatch_failed", err
+		}
+	}
+	s.svcAudit(ctx, *wi, actorID, "stage.started", runID, "ok", "kind="+kind)
+	return &sr, "", nil
+}
+
+// svcPrepare uses the F17 WorkerResolver seam when present, otherwise falls
+// back to the worker body + x-aegis engine/model in the pinned snapshot.
+func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, attempt int, stageRunID, runID string) (PreparedInvocation, error) {
+	if s.cfg.Resolver != nil {
+		prep, err := s.cfg.Resolver.Prepare(ctx, StageRequest{
+			WorkItem: wi, Snapshot: snap, StageName: stageName, StageSpec: spec,
+			Attempt: attempt, TaskClass: spec.TaskClass,
+			Context:   map[string]any{"work_item_id": wi.ID, "stage": stageName, "stage_run_id": stageRunID, "run_id": runID},
+			StageRunID: stageRunID, RunID: runID,
+		})
+		if err != nil {
+			return PreparedInvocation{}, err // fail-closed: never enqueue on resolver error
+		}
+		if prep.PromptSHA256 == "" {
+			sum := sha256.Sum256([]byte(prep.Prompt))
+			prep.PromptSHA256 = hex.EncodeToString(sum[:])
+		}
+		return prep, nil
+	}
+	var b strings.Builder
+	tree, _ := definition.Parse(snap.Files)
+	if tree != nil {
+		if w, ok := tree.Workers[spec.Worker]; ok {
+			b.WriteString(w.Body)
+			b.WriteString("\n\n")
+		} else if w, ok := tree.Workers["foreman"]; ok {
+			b.WriteString(w.Body)
+			b.WriteString("\n\n")
+		}
+	}
+	b.WriteString("Work item: ")
+	b.WriteString(wi.Title)
+	b.WriteString("\n")
+	b.WriteString(wi.Body)
+	b.WriteString("\n\nStage: ")
+	b.WriteString(stageName)
+	b.WriteString("\nStage prompt:\n")
+	b.WriteString(spec.Prompt)
+	if len(spec.Inputs) > 0 {
+		b.WriteString("\nInputs: ")
+		b.WriteString(strings.Join(spec.Inputs, ", "))
+	}
+	if len(spec.Outputs) > 0 {
+		b.WriteString("\nExpected outputs: ")
+		b.WriteString(strings.Join(spec.Outputs, ", "))
+	}
+	b.WriteString("\n\nRespond with a fenced ```aegis-output JSON block: {\"summary\":\"...\",\"outputs\":{},\"pr_url\":\"?\",\"branch\":\"?\"}")
+	prompt := b.String()
+	sum := sha256.Sum256([]byte(prompt))
+	return PreparedInvocation{Prompt: prompt, PromptSHA256: hex.EncodeToString(sum[:])}, nil
+}

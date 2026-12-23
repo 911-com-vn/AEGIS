@@ -1,0 +1,18 @@
+{
+  "case": "E0304_EXTENSION_SHAPE",
+  "target_code": "E0304_EXTENSION_SHAPE",
+  "reason": "x-aegis.runnerLabels must be an array of at most 8 label strings.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0304_EXTENSION_SHAPE",
+      "path": "workers/foreman/worker.md",
+      "line": 5,
+      "column": 17,
+      "severity": "error",
+      "pointer": "/x-aegis/runnerLabels"
+    }
+  ]
+}

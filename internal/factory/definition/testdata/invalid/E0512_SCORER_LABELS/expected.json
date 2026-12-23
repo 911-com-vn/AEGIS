@@ -1,0 +1,18 @@
+{
+  "case": "E0512_SCORER_LABELS",
+  "target_code": "E0512_SCORER_LABELS",
+  "reason": "All scorer labels score at or above passingScore; one label must score below it.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0512_SCORER_LABELS",
+      "path": "scorers/quality/scorer.md",
+      "line": 7,
+      "column": 3,
+      "severity": "error",
+      "pointer": "/labels"
+    }
+  ]
+}

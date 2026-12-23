@@ -1,0 +1,19 @@
+{
+  "case": "E0503_STAGE_EDGE_INVALID",
+  "target_code": "E0503_STAGE_EDGE_INVALID",
+  "reason": "Stage \"spec\" transitions to \"ghost\", which is not a sibling stage and not end.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0503_STAGE_EDGE_INVALID",
+      "path": "factory.yaml",
+      "line": 20,
+      "column": 11,
+      "severity": "error",
+      "pointer": "/blueprint/stages/spec/to"
+    }
+  ],
+  "notes": "start.to uses an ordered conditional list so that end stays reachable and only E0503 fires."
+}

@@ -1,0 +1,18 @@
+{
+  "case": "E0508_SPAWNABLEBY_WITH_BLUEPRINT",
+  "target_code": "E0508_SPAWNABLEBY_WITH_BLUEPRINT",
+  "reason": "spawnableBy is disallowed once factory.yaml declares a blueprint.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0508_SPAWNABLEBY_WITH_BLUEPRINT",
+      "path": "workers/foreman/worker.md",
+      "line": 4,
+      "column": 1,
+      "severity": "error",
+      "pointer": "/spawnableBy"
+    }
+  ]
+}

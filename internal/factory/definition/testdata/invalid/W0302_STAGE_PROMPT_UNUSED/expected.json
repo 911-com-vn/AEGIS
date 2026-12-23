@@ -1,0 +1,18 @@
+{
+  "case": "W0302_STAGE_PROMPT_UNUSED",
+  "target_code": "W0302_STAGE_PROMPT_UNUSED",
+  "reason": "A stage prompt file exists that no blueprint stage references.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "W0302_STAGE_PROMPT_UNUSED",
+      "path": "stages/orphan.md",
+      "line": 1,
+      "column": 1,
+      "severity": "warning",
+      "pointer": ""
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "case": "E0501_FOREMAN_COUNT",
+  "target_code": "E0501_FOREMAN_COUNT",
+  "reason": "Two workers declare workerRole foreman; exactly one foreman must exist.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0501_FOREMAN_COUNT",
+      "path": "workers/foreman-b/worker.md",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    }
+  ]
+}

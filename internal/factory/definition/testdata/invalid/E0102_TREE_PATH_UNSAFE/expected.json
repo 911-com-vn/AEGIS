@@ -1,0 +1,24 @@
+{
+  "case": "E0102_TREE_PATH_UNSAFE",
+  "target_code": "E0102_TREE_PATH_UNSAFE",
+  "reason": "A file path escapes the definition root (segment \"..\"), so L0 rejects the path.",
+  "validate_mode": "parse",
+  "options": {},
+  "inject_files": [
+    {
+      "path": "../escape.yaml",
+      "content": "schemaVersion: \"0.2.0\"\n"
+    }
+  ],
+  "expected_diagnostics": [
+    {
+      "code": "E0102_TREE_PATH_UNSAFE",
+      "path": "../escape.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    }
+  ],
+  "notes": "An unsafe relative path cannot exist on disk, so the harness must inject it through Parse([]File)."
+}

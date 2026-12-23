@@ -1,0 +1,18 @@
+{
+  "case": "W0304_SECRET_LIKE_CONTENT",
+  "target_code": "W0304_SECRET_LIKE_CONTENT",
+  "reason": "The worker body contains a token shaped string (best effort secret scan).",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "W0304_SECRET_LIKE_CONTENT",
+      "path": "workers/foreman/worker.md",
+      "line": 8,
+      "column": 1,
+      "severity": "warning",
+      "pointer": ""
+    }
+  ]
+}

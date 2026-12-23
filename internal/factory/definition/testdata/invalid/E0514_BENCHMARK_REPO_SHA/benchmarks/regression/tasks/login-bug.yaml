@@ -1,0 +1,8 @@
+title: Fix the login bug
+prompt: The login form rejects valid credentials.
+successCriteria: A user can log in and the test suite passes.
+startingRepoRefs:
+  - codeForge: github
+    owner: acme
+    repo: demo-app
+    ref: not-a-commit-sha

@@ -94,7 +94,8 @@ func TestFireOnceHonoursEnabledAndOccurrence(t *testing.T) {
 	ctx := context.Background()
 	a := intervalAutomation("a_fire", 3600, true)
 	_ = store.Create(ctx, a)
-	now := time.Now()
+	// Anchor inside the 1h bucket so now+1m never crosses the occurrence boundary.
+	now := time.Unix((time.Now().Unix()/3600)*3600+60, 0)
 	n, err := FireOnce(ctx, store, enq, nil, "a_fire", newRunID, now)
 	if err != nil || n != 1 {
 		t.Fatalf("fire once: n=%d err=%v", n, err)

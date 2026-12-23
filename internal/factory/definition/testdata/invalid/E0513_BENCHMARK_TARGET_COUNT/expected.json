@@ -1,0 +1,59 @@
+{
+  "case": "E0513_BENCHMARK_TARGET_COUNT",
+  "target_code": "E0513_BENCHMARK_TARGET_COUNT",
+  "reason": "The suite declares none of worker, stage or scopeMode; exactly one is required.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "benchmarks/regression/suite.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "benchmarks/regression/suite.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "benchmarks/regression/suite.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "benchmarks/regression/suite.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0301_SCHEMA_UNKNOWN_FIELD",
+      "path": "benchmarks/regression/suite.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    },
+    {
+      "code": "E0513_BENCHMARK_TARGET_COUNT",
+      "path": "benchmarks/regression/suite.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    }
+  ],
+  "notes": "The JSON Schema oneOf failure is reported by the current classifier as E0301, so both codes appear."
+}

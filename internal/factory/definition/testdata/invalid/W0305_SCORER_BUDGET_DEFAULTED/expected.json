@@ -1,0 +1,18 @@
+{
+  "case": "W0305_SCORER_BUDGET_DEFAULTED",
+  "target_code": "W0305_SCORER_BUDGET_DEFAULTED",
+  "reason": "Neither the scorer nor the factory declares a judge budget, so the deployment default is used.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "W0305_SCORER_BUDGET_DEFAULTED",
+      "path": "scorers/quality/scorer.md",
+      "line": 1,
+      "column": 1,
+      "severity": "warning",
+      "pointer": "/x-aegis/budget"
+    }
+  ]
+}

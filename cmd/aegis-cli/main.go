@@ -26,6 +26,8 @@ func main() {
 		runApproval(os.Args[2:])
 	case "audit":
 		runAudit(os.Args[2:])
+	case "factory":
+		runFactory(os.Args[2:])
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -67,7 +69,8 @@ subcommands:
     approve <id> [--reason <text>]
     reject <id> --reason <text>
   audit         verify the audit_ledger hash chain (P1-C5)
-    verify     [--dsn <postgres://...>] [--from-seq N] [--limit N]`)
+    verify     [--dsn <postgres://...>] [--from-seq N] [--limit N]
+  factory       validate a factory definition tree offline: validate <path> [--json] [--github-annotations] [--quiet] [--max-errors N]`)
 }
 
 func runApproval(args []string) {

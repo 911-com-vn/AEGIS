@@ -1,7 +1,7 @@
 # F17 — Workers + Skills + Model Router (AEGIS Software Factory)
 
-> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-23.2` · **Impl-Rev:** `2026-12-22 (v1)` · **Phase:** F17
-> **⚠️ Pending Deltas (chưa implement — xem `progress.md` §1.5):** `F17-Δ1` (Broker outbound call trace timeline, §8.2.1 #5) · `F17-Δ2` (Semantic Model Tiers `W16`, §7). **R7:** không sửa `0018_worker_runtime.sql` đã ship; mọi DDL mới đưa vào `0022_f17_f20_zite_deltas.sql`.
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-23.2` · **Impl-Rev:** `2026-12-23.2 (v1 + Δ1/Δ2)` · **Phase:** F17
+> **✅ Deltas đã implement (2026-12-23):** `F17-Δ1` (Broker outbound call trace timeline, §8.2.1 #5) · `F17-Δ2` (Semantic Model Tiers `W16`, §7) — migration additive `0022_f17_f20_zite_deltas.sql`, không sửa `0018` đã ship (R7). Xem `docs/runbooks/F17-F20-deltas-handoff.md`.
 > **Contract anchor:** [2026-12-21-aegis-software-factory-spec-index.md](2026-12-21-aegis-software-factory-spec-index.md) — D1–D7, §3.2, §3.6–3.10.
 > **Phụ thuộc:** F15 (definition + snapshot + validate), F16 (work item, blueprint, stage dispatch). **Migration:** `db/migrations/0018_worker_runtime.sql`.
 > **Chuẩn ngoài:** Open Factory Spec v0.2.0 (OFS) §2, §4, §5.2 + `schemas/worker.schema.json`; Agent Skills `SKILL.md`; Warp `routers/<name>.yaml`.

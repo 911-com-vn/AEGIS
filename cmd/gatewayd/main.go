@@ -10,12 +10,17 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/tls"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,12 +33,16 @@ import (
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/config"
+	"github.com/aegis/aegis/internal/factory/definition"
+	"github.com/aegis/aegis/internal/factory/worker"
+	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/router"
 	tlspkg "github.com/aegis/aegis/internal/tls"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/hibiken/asynq"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
@@ -73,6 +82,30 @@ func (approvalStoreAdapter) PendingIDs(_ context.Context) ([]string, error) {
 	return nil, nil
 }
 
+// gateHookedApprovalStore bridges F16's gate hook to the F5 approval broker.
+// router.ApprovalDeps does not expose a GateHook field yet, so the hook rides
+// the persistence call instead: every successful Update (the human decision
+// endpoint and the escalation auto-deny path) fires the hook AFTER the
+// approval row is persisted. Errors are logged, never surfaced to the caller:
+// the decision is already durable and workitem.Service.Tick reconciles any
+// pending gate that the hook missed.
+type gateHookedApprovalStore struct {
+	approvalStoreWithPending
+	hook func(ctx context.Context, a capability.Approval) error
+}
+
+func (s *gateHookedApprovalStore) Update(ctx context.Context, a capability.Approval) error {
+	if err := s.approvalStoreWithPending.Update(ctx, a); err != nil {
+		return err
+	}
+	if s.hook != nil && a.Action == "factory.gate" {
+		if err := s.hook(ctx, a); err != nil {
+			log.Printf("gatewayd: F16 gate hook for approval %s failed (tick will reconcile): %v", a.ID, err)
+		}
+	}
+	return nil
+}
+
 // sharedSecret reads an env var or returns the dev-mode default. Used for
 // the F5 webhook HMAC secret.
 func sharedSecret(envKey string) []byte {
@@ -106,6 +139,67 @@ func (c *fanOutNotifier) Send(ctx context.Context, wsID, event string, body []by
 		}
 	}
 	return nil
+}
+
+func workerPromptMaxTokens() int {
+	if v := os.Getenv("AEGIS_FACTORY_PROMPT_MAX_TOKENS"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 12000
+}
+
+// sovereignLocalModels parses the deployment-trusted local model allowlist
+// (comma-separated). When set on a sovereign workspace, any resolved model
+// outside this list is rejected regardless of definition-declared tier (W15).
+func sovereignLocalModels() map[string]bool {
+	raw := strings.TrimSpace(os.Getenv("AEGIS_SOVEREIGN_LOCAL_MODELS"))
+	if raw == "" {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		if m := strings.TrimSpace(part); m != "" {
+			out[m] = true
+		}
+	}
+	return out
+}
+
+// workloadTokenIssuer builds the W14 short-lived Ed25519 JWT issuer. The key
+// must be shared with the external egress broker via AEGIS_WORKLOAD_JWT_KEY
+// (hex or base64 of a 32-byte Ed25519 seed or 64-byte private key).
+func workloadTokenIssuer(stageTimeout time.Duration) func(string, string, string, string) (string, string, error) {
+	var priv ed25519.PrivateKey
+	if raw := strings.TrimSpace(os.Getenv("AEGIS_WORKLOAD_JWT_KEY")); raw != "" {
+		keyBytes, err := hex.DecodeString(raw)
+		if err != nil {
+			keyBytes, err = base64.StdEncoding.DecodeString(raw)
+		}
+		switch len(keyBytes) {
+		case ed25519.SeedSize:
+			priv = ed25519.NewKeyFromSeed(keyBytes)
+		case ed25519.PrivateKeySize:
+			priv = ed25519.PrivateKey(keyBytes)
+		default:
+			log.Printf("gatewayd: WARNING AEGIS_WORKLOAD_JWT_KEY is not a 32/64-byte Ed25519 key; egressBroker workloads will fail closed")
+		}
+	}
+	if priv == nil {
+		var err error
+		priv, _, err = worker.GenerateWorkloadKey()
+		if err != nil {
+			log.Printf("gatewayd: WARNING failed to generate ephemeral workload JWT key: %v", err)
+			return nil
+		}
+		log.Printf("gatewayd: WARNING AEGIS_WORKLOAD_JWT_KEY unset - using ephemeral Ed25519 key; configure the same key on the egress broker")
+	}
+	ttl := stageTimeout + 5*time.Minute
+	if ttl > worker.MaxWorkloadTokenTTL || ttl <= 0 {
+		ttl = worker.MaxWorkloadTokenTTL
+	}
+	return worker.NewWorkloadTokenIssuer(priv, ttl, "aegis-gateway", "aegis-egress-broker")
 }
 
 func main() {
@@ -333,6 +427,126 @@ func main() {
 		automationStore = automation.NewInMemoryAutomationStore()
 		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - automation schedules are LOST on restart")
 	}
+	// F16: work item runtime (blueprint driver + gates + evidence). Wired only
+	// with Postgres, matching the other durable stores above; F16-L1 keeps every
+	// stage dispatch on the existing queue.Enqueue path (no second run system).
+	var factoryStore router.FactoryStore
+	var factoryGit router.FactoryGitFetcher
+	var workItemSvc *workitem.Service
+	var workerSvc *worker.Service
+	var evalDeps *router.EvalDeps
+	var webhookDeps *router.WebhookDeps
+	var integrationDeps *router.FactoryIntegrationDeps
+	var f20Deps *router.F20Deps
+	var f21Deps *router.F21Deps
+	var cronStore automation.CronStore
+	if dsn != "" {
+		pool, perr := pgxpool.New(context.Background(), dsn)
+		if perr != nil {
+			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the F16 work item pool failed to open: %v", perr)
+		}
+		pctx, pcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		perr = pool.Ping(pctx)
+		pcancel()
+		if perr != nil {
+			pool.Close()
+			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the F16 work item pool is unreachable: %v", perr)
+		}
+		defer pool.Close()
+
+		defStore := definition.NewPostgresStore(pool)
+		factoryStore = defStore
+		factoryGit = definition.NewGitClient()
+
+		var wiEnq queue.Enqueuer
+		if q, qerr := queue.New(cfg.RedisAddr); qerr == nil {
+			wiEnq = q
+		} else {
+			log.Printf("gatewayd: WARNING F16 work-item dispatch disabled - queue unavailable: %v", qerr)
+		}
+
+		gateTTL := int64(0)
+		if v := os.Getenv("AEGIS_GATE_TTL_SECONDS"); v != "" {
+			if n, herr := strconv.ParseInt(v, 10, 64); herr == nil && n > 0 {
+				gateTTL = n
+			} else {
+				log.Printf("gatewayd: AEGIS_GATE_TTL_SECONDS=%q is not a positive integer; using the default", v)
+			}
+		}
+		var stageTimeout time.Duration
+		if v := os.Getenv("AEGIS_STAGE_TIMEOUT"); v != "" {
+			if d, derr := time.ParseDuration(v); derr == nil && d > 0 {
+				stageTimeout = d
+			} else {
+				log.Printf("gatewayd: AEGIS_STAGE_TIMEOUT=%q is not a positive duration; using the default", v)
+			}
+		}
+
+		// F17: worker runtime resolver (config/skills/router/prompt + snapshots).
+		workerSvc = &worker.Service{
+			Store:                worker.NewPostgresStore(pool),
+			Definitions:          defStore,
+			Budget:               taskBudget,
+			WorkspaceMode:        os.Getenv("AEGIS_WORKSPACE_MODE"), // sovereign|hybrid|cloud
+			SovereignLocalModels: sovereignLocalModels(),
+			MaxPromptTokens:      workerPromptMaxTokens(),
+			WorkloadTokenIssuer:  workloadTokenIssuer(stageTimeout),
+		}
+
+		workItemSvc = workitem.NewService(workitem.Config{
+			Store:          workitem.NewPostgresStore(pool),
+			Factory:        defStore,
+			Enqueuer:       wiEnq,
+			Budget:         taskBudget,
+			Approvals:      approvalStore,
+			Ledger:         auditLedger,
+			Resolver:       workerSvc,
+			ReplySink:      nil, // F19 reply sink seam
+			GateTTLSeconds: gateTTL,
+			StageTimeout:   stageTimeout,
+		})
+
+		// F18/F19/F20: production eval, integration and improvement/metrics/artifacts.
+		wiStore := workitem.NewPostgresStore(pool)
+		evalDeps, webhookDeps, integrationDeps, f20Deps, f21Deps, cronStore = wireFactoryPhases(
+			pool, defStore, wiStore, workItemSvc, workerSvc, auditLedger, taskBudget, wiEnq,
+		)
+		if evalDeps != nil {
+			log.Printf("gatewayd: F18 eval routes wired -> postgres")
+		}
+		if webhookDeps != nil {
+			log.Printf("gatewayd: F19 webhook ingress + integration routes wired -> postgres")
+		}
+		if f20Deps != nil {
+			log.Printf("gatewayd: F20 improvement/metrics/artifacts routes + 2 MCP tools wired -> postgres")
+		}
+
+		// Hook the approval broker's persisted decisions to the gate driver.
+		// The decision endpoint persists through ApprovalStore.Update, so the
+		// wrapper chains the hook after a successful write for factory.gate.
+		approvalStore = &gateHookedApprovalStore{
+			approvalStoreWithPending: approvalStore,
+			hook:                     workItemSvc.OnGateApproval,
+		}
+
+		// F16-F5: the NATS tap drives OnRunTerminal only for terminal run
+		// events. nats_consumer delivers the tap exclusively when the bus URL
+		// has TLS + credentials; a plaintext bus disables the tap loudly and
+		// the reconcile tick remains the safety net.
+		gateway.SetRunEventListener(func(ev gateway.RunEvent) {
+			if workItemSvc == nil || !ev.Terminal || !strings.HasPrefix(ev.RunID, "run_") {
+				return
+			}
+			hctx, hcancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer hcancel()
+			if err := workItemSvc.OnRunTerminal(hctx, ev.RunID, ev.State, ev.OutputText, nil, ev.ErrCode, ev.ErrMsg); err != nil && !errors.Is(err, workitem.ErrNotFound) {
+				log.Printf("gatewayd: F16 run terminal hook %s: %v", ev.RunID, err)
+			}
+		})
+		log.Printf("gatewayd: F16 work item service -> postgres (tick every 10s; run-event tap requires trusted NATS bus)")
+	} else {
+		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - F16 work items, gates and blueprint runtime are NOT mounted")
+	}
 	app := gateway.NewApp(gateway.Config{
 		HTTPAddr:        cfg.HTTPAddr,
 		NATSURL:         cfg.NATSURL,
@@ -361,6 +575,17 @@ func main() {
 		// restart until the Postgres store lands (spec 2026-09-15 sec 2).
 		AutomationStore:  automationStore,
 		AutomationLocker: automationLocker,
+		// F15/F16: factory definition routes + work item routes/MCP tools.
+		// All nil when AEGIS_PG_DSN is unset, so nothing mounts in dev.
+		FactoryStore:           factoryStore,
+		FactoryGit:             factoryGit,
+		WorkItemService:        workItemSvc,
+		WorkerService:          workerSvc,
+		EvalDeps:               evalDeps,
+		IntegrationWebhookDeps: webhookDeps,
+		IntegrationDeps:        integrationDeps,
+		F20Deps:                f20Deps,
+		F21Deps:                f21Deps,
 	})
 
 	// F1 Task 3 / F2 Task 7: node tunnel WSS endpoint. Node daemons
@@ -402,6 +627,11 @@ func main() {
 			for now := range t.C {
 				if _, terr := automation.Tick(context.Background(), automationStore, autoQ, automationLocker, rid, now); terr != nil {
 					log.Printf("gatewayd: automation tick: %v", terr)
+				}
+				if cronStore != nil && workItemSvc != nil {
+					if _, terr := automation.CronTick(context.Background(), cronStore, f20CronCreate(workItemSvc), automationLocker, now); terr != nil {
+						log.Printf("gatewayd: F19 cron tick: %v", terr)
+					}
 				}
 			}
 		}()
@@ -474,6 +704,28 @@ func main() {
 		worker.Stop()
 		mainStop()
 	}()
+
+	// F16 reconcile tick (design §9): polls pending gates, stage timeouts and
+	// stale runs as the safety net behind the gate hook and NATS tap. Each item
+	// is locked row-level by the service; per-item errors never stop the batch.
+	if workItemSvc != nil {
+		go func() {
+			t := time.NewTicker(10 * time.Second)
+			defer t.Stop()
+			for {
+				select {
+				case <-mainCtx.Done():
+					return
+				case <-t.C:
+					tctx, tcancel := context.WithTimeout(mainCtx, 30*time.Second)
+					if err := workItemSvc.Tick(tctx); err != nil {
+						log.Printf("gatewayd: F16 work-item tick: %v", err)
+					}
+					tcancel()
+				}
+			}
+		}()
+	}
 
 	// F2 Task 4/5: dispatch worker. Processes dispatch:run Asynq tasks:
 	// picks the least-loaded online node (Dispatcher) and publishes the

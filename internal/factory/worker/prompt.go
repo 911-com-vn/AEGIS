@@ -1,0 +1,216 @@
+package worker
+
+import (
+	"fmt"
+	"strings"
+	"unicode/utf8"
+)
+
+// Prompt composition limits (F17 §5, §6).
+const (
+	// DefaultMaxPromptTokens is the default total prompt budget (env
+	// AEGIS_FACTORY_PROMPT_MAX_TOKENS overrides it in Service).
+	DefaultMaxPromptTokens = 12000
+	// MaxCatalogTokens caps block [3] (## Skills).
+	MaxCatalogTokens = 400
+	// MaxCatalogDescriptionRunes caps each catalog description.
+	MaxCatalogDescriptionRunes = 200
+	// MaxActivatedSkillTokens caps block [4] (activated skill bodies).
+	MaxActivatedSkillTokens = 2400
+	// MaxActivatedSkills caps how many skill bodies are activated.
+	MaxActivatedSkills = 3
+	// MaxGroundingTokens caps block [5] (knowledge context).
+	MaxGroundingTokens = 1200
+)
+
+const (
+	groundingOpen  = "<aegis-context trust=\"knowledge\">\n"
+	groundingClose = "\n</aegis-context>"
+)
+
+// EstimateTokens is the conservative prompt-size estimate from §5:
+// ceil(len(utf8Bytes(s)) / 3). It is not a billing count.
+func EstimateTokens(s string) int {
+	return (len(s) + 2) / 3
+}
+
+func truncateRunes(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	n := 0
+	for i := range s {
+		if n == maxRunes {
+			return s[:i]
+		}
+		n++
+	}
+	return s
+}
+
+func truncateBytesRunes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+// formatSkillCatalog renders block [3]. Descriptions are cut to 200
+// characters and the whole block stays within MaxCatalogTokens.
+func formatSkillCatalog(catalog []Skill) string {
+	if len(catalog) == 0 {
+		return ""
+	}
+	block := "## Skills"
+	for _, sk := range catalog {
+		desc := truncateRunes(strings.ReplaceAll(sk.Description, "\n", " "), MaxCatalogDescriptionRunes)
+		line := "- " + sk.Name + " \u2014 " + desc
+		candidate := block + "\n" + line
+		if EstimateTokens(candidate) > MaxCatalogTokens {
+			continue
+		}
+		block = candidate
+	}
+	return block
+}
+
+// formatActivatedSkill renders one block [4] entry: heading + body verbatim.
+func formatActivatedSkill(sk Skill) string {
+	return "### Skill: " + sk.Name + "\n" + sk.Body
+}
+
+func formatActivatedSkills(skills []Skill) string {
+	if len(skills) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(skills))
+	for _, sk := range skills {
+		parts = append(parts, formatActivatedSkill(sk))
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// escapeContextTags neutralises any <aegis-context> or </aegis-context>
+// sequence inside knowledge data so grounding can never break out of its
+// wrapper (security review F17-F4/G3). Normal grounding text is unchanged.
+func escapeContextTags(s string) string {
+	lower := strings.ToLower(s)
+	var b strings.Builder
+	last := 0
+	i := 0
+	for i < len(s) {
+		idx := strings.Index(lower[i:], "<")
+		if idx < 0 {
+			break
+		}
+		p := i + idx
+		rest := lower[p:]
+		n := 0
+		if strings.HasPrefix(rest, "<aegis-context") {
+			n = len("<aegis-context")
+		} else if strings.HasPrefix(rest, "</aegis-context") {
+			n = len("</aegis-context")
+		}
+		if n > 0 {
+			b.WriteString(s[last:p])
+			b.WriteString("&lt;")
+			last = p + 1
+			i = p + 1
+			continue
+		}
+		i = p + 1
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// buildGroundingBlock renders block [5], capped to MaxGroundingTokens and
+// wrapped in the exact <aegis-context trust="knowledge"> tag.
+func buildGroundingBlock(grounding string) string {
+	if strings.TrimSpace(grounding) == "" {
+		return ""
+	}
+	content := escapeContextTags(grounding)
+	budgetBytes := MaxGroundingTokens*3 - len(groundingOpen) - len(groundingClose)
+	content = truncateBytesRunes(content, budgetBytes)
+	return groundingOpen + content + groundingClose
+}
+
+// composePrompt builds the complete worker prompt with the fixed five-block
+// order from §5:
+//
+//	[1] worker instructions (never truncated)
+//	[2] stage prompt (never truncated)
+//	[3] skill catalog
+//	[4] activated skill bodies
+//	[5] grounding wrapped in <aegis-context trust="knowledge">, last
+//
+// When the total exceeds MaxTokens, the lowest-ranked activated skill (last
+// element of Skills, highest rank first) is dropped one at a time; after all
+// activated skills are gone, grounding is withdrawn; if the prompt still
+// exceeds the cap, E_PROMPT_TOO_LARGE is returned.
+func composePrompt(in ComposeInput) (string, int, error) {
+	maxTokens := in.MaxTokens
+	if maxTokens <= 0 {
+		maxTokens = DefaultMaxPromptTokens
+	}
+
+	fixed := make([]string, 0, 3)
+	if in.Instructions != "" {
+		fixed = append(fixed, in.Instructions)
+	}
+	if in.StagePrompt != "" {
+		fixed = append(fixed, in.StagePrompt)
+	}
+	if catalog := formatSkillCatalog(in.Catalog); catalog != "" {
+		fixed = append(fixed, catalog)
+	}
+
+	grounding := buildGroundingBlock(in.Grounding)
+	activated := make([]Skill, len(in.Skills))
+	copy(activated, in.Skills)
+
+	build := func() string {
+		parts := make([]string, 0, len(fixed)+2)
+		parts = append(parts, fixed...)
+		if block := formatActivatedSkills(activated); block != "" {
+			parts = append(parts, block)
+		}
+		if grounding != "" {
+			parts = append(parts, grounding)
+		}
+		return strings.Join(parts, "\n\n")
+	}
+
+	prompt := build()
+	for EstimateTokens(prompt) > maxTokens && len(activated) > 0 {
+		activated = activated[:len(activated)-1]
+		prompt = build()
+	}
+	if EstimateTokens(prompt) > maxTokens && grounding != "" {
+		grounding = ""
+		prompt = build()
+	}
+	tokens := EstimateTokens(prompt)
+	if tokens > maxTokens {
+		return "", 0, &RuntimeError{
+			Code: ErrPromptTooLarge,
+			Message: fmt.Sprintf("prompt needs %d tokens, above cap %d; worker instructions and stage prompt are never truncated",
+				tokens, maxTokens),
+		}
+	}
+	return prompt, tokens, nil
+}

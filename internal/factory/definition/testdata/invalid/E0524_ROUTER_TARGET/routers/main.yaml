@@ -1,0 +1,7 @@
+x-aegis:
+  name: main-router
+  type: complexity
+  routing:
+    easy: demo-small
+    medium: demo-model
+    hard: demo-large

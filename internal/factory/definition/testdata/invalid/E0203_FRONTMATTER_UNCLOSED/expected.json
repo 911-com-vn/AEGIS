@@ -1,0 +1,18 @@
+{
+  "case": "E0203_FRONTMATTER_UNCLOSED",
+  "target_code": "E0203_FRONTMATTER_UNCLOSED",
+  "reason": "The YAML frontmatter fence is never closed.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0203_FRONTMATTER_UNCLOSED",
+      "path": "workers/foreman/worker.md",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    }
+  ]
+}

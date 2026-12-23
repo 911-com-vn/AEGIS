@@ -1,0 +1,18 @@
+{
+  "case": "E0403_REF_STAGE_MISSING",
+  "target_code": "E0403_REF_STAGE_MISSING",
+  "reason": "The automation targets blueprint stage \"ghost\" which does not exist.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0403_REF_STAGE_MISSING",
+      "path": "automations/nightly/automation.md",
+      "line": 3,
+      "column": 8,
+      "severity": "error",
+      "pointer": "/stage"
+    }
+  ]
+}

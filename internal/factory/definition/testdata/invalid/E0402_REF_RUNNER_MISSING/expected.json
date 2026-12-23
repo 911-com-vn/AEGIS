@@ -1,0 +1,18 @@
+{
+  "case": "E0402_REF_RUNNER_MISSING",
+  "target_code": "E0402_REF_RUNNER_MISSING",
+  "reason": "The worker references runner \"nope\" but runners/nope.yaml does not exist.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0402_REF_RUNNER_MISSING",
+      "path": "workers/foreman/worker.md",
+      "line": 3,
+      "column": 9,
+      "severity": "error",
+      "pointer": "/runner"
+    }
+  ]
+}

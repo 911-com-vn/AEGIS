@@ -1,0 +1,18 @@
+{
+  "case": "E0507_FOREMAN_NOT_ROOT",
+  "target_code": "E0507_FOREMAN_NOT_ROOT",
+  "reason": "The blueprint root worker \"impl\" is not the foreman.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0507_FOREMAN_NOT_ROOT",
+      "path": "factory.yaml",
+      "line": 9,
+      "column": 11,
+      "severity": "error",
+      "pointer": "/blueprint/worker"
+    }
+  ]
+}

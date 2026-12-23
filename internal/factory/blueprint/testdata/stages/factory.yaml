@@ -1,0 +1,54 @@
+schemaVersion: "0.2.0"
+name: Blueprint fixture
+description: Three stages, two gates and one inline nested scope.
+repositories:
+  - owner: acme
+    name: demo-app
+workerDefaults:
+  model: demo-model
+blueprint:
+  worker: foreman
+  start:
+    to: spec
+  stages:
+    spec:
+      worker: foreman
+      prompt:
+        file: stages/spec.md
+      inputs: |
+        The request text.
+      outputs: |
+        The specification.
+      to: implement
+    implement:
+      worker: impl
+      prompt: |
+        Implement the specification.
+      x-aegis:
+        taskClass: backend
+        complexity: medium
+      to: review
+      gates:
+        zebra_gate:
+          prompt: Approve the implementation?
+          outputs: approved, changes_requested
+          x-aegis:
+            onApprove: end
+        alpha_gate:
+          prompt: Second checkpoint.
+          outputs: ok
+    review:
+      worker: reviewer
+      prompt: |
+        Review the implementation.
+      to: end
+    nested:
+      worker: impl
+      start:
+        to: inner
+      stages:
+        inner:
+          worker: impl
+          prompt: |
+            Do the inner work.
+          to: end

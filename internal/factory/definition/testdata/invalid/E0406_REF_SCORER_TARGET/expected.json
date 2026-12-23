@@ -1,0 +1,18 @@
+{
+  "case": "E0406_REF_SCORER_TARGET",
+  "target_code": "E0406_REF_SCORER_TARGET",
+  "reason": "The scorer targets worker \"ghost\" which does not exist.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0406_REF_SCORER_TARGET",
+      "path": "scorers/quality/scorer.md",
+      "line": 5,
+      "column": 5,
+      "severity": "error",
+      "pointer": "/workers/0"
+    }
+  ]
+}

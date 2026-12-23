@@ -29,6 +29,8 @@ import (
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/config"
+	"github.com/aegis/aegis/internal/factory/worker"
+	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/aegis/aegis/internal/queue"
@@ -103,6 +105,25 @@ type Config struct {
 	// nil = single-instance dev (no other gateway can double-fire).
 	AutomationLocker automation.OccurrenceLocker
 
+	// FactoryStore and FactoryGit (F15) enable the factory definition surface:
+	// 7 /api/v1/factories... routes + 2 read-only MCP tools. nil = not mounted.
+	FactoryStore router.FactoryStore
+	FactoryGit   router.FactoryGitFetcher
+
+	// WorkItemService (F16) enables /api/v1/factories/:id/work-items,
+	// /api/v1/work-items/... and the 4 work item MCP tools. nil = not mounted.
+	WorkItemService *workitem.Service
+	// WorkerService (F17) provides the WorkerResolver seam for F16 and
+	// GET /api/v1/workers when FactoryStore is also configured.
+	WorkerService *worker.Service
+	// F18–F20 route dependencies. All nil when the corresponding Postgres
+	// stores are unavailable, so nothing mounts in dev.
+	EvalDeps               *router.EvalDeps
+	IntegrationWebhookDeps *router.WebhookDeps
+	IntegrationDeps        *router.FactoryIntegrationDeps
+	F20Deps                *router.F20Deps
+	F21Deps                *router.F21Deps
+
 	// TaskBudget is the per-task spend ceiling. When nil, dispatch accepts a
 	// budget in the request but has nowhere to record it, and no run is ever
 	// charged.
@@ -131,7 +152,8 @@ func NewApp(cfg Config) *App {
 	app := fiber.New(fiber.Config{
 		AppName:      "aegis-gateway",
 		ReadTimeout:  60 * time.Second,
-		WriteTimeout: 0, // SSE streams; no write timeout
+		WriteTimeout: 0,            // SSE streams; no write timeout
+		BodyLimit:    10 << 20,     // F15: allow 8 MiB definition trees + JSON envelope
 	})
 	app.Use(recover.New())
 	// F3.2 S2: CORS. Empty allowlist = allow all origins (dev mode), so a
@@ -229,6 +251,43 @@ func NewApp(cfg Config) *App {
 		if cfg.AutomationStore != nil {
 			router.RegisterAutomationRoutes(app, idp, ledger, cfg.AutomationStore, enq, cfg.AutomationLocker)
 		}
+		// F15 v1: factory definition routes (auth + audit group attached before routes).
+		if cfg.FactoryStore != nil {
+			router.RegisterFactoryRoutes(app, idp, ledger, cfg.FactoryStore, cfg.FactoryGit)
+		}
+		// F16: work item routes + state driver.
+		if cfg.WorkItemService != nil {
+			if cfg.WorkerService != nil {
+				cfg.WorkItemService.SetResolver(cfg.WorkerService)
+			}
+			router.RegisterWorkItemRoutes(app, idp, ledger, cfg.WorkItemService)
+		}
+		// F17: read-only effective worker view.
+		if cfg.WorkerService != nil && cfg.FactoryStore != nil {
+			router.RegisterWorkerRoutes(app, idp, ledger, cfg.FactoryStore)
+		}
+		// F18: scorers + benchmarks (auth + audit + workspace scoping, R23–R25).
+		if cfg.EvalDeps != nil {
+			router.RegisterEvalRoutes(app, idp, ledger, *cfg.EvalDeps)
+		}
+		// F19: factory automations/integrations + webhook ingress. Register the
+		// webhook route AFTER RegisterRoutes so F5 /webhooks/approvals wins.
+		if cfg.IntegrationDeps != nil {
+			router.RegisterFactoryIntegrationRoutes(app, idp, ledger, *cfg.IntegrationDeps)
+		}
+		if cfg.IntegrationWebhookDeps != nil {
+			router.RegisterFactoryWebhookRoutes(app, *cfg.IntegrationWebhookDeps)
+		}
+		// F20: self-improvement, metrics and artifacts + approval decision hooks.
+		if cfg.F20Deps != nil {
+			router.F20ApprovalDeps = cfg.F20Deps
+			router.RegisterF20Routes(app, idp, ledger, *cfg.F20Deps)
+		}
+		// F21: workspace business systems (3-tier connections, dynamic DB,
+		// backups, outbound webhooks, security scans, preview proxy, R33–R35).
+		if cfg.F21Deps != nil {
+			router.RegisterWorkspaceF21Routes(app, idp, ledger, *cfg.F21Deps)
+		}
 
 		// F6: HTTP+SSE MCP tool surface (8 tools, 3 hidden per S11).
 		// Mounted alongside the existing /mcp WS scaffold.
@@ -236,6 +295,19 @@ func NewApp(cfg Config) *App {
 		// permission policy (allow/ask/deny) in front of every tool POST;
 		// nil keeps the legacy ungated surface.
 		mcpReg := router.NewF6MCPRegistry()
+		if cfg.FactoryStore != nil {
+			router.RegisterFactoryMCPTools(mcpReg, cfg.FactoryStore, cfg.FactoryGit)
+		}
+		if cfg.WorkItemService != nil {
+			router.RegisterWorkItemMCPTools(mcpReg, cfg.WorkItemService)
+		}
+		// F20: read-only metrics + improvement list MCP tools (R13 PolicyGate).
+		if cfg.F20Deps != nil {
+			router.RegisterF20MCPTools(mcpReg, *cfg.F20Deps)
+		}
+		if cfg.F21Deps != nil {
+			router.RegisterF21MCPTools(mcpReg, *cfg.F21Deps)
+		}
 		if cfg.MCPPolicy != nil {
 			gate := router.NewPolicyGate(cfg.MCPPolicy, cfg.ApprovalStore, ledger, cfg.ApprovalNotifier)
 			// Both MCP tool paths are bearer-authenticated (R1); pass the idp so

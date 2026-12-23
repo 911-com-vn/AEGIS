@@ -1,0 +1,18 @@
+{
+  "case": "E0526_ROUTER_RULE_INVALID",
+  "target_code": "E0526_ROUTER_RULE_INVALID",
+  "reason": "The router type must be prompt or complexity.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0526_ROUTER_RULE_INVALID",
+      "path": "routers/main.yaml",
+      "line": 3,
+      "column": 9,
+      "severity": "error",
+      "pointer": "/x-aegis/type"
+    }
+  ]
+}

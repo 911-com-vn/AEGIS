@@ -1,0 +1,20 @@
+{
+  "case": "E0518_XAEGIS_WORKSPACE_MISMATCH",
+  "target_code": "E0518_XAEGIS_WORKSPACE_MISMATCH",
+  "reason": "x-aegis.workspaceId does not match the workspace the definition is validated against.",
+  "validate_mode": "validate",
+  "options": {
+    "workspace_id": "ws-acme"
+  },
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0518_XAEGIS_WORKSPACE_MISMATCH",
+      "path": "factory.yaml",
+      "line": 9,
+      "column": 16,
+      "severity": "error",
+      "pointer": "/x-aegis/workspaceId"
+    }
+  ]
+}

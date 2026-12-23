@@ -1,0 +1,19 @@
+{
+  "case": "E0101_FACTORY_YAML_MISSING",
+  "target_code": "E0101_FACTORY_YAML_MISSING",
+  "reason": "No factory.yaml at the definition root: L0 cannot resolve the root document.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0101_FACTORY_YAML_MISSING",
+      "path": "factory.yaml",
+      "line": 1,
+      "column": 1,
+      "severity": "error",
+      "pointer": ""
+    }
+  ],
+  "notes": "The case directory holds only expected.json (the oracle file), so the tree itself is empty."
+}

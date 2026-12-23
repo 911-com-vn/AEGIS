@@ -1,0 +1,33 @@
+schemaVersion: 0.2.0
+name: F18 Eval Fixture
+repositories:
+  - owner: acme
+    name: widget
+scorerDefaults:
+  model: claude-haiku-4-5
+workerDefaults:
+  model: claude-haiku-4-5
+x-aegis:
+  workspaceId: ws_f18
+  judgeDefaults:
+    provider: anthropic
+    model: claude-haiku-4-5
+    route: judge-default
+  scorerBudget:
+    maxUsdPerTask: 0.50
+  evaluation:
+    benchmarkBudgetUsd: 10
+    maxParallel: 3
+    practiceClone:
+      enabled: false
+      templateDb: aegis_bench_tpl
+blueprint:
+  worker: foreman
+  start:
+    to: implement
+  stages:
+    implement:
+      worker: impl
+      prompt:
+        file: stages/implement.md
+      to: end

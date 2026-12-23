@@ -1,0 +1,18 @@
+{
+  "case": "E0506_FOREMAN_IN_NESTED_SCOPE",
+  "target_code": "E0506_FOREMAN_IN_NESTED_SCOPE",
+  "reason": "The foreman worker staffs a nested scope; foreman must stay at the root.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0506_FOREMAN_IN_NESTED_SCOPE",
+      "path": "factory.yaml",
+      "line": 18,
+      "column": 15,
+      "severity": "error",
+      "pointer": "/blueprint/stages/review/worker"
+    }
+  ]
+}

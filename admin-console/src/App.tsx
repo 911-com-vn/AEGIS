@@ -12,6 +12,9 @@ import Nodes from '~/screens/Nodes';
 import Audit from '~/screens/Audit';
 import Login from '~/screens/Login';
 import LoginCallback from '~/screens/LoginCallback';
+import FactoryMetrics from '~/screens/FactoryMetrics';
+import FactoryImprovements from '~/screens/FactoryImprovements';
+import WorkspaceApps from '~/screens/WorkspaceApps';
 
 const router = createBrowserRouter([
   { path: '/admin/login', element: <Login /> },
@@ -29,6 +32,9 @@ const router = createBrowserRouter([
       { path: 'workspaces', element: <Workspaces /> },
       { path: 'nodes', element: <Nodes /> },
       { path: 'audit', element: <Audit /> },
+      { path: 'factories/:id/metrics', element: <FactoryMetrics /> },
+      { path: 'factories/:id/improvements', element: <FactoryImprovements /> },
+      { path: 'workspaces/:id/apps', element: <WorkspaceApps /> },
     ],
   },
 ]);

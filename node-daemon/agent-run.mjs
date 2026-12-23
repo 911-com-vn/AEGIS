@@ -18,6 +18,10 @@ import { buildCodingAgentCommand } from './executors/coding_agent.mjs';
 const engine = process.env.AEGIS_ENGINE || 'claude';
 const prompt = process.env.AEGIS_PROMPT || '';
 const sessionId = process.env.AEGIS_SESSION_ID || '';
+// F17 §8.1: per-run selectors forwarded by the daemon (not secrets; empty when
+// unset so the engine's default argv is unchanged).
+const model = process.env.AEGIS_MODEL || '';
+const reasoningLevel = process.env.AEGIS_REASONING_LEVEL || '';
 
 /**
  * Resolve the directory the agent runs in: the mounted workspace when it is
@@ -45,8 +49,12 @@ try {
 } catch {
   toolArgs = [];
 }
-const { command, args } = buildCodingAgentCommand(engine, prompt, sessionId, { args: toolArgs });
-console.error(`[agent-run] engine=${engine} session=${sessionId || '(new)'} cwd=${workdir} cmd=${command}${toolArgs.length ? ' tools=' + JSON.stringify(toolArgs) : ''}`);
+const { command, args } = buildCodingAgentCommand(engine, prompt, sessionId, {
+  args: toolArgs,
+  model,
+  reasoningLevel,
+});
+console.error(`[agent-run] engine=${engine} session=${sessionId || '(new)'} cwd=${workdir} cmd=${command}${model ? ' model=' + model : ''}${reasoningLevel ? ' effort=' + reasoningLevel : ''}${toolArgs.length ? ' tools=' + JSON.stringify(toolArgs) : ''}`);
 
 const child = spawn(command, args, {
   stdio: ['ignore', 'inherit', 'inherit'],

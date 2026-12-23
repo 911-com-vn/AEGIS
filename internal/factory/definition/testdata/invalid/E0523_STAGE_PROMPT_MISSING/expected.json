@@ -1,0 +1,18 @@
+{
+  "case": "E0523_STAGE_PROMPT_MISSING",
+  "target_code": "E0523_STAGE_PROMPT_MISSING",
+  "reason": "The referenced stage prompt file exists but is empty.",
+  "validate_mode": "validate",
+  "options": {},
+  "inject_files": [],
+  "expected_diagnostics": [
+    {
+      "code": "E0523_STAGE_PROMPT_MISSING",
+      "path": "factory.yaml",
+      "line": 17,
+      "column": 15,
+      "severity": "error",
+      "pointer": "/blueprint/stages/spec/prompt/file"
+    }
+  ]
+}

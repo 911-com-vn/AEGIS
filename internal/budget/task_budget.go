@@ -62,6 +62,10 @@ func NewInMemoryTaskBudget() TaskBudget {
 func (b *inMemBudget) SetLimit(id string, limit int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	// First-writer-wins: preserve an existing limit to match PostgresTaskBudget (F18-F5).
+	if _, exists := b.limits[id]; exists {
+		return
+	}
 	b.limits[id] = limit
 }
 
