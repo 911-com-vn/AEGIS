@@ -3,6 +3,7 @@ package queue
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -10,6 +11,14 @@ import (
 	"github.com/hibiken/asynq"
 	"github.com/nats-io/nats.go"
 )
+
+// ErrPrincipalSuspended is returned when a queued dispatch's principal was
+// suspended before the task started executing (F17-Δ4 #2).
+var ErrPrincipalSuspended = errors.New("principal suspended")
+
+// PrincipalGuard re-validates a principal right before a queued run starts
+// executing on a node (F17-Δ4 #2, adapted from OpenBot openbot-mcp.md).
+type PrincipalGuard func(ctx context.Context, principalID string) error
 
 // DispatchPublisher publishes a dispatch message to a node. The node
 // daemon subscribes to aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch
@@ -50,6 +59,15 @@ func (p *NatsDispatchPublisher) PublishRaw(subject string, payload []byte) error
 	return p.nc.Publish(subject, payload)
 }
 
+// PublishSteer publishes a live mid-turn steering payload to an active ACP run (F17-Δ4 #6).
+func (p *NatsDispatchPublisher) PublishSteer(_ context.Context, workspaceID, runID string, payload []byte) error {
+	if p == nil || p.nc == nil {
+		return fmt.Errorf("nats publisher not configured")
+	}
+	subject := fmt.Sprintf("aegis.v1.%s.run.%s.steer", workspaceID, runID)
+	return p.nc.Publish(subject, payload)
+}
+
 // Close closes the underlying NATS connection.
 func (p *NatsDispatchPublisher) Close() {
 	if p != nil && p.nc != nil {
@@ -62,11 +80,18 @@ func (p *NatsDispatchPublisher) Close() {
 type DispatchHandler struct {
 	disp      *cluster.Dispatcher
 	publisher DispatchPublisher
+	guard     PrincipalGuard
 }
 
 // NewDispatchHandler constructs the handler.
 func NewDispatchHandler(disp *cluster.Dispatcher, publisher DispatchPublisher) *DispatchHandler {
 	return &DispatchHandler{disp: disp, publisher: publisher}
+}
+
+// WithPrincipalGuard installs a pre-dispatch authorization/suspension check.
+func (h *DispatchHandler) WithPrincipalGuard(guard PrincipalGuard) *DispatchHandler {
+	h.guard = guard
+	return h
 }
 
 // runnerLabelsFor builds the node selector for a dispatch: the task's
@@ -94,6 +119,13 @@ func (h *DispatchHandler) ProcessTask(ctx context.Context, t *asynq.Task) error 
 	var task DispatchTask
 	if err := json.Unmarshal(t.Payload(), &task); err != nil {
 		return fmt.Errorf("unmarshal dispatch task: %w", err)
+	}
+	// F17-Δ4 #2: re-check principal suspension right before dispatch so a
+	// revoked/suspended caller cannot run already-queued work.
+	if h.guard != nil && task.PrincipalID != "" {
+		if err := h.guard(ctx, task.PrincipalID); err != nil {
+			return fmt.Errorf("principal check: %w: %w", asynq.SkipRetry, err)
+		}
 	}
 	labels, err := runnerLabelsFor(task)
 	if err != nil {

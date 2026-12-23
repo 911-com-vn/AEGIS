@@ -1,0 +1,43 @@
+name: Provider CLI Canary
+
+# F17-Δ4 #4 (adapted from openbot-hub/openbot provider-cli-canary.yml):
+# Run zero-token loopback conformance checks for ACP, engine matrix, blocklist,
+# diagnostics, and temp-dir isolation every 6 hours.
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  canary:
+    name: Provider CLI & ACP Conformance
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run zero-token conformance suite
+        run: |
+          node --test \
+            tests/integration/engine_matrix_test.mjs \
+            tests/integration/env_allowlist_test.mjs \
+            tests/integration/auth_probe_test.mjs \
+            tests/integration/dispatch_plan_test.mjs \
+            node-daemon/test-fixtures/acp_map_test.mjs \
+            node-daemon/test-fixtures/acp_runtime_test.mjs \
+            node-daemon/test-fixtures/runtime_blocklist_test.mjs \
+            node-daemon/test-fixtures/diagnostics_test.mjs \
+            node-daemon/test-fixtures/provider_temp_test.mjs \
+            node-daemon/test-fixtures/compaction_test.mjs

@@ -605,6 +605,10 @@ func main() {
 	// registration + heartbeat) and the dispatch worker (PickNode).
 	router.RegisterTunnelRoute(app.App, reg)
 
+	// F17-Δ4 #7 & #10: unified Attention Queue + compact MCP tool discovery.
+	router.RegisterAttentionRoutes(app.App, app.IDP, auditLedger, approvalStore, runStore)
+	router.RegisterMCPDiscoveryRoutes(app.App, app.IDP, nil, auditLedger)
+
 	// Admin Console /api/v1/nodes backed by live tunnel registry.
 	app.App.Get("/api/v1/nodes", auth.RequireBearerHandler(app.IDP), authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		online := reg.Online()
@@ -791,7 +795,13 @@ func main() {
 			log.Printf("aegis-gateway: dispatch publisher failed (%v) — dispatch worker disabled", err)
 		} else {
 			dispatchPub = pub
-			handler := queue.NewDispatchHandler(disp, pub)
+			router.RegisterRunSteerRoutes(app.App, app.IDP, auditLedger, runStore, pub)
+			handler := queue.NewDispatchHandler(disp, pub).WithPrincipalGuard(func(_ context.Context, principalID string) error {
+				if router.IsPrincipalSuspended(principalID) {
+					return queue.ErrPrincipalSuspended
+				}
+				return nil
+			})
 			depts := queue.ParseDeptRoster(os.Getenv("AEGIS_FAIRSHARE_DEPTS"))
 			weights := queue.ParseDeptWeights(os.Getenv("AEGIS_FAIRSHARE_WEIGHTS"))
 			dispatchSrv = asynq.NewServer(

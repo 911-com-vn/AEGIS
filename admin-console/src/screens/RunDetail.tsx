@@ -1,6 +1,9 @@
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
-import { getRun, runStreamURL } from '~/api/runs';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { getRun, runStreamURL, steerRun } from '~/api/runs';
+import { Button } from '~/components/ui/button';
+import { Input } from '~/components/ui/input';
 import { EventStream } from '~/components/EventStream';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 
@@ -13,10 +16,22 @@ function formatStarted(iso?: string): string {
 
 export default function RunDetail() {
   const { id = '' } = useParams();
+  const [steerText, setSteerText] = useState('');
+  const [steerStatus, setSteerStatus] = useState<string | null>(null);
   const { data, isLoading, error } = useQuery({
     queryKey: ['run', id],
     queryFn: () => getRun(id),
     refetchInterval: 5_000,
+  });
+  const steer = useMutation({
+    mutationFn: (text: string) => steerRun(id, text),
+    onSuccess: () => {
+      setSteerText('');
+      setSteerStatus('Steering instruction sent.');
+    },
+    onError: (e: unknown) => {
+      setSteerStatus(e instanceof Error ? e.message : String(e));
+    },
   });
   return (
     <div className="space-y-4">
@@ -34,6 +49,24 @@ export default function RunDetail() {
           <div><span className="text-muted-foreground">Started:</span> {formatStarted(data.created_at)}</div>
         </div>
       ) : null}
+      <form
+        className="flex gap-2 items-center"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const t = steerText.trim();
+          if (t) steer.mutate(t);
+        }}
+      >
+        <Input
+          value={steerText}
+          onChange={(e) => setSteerText(e.target.value)}
+          placeholder="Steer active ACP run mid-turn…"
+        />
+        <Button type="submit" size="sm" variant="outline" disabled={steer.isPending || !steerText.trim()}>
+          {steer.isPending ? 'Sending…' : 'Steer'}
+        </Button>
+      </form>
+      {steerStatus ? <p className="text-xs text-muted-foreground">{steerStatus}</p> : null}
       <div>
         <h2 className="text-sm font-semibold mb-2">Event stream</h2>
         <EventStream url={runStreamURL(id)} />

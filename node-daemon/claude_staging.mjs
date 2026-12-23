@@ -147,7 +147,15 @@ export function syncClaudeStaging(opts = {}) {
   const hostSettings = existsSync(settingsPath)
     ? JSON.parse(readFileSync(settingsPath, 'utf8'))
     : {};
-  let staged = { ...hostSettings, mcpServers: mergedMcpServers(mcpSource, extra) };
+  const hasOwnAttribution = 'attribution' in hostSettings || 'includeCoAuthoredBy' in hostSettings;
+  let staged = {
+    // OpenBot-inspired headless defaults (never override explicit user settings).
+    disableRemoteControl: true,
+    switchModelsOnFlag: false,
+    ...(hasOwnAttribution ? {} : { attribution: { commit: '', pr: '' } }),
+    ...hostSettings,
+    mcpServers: mergedMcpServers(mcpSource, extra),
+  };
   // The hook strategy is delivered through this file and nowhere else: without
   // the merge below, "strategy: hook" is a declaration the runtime ignores.
   const hooksStaged = plan.strategy === 'hook';

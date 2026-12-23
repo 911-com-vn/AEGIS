@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ACP_AGENT_PRESETS,
+  ACP_CLIENT_CAPABILITIES,
+  buildOpenCodeConfigEnv,
   checkACPAgent,
   createLoopGuard,
   mapACPUpdate,
@@ -288,4 +290,29 @@ test('checkACPAgent with listModels extracts configOptions models and cleans up 
   assert.equal(r.models.length, 2);
   assert.equal(r.models[1].id, 'opencode-go/minimax-m4');
   assert.deepEqual(r.efforts, ['low', 'high']);
+});
+
+test('OpenBot defaults: capabilities, no-auto-update presets, and opencode readonly config env', () => {
+  assert.equal(ACP_CLIENT_CAPABILITIES.fs.readTextFile, false);
+  assert.equal(ACP_CLIENT_CAPABILITIES.terminal, false);
+  assert.deepEqual(ACP_CLIENT_CAPABILITIES.elicitation, { form: {} });
+  assert.deepEqual(ACP_CLIENT_CAPABILITIES.session, { configOptions: { boolean: {} } });
+
+  assert.equal(ACP_AGENT_PRESETS.opencode.defaultEnv.OPENCODE_DISABLE_AUTOUPDATE, '1');
+  assert.equal(ACP_AGENT_PRESETS.cline.defaultEnv.CLINE_NO_AUTO_UPDATE, '1');
+  assert.equal(ACP_AGENT_PRESETS.kimi.defaultEnv.KIMI_CLI_NO_AUTO_UPDATE, '1');
+  assert.equal(ACP_AGENT_PRESETS.mistral.defaultEnv.VIBE_ENABLE_TELEMETRY, 'false');
+  assert.ok(ACP_AGENT_PRESETS.copilot.args.includes('--no-auto-update'));
+
+  const defEnv = buildOpenCodeConfigEnv({ readonly: false });
+  assert.equal(defEnv.OPENCODE_DISABLE_AUTOUPDATE, '1');
+  assert.equal(JSON.parse(defEnv.OPENCODE_CONFIG_CONTENT).permission.question, 'deny');
+  assert.equal(JSON.parse(defEnv.OPENCODE_CONFIG_CONTENT).permission.bash, undefined);
+
+  const roEnv = buildOpenCodeConfigEnv({ readonly: true });
+  const roPerm = JSON.parse(roEnv.OPENCODE_CONFIG_CONTENT).permission;
+  assert.equal(roPerm.bash, 'deny');
+  assert.equal(roPerm.edit, 'deny');
+  assert.equal(roPerm.write, 'deny');
+  assert.equal(roPerm.patch, 'deny');
 });

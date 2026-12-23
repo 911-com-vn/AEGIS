@@ -254,6 +254,7 @@ var engineAuthEnv = map[string]map[string]bool{
 	},
 	EngineCodex: {
 		"OPENAI_API_KEY":  true,
+		"CODEX_API_KEY":   true,
 		"OPENAI_BASE_URL": true,
 	},
 	EngineDeepSeek: {

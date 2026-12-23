@@ -51,6 +51,7 @@ const EVENT_TYPES = [
   'run.tool.invoked',
   'run.approval.requested',
   'run.approval.decided',
+  'run.question.asked',
   'run.note',
   'run.output.collapsed',
   'run.completed',
@@ -82,7 +83,17 @@ function renderEventBody(e: SSEEvent): string {
       })
       .join('\n');
   }
-  if (e.error) return `error: ${e.error}`;
+  if (e.error) {
+    const diag = e.diagnostic as { category?: string; retryable?: boolean } | undefined;
+    const tag = diag?.category ? `[${diag.category}${diag.retryable ? ', retryable' : ''}] ` : '';
+    return `${tag}error: ${e.error}`;
+  }
+  if (typeof e.question === 'string' && e.question.length > 0) {
+    const opts = Array.isArray(e.options)
+      ? (e.options as Array<{ label?: string }>).map((o) => o?.label).filter(Boolean).join(' | ')
+      : '';
+    return opts ? `question: ${e.question} [${opts}]` : `question: ${e.question}`;
+  }
   if (e.detail) return e.status ? `${e.status} — ${e.detail}` : e.detail;
   if (e.data !== undefined) {
     return typeof e.data === 'string' ? e.data : JSON.stringify(e.data);

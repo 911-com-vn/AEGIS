@@ -14,6 +14,7 @@
 
 import { spawn as nodeSpawn } from 'node:child_process';
 import {
+  ACP_CLIENT_CAPABILITIES,
   ACP_PROTOCOL_VERSION,
   DEFAULT_MAX_LINE_BYTES,
   acpSessionSteers,
@@ -26,10 +27,13 @@ import {
 
 export {
   ACP_AGENT_PRESETS,
+  ACP_CLIENT_CAPABILITIES,
   ACP_FLAVORS,
   ACP_PROTOCOL_VERSION,
+  buildOpenCodeConfigEnv,
   checkACPAgent,
   createLoopGuard,
+  extractACPModels,
   normalizePermissionAsQuestion,
   resolveACPFlavor,
   resolveACPPreset,
@@ -148,7 +152,7 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
 
   const child = spawn(cmd, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: opts.env ?? process.env,
+    env: { ...process.env, ...(preset?.defaultEnv ?? {}), ...(opts.env ?? {}) },
     detached: process.platform !== 'win32',
     windowsHide: true,
   });
@@ -383,7 +387,7 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
     try {
       const initResult = await request('initialize', {
         protocolVersion: ACP_PROTOCOL_VERSION,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientCapabilities: ACP_CLIENT_CAPABILITIES,
         clientInfo: { name: 'aegis-daemon', version: '1.0.0' },
       });
       if (initResult?.protocolVersion !== ACP_PROTOCOL_VERSION) {

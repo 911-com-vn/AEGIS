@@ -13,6 +13,37 @@ export const DEFAULT_MAX_LINE_BYTES = 4 * 1024 * 1024; // 4 MiB NDJSON cap
 export const MAX_DISCOVERED_MODELS = 128;
 
 /**
+ * Default ACP client capabilities (adapted from OpenBot `acp-client.ts`):
+ * keep client-side fs/terminal disabled so agents stay inside their own
+ * sandbox while enabling elicitation forms and boolean config options.
+ */
+export const ACP_CLIENT_CAPABILITIES = Object.freeze({
+  fs: Object.freeze({ readTextFile: false, writeTextFile: false }),
+  terminal: false,
+  elicitation: Object.freeze({ form: Object.freeze({}) }),
+  session: Object.freeze({ configOptions: Object.freeze({ boolean: Object.freeze({}) }) }),
+});
+
+/**
+ * Build OpenCode headless env defaults (adapted from OpenBot
+ * `opencode-agent-defaults.ts`): disables auto-update and injects permission
+ * denies via `OPENCODE_CONFIG_CONTENT`. When `readonly` is true, mutating
+ * tools (`bash`, `shell`, `edit`, `write`, `patch`) are denied as well.
+ */
+export function buildOpenCodeConfigEnv({ readonly = false } = {}) {
+  const permission = {
+    question: 'deny',
+    opencode_list_mcp_resources: 'deny',
+    opencode_read_mcp_resource: 'deny',
+    ...(readonly ? { bash: 'deny', shell: 'deny', edit: 'deny', write: 'deny', patch: 'deny' } : {}),
+  };
+  return {
+    OPENCODE_DISABLE_AUTOUPDATE: '1',
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({ permission }),
+  };
+}
+
+/**
  * Extract model list, default model, and reasoning effort options from an ACP
  * `session/new` result (`configOptions` per ACP spec, falling back to legacy
  * `models.availableModels`).
@@ -141,6 +172,7 @@ export const ACP_AGENT_PRESETS = Object.freeze({
     name: 'Claude Code (ACP)',
     command: 'claude-code-acp',
     args: Object.freeze([]),
+    defaultEnv: Object.freeze({}),
     flavor: 'claude_acp',
   }),
   opencode: Object.freeze({
@@ -148,6 +180,7 @@ export const ACP_AGENT_PRESETS = Object.freeze({
     name: 'OpenCode',
     command: 'opencode',
     args: Object.freeze(['acp']),
+    defaultEnv: Object.freeze({ OPENCODE_DISABLE_AUTOUPDATE: '1' }),
     flavor: 'opencode',
   }),
   antigravity: Object.freeze({
@@ -155,13 +188,63 @@ export const ACP_AGENT_PRESETS = Object.freeze({
     name: 'Antigravity (AGY)',
     command: 'agy',
     args: Object.freeze(['acp']),
+    defaultEnv: Object.freeze({ WSL_DISTRO_NAME: 'AEGIS' }),
     flavor: 'antigravity',
+  }),
+  cline: Object.freeze({
+    id: 'cline',
+    name: 'Cline',
+    command: 'cline',
+    args: Object.freeze(['--acp']),
+    defaultEnv: Object.freeze({ CLINE_SESSION_BACKEND_MODE: 'local', CLINE_NO_AUTO_UPDATE: '1' }),
+    flavor: 'generic',
+  }),
+  kimi: Object.freeze({
+    id: 'kimi',
+    name: 'Kimi CLI',
+    command: 'kimi',
+    args: Object.freeze(['acp']),
+    defaultEnv: Object.freeze({ KIMI_CLI_NO_AUTO_UPDATE: '1' }),
+    flavor: 'generic',
+  }),
+  copilot: Object.freeze({
+    id: 'copilot',
+    name: 'GitHub Copilot CLI',
+    command: 'copilot',
+    args: Object.freeze(['--acp', '--no-auto-update']),
+    defaultEnv: Object.freeze({}),
+    flavor: 'generic',
+  }),
+  mistral: Object.freeze({
+    id: 'mistral',
+    name: 'Mistral Vibe',
+    command: 'vibe',
+    args: Object.freeze([]),
+    defaultEnv: Object.freeze({ VIBE_ENABLE_TELEMETRY: 'false', VIBE_EXPERIMENTAL_ENABLE_MODEL_CATALOG: 'true' }),
+    flavor: 'generic',
+  }),
+  devin: Object.freeze({
+    id: 'devin',
+    name: 'Devin CLI',
+    command: 'devin',
+    args: Object.freeze(['acp']),
+    defaultEnv: Object.freeze({}),
+    flavor: 'generic',
+  }),
+  hermes: Object.freeze({
+    id: 'hermes',
+    name: 'Hermes',
+    command: 'hermes',
+    args: Object.freeze(['acp']),
+    defaultEnv: Object.freeze({}),
+    flavor: 'generic',
   }),
   goose: Object.freeze({
     id: 'goose',
     name: 'Goose',
     command: 'goose',
     args: Object.freeze(['acp']),
+    defaultEnv: Object.freeze({}),
     flavor: 'generic',
   }),
   qwen: Object.freeze({
@@ -169,6 +252,7 @@ export const ACP_AGENT_PRESETS = Object.freeze({
     name: 'Qwen Code',
     command: 'qwen',
     args: Object.freeze(['--acp']),
+    defaultEnv: Object.freeze({}),
     flavor: 'generic',
   }),
   omp: Object.freeze({
@@ -176,6 +260,7 @@ export const ACP_AGENT_PRESETS = Object.freeze({
     name: 'Oh My Pi',
     command: 'omp',
     args: Object.freeze(['acp']),
+    defaultEnv: Object.freeze({}),
     flavor: 'generic',
   }),
   kiro: Object.freeze({
@@ -183,6 +268,7 @@ export const ACP_AGENT_PRESETS = Object.freeze({
     name: 'Kiro CLI',
     command: 'kiro-cli',
     args: Object.freeze(['acp']),
+    defaultEnv: Object.freeze({}),
     flavor: 'generic',
   }),
 });
@@ -618,7 +704,7 @@ export async function checkACPAgent({
       method: 'initialize',
       params: {
         protocolVersion: ACP_PROTOCOL_VERSION,
-        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientCapabilities: ACP_CLIENT_CAPABILITIES,
         clientInfo: { name: 'aegis-daemon', version: '1.0.0' },
       },
     };

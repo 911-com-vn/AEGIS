@@ -1,0 +1,15 @@
+{
+  "schema_version": "1.0",
+  "note": "Blocked provider CLI versions discovered by provider-cli-canary (F17-Δ4 #4).",
+  "engines": {
+    "claude": [],
+    "codex": [],
+    "agy": [],
+    "opencode": [],
+    "qodercli": [],
+    "cline": [],
+    "kimi": [],
+    "copilot": [],
+    "mistral": []
+  }
+}

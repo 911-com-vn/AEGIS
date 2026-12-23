@@ -1,5 +1,7 @@
 import { NavLink, Outlet, Link, Navigate, useLocation } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { useAuthEmail, useToken, clearAuth } from '~/auth/useAuth';
+import { getAttention } from '~/api/runs';
 import { Button } from '~/components/ui/button';
 
 const NAV: { to: string; label: string }[] = [
@@ -11,6 +13,26 @@ const NAV: { to: string; label: string }[] = [
   { to: '/admin/nodes', label: 'Nodes' },
   { to: '/admin/audit', label: 'Audit' },
 ];
+
+function AttentionBadge({ token }: { token: string }) {
+  const { data: attention } = useQuery({
+    queryKey: ['attention'],
+    queryFn: getAttention,
+    enabled: Boolean(token),
+    refetchInterval: 15_000,
+    retry: false,
+  });
+  const totalAttention = attention?.counts?.total ?? 0;
+  if (totalAttention <= 0) return null;
+  return (
+    <span
+      className="rounded-full bg-destructive text-destructive-foreground text-xs px-2 py-0.5"
+      title="Pending approvals & failed runs"
+    >
+      {totalAttention}
+    </span>
+  );
+}
 
 export function AppShell() {
   const token = useToken();
@@ -30,8 +52,9 @@ export function AppShell() {
   return (
     <div className="min-h-screen grid grid-cols-[14rem_1fr]">
       <aside className="border-r border-border p-4 space-y-1 bg-muted/30">
-        <Link to="/admin/approvals" className="block text-lg font-semibold mb-4">
-          AEGIS Admin
+        <Link to="/admin/approvals" className="flex items-center justify-between text-lg font-semibold mb-4">
+          <span>AEGIS Admin</span>
+          <AttentionBadge token={token} />
         </Link>
         {NAV.map((n) => (
           <NavLink

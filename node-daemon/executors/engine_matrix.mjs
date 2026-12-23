@@ -79,7 +79,7 @@ export const ENGINES = Object.freeze({
     placement: 'container',
     provider: 'openai',
     wireApi: 'responses',
-    authEnv: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'],
+    authEnv: ['OPENAI_API_KEY', 'CODEX_API_KEY', 'OPENAI_BASE_URL'],
     freshArgs: ['exec', 'resume', '--last'],
     resumePrefix: ['exec', 'resume'],
     resumeSuffix: [],

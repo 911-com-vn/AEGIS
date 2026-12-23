@@ -92,6 +92,17 @@ export async function createNatsClient(opts = {}) {
       },
     });
   }
+  const onSteer = opts.onSteer;
+  if (typeof onSteer === 'function') {
+    nc.subscribe('aegis.v1.*.run.*.steer', {
+      callback: (err, msg) => {
+        if (err) return;
+        Promise.resolve(onSteer(msg.subject, msg.data)).catch((e) => {
+          console.warn('aegis-node: steer handler error:', e?.message ?? e);
+        });
+      },
+    });
+  }
 
   return {
     nc,

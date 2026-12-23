@@ -156,6 +156,13 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(fiber.StatusBadRequest).SendString(`{"error":"invalid body"}`)
 		}
+		// F17-Δ4 #2: reject suspended callers (or target principals) at intake.
+		if p, ok := auth.PrincipalFrom(c); ok && IsPrincipalSuspended(p.ID) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "principal_suspended"})
+		}
+		if body.PrincipalID != "" && IsPrincipalSuspended(body.PrincipalID) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "principal_suspended"})
+		}
 		// Lane classifier (Task 2)
 		lane := ClassifyLane(body.Prompt, LoadLaneKeywords())
 		// Generate run_id (ULID)

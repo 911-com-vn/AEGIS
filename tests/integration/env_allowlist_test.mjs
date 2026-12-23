@@ -225,7 +225,7 @@ test('F17 runner labels parse and identity sends them over the tunnel', () => {
   assert.deepEqual(parseRunnerLabels(undefined), []);
   assert.deepEqual(parseRunnerLabels(['gpu:a100', 'linux']), ['gpu:a100', 'linux']);
   const tunnelSrc = readFileSync(join(import.meta.dirname, '..', '..', 'node-daemon', 'tunnel.mjs'), 'utf8');
-  assert.ok(tunnelSrc.includes('labels }'), 'tunnel identity does not send runner labels');
+  assert.ok(/kind:\s*'identity'[\s\S]{0,120}\blabels\b/.test(tunnelSrc), 'tunnel identity does not send runner labels');
   assert.ok(tunnelSrc.includes('parseRunnerLabels(opts.labels)'), 'tunnel does not sanitize its labels');
 });
 
@@ -240,7 +240,7 @@ test('F17 daemon/agent-run wiring (source binding)', () => {
   assert.ok(daemon.includes('resolveContainerEnv(engine, process.env'), 'daemon does not use the egress env boundary');
   assert.ok(daemon.includes('AEGIS_MODEL: model'), 'container env lacks per-run AEGIS_MODEL');
   assert.ok(daemon.includes('AEGIS_REASONING_LEVEL: reasoningLevel'), 'container env lacks per-run AEGIS_REASONING_LEVEL');
-  assert.ok(daemon.includes('model, reasoningLevel }'), 'host call lacks per-run selectors');
+  assert.ok(daemon.includes('model, reasoningLevel'), 'host call lacks per-run selectors');
   assert.ok(daemon.includes('parseRunnerLabels(process.env.AEGIS_RUNNER_LABELS)'), 'daemon does not pass AEGIS_RUNNER_LABELS to the tunnel');
   assert.ok(daemon.includes('labels: runnerLabels'), 'createTunnel was not given node labels');
   assert.ok(daemon.includes('nodeSupportsIsolation(isolation, runnerLabels)'), 'daemon does not refuse unavailable isolation');

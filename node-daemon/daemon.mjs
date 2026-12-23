@@ -24,7 +24,9 @@ import { createEventBuffer } from './event_buffer.mjs';
 import { runCodingAgent } from './executors/coding_agent.mjs';
 import { runDeepSeek } from './executors/deepseek.mjs';
 import { runMockEngine } from './executors/mock_engine.mjs';
-import { runACPAgent, checkACPAgent, resolveACPPreset } from './executors/acp.mjs';
+import { runACPAgent, checkACPAgent, resolveACPPreset, buildOpenCodeConfigEnv } from './executors/acp.mjs';
+import { createRunTemp, defaultTempRoot, sweepProviderTemp } from './provider_temp.mjs';
+import { classifyProviderError } from './diagnostics.mjs';
 import {
   buildAgentRunArgs,
   buildSandboxExecArgs,
@@ -184,7 +186,12 @@ const buffer = createEventBuffer({
 let tunnel;
 let nats;
 let active = true;
+const activeAcpRuns = new Map();
 const initPromise = (async () => {
+  const removedTmp = sweepProviderTemp(defaultTempRoot());
+  if (removedTmp.length > 0) {
+    console.log(`aegis-node: swept ${removedTmp.length} stale temp dir(s)`);
+  }
   const defaultNodeEngine = process.env.AEGIS_ENGINE || '';
   const initialModels = defaultNodeEngine === 'claude'
     ? [
@@ -226,8 +233,13 @@ const initPromise = (async () => {
     const acpPreset = resolveACPPreset(process.env.AEGIS_ACP_PRESET || '');
     const probeCmd = process.env.AEGIS_ACP_COMMAND || acpPreset?.command || 'claude-code-acp';
     const probeArgs = acpPreset?.args ? [...acpPreset.args] : [];
+    const probeEnv = {
+      ...process.env,
+      ...(acpPreset?.defaultEnv ?? {}),
+      ...(acpPreset?.id === 'opencode' ? buildOpenCodeConfigEnv({ readonly: false }) : {}),
+    };
     const probeDir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'aegis-acp-probe-'));
-    checkACPAgent({ command: probeCmd, args: probeArgs, cwd: probeDir, listModels: true, timeoutMs: 20_000 })
+    checkACPAgent({ command: probeCmd, args: probeArgs, env: probeEnv, cwd: probeDir, listModels: true, timeoutMs: 20_000 })
       .then((res) => {
         if (res.ok && Array.isArray(res.models) && res.models.length > 0) {
           const def = process.env.AEGIS_ACP_MODEL || res.defaultModel || '';
@@ -278,6 +290,14 @@ const initPromise = (async () => {
       url: argv['nats-url'],
       nodeId: argv['node-id'],
       name: `aegis-node-${argv['node-id']}`,
+      onSteer: async (_subject, payload) => {
+        let msg;
+        try { msg = JSON.parse(payload.toString()); } catch { return; }
+        const child = activeAcpRuns.get(msg?.run_id);
+        if (!child || !child.supportsSteering?.()) return;
+        await child.steer(String(msg.text ?? ''));
+        console.log(`aegis-node: steered active ACP run ${msg.run_id}`);
+      },
       onMessage: async (subject, payload) => {
         // Subject MUST be aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch
         // (F1 D1 schema: aegis.v1.<ws>.<domain>.<node_id>.<run_id>.<type>).
@@ -347,7 +367,10 @@ const initPromise = (async () => {
         let seq = 0;
         const emitEnv = (type, extra = {}) => {
           seq += 1;
-          const payload = type === 'stdout' ? scrubDeep(extra, scrub) : extra;
+          let payload = type === 'stdout' ? scrubDeep(extra, scrub) : extra;
+          if (type === 'failed' && payload?.error && !payload.diagnostic) {
+            payload = { ...payload, diagnostic: classifyProviderError(payload.error) };
+          }
           const evSubject = `aegis.v1.${workspace_id}.run.${nodeId}.${run_id}.${type}`;
           const envelope = {
             schema_version: '1.0',
@@ -526,18 +549,42 @@ const initPromise = (async () => {
         // F-learnings Task 11 production: ACP wire engine - one JSON-RPC
         // integration replacing per-engine CLI parsing (session/update
         // chunks -> run.output.delta; stopReason -> terminal).
+        // F17-Δ4 #1: per-run isolated TMPDIR + free-disk guard for local runs.
+        const acquireRunTemp = () => {
+          try {
+            return createRunTemp({ prefix: `run-${run_id.slice(0, 12)}-` });
+          } catch (err) {
+            emitEnv('failed', { status: 'FAILED', error: err?.message ?? String(err) });
+            console.warn(`aegis-node: ${err?.message ?? err} (run ${run_id})`);
+            return null;
+          }
+        };
         if (engine === 'acp') {
+          const runTmp = acquireRunTemp();
+          if (!runTmp) return;
           const acpPreset = d.acp_preset || d.context?.acp_preset || process.env.AEGIS_ACP_PRESET || '';
           const acpFlavor = d.acp_flavor || d.context?.acp_flavor || process.env.AEGIS_ACP_FLAVOR || '';
           const acpModel = model || d.context?.model || process.env.AEGIS_ACP_MODEL || process.env.AEGIS_MODEL || '';
+          const acpEnv = {
+            ...(acpPreset === 'opencode' ? buildOpenCodeConfigEnv({ readonly: toolProfile === 'readonly' }) : {}),
+            ...runTmp.env,
+          };
           console.log(`aegis-node: run ${run_id} engine=acp (JSON-RPC${acpPreset ? ' preset=' + acpPreset : ''}${acpFlavor ? ' flavor=' + acpFlavor : ''}${acpModel ? ' model=' + acpModel : ''})`);
-          runACPAgent(prompt, onAgentEvent, {
+          const acpHandle = runACPAgent(prompt, (e) => {
+            onAgentEvent(e);
+            if (e.kind === 'eof' || e.kind === 'failed' || e.kind === 'error') {
+              activeAcpRuns.delete(run_id);
+              runTmp.cleanup();
+            }
+          }, {
             cwd: process.env.AEGIS_WORKSPACE_SRC || process.cwd(),
             sessionId: d.session_id || undefined,
             preset: acpPreset || undefined,
             flavor: acpFlavor || undefined,
             model: acpModel || undefined,
+            env: acpEnv,
           });
+          activeAcpRuns.set(run_id, acpHandle);
           return;
         }
         // DeepSeek V4.1 Flash -> direct OpenAI-compatible chat-completions API.
@@ -547,8 +594,13 @@ const initPromise = (async () => {
           return;
         }
         if (!runsInContainer(engine)) {
+          const runTmp = acquireRunTemp();
+          if (!runTmp) return;
           console.log(`aegis-node: run ${run_id} engine=${engine} (host CLI)`);
-          runCodingAgent(engine, prompt, onAgentEvent, { sessionId: d.session_id, toolArgs: toolPlan.args, model, reasoningLevel });
+          runCodingAgent(engine, prompt, (e) => {
+            onAgentEvent(e);
+            if (e.kind === 'eof' || e.kind === 'failed' || e.kind === 'error') runTmp.cleanup();
+          }, { sessionId: d.session_id, toolArgs: toolPlan.args, model, reasoningLevel, env: runTmp.env });
         } else {
           // W14: resolve the container credential env BEFORE staging/spawning.
           // With egressBroker=true this returns ONLY AEGIS_BROKER_URL +

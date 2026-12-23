@@ -12,6 +12,38 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
+var (
+	suspendedMu         sync.RWMutex
+	suspendedPrincipals = map[string]bool{}
+)
+
+// IsPrincipalSuspended reports whether id is currently suspended in the admin
+// registry (F17-Δ4 #2: checked both at POST /api/v1/runs and before dispatch).
+func IsPrincipalSuspended(id string) bool {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false
+	}
+	suspendedMu.RLock()
+	defer suspendedMu.RUnlock()
+	return suspendedPrincipals[id]
+}
+
+// SetPrincipalSuspended updates the suspension flag for id.
+func SetPrincipalSuspended(id string, suspended bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	suspendedMu.Lock()
+	defer suspendedMu.Unlock()
+	if suspended {
+		suspendedPrincipals[id] = true
+	} else {
+		delete(suspendedPrincipals, id)
+	}
+}
+
 type adminPrincipalRecord struct {
 	ID          string   `json:"id"`
 	Kind        string   `json:"kind"`
@@ -102,6 +134,7 @@ func registerAdminConsoleDataRoutes(api fiber.Router, ledger audit.Ledger) {
 			principals[id] = rec
 		}
 		rec.Suspended = true
+		SetPrincipalSuspended(id, true)
 		out := *rec
 		out.Flags = append([]string{}, rec.Flags...)
 		mu.Unlock()

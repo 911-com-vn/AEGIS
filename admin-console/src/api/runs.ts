@@ -35,6 +35,25 @@ export const dispatchRun = (input: DispatchRunInput) => {
   });
 };
 
+export const steerRun = (id: string, text: string) =>
+  apiFetch<{ run_id: string; delivered: boolean }>(api(`/runs/${id}/steer`), {
+    method: 'POST',
+    body: JSON.stringify({ text }),
+  });
+
+export interface AttentionSummary {
+  items: Array<{
+    id: string;
+    kind: string;
+    title: string;
+    summary: string;
+    target_href: string;
+  }>;
+  counts: { approvals: number; failed_runs: number; total: number };
+}
+
+export const getAttention = () => apiFetch<AttentionSummary>(api('/attention'));
+
 // runStreamURL feeds a browser EventSource, which cannot set headers — the
 // gateway accepts the bearer in the access_token query parameter, so the
 // live SSE stream authenticates the same way the REST calls do.

@@ -36,14 +36,18 @@ describe('Admin console auth guard, OIDC error UI, 401 banner, and 404', () => {
 
   it('renders AppShell with Factories link when authenticated', () => {
     useAuthStore.getState().setToken('tok_123', 'admin@aegis.local');
+    vi.mocked(runsApi.getAttention).mockResolvedValue({ items: [], counts: { approvals: 0, failed_runs: 0, total: 0 } });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
-      <MemoryRouter initialEntries={['/admin/nodes']}>
-        <Routes>
-          <Route path="/admin" element={<AppShell />}>
-            <Route path="nodes" element={<div>Nodes Page</div>} />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/admin/nodes']}>
+          <Routes>
+            <Route path="/admin" element={<AppShell />}>
+              <Route path="nodes" element={<div>Nodes Page</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     expect(screen.getByText('Nodes Page')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Factories' })).toBeInTheDocument();
