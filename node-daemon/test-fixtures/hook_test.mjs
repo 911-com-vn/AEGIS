@@ -21,3 +21,15 @@ test('submit appends to prompt string', () => {
   assert.ok(r.stdoutJson.updatedPrompt.endsWith('</aegis-context>'));
   assert.equal(r.messages[0].role, 'user');
 });
+
+test('stop extracts Claude Code last_assistant_message and redacts PII', () => {
+  const events = [];
+  handleStop(
+    { hook_event_name: 'Stop', last_assistant_message: 'AEGIS_CLAUDE_OK contact alice@example.com' },
+    { onEvent: (e) => events.push(e) },
+  );
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0].event.messages, [
+    { role: 'assistant', content: 'AEGIS_CLAUDE_OK contact ***' },
+  ]);
+});

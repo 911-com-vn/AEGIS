@@ -69,7 +69,7 @@ test('syncClaudeStaging writes staging files and returns 3 read-only mounts', ()
   }));
 
   const res = syncClaudeStaging({
-    env: { AEGIS_CLAUDE_HOST_HOME: home, AEGIS_CLAUDE_JSON: claudeJson, AEGIS_CLAUDE_STAGE: stage },
+    env: { AEGIS_CLAUDE_HOST_HOME: home, AEGIS_CLAUDE_JSON: claudeJson, AEGIS_CLAUDE_STAGE: stage, AEGIS_DOCKER_PLATFORM: 'linux' },
     extraMcpServers: { 'pg-a': { command: 'mcp-server-postgres', args: ['postgresql://x/y'] } },
   });
 
@@ -88,14 +88,16 @@ test('syncClaudeStaging writes staging files and returns 3 read-only mounts', ()
   assert.ok(res.mcpServers.includes('pg-a'));
 });
 
-test('verifyStagingReadability predicts what container uid 10001 can read', () => {
+test('verifyStagingReadability predicts what container uid 10001 can read', {
+  skip: process.platform === 'win32' && 'NTFS does not expose POSIX mode bits; mode 0600 cannot be simulated on Windows',
+}, () => {
   const home = mkdtempSync(join(tmpdir(), 'aegis-perm-home-'));
   const stage = mkdtempSync(join(tmpdir(), 'aegis-perm-stage-'));
   const claudeJson = join(home, '..', 'claude.json');
   writeFileSync(join(home, 'settings.json'), '{}');
   writeFileSync(claudeJson, '{}');
 
-  const env = { AEGIS_CLAUDE_HOST_HOME: home, AEGIS_CLAUDE_JSON: claudeJson, AEGIS_CLAUDE_STAGE: stage };
+  const env = { AEGIS_CLAUDE_HOST_HOME: home, AEGIS_CLAUDE_JSON: claudeJson, AEGIS_CLAUDE_STAGE: stage, AEGIS_DOCKER_PLATFORM: 'linux' };
   // mkdtemp gives 0700; the operator's real ~/.claude is world-traversable.
   chmodSync(home, 0o755);
   syncClaudeStaging({ env, extraMcpServers: {} });

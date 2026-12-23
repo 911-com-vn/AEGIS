@@ -215,3 +215,30 @@ Khi `DispatchTask.egress_broker = true` (`x-aegis.egressBroker.enabled`):
   `run.failed`, không fallback sang key thật.
 - Chưa có broker service trong repo: đây là seam env boundary + test chặn leak; token và
   URL không được log/scrub khỏi stdout (workload token nằm trong secret scrubber).
+
+## 12. ACP flavors & presets (F17-Δ3, tham khảo `openbot-hub/openbot`)
+
+Giữ `claude` (native `stream-json` + hooks) và `codex` (native CLI) ngoài ACP; mọi
+CLI nói giao thức ACP chạy qua **một** runtime `node-daemon/executors/acp.mjs` kết
+hợp bảng `ACP_FLAVORS` / `ACP_AGENT_PRESETS` trong
+`node-daemon/executors/acp_flavors.mjs` (không thêm dòng vào §1 để giữ parity R6
+với Go `ValidEngine`).
+
+| preset | command | flavor | ghi chú |
+|---|---|---|---|
+| `claude_acp` | `claude-code-acp` | `claude_acp` | fallback khi chạy Claude qua ACP |
+| `opencode` | `opencode acp` | `opencode` | `opencode/session/child_update`, `opencode/retry`, `todowrite` plan |
+| `antigravity` | `agy acp` | `antigravity` | `sessionMeta.antigravity.disabledTools`, `update_steps` plan, `cancelLocallyThenResume` |
+| `goose` | `goose acp` | `generic` | OpenBot preset |
+| `qwen` | `qwen --acp` | `generic` | OpenBot preset |
+| `omp` | `omp acp` | `generic` | OpenBot preset |
+| `kiro` | `kiro-cli acp` | `generic` | OpenBot preset |
+
+Bảo vệ tích hợp trong `acp.mjs`: JSON-RPC correlation theo `id` (bỏ `setTimeout`),
+giới hạn dòng NDJSON `4 MiB`, fallback `session/load` → `session/new` khi
+`sessionNotFound`, `requestPermission` fail-closed (chuẩn hóa thành
+`run.question.asked` nếu ≥2 option `allow_once` và tool không ghi/sửa/xóa),
+`_session/steering` khi `_meta.steering.supported === true`, stall watchdog theo
+giai đoạn, loop breaker (5 lỗi tool liên tiếp / 8 bước lặp chu kỳ 3), chặn lỗi giả
+`COMPLETED` (raw tool call text / empty answer), và `checkACPAgent` probe trước khi
+quảng cáo engine.

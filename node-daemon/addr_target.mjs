@@ -31,6 +31,18 @@ export function redisTarget(addr) {
   return { host: addr.slice(0, colon), port: addr.slice(colon + 1) };
 }
 
+// redisAuth extracts optional username/password credentials from a redis:// or
+// rediss:// URI, returning null for bare host:port or unauthenticated URLs.
+export function redisAuth(addr) {
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(addr)) return null;
+  const u = new URL(addr);
+  if (!u.password && !u.username) return null;
+  return {
+    username: u.username ? decodeURIComponent(u.username) : '',
+    password: u.password ? decodeURIComponent(u.password) : '',
+  };
+}
+
 // postgresTarget accepts the URL form ("postgres://user:pass@host:port/db",
 // which is what AEGIS_PG_DSN holds) and the libpq key=value form
 // ("host=... port=...").

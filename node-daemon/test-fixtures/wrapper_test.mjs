@@ -1,7 +1,7 @@
 // node-daemon/test-fixtures/wrapper_test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTurnEvent, newTurnEvent } from '../interceptors/wrapper.mjs';
+import { parseTurnEvent, newTurnEvent, parseClaudeStreamLine } from '../interceptors/wrapper.mjs';
 
 test('parseTurnEvent handles valid JSONL line', () => {
   const line = JSON.stringify({
@@ -34,4 +34,29 @@ test('newTurnEvent generates a ULID-shaped turn_id', () => {
   });
   assert.match(ev.turn_id, /^trn_[0-9A-HJKMNP-TV-Z]{26}$/);
   assert.equal(ev.engine, 'mock-inline');
+});
+
+test('parseClaudeStreamLine extracts init, tool_use, text delta, and result', () => {
+  const init = parseClaudeStreamLine(JSON.stringify({ type: 'system', subtype: 'init', model: 'claude-sonnet-4-6', tools: ['Read', 'Grep'] }));
+  assert.equal(init.length, 1);
+  assert.match(init[0].detail, /claude-sonnet-4-6/);
+
+  const asst = parseClaudeStreamLine(JSON.stringify({
+    type: 'assistant',
+    message: {
+      content: [
+        { type: 'tool_use', name: 'Read', input: { file_path: '/app/workspaces/cmd/gatewayd/main.go' } },
+        { type: 'text', text: 'Inspecting gatewayd routes...' },
+      ],
+    },
+  }));
+  assert.equal(asst.length, 2);
+  assert.deepEqual(asst[0], { kind: 'tool_use', tool: 'Read', input: '/app/workspaces/cmd/gatewayd/main.go' });
+  assert.deepEqual(asst[1], { kind: 'delta', text: 'Inspecting gatewayd routes...' });
+
+  const res = parseClaudeStreamLine(JSON.stringify({ type: 'result', num_turns: 3, duration_ms: 12400, total_cost_usd: 0.0421, result: 'Done!' }));
+  assert.equal(res[0].kind, 'note');
+  assert.match(res[0].detail, /turns=3/);
+  assert.equal(res[1].kind, 'result_text');
+  assert.equal(res[1].text, 'Done!');
 });

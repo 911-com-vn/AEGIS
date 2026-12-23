@@ -54,6 +54,31 @@ export function handleUserPromptSubmit(payload, { dossier }) {
   }
 }
 
+function extractAssistantTextFromTranscript(transcriptPath) {
+  if (typeof transcriptPath !== 'string' || !transcriptPath) return '';
+  try {
+    const raw = fs.readFileSync(transcriptPath, 'utf8');
+    const lines = raw.split('\n').filter((l) => l.trim());
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        const entry = JSON.parse(lines[i]);
+        const msg = entry?.message ?? entry;
+        if (msg?.role !== 'assistant' && entry?.type !== 'assistant') continue;
+        if (typeof msg?.content === 'string' && msg.content.trim()) return msg.content;
+        if (Array.isArray(msg?.content)) {
+          const text = msg.content
+            .filter((b) => b?.type === 'text' && typeof b?.text === 'string')
+            .map((b) => b.text)
+            .join('\n')
+            .trim();
+          if (text) return text;
+        }
+      } catch { /* skip malformed line */ }
+    }
+  } catch { /* transcript not reachable on host */ }
+  return '';
+}
+
 export function handleStop(payload, opts = {}) {
   const onEvent = opts.onEvent ?? (() => {});
   const ev = newTurnEvent({
@@ -67,13 +92,28 @@ export function handleStop(payload, opts = {}) {
   ev.can_block = false;
   ev.messages = [];
   try {
-    if (payload && typeof payload === 'object' && Array.isArray(payload.messages)) {
-      // F12 D5: redact PII from message content before the summary is
-      // persisted to the Knowledge Plane.
-      ev.messages = payload.messages.map((m) => ({
-        ...m,
-        content: typeof m?.content === 'string' ? redactText(m.content) : m?.content,
-      }));
+    if (payload && typeof payload === 'object') {
+      if (Array.isArray(payload.messages) && payload.messages.length > 0) {
+        // F12 D5: redact PII from message content before the summary is
+        // persisted to the Knowledge Plane.
+        ev.messages = payload.messages.map((m) => ({
+          ...m,
+          content: typeof m?.content === 'string' ? redactText(m.content) : m?.content,
+        }));
+      } else {
+        // Claude Code's native Stop hook sends `last_assistant_message`
+        // (and/or `transcript_path`) rather than a `messages` array.
+        const candidate =
+          (typeof payload.last_assistant_message === 'string' && payload.last_assistant_message) ||
+          (typeof payload.last_assistant_message?.content === 'string' && payload.last_assistant_message.content) ||
+          (typeof payload.result === 'string' && payload.result) ||
+          (typeof payload.text === 'string' && payload.text) ||
+          (typeof payload.output === 'string' && payload.output) ||
+          extractAssistantTextFromTranscript(payload.transcript_path);
+        if (candidate && candidate.trim()) {
+          ev.messages = [{ role: 'assistant', content: redactText(candidate) }];
+        }
+      }
     }
   } catch {
     ev.messages = [];

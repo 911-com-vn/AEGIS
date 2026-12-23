@@ -36,7 +36,7 @@ import {
   spawnContainer,
   warmPoolSize,
 } from './container.mjs';
-import { streamWrapperEvents, watchChild } from './interceptors/wrapper.mjs';
+import { streamWrapperEvents, watchChild, parseClaudeStreamLine } from './interceptors/wrapper.mjs';
 import { runWithRecovery, retryPolicyFromEnv } from './run_recovery.mjs';
 import { syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
@@ -315,9 +315,40 @@ const initPromise = (async () => {
         // because only then can an infrastructure fault be told apart from an
         // agent fault (run_recovery.mjs). Emitting "completed" on stdout close,
         // as the host/API paths do, would report a killed container as success.
+        let sawStopTurn = false;
+        let sawDelta = false;
         const onAgentStreamEvent = (e) => {
+          if (e.kind === 'raw_stdout' && engine === 'claude' && typeof e.line === 'string') {
+            const parsed = parseClaudeStreamLine(e.line);
+            if (parsed !== null) {
+              for (const item of parsed) {
+                if (item.kind === 'tool_use') {
+                  emitEnv('run.tool.invoked', { engine, tool: item.tool, input: item.input });
+                } else if (item.kind === 'delta') {
+                  sawDelta = true;
+                  emitEnv('run.output.delta', { engine, text: item.text });
+                } else if (item.kind === 'note') {
+                  emitEnv('run.note', {
+                    engine,
+                    detail: item.detail,
+                    ...(item.cost_usd !== undefined ? { cost_usd: item.cost_usd } : {}),
+                    ...(item.duration_ms !== undefined ? { duration_ms: item.duration_ms } : {}),
+                    ...(item.num_turns !== undefined ? { num_turns: item.num_turns } : {}),
+                  });
+                } else if (item.kind === 'result_text' && !sawStopTurn && !sawDelta) {
+                  emitEnv('stdout', {
+                    engine,
+                    direction: 'response',
+                    messages: [{ role: 'assistant', content: item.text }],
+                  });
+                }
+              }
+              return;
+            }
+          }
           const kind = e.kind === 'raw_stdout' ? 'stdout' : e.kind;
           if (kind === 'stdout' || kind === 'turn_event') {
+            if (e.kind === 'turn_event') sawStopTurn = true;
             emitEnv('stdout', e.event ?? (e.line ? { line: e.line } : {}));
           } else if (kind === 'error') {
             console.warn(`aegis-node: run ${run_id} stream error: ${e.error}`);
@@ -422,8 +453,15 @@ const initPromise = (async () => {
         // integration replacing per-engine CLI parsing (session/update
         // chunks -> run.output.delta; stopReason -> terminal).
         if (engine === 'acp') {
-          console.log(`aegis-node: run ${run_id} engine=acp (JSON-RPC)`);
-          runACPAgent(prompt, onAgentEvent, { cwd: process.env.AEGIS_WORKSPACE_SRC || process.cwd() });
+          const acpPreset = d.acp_preset || d.context?.acp_preset || process.env.AEGIS_ACP_PRESET || '';
+          const acpFlavor = d.acp_flavor || d.context?.acp_flavor || process.env.AEGIS_ACP_FLAVOR || '';
+          console.log(`aegis-node: run ${run_id} engine=acp (JSON-RPC${acpPreset ? ' preset=' + acpPreset : ''}${acpFlavor ? ' flavor=' + acpFlavor : ''})`);
+          runACPAgent(prompt, onAgentEvent, {
+            cwd: process.env.AEGIS_WORKSPACE_SRC || process.cwd(),
+            sessionId: d.session_id || undefined,
+            preset: acpPreset || undefined,
+            flavor: acpFlavor || undefined,
+          });
           return;
         }
         // DeepSeek V4.1 Flash -> direct OpenAI-compatible chat-completions API.
@@ -474,11 +512,18 @@ const initPromise = (async () => {
           // still-terminating container cannot collide with its replacement.
           const policy = retryPolicyFromEnv();
           const runAttempt = async ({ attempt }) => {
+            // For Claude inside the worker container, enable stream-json so
+            // intermediate tool calls (Read/Grep/Glob) and assistant text
+            // stream live into NATS/SSE instead of staying silent until Stop.
+            // Place before toolPlan.args so variadic --disallowedTools stays last.
+            const effectiveToolArgs = engine === 'claude'
+              ? ['--output-format', 'stream-json', '--verbose', ...toolPlan.args]
+              : toolPlan.args;
             const baseEnv = {
               AEGIS_ENGINE: engine,
               AEGIS_PROMPT: prompt,
               AEGIS_SESSION_ID: d.session_id || '',
-              ...(toolPlan.args.length ? { AEGIS_TOOL_ARGS: JSON.stringify(toolPlan.args) } : {}),
+              ...(effectiveToolArgs.length ? { AEGIS_TOOL_ARGS: JSON.stringify(effectiveToolArgs) } : {}),
               // F17 §8.1: per-run selectors; empty means engine default.
               ...(model ? { AEGIS_MODEL: model } : {}),
               ...(reasoningLevel ? { AEGIS_REASONING_LEVEL: reasoningLevel } : {}),

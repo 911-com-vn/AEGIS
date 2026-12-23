@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { redisTarget, postgresTarget } from '../addr_target.mjs';
+import { redisTarget, redisAuth, postgresTarget } from '../addr_target.mjs';
 
 // AEGIS_REDIS_ADDR means "host:port" everywhere in AEGIS — asynq's
 // RedisClientOpt.Addr, the budget cycle detector, the automation occurrence
@@ -26,6 +26,19 @@ test('redisTarget defaults the port when none is given', () => {
 
 test('redisTarget handles a bracketed IPv6 host', () => {
   assert.deepEqual(redisTarget('[::1]:6379'), { host: '::1', port: '6379' });
+});
+
+test('redisAuth extracts credentials from redis:// URLs and ignores host:port', () => {
+  assert.equal(redisAuth('127.0.0.1:6379'), null);
+  assert.equal(redisAuth('redis://127.0.0.1:6379/1'), null);
+  assert.deepEqual(redisAuth('redis://:s3cret%21@127.0.0.1:6379/1'), {
+    username: '',
+    password: 's3cret!',
+  });
+  assert.deepEqual(redisAuth('redis://alice:s3cret@redis.internal:6380/2'), {
+    username: 'alice',
+    password: 's3cret',
+  });
 });
 
 // AEGIS_PG_DSN is what the gateway reads (cmd/gatewayd/main.go). The

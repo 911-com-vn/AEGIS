@@ -60,6 +60,101 @@ export function parseTurnEvent(line) {
   }
 }
 
+function summarizeToolInput(input) {
+  if (!input || typeof input !== 'object') return '';
+  const path = input.file_path || input.path || input.pattern || input.command || input.query || input.url;
+  if (typeof path === 'string' && path.trim()) {
+    return path.length > 200 ? path.slice(0, 200) + '…' : path;
+  }
+  try {
+    const s = JSON.stringify(input);
+    return s.length > 200 ? s.slice(0, 200) + '…' : s;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Parse one JSONL line from `claude -p --output-format stream-json --verbose`
+ * into zero or more normalized live-stream items for SSE fan-out.
+ * Returns null when the line is not a recognized Claude stream-json record.
+ * @param {string} line
+ * @returns {Array<object> | null}
+ */
+export function parseClaudeStreamLine(line) {
+  let obj;
+  try {
+    obj = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (!obj || typeof obj !== 'object' || typeof obj.type !== 'string') return null;
+
+  if (obj.type === 'system' && obj.subtype === 'init') {
+    const model = obj.model || 'unknown';
+    const toolsCount = Array.isArray(obj.tools) ? obj.tools.length : 0;
+    return [{
+      kind: 'note',
+      detail: `session init (model=${model}, tools=${toolsCount}, session=${obj.session_id || '—'})`,
+    }];
+  }
+
+  if (obj.type === 'assistant' && Array.isArray(obj.message?.content)) {
+    const out = [];
+    for (const block of obj.message.content) {
+      if (!block || typeof block !== 'object') continue;
+      if (block.type === 'tool_use' && typeof block.name === 'string') {
+        out.push({
+          kind: 'tool_use',
+          tool: block.name,
+          input: summarizeToolInput(block.input),
+        });
+      } else if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+        out.push({
+          kind: 'delta',
+          text: block.text,
+        });
+      }
+    }
+    return out;
+  }
+
+  if (obj.type === 'user' && Array.isArray(obj.message?.content)) {
+    const out = [];
+    for (const block of obj.message.content) {
+      if (block?.type === 'tool_result' && block.is_error) {
+        const msg = typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? '');
+        out.push({
+          kind: 'note',
+          detail: `tool_result error: ${msg.slice(0, 240)}`,
+        });
+      }
+    }
+    return out;
+  }
+
+  if (obj.type === 'result') {
+    const parts = [];
+    if (typeof obj.num_turns === 'number') parts.push(`turns=${obj.num_turns}`);
+    if (typeof obj.duration_ms === 'number') parts.push(`duration=${(obj.duration_ms / 1000).toFixed(1)}s`);
+    if (typeof obj.total_cost_usd === 'number') parts.push(`cost=$${obj.total_cost_usd.toFixed(4)}`);
+    if (obj.is_error) parts.push('error=true');
+    const out = [{
+      kind: 'note',
+      detail: `claude finished (${parts.join(', ') || obj.subtype || 'done'})`,
+      cost_usd: obj.total_cost_usd,
+      duration_ms: obj.duration_ms,
+      num_turns: obj.num_turns,
+    }];
+    if (typeof obj.result === 'string' && obj.result.trim()) {
+      out.push({ kind: 'result_text', text: obj.result });
+    }
+    return out;
+  }
+
+  return [];
+}
+
 /**
  * Construct a new TurnEvent with a fresh ULID turn_id.
  */

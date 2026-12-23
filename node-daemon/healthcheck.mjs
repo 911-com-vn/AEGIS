@@ -14,7 +14,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { connect as tcpConnect } from 'node:net';
 import { verifyStagingReadability } from './claude_staging.mjs';
-import { redisTarget, postgresTarget } from './addr_target.mjs';
+import { redisTarget, redisAuth, postgresTarget } from './addr_target.mjs';
 
 const CRLF = String.fromCharCode(13, 10);
 
@@ -91,7 +91,15 @@ await run('nats-reachable', async () => {
 if (process.env.AEGIS_REDIS_ADDR) {
   await run('redis-reachable', async () => {
     const { host, port } = redisTarget(process.env.AEGIS_REDIS_ADDR);
-    const err = await tcpProbe(host, port, 'PING' + CRLF, /\+PONG/);
+    const auth = redisAuth(process.env.AEGIS_REDIS_ADDR);
+    let payload = 'PING' + CRLF;
+    if (auth && auth.password) {
+      const respCmd = (parts) =>
+        '*' + parts.length + CRLF + parts.map((p) => '$' + Buffer.byteLength(p) + CRLF + p + CRLF).join('');
+      const authArgs = auth.username ? ['AUTH', auth.username, auth.password] : ['AUTH', auth.password];
+      payload = respCmd(authArgs) + respCmd(['PING']);
+    }
+    const err = await tcpProbe(host, port, payload, /\+PONG/);
     return err
       ? { problems: ['Redis at ' + host + ':' + port + ' did not answer PING (' + err + ')'] }
       : { detail: ['Redis at ' + host + ':' + port + ' answered PING'] };

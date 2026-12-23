@@ -17,10 +17,11 @@
 // container runs `node /app/agent-run.mjs` once and exits. A new dispatch is
 // the restart.
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, chmodSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, chmodSync, accessSync, constants as fsConstants } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { planDispatch } from './interceptors/select.mjs';
+import { dockerMountList } from './docker_path.mjs';
 
 /** Host Claude home (default ~/.claude); overridable for tests. */
 export function hostClaudeHome(env = process.env) {
@@ -155,11 +156,11 @@ export function syncClaudeStaging(opts = {}) {
   }
   writeFileSync(join(stage, 'settings.json'), JSON.stringify(staged, null, 2), { mode: 0o644 });
 
-  const mount = [
+  const mount = dockerMountList([
     `${home}:/home/agent/.claude:ro`,
     `${stage}/claude.json:/home/agent/.claude.json:ro`,
     `${stage}/settings.json:/home/agent/.claude/settings.json:ro`,
-  ].join('|');
+  ].join('|'), { platform: env.AEGIS_DOCKER_PLATFORM || process.platform });
 
   const mcpServers = Object.keys(mergedMcpServers(mcpSource, extra));
   log(`aegis-node: claude staging synced (${mcpServers.length} MCP servers: ${mcpServers.join(', ')}; strategy=${plan.strategy}${hooksStaged ? `, ${AEGIS_HOOK_EVENTS.length} hooks` : ''})`);
@@ -180,6 +181,7 @@ export function syncClaudeStaging(opts = {}) {
  */
 export function verifyStagingReadability(opts = {}) {
   const env = opts.env || process.env;
+  const platform = opts.platform || env.AEGIS_DOCKER_PLATFORM || process.platform;
   const stage = stageDir(env);
   const home = hostClaudeHome(env);
   const problems = [];
@@ -189,6 +191,13 @@ export function verifyStagingReadability(opts = {}) {
     try {
       const st = statSync(path);
       checked.push(path);
+      // NTFS exposes no POSIX mode bits to Node, so checking 0o001/0o004
+      // would always report false failures on Windows. drvfs maps host
+      // permissions for uid 10001; R_OK is the host-side proxy.
+      if (platform === 'win32') {
+        accessSync(path, fsConstants.R_OK);
+        return;
+      }
       if ((st.mode & bit) === 0) {
         problems.push(`${what}: ${path} (mode ${(st.mode & 0o777).toString(8)})`);
       }

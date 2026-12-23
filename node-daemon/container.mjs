@@ -16,6 +16,7 @@
 //     workload token, never a real provider API key)
 
 import { pickEngineEnv } from './env_allowlist.mjs';
+import { dockerMountList, dockerMountSpec } from './docker_path.mjs';
 
 /**
  * Default security flags from arch §11.2 (verbatim).
@@ -279,8 +280,8 @@ export function buildDockerArgs(opts) {
     ...DEFAULT_FLAGS,
     ...isolationRuntimeArgs(opts.isolation),
     `--network=${network}`,
-    `-v=${opts.workspaceMount}`,
-    `-v=${opts.sessionMount}`,
+    `-v=${dockerMountSpec(opts.workspaceMount)}`,
+    `-v=${dockerMountSpec(opts.sessionMount)}`,
     opts.image,
   ];
   if (opts.extra) args.push(...opts.extra);
@@ -311,7 +312,7 @@ export function buildAgentRunArgs(opts) {
   // hooks/settings + .claude.json MCP servers) so the in-container Claude
   // Code inherits the host setup (arch §15.3). Each is a full `-v=...` arg.
   const claudeMounts = opts.claudeConfigMount
-    ? opts.claudeConfigMount.split('|').filter(Boolean).map((m) => `-v=${m}`)
+    ? dockerMountList(opts.claudeConfigMount).split('|').filter(Boolean).map((m) => `-v=${m}`)
     : [];
   return [
     'run', '--rm',
@@ -319,8 +320,8 @@ export function buildAgentRunArgs(opts) {
     ...DEFAULT_FLAGS,
     ...isolationRuntimeArgs(opts.isolation),
     `--network=${network}`,
-    `-v=${opts.workspaceMount}`,
-    `-v=${opts.agentSessionsMount}`,
+    `-v=${dockerMountSpec(opts.workspaceMount)}`,
+    `-v=${dockerMountSpec(opts.agentSessionsMount)}`,
     ...claudeMounts,
     ...envArgs,
     opts.image,
@@ -341,7 +342,7 @@ export function buildAgentRunArgs(opts) {
 export function buildWarmSandboxArgs(opts) {
   const network = opts.network ?? 'bridge';
   const claudeMounts = opts.claudeConfigMount
-    ? opts.claudeConfigMount.split('|').filter(Boolean).map((m) => `-v=${m}`)
+    ? dockerMountList(opts.claudeConfigMount).split('|').filter(Boolean).map((m) => `-v=${m}`)
     : [];
   return [
     'run', '-d',
@@ -349,8 +350,8 @@ export function buildWarmSandboxArgs(opts) {
     ...DEFAULT_FLAGS,
     ...isolationRuntimeArgs(opts.isolation ?? 'container'),
     `--network=${network}`,
-    `-v=${opts.workspaceMount}`,
-    `-v=${opts.agentSessionsMount}`,
+    `-v=${dockerMountSpec(opts.workspaceMount)}`,
+    `-v=${dockerMountSpec(opts.agentSessionsMount)}`,
     ...claudeMounts,
     opts.image,
     'node', '-e', 'setInterval(()=>{}, 60000)',
@@ -371,13 +372,37 @@ export function buildSandboxExecArgs(opts) {
   return ['exec', ...envArgs, opts.name, 'node', '/app/agent-run.mjs'];
 }
 
+/**
+ * Resolve the docker CLI executable and prefix args.
+ * Defaults to `docker`. Set `AEGIS_DOCKER_CMD` (e.g. `wsl -d Ubuntu-24.04 -- docker`
+ * on Windows/WSL2 where docker.exe over tcp://127.0.0.1:2375 drops attached
+ * stdout/stderr) to route container invocations through an unbuffered socket CLI.
+ * @param {string[]} dockerArgs
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {{cmd: string, args: string[]}}
+ */
+export function resolveDockerCommand(dockerArgs, env = process.env) {
+  const raw = (env.AEGIS_DOCKER_CMD || '').trim();
+  if (!raw) return { cmd: 'docker', args: dockerArgs };
+  let parts;
+  if (raw.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) parts = parsed.map(String);
+    } catch { /* fall back to whitespace split */ }
+  }
+  if (!parts) parts = raw.split(/\s+/).filter(Boolean);
+  return { cmd: parts[0], args: [...parts.slice(1), ...dockerArgs] };
+}
+
 async function runDocker(args, { stdio = ['ignore', 'pipe', 'pipe'] } = {}) {
   const { spawn } = await import('node:child_process');
+  const spec = resolveDockerCommand(args);
   return await new Promise((resolve) => {
     let stderr = '';
     let child;
     try {
-      child = spawn('docker', args, { stdio });
+      child = spawn(spec.cmd, spec.args, { stdio });
     } catch (e) {
       resolve({ ok: false, code: null, error: e.message });
       return;
@@ -430,5 +455,6 @@ export function createDockerWarmPool(opts = {}) {
 
 export async function spawnContainer(dockerArgs) {
   const { spawn } = await import('node:child_process');
-  return spawn('docker', dockerArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+  const spec = resolveDockerCommand(dockerArgs);
+  return spawn(spec.cmd, spec.args, { stdio: ['ignore', 'pipe', 'pipe'] });
 }
