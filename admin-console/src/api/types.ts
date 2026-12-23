@@ -51,12 +51,20 @@ export interface Workspace {
   datasource_id: string;
 }
 
+export interface NodeModel {
+  id: string;
+  name: string;
+}
+
 export interface NodeInfo {
   id: string;
   status: NodeStatus;
   region: string;
   last_heartbeat_at: string;
   active_runs: number;
+  labels?: string[];
+  models?: NodeModel[];
+  default_model?: string;
 }
 
 export interface AuditEvent {

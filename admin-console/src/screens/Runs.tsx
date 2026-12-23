@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { dispatchRun, listRuns } from '~/api/runs';
+import { listNodes } from '~/api/nodes';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
@@ -39,15 +40,28 @@ export default function Runs() {
     queryFn: listRuns,
     refetchInterval: 10_000,
   });
+  const { data: nodesData } = useQuery({
+    queryKey: ['nodes'],
+    queryFn: listNodes,
+    refetchInterval: 15_000,
+  });
 
   const [workspaceId, setWorkspaceId] = useState('ws_default');
   const [engine, setEngine] = useState('claude');
+  const [model, setModel] = useState('');
+  const [customModel, setCustomModel] = useState(false);
   const [profile, setProfile] = useState('readonly');
   const [budgetUsd, setBudgetUsd] = useState('1.5');
   const [sessionId, setSessionId] = useState('');
   const [taskId, setTaskId] = useState('');
   const [prompt, setPrompt] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+
+  const matchedNode = (nodesData?.items ?? []).find((n) =>
+    (n.labels ?? []).includes(`engine:${engine}`),
+  );
+  const availableModels = matchedNode?.models ?? [];
+  const defaultModel = matchedNode?.default_model ?? '';
 
   const create = useMutation({
     mutationFn: dispatchRun,
@@ -70,14 +84,26 @@ export default function Runs() {
       return;
     }
     const budget = parseFloat(budgetUsd);
+    const isOpencode = engine === 'opencode';
+    const wireEngine = isOpencode ? 'acp' : engine;
+    const runnerLabels =
+      engine === 'claude' || engine === 'agy' || engine === 'opencode'
+        ? [`engine:${engine}`]
+        : undefined;
+    const m = model.trim();
     create.mutate({
       workspace_id: workspaceId.trim() || 'ws_default',
-      engine,
+      engine: wireEngine,
       prompt: p,
+      ...(m ? { model: m } : {}),
       ...(profile ? { profile } : {}),
       ...(sessionId.trim() ? { session_id: sessionId.trim() } : {}),
       ...(taskId.trim() ? { task_id: taskId.trim() } : {}),
       ...(Number.isFinite(budget) && budget > 0 ? { budget_usd: budget } : {}),
+      ...(runnerLabels ? { runner_labels: runnerLabels } : {}),
+      ...(isOpencode
+        ? { context: { acp_preset: 'opencode', acp_flavor: 'opencode', ...(m ? { model: m } : {}) } }
+        : {}),
     });
   }
 
@@ -102,7 +128,7 @@ export default function Runs() {
             Fill sample analysis prompt
           </Button>
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-5 gap-2">
+        <div className="grid grid-cols-1 md:grid-cols-6 gap-2">
           <div>
             <Label htmlFor="run-ws" className="text-xs">Workspace</Label>
             <Input
@@ -116,15 +142,73 @@ export default function Runs() {
             <Label htmlFor="run-engine" className="text-xs">Engine</Label>
             <select
               id="run-engine"
-              className="flex h-10 w-full rounded-md border border-border bg-background px-3 text-sm"
+              className="flex h-10 w-full rounded-md border border-border bg-background px-2 text-sm"
               value={engine}
-              onChange={(e) => setEngine(e.target.value)}
+              onChange={(e) => {
+                setEngine(e.target.value);
+                setModel('');
+                setCustomModel(false);
+              }}
             >
               <option value="claude">claude</option>
+              <option value="agy">agy</option>
+              <option value="opencode">opencode (ACP)</option>
               <option value="codex">codex</option>
               <option value="deepseek">deepseek</option>
               <option value="mock">mock</option>
             </select>
+          </div>
+          <div>
+            <Label htmlFor="run-model" className="text-xs">
+              Model {availableModels.length > 0 ? `(${availableModels.length})` : '(optional)'}
+            </Label>
+            {availableModels.length > 0 && !customModel ? (
+              <select
+                id="run-model"
+                className="flex h-10 w-full rounded-md border border-border bg-background px-2 text-sm"
+                value={model}
+                onChange={(e) => {
+                  if (e.target.value === '__custom__') {
+                    setCustomModel(true);
+                    setModel('');
+                  } else {
+                    setModel(e.target.value);
+                  }
+                }}
+              >
+                <option value="">
+                  {defaultModel ? `default (${defaultModel})` : 'default'}
+                </option>
+                {availableModels.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+                <option value="__custom__">Custom…</option>
+              </select>
+            ) : (
+              <div className="flex gap-1">
+                <Input
+                  id="run-model"
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  placeholder={defaultModel || 'default'}
+                />
+                {availableModels.length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setCustomModel(false);
+                      setModel('');
+                    }}
+                  >
+                    List
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
           <div>
             <Label htmlFor="run-profile" className="text-xs">Profile</Label>

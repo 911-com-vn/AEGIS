@@ -8,11 +8,15 @@ export const getRun = (id: string) => apiFetch<RunSummary>(api('/runs/' + id));
 export interface DispatchRunInput {
   workspace_id: string;
   engine: string;
+  model?: string;
+  reasoning_level?: string;
   prompt: string;
   profile?: string;
   session_id?: string;
   task_id?: string;
   budget_usd?: number;
+  runner_labels?: string[];
+  context?: Record<string, unknown>;
 }
 
 export interface DispatchRunResponse {
