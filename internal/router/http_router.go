@@ -147,8 +147,11 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 			// means "no ceiling recorded", which is not the same as "unlimited"
 			// enforcement - unbudgeted tasks simply cannot be charged.
 			BudgetUSD float64 `json:"budget_usd,omitempty"`
-			Engine    string  `json:"engine,omitempty"` // coding agent: claude|codex|agy
-			SessionID string  `json:"session_id,omitempty"`
+			Engine         string   `json:"engine,omitempty"` // coding agent: claude|codex|agy|acp
+			Model          string   `json:"model,omitempty"`
+			ReasoningLevel string   `json:"reasoning_level,omitempty"`
+			SessionID      string   `json:"session_id,omitempty"`
+			RunnerLabels   []string `json:"runner_labels,omitempty"`
 		}
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(fiber.StatusBadRequest).SendString(`{"error":"invalid body"}`)
@@ -260,11 +263,14 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 			RunID:     runID,
 			Lane:      string(lane),
 			Prompt:    body.Prompt,
-			Engine:    body.Engine,
-			SessionID: body.SessionID,
+			Engine:         body.Engine,
+			Model:          body.Model,
+			ReasoningLevel: body.ReasoningLevel,
+			SessionID:      body.SessionID,
 			// F17 §8.1: profile used to be parsed then silently dropped.
-			Profile: body.Profile,
-			Context: ctxMap,
+			Profile:      body.Profile,
+			RunnerLabels: cluster.SanitizeLabels(body.RunnerLabels),
+			Context:      ctxMap,
 		}
 		if p, ok := auth.PrincipalFrom(c); ok {
 			task.DeptID = p.DeptID

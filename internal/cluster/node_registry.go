@@ -14,6 +14,50 @@ import (
 // MaxRunnerLabels bounds a node's advertised label set (F17 §8.1 / W13).
 const MaxRunnerLabels = 64
 
+// MaxNodeModels bounds a node's advertised model list (F17-Δ3 ACP discovery).
+const MaxNodeModels = 128
+
+// NodeModel describes one selectable model advertised by a node (e.g. via ACP
+// `session/new` configOptions).
+type NodeModel struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// SanitizeModels trims, dedupes and bounds model entries sent over the tunnel.
+func SanitizeModels(models []NodeModel) []NodeModel {
+	if len(models) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(models))
+	out := make([]NodeModel, 0, len(models))
+	for _, m := range models {
+		id := strings.TrimSpace(m.ID)
+		if id == "" || len(id) > 128 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		name := strings.TrimSpace(m.Name)
+		if name == "" {
+			name = id
+		}
+		if len(name) > 160 {
+			name = name[:160]
+		}
+		out = append(out, NodeModel{ID: id, Name: name})
+		if len(out) >= MaxNodeModels {
+			break
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 // reRunnerLabel accepts safe label tokens such as "linux", "docker",
 // "gpu:a100" or the W13 isolation markers "isolation:gvisor"/"isolation:microvm".
 var reRunnerLabel = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,63}$`)
@@ -28,7 +72,9 @@ type NodeStatus struct {
 	Active       bool      `json:"active"`               // F9.1 standby; false = do not dispatch
 	// Labels are the node's advertised runner labels (F17 §8.1 / W13),
 	// e.g. ["linux","docker","isolation:gvisor"]. PickNodeFor subset-matches them.
-	Labels       []string  `json:"labels,omitempty"`
+	Labels       []string    `json:"labels,omitempty"`
+	Models       []NodeModel `json:"models,omitempty"`
+	DefaultModel string      `json:"default_model,omitempty"`
 }
 
 // SanitizeLabels trims, lowercases, dedupes and bounds runner labels. Invalid
@@ -117,6 +163,27 @@ func (r *Registry) Register(nodeID string, now time.Time) {
 	}
 	s.Online = true
 	s.LastHeartbeat = now
+	r.nodes[nodeID] = s
+}
+
+// SetModels stores a node's sanitized advertised model catalog (F17-Δ3).
+func (r *Registry) SetModels(nodeID string, models []NodeModel, defaultModel string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.nodes[nodeID]
+	if !ok {
+		return
+	}
+	if clean := SanitizeModels(models); len(clean) > 0 {
+		s.Models = clean
+	}
+	def := strings.TrimSpace(defaultModel)
+	if len(def) > 128 {
+		def = def[:128]
+	}
+	if def != "" {
+		s.DefaultModel = def
+	}
 	r.nodes[nodeID] = s
 }
 

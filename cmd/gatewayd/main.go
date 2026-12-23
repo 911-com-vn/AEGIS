@@ -624,6 +624,9 @@ func main() {
 				"region":            "local",
 				"last_heartbeat_at": n.LastHeartbeat.UTC().Format(time.RFC3339Nano),
 				"active_runs":       n.ActiveLoad,
+				"labels":            n.Labels,
+				"models":            n.Models,
+				"default_model":     n.DefaultModel,
 			})
 		}
 		return c.JSON(fiber.Map{"items": items})
