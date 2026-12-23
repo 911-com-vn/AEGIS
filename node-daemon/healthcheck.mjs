@@ -8,12 +8,13 @@
 // proved. Dependency probes are TCP-level (liveness) and gated by whether the
 // deployment uses them:
 //   - NATS is ALWAYS probed (the daemon cannot run without its bus).
-//   - Redis is probed only when AEGIS_REDIS_URL is set (gateway/queue).
-//   - Postgres is probed only when AEGIS_PG_URL is set (gateway ledger).
+//   - Redis is probed only when AEGIS_REDIS_ADDR is set (gateway/queue).
+//   - Postgres is probed only when AEGIS_PG_DSN is set (gateway ledger).
 
 import { existsSync, statSync } from 'node:fs';
 import { connect as tcpConnect } from 'node:net';
 import { verifyStagingReadability } from './claude_staging.mjs';
+import { redisTarget, postgresTarget } from './addr_target.mjs';
 
 const CRLF = String.fromCharCode(13, 10);
 
@@ -77,10 +78,19 @@ await run('nats-reachable', async () => {
 });
 
 // 4. Redis, when configured, must answer PING.
-if (process.env.AEGIS_REDIS_URL) {
+//
+// The Redis address means "host:port" everywhere in AEGIS — asynq's
+// RedisClientOpt.Addr, the budget cycle detector, the automation
+// occurrence locker — so that is what this probes. A redis:// URL is also
+// accepted, for a deployment whose Redis requires a password.
+//
+// This used to read AEGIS_REDIS_URL and parse it with new URL(): a
+// variable nothing else in the system reads. Setting the documented
+// AEGIS_REDIS_ADDR therefore left this check silently skipped, and
+// setting AEGIS_REDIS_URL made the parse throw.
+if (process.env.AEGIS_REDIS_ADDR) {
   await run('redis-reachable', async () => {
-    const u = new URL(process.env.AEGIS_REDIS_URL);
-    const host = u.hostname; const port = u.port || '6379';
+    const { host, port } = redisTarget(process.env.AEGIS_REDIS_ADDR);
     const err = await tcpProbe(host, port, 'PING' + CRLF, /\+PONG/);
     return err
       ? { problems: ['Redis at ' + host + ':' + port + ' did not answer PING (' + err + ')'] }
@@ -88,11 +98,9 @@ if (process.env.AEGIS_REDIS_URL) {
   });
 }
 
-// 5. Postgres, when configured, must accept a TCP connection.
-if (process.env.AEGIS_PG_URL) {
+if (process.env.AEGIS_PG_DSN) {
   await run('postgres-reachable', async () => {
-    const u = new URL(process.env.AEGIS_PG_URL.replace('postgres://', 'postgresql://'));
-    const host = u.hostname; const port = u.port || '5432';
+    const { host, port } = postgresTarget(process.env.AEGIS_PG_DSN);
     const err = await tcpProbe(host, port, null, null);
     return err
       ? { problems: ['Postgres at ' + host + ':' + port + ' did not accept a connection (' + err + ')'] }
