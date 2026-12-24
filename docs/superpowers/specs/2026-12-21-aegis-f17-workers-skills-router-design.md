@@ -1,7 +1,7 @@
 # F17 — Workers + Skills + Model Router (AEGIS Software Factory)
 
-> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-24.11` · **Impl-Rev:** `2026-12-24.11 (v1 + Δ1–Δ15 — 200/200 OpenBot+Orca)` · **Phase:** F17
-> **✅ Deltas đã implement:** `F17-Δ1–Δ10` + Wave 6 (`#1`–`#100`) · **`F17-Δ11`–`F17-Δ15` Waves A–E UI & System (`#101`–`#200`, §23).**
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-24.16` · **Impl-Rev:** `2026-12-24.16 (v1 + Δ1–Δ20 — 300/300 OpenBot+Orca)` · **Phase:** F17
+> **✅ Deltas đã implement:** `F17-Δ1–Δ10` + Wave 6 (`#1`–`#100`) · `F17-Δ11`–`F17-Δ15` Waves A–E (`#101`–`#200`, §23) · **`F17-Δ16`–`F17-Δ20` Waves F–J (`#201`–`#300`, §24).**
 > **Contract anchor:** [2026-12-21-aegis-software-factory-spec-index.md](2026-12-21-aegis-software-factory-spec-index.md) — D1–D7, §3.2, §3.6–3.10.
 > **Phụ thuộc:** F15 (definition + snapshot + validate), F16 (work item, blueprint, stage dispatch). **Migration:** `db/migrations/0018_worker_runtime.sql`.
 > **Chuẩn ngoài:** Open Factory Spec v0.2.0 (OFS) §2, §4, §5.2 + `schemas/worker.schema.json`; Agent Skills `SKILL.md`; Warp `routers/<name>.yaml`.
@@ -548,3 +548,11 @@ Nguồn tham chiếu: `openbot-hub/openbot` (`docs/routines.md`, `docs/hosted-se
 - **Wave C (`F17-Δ13`, 16 System P0 + `0025`):** `0025_ui_system_next_100.sql` (applied Postgres), `released_schemas_test.go`, `fence_broker.go`, `retention.go`, `card_scrub.go`, `channel_scope.go`, `coalesced_passes.mjs`, `atomic_json.mjs`, `captcha_guard.mjs`, `origin_guard.mjs`, `instance_lock.mjs` (live `daemon.mjs`), `lifecycle_gate.mjs` (live `daemon.mjs`), `machine_metrics.mjs` (live `daemon.mjs`), `cli_update_check.mjs`, `workspace_sandbox_guard.mjs`, `agy_turn_usage.mjs`.
 - **Wave D (`F17-Δ14`, 18 System P1):** `relay_ha_wave_d.go`, `storage_wave_d.go`, `docs/runbooks/truth-object-restore.md`, `system_guards_wave_d.mjs`, `provider_internals_wave_d.go`.
 - **Wave E (`F17-Δ15`, 16 System P2/P3):** `wave_e_system.go`, `docs/runbooks/local-sqlite-tuning.md`, `system_wave_e.mjs`, `template_validator.go`.
+
+## 24. Orca + OpenBot UI & System Waves F–J — `F17-Δ16` .. `F17-Δ20` (`#201`–`#300`, `2026-12-24.16`)
+
+- **Wave F (`F17-Δ16`, 20 UI P0/P1):** composed `quick_open.ts` + gutter/focus (`AppShell.tsx`), `DelayedLoadingStatus.tsx`, `ConfirmDialog.tsx`, `MenuItemBlockedReason.tsx` (`Runs.tsx`), `ChartSize.tsx` (`FactoryMetrics.tsx`), `NativeChatRecoveryBanner.tsx` (`RunDetail.tsx`), `SetupGuidePanel.tsx` (`System.tsx`), `useStatusAnnouncement.tsx`, `useSidebarResize.ts`, `queryClient.ts` pause polling, `recent_input.ts` (`↑` recall), `wave_f_primitives.ts`.
+- **Wave G (`F17-Δ17`, 30 UI Charts/I18n/Flows):** `RadialProgress.tsx` (live `Nodes.tsx`), `chart_format.ts` (live `System.tsx`), `WaveGCharts.tsx`, `wave_g_ui.ts` (vim `j`/`k` in `QuickOpen`, `dir="auto"` in `EventStream`), `i18n/messages.ts` (`en`/`vi`).
+- **Wave H (`F17-Δ18`, 21 System P0):** `async_io_probe.mjs` (live `daemon.mjs`), `bounded_log_writer.mjs` (live `daemon.mjs`), `acp.mjs` safe stdin & optional `skipOversized`, `etag_middleware.go` (live Weak ETag `304`), `support_bundle.go` (live `/api/v1/system/support-bundle` + button in `System.tsx`), `concurrency_wave_h.mjs`, `priority_semaphore.go`, `db_scrub_compact.go`, `provider_fakes/conformance.mjs`, `release-upgrade-safety.md`, `test-antipatterns-and-perf-contracts.md`.
+- **Wave I (`F17-Δ19`, 19 System P1 + `0026`):** `0026_ops_runtime_201_300.sql` (applied Postgres), `released_schemas_test.go`, `agent_notifications.go` (live `/api/v1/agents/:agentId/notifications`), `relay_trace_wave_i.go`, `db_replay_wave_i.go`, `workflow_dag.go`, `settings_reconcile.go`, `concurrency_wave_i.mjs`.
+- **Wave J (`F17-Δ20`, 10 System P2/P3):** `system_wave_j.mjs`, `wave_j_system.go`, `docs/runbooks/telemetry-cutover-gates.sql`.

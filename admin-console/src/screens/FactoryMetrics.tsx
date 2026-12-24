@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
 import { getFactoryMetrics } from '~/api/metrics';
 import { Badge } from '~/components/ui/badge';
+import { ChartSize } from '~/components/ChartSize';
 
 const GROUPS = [
   'spend', 'efficiency', 'productivity', 'scorers', 'autonomy', 'adoption', 'self_improvement',
@@ -54,7 +55,8 @@ export default function FactoryMetrics() {
           </Badge>
         ))}
       </div>
-      <div className="rounded-md border border-border overflow-hidden">
+      <ChartSize className="rounded-md border border-border overflow-x-auto">
+        {() => (
         <table className="w-full text-sm">
           <thead className="bg-muted/50">
             <tr><th className="text-left p-2">Metric</th><th className="text-left p-2">Value</th></tr>
@@ -68,7 +70,8 @@ export default function FactoryMetrics() {
             ))}
           </tbody>
         </table>
-      </div>
+        )}
+      </ChartSize>
       {notes.length > 0 && (
         <p className="mt-3 text-xs text-muted-foreground">Coverage: {notes.join(', ')}</p>
       )}

@@ -34,7 +34,32 @@ type SystemWiringDeps struct {
 }
 
 func RegisterSystemWiringRoutes(app *fiber.App, idp auth.IdentityProvider, d SystemWiringDeps) {
+	// F17-Δ18 #269: Weak ETag conditional read (304 Not Modified) for hot read routes.
+	app.Use(WeakETagMiddleware("/api/v1/nodes", "/api/v1/system/capabilities", "/api/v1/models/pricing"))
 	api := app.Group("/api/v1", auth.RequireBearerHandler(idp))
+
+	// F17-Δ18 #286: Redacted, byte-bounded diagnostic support bundle.
+	api.Get("/system/support-bundle", func(c fiber.Ctx) error {
+		return handleSupportBundle(c, d)
+	})
+
+	// F17-Δ19 #300: Per-agent notification levels (in-memory store backed by migration 0026 schema).
+	notifLevels := NewAgentNotificationLevelStore()
+	api.Get("/agents/:agentId/notifications", func(c fiber.Ctx) error {
+		id := c.Params("agentId")
+		return c.JSON(fiber.Map{"agent_id": id, "level": notifLevels.Get(id)})
+	})
+	api.Put("/agents/:agentId/notifications", func(c fiber.Ctx) error {
+		id := c.Params("agentId")
+		var body struct {
+			Level string `json:"level"`
+		}
+		if err := c.Bind().Body(&body); err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		}
+		level := notifLevels.Set(id, body.Level)
+		return c.JSON(fiber.Map{"agent_id": id, "level": level})
+	})
 
 	// Capabilities & live policy summary
 	api.Get("/system/capabilities", func(c fiber.Ctx) error {

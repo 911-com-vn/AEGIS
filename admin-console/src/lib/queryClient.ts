@@ -15,6 +15,13 @@ export const queryClient = new QueryClient({
         return failureCount < 2;
       },
       refetchOnWindowFocus: false,
+      // F17-Δ16 #232: Pause polling when the browser tab is hidden.
+      refetchIntervalInBackground: false,
     },
   },
 });
+
+export function isDocumentVisible(): boolean {
+  if (typeof document === 'undefined') return true;
+  return document.visibilityState !== 'hidden';
+}

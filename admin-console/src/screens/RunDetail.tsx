@@ -6,6 +6,8 @@ import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { EventStream } from '~/components/EventStream';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
+import { NativeChatRecoveryBanner } from '~/components/NativeChatRecoveryBanner';
+import { DelayedLoadingStatus } from '~/components/DelayedLoadingStatus';
 
 function formatStarted(iso?: string): string {
   if (!iso) return '—';
@@ -39,8 +41,9 @@ export default function RunDetail() {
         <Link to="/admin/runs" className="text-sm text-muted-foreground underline">← Runs</Link>
         <h1 className="text-2xl font-semibold mt-1">Run <code>{id}</code></h1>
       </div>
-      {isLoading ? <p className="text-muted-foreground">Loading…</p> : null}
+      {isLoading ? <DelayedLoadingStatus loading label="Loading run…" /> : null}
       {error ? <QueryErrorBanner resource="run" error={error} /> : null}
+      {data ? <NativeChatRecoveryBanner status={data.status} runId={id} /> : null}
       {data ? (
         <div className="rounded-md border border-border p-4 text-sm space-y-1">
           <div><span className="text-muted-foreground">Workspace:</span> {data.workspace_id || '—'}</div>

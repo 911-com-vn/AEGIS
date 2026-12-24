@@ -4,6 +4,7 @@ import { isNoNode, selectActiveNode } from '~/api/node-selection';
 import { Badge } from '~/components/ui/badge';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { HostRuntimeBadge } from '~/components/HostRuntimeBadge';
+import { RadialProgress } from '~/components/RadialProgress';
 import type { NodeStatus } from '~/api/types';
 
 function NodeStatusBadge({ status }: { status: NodeStatus }) {
@@ -74,7 +75,7 @@ export default function Nodes() {
                   {n.models?.length ?? 0}
                 </td>
                 <td className="px-3 py-2">{n.region}</td>
-                <td className="px-3 py-2">{n.active_runs}</td>
+                <td className="px-3 py-2"><RadialProgress value={n.active_runs} max={10} /></td>
                 <td className="px-3 py-2 text-muted-foreground text-xs">{ageOf(n.last_heartbeat_at)}</td>
               </tr>
             ))}

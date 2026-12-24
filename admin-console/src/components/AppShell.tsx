@@ -4,22 +4,25 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuthEmail, useToken, clearAuth } from '~/auth/useAuth';
 import { getAttention } from '~/api/runs';
 import { listNodes } from '~/api/nodes';
-import { fuzzyScore } from '~/lib/quick_open';
+import { fuzzyScore, composedCommandScore, type CommandCandidate } from '~/lib/quick_open';
 import { Button } from '~/components/ui/button';
 import { ErrorBoundary } from '~/components/ErrorBoundary';
 import { StatusBar } from '~/components/StatusBar';
 import { ShortcutKeyCombo } from '~/components/ShortcutKeyCombo';
 import { DynamicIsland } from '~/components/DynamicIsland';
+import { useStatusAnnouncement } from '~/hooks/useStatusAnnouncement';
+import { useSidebarResize } from '~/hooks/useSidebarResize';
+import { nextVimIndex } from '~/lib/wave_g_ui';
 
-const NAV: { to: string; label: string }[] = [
-  { to: '/admin/approvals', label: 'Approvals' },
-  { to: '/admin/runs', label: 'Runs' },
-  { to: '/admin/factories', label: 'Factories' },
-  { to: '/admin/principals', label: 'Principals' },
-  { to: '/admin/workspaces', label: 'Workspaces' },
-  { to: '/admin/nodes', label: 'Nodes' },
-  { to: '/admin/audit', label: 'Audit' },
-  { to: '/admin/system', label: 'System' },
+const NAV: CommandCandidate[] = [
+  { to: '/admin/approvals', label: 'Approvals', category: 'screen', aliases: ['approve', 'risk', 'pending'] },
+  { to: '/admin/runs', label: 'Runs', category: 'screen', aliases: ['dispatch', 'jobs', 'stream'] },
+  { to: '/admin/factories', label: 'Factories', category: 'screen', aliases: ['metrics', 'improvements'] },
+  { to: '/admin/principals', label: 'Principals', category: 'screen', aliases: ['users', 'agents', 'iam'] },
+  { to: '/admin/workspaces', label: 'Workspaces', category: 'screen', aliases: ['apps', 'projects'] },
+  { to: '/admin/nodes', label: 'Nodes', category: 'screen', aliases: ['workers', 'hosts', 'models'] },
+  { to: '/admin/audit', label: 'Audit', category: 'screen', aliases: ['ledger', 'history', 'logs'] },
+  { to: '/admin/system', label: 'System', category: 'screen', aliases: ['settings', 'pricing', 'telemetry', 'support'] },
 ];
 
 function AttentionBadge({ count }: { count: number }) {
@@ -34,17 +37,37 @@ function AttentionBadge({ count }: { count: number }) {
   );
 }
 
-function QuickOpenPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+function QuickOpenPalette({
+  open,
+  onClose,
+  onNavigate,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onNavigate?: (path: string, label: string) => void;
+}) {
   const [query, setQuery] = useState('');
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [recent, setRecent] = useState<string[]>([]);
   const navigate = useNavigate();
   const matches = useMemo(
     () =>
-      NAV.map((n) => ({ ...n, score: fuzzyScore(query, n.label) }))
+      NAV.map((n) => ({ ...n, score: composedCommandScore(query, n, recent) || fuzzyScore(query, n.label) }))
         .filter((n) => n.score > 0)
         .sort((a, b) => b.score - a.score),
-    [query],
+    [query, recent],
   );
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [query, open]);
   if (!open) return null;
+  const pick = (m: CommandCandidate) => {
+    setRecent((prev) => [m.to, ...prev.filter((p) => p !== m.to)].slice(0, 6));
+    navigate(m.to);
+    onNavigate?.(m.to, m.label);
+    setQuery('');
+    onClose();
+  };
   return (
     <div
       role="dialog"
@@ -64,27 +87,41 @@ function QuickOpenPalette({ open, onClose }: { open: boolean; onClose: () => voi
           placeholder="Jump to screen… (Esc to close)"
           className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
           onKeyDown={(e) => {
-            if (e.key === 'Escape') onClose();
-            if (e.key === 'Enter' && matches[0]) {
-              navigate(matches[0].to);
-              setQuery('');
+            if (e.key === 'Escape') {
               onClose();
+            } else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setActiveIdx((i) => (matches.length ? (i + 1) % matches.length : 0));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setActiveIdx((i) => (matches.length ? (i - 1 + matches.length) % matches.length : 0));
+            } else if (e.key === 'Enter' && matches[activeIdx]) {
+              pick(matches[activeIdx]);
+            } else if (!query) {
+              const vimNext = nextVimIndex(e.key, activeIdx, matches.length);
+              if (vimNext !== null) {
+                e.preventDefault();
+                setActiveIdx(vimNext);
+              }
             }
           }}
         />
         <div className="space-y-1">
-          {matches.map((m) => (
+          {matches.map((m, idx) => (
             <button
               key={m.to}
               type="button"
-              className="w-full text-left rounded-md px-3 py-2 text-sm hover:bg-muted"
-              onClick={() => {
-                navigate(m.to);
-                setQuery('');
-                onClose();
-              }}
+              className={`w-full flex items-center justify-between text-left rounded-md px-3 py-2 text-sm hover:bg-muted ${idx === activeIdx ? 'bg-muted font-medium' : ''}`}
+              onMouseEnter={() => setActiveIdx(idx)}
+              onClick={() => pick(m)}
             >
-              {m.label}
+              <span className="flex items-center gap-2">
+                <span className="inline-block w-4 text-center text-xs text-muted-foreground font-mono">
+                  {m.label[0]}
+                </span>
+                <span>{m.label}</span>
+              </span>
+              <span className="text-[11px] font-mono text-muted-foreground">{m.to}</span>
             </button>
           ))}
         </div>
@@ -115,6 +152,8 @@ function AuthenticatedShell({ token }: { token: string }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [quickOpen, setQuickOpen] = useState(false);
+  const { announce, liveRegion } = useStatusAnnouncement();
+  const { width: sidebarWidth, startResize } = useSidebarResize();
 
   const { data: attention } = useQuery({
     queryKey: ['attention'],
@@ -149,7 +188,11 @@ function AuthenticatedShell({ token }: { token: string }) {
 
   return (
     <div className="h-screen overflow-hidden flex flex-col" style={{ backgroundColor: 'var(--shell-frame)' }}>
-      <div className="flex-1 grid grid-cols-[14rem_1fr] min-h-0">
+      {liveRegion}
+      <div
+        className="flex-1 grid min-h-0"
+        style={{ gridTemplateColumns: `${sidebarWidth}px 4px minmax(0, 1fr)` }}
+      >
         <aside className="border-r border-border p-4 space-y-1 overflow-y-auto">
           <Link to="/admin/approvals" className="flex items-center justify-between text-lg font-semibold mb-4">
             <span>AEGIS Admin</span>
@@ -189,6 +232,16 @@ function AuthenticatedShell({ token }: { token: string }) {
             </Button>
           </div>
         </aside>
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          className="cursor-col-resize hover:bg-primary/30 transition-colors"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            startResize(e.clientX);
+          }}
+        />
         <main className="p-4 min-w-0 overflow-y-auto">
           <div
             className="min-h-full border border-border bg-background p-6"
@@ -202,7 +255,11 @@ function AuthenticatedShell({ token }: { token: string }) {
       </div>
       <DynamicIsland activeRuns={activeRuns} onClick={() => navigate('/admin/runs')} />
       <StatusBar attentionCount={totalAttention} route={location.pathname} online />
-      <QuickOpenPalette open={quickOpen} onClose={() => setQuickOpen(false)} />
+      <QuickOpenPalette
+        open={quickOpen}
+        onClose={() => setQuickOpen(false)}
+        onNavigate={(_path, label) => announce(`Navigated to ${label}`)}
+      />
     </div>
   );
 }

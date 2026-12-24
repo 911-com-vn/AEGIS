@@ -1,10 +1,15 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { getModelPricing, getSystemCapabilities } from '~/api/system';
+import { getModelPricing, getSupportBundle, getSystemCapabilities } from '~/api/system';
+import { listNodes } from '~/api/nodes';
 import { Badge } from '~/components/ui/badge';
+import { Button } from '~/components/ui/button';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { SettingsGroup, SettingsRow } from '~/components/SettingsGroup';
 import { SecuritySurface } from '~/components/SecuritySurface';
 import { ErrorReference } from '~/components/ErrorReference';
+import { SetupGuidePanel } from '~/components/SetupGuidePanel';
+import { formatUSD } from '~/lib/chart_format';
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`;
@@ -27,6 +32,33 @@ export default function System() {
     queryFn: getModelPricing,
     staleTime: 60_000,
   });
+  const nodesQuery = useQuery({
+    queryKey: ['nodes'],
+    queryFn: listNodes,
+    staleTime: 10_000,
+  });
+  const [bundleBusy, setBundleBusy] = useState(false);
+  const [bundleMsg, setBundleMsg] = useState<string | null>(null);
+
+  async function onDownloadBundle() {
+    setBundleBusy(true);
+    setBundleMsg(null);
+    try {
+      const bundle = await getSupportBundle();
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `aegis-support-bundle-${Date.now()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setBundleMsg(`Bundle downloaded (${blob.size} bytes, redacted).`);
+    } catch (e) {
+      setBundleMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBundleBusy(false);
+    }
+  }
 
   if (capsQuery.isLoading) return <p className="text-muted-foreground">Loading system status…</p>;
   if (capsQuery.error) return <QueryErrorBanner resource="system capabilities" error={capsQuery.error} />;
@@ -35,12 +67,22 @@ export default function System() {
   const pricing = pricingQuery.data;
   const pricingEntries = Object.entries(pricing?.models ?? {}).sort(([a], [b]) => a.localeCompare(b));
 
+  const activeNodeCount = (nodesQuery.data?.items ?? []).filter((n) => n.status === 'active').length;
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <h1 className="text-2xl font-semibold">System</h1>
-        <ErrorReference category="GATEWAY" code={`ws-restart-${caps.ws_close_restart}`} />
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button size="sm" variant="outline" disabled={bundleBusy} onClick={() => void onDownloadBundle()}>
+            {bundleBusy ? 'Bundling…' : 'Support bundle'}
+          </Button>
+          <ErrorReference category="GATEWAY" code={`ws-restart-${caps.ws_close_restart}`} />
+        </div>
       </div>
+      {bundleMsg ? <p className="text-xs text-muted-foreground">{bundleMsg}</p> : null}
+
+      <SetupGuidePanel caps={caps} activeNodeCount={activeNodeCount} />
 
       <SecuritySurface title="Security & Telemetry Policy" className="max-w-[720px]">
         <p className="text-xs text-muted-foreground">
@@ -124,8 +166,8 @@ export default function System() {
                   <tr key={id} className="border-t">
                     <td className="px-3 py-2 font-mono text-xs">{id}</td>
                     <td className="px-3 py-2"><Badge variant="outline">{entry.tier}</Badge></td>
-                    <td className="px-3 py-2 text-xs font-mono">${entry.input_per_1m.toFixed(2)}</td>
-                    <td className="px-3 py-2 text-xs font-mono">${entry.output_per_1m.toFixed(2)}</td>
+                    <td className="px-3 py-2 text-xs font-mono">{formatUSD(entry.input_per_1m)}</td>
+                    <td className="px-3 py-2 text-xs font-mono">{formatUSD(entry.output_per_1m)}</td>
                   </tr>
                 ))}
               </tbody>

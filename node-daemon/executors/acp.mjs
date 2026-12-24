@@ -124,10 +124,11 @@ export function mapACPUpdate(update, opts = {}) {
   return [];
 }
 
+// F17-Δ18 #274: Safe stdin write handling destroyed/writable/EPIPE errors.
 function sendJson(child, obj) {
-  if (!child?.stdin || child.stdin.destroyed) return false;
+  if (!child?.stdin || child.stdin.destroyed || child.stdin.writableEnded) return false;
   try {
-    child.stdin.write(JSON.stringify(obj) + '\n');
+    child.stdin.write(JSON.stringify(obj) + '\n', () => {});
     return true;
   } catch {
     return false;
@@ -346,6 +347,10 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
       buf = buf.slice(nl + 1);
       if (!line) continue;
       if (Buffer.byteLength(line, 'utf8') > maxLineBytes) {
+        if (opts.skipOversized) {
+          onEvent?.({ type: 'diagnostic', category: 'oversized_record', bytes: Buffer.byteLength(line, 'utf8') });
+          continue;
+        }
         fail(`acp: stdout line exceeded maxLineBytes (${maxLineBytes})`);
         return;
       }

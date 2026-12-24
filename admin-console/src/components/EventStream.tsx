@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { EventDedup } from '~/lib/event-dedup';
+import { detectTextDirection } from '~/lib/wave_g_ui';
 
 export interface SSEEvent {
   seq?: number;
@@ -169,7 +170,10 @@ export function EventStream({ url, onEvent }: EventStreamProps) {
           <div key={e.seq ?? i} className="border-b border-border/40 py-1.5">
             <span className="text-muted-foreground">{formatTime(e)}</span>{' '}
             <span className="font-semibold text-foreground">{e.type}</span>
-            <pre className="ml-4 whitespace-pre-wrap break-words text-muted-foreground">
+            <pre
+              dir={detectTextDirection(renderEventBody(e))}
+              className="ml-4 whitespace-pre-wrap break-words text-muted-foreground"
+            >
               {renderEventBody(e)}
             </pre>
           </div>

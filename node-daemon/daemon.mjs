@@ -37,6 +37,8 @@ import { attachTransportMarker } from './relay_markers.mjs';
 import { acquireInstanceLock } from './instance_lock.mjs';
 import { createLifecycleGate } from './lifecycle_gate.mjs';
 import { sampleMachineMetrics } from './machine_metrics.mjs';
+import { createDaemonAsyncIoProbe } from './async_io_probe.mjs';
+import { createBoundedLogWriter } from './bounded_log_writer.mjs';
 import {
   buildAgentRunArgs,
   buildSandboxExecArgs,
@@ -210,6 +212,23 @@ const initPromise = (async () => {
   console.log(`aegis-node: workspace kind=${wsInfo.kind}`);
   const hbPath = join(process.env.AEGIS_AGENT_SESSIONS || tmpdir(), `heartbeat-${argv['node-id']}.json`);
   startHeartbeatLoop({ filePath: hbPath, intervalMs: 30_000 });
+  const daemonLog = createBoundedLogWriter(
+    join(process.env.AEGIS_AGENT_SESSIONS || tmpdir(), `daemon-${argv['node-id']}.log`),
+    { maxBytes: 2 * 1024 * 1024 },
+  );
+  daemonLog.write(`[${new Date().toISOString()}] startup node=${argv['node-id']} workspace=${wsInfo.kind}`);
+  const asyncIoProbe = createDaemonAsyncIoProbe({
+    targetPath: process.execPath,
+    deadlineMs: 5_000,
+    successCacheMs: 30_000,
+    onTransition: (event, info) => {
+      daemonLog.write(`[${new Date().toISOString()}] ${event} elapsedMs=${info.elapsedMs}`);
+      console.warn(`aegis-node: ${event} elapsedMs=${info.elapsedMs}`);
+    },
+  });
+  void asyncIoProbe.probe();
+  const asyncIoTimer = setInterval(() => { void asyncIoProbe.probe(); }, 30_000);
+  if (typeof asyncIoTimer.unref === 'function') asyncIoTimer.unref();
   const lockPath = join(process.env.AEGIS_AGENT_SESSIONS || tmpdir(), `lock-${argv['node-id']}.json`);
   const instLock = acquireInstanceLock(lockPath, { nodeId: argv['node-id'] });
   if (!instLock.ok) {

@@ -35,3 +35,6 @@ export const getSystemCapabilities = () =>
 
 export const getModelPricing = () =>
   apiFetch<ModelPricingResponse>(api('/models/pricing'));
+
+export const getSupportBundle = () =>
+  apiFetch<Record<string, unknown>>(api('/system/support-bundle'));

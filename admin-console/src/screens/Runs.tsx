@@ -9,6 +9,9 @@ import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
 import { EmptyState } from '~/components/EmptyState';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
+import { MenuItemBlockedReason } from '~/components/MenuItemBlockedReason';
+import { DelayedLoadingStatus } from '~/components/DelayedLoadingStatus';
+import { loadRecentInputs, pushRecentInput } from '~/lib/recent_input';
 import type { RunStatus } from '~/api/types';
 
 function StatusBadge({ status }: { status: RunStatus }) {
@@ -94,6 +97,7 @@ export default function Runs() {
         ? [`engine:${engine}`]
         : undefined;
     const m = model.trim();
+    pushRecentInput(`${workspaceId.trim() || 'ws_default'}:${engine}`, p);
     create.mutate({
       workspace_id: workspaceId.trim() || 'ws_default',
       engine: wireEngine,
@@ -232,6 +236,9 @@ export default function Runs() {
               </option>
               <option value="">unrestricted</option>
             </select>
+            <MenuItemBlockedReason
+              reason={!supportsReadonly ? 'ACP/Codex node runs unrestricted only.' : undefined}
+            />
           </div>
           <div>
             <Label htmlFor="run-budget" className="text-xs">Budget (USD)</Label>
@@ -263,7 +270,16 @@ export default function Runs() {
               className="flex w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
-              placeholder="Describe a multi-step analysis or coding task for the agent…"
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowUp' && !prompt.trim()) {
+                  const recent = loadRecentInputs(`${workspaceId.trim() || 'ws_default'}:${engine}`);
+                  if (recent[0]) {
+                    e.preventDefault();
+                    setPrompt(recent[0]);
+                  }
+                }
+              }}
+              placeholder="Describe a multi-step analysis or coding task… (↑ recalls last prompt)"
             />
           </div>
           <div className="space-y-2">
@@ -287,7 +303,7 @@ export default function Runs() {
       </form>
 
       {isLoading ? (
-        <p className="text-muted-foreground">Loading runs…</p>
+        <DelayedLoadingStatus loading label="Loading runs…" />
       ) : error ? (
         <QueryErrorBanner resource="runs" error={error} />
       ) : items.length === 0 ? (
