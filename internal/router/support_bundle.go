@@ -2,6 +2,7 @@ package router
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -9,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/metrics"
+	"github.com/aegis/aegis/internal/redact"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -72,7 +75,18 @@ func handleSupportBundle(c fiber.Ctx, d SystemWiringDeps) error {
 		bundle.SessionFiles = nil
 		raw, _ = json.Marshal(bundle)
 	}
+	// F17-Δ13 #173: Always pass diagnostic bundle through payment-card scrubber.
+	clean := redact.ScrubPaymentCards(string(raw))
+	if d.OpsDB != nil {
+		p, _ := auth.PrincipalFrom(c)
+		actor := p.ID
+		if actor == "" {
+			actor = "unknown"
+		}
+		bundleID := fmt.Sprintf("bndl_%d", time.Now().UnixNano())
+		_ = d.OpsDB.RecordDiagnosticBundle(c.Context(), bundleID, actor, len(clean), true)
+	}
 	c.Set("Content-Type", "application/json")
 	c.Set("X-Support-Bundle-Redacted", "true")
-	return c.Status(http.StatusOK).Send(raw)
+	return c.Status(http.StatusOK).SendString(clean)
 }

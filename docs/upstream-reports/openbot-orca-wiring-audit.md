@@ -91,7 +91,20 @@ Phân loại trung thực theo 3 mức:
 | Wave O–P (`F17-Δ25/Δ26`): `0027_arch_ui_301_500.sql` + `released_schemas_test.go` | `SCHEMA_READY` / `LIVE_WIRED` | Đã apply lên Postgres `aegis`; R7 guard khóa `0016`–`0027` |
 | Wave O–P (`F17-Δ25/Δ26`): `wave_o_ui.ts`, `WaveOCharts.tsx`, `wave_p_ui.ts` | `LIB_READY` | Unit test Vitest xanh (`wave_k_p_ui.test.tsx`) |
 
-## 7. Tồn đọng hạ tầng bên ngoài (ngoài phạm vi code)
+## 7. Hot-Path & Postgres Promotion (Pass 2 — 2026-12-24)
+
+Các module vừa nâng cấp từ `LIB_READY`/`SCHEMA_READY` lên **`LIVE_WIRED`**:
+- **Go hot-path:** `redact.ScrubPaymentCards` (`#173`) + `CapToolOutput` (`#52`) chạy trên mọi response trong `internal/router/mcp_tools.go` và `support_bundle.go`.
+- **Postgres thật (`internal/router/ops_pg_store.go`):**
+  - `agent_notification_levels` (`0026`) → `GET/PUT /api/v1/agents/:agentId/notifications` (`storage: "postgres"`).
+  - `diagnostic_bundle_records` (`0026`) → ghi log audit mỗi lần gọi `GET /api/v1/system/support-bundle`.
+  - `auth_event_journal` (`0027`) → ghi `gateway.boot` lúc khởi động, đọc qua `GET /api/v1/system/auth-journal`.
+  - `node_machine_metrics` (`0025`) → `GET/POST /api/v1/system/node-metrics`.
+  - `cluster.DefaultRetentionRules` (`#164`) → ticker nền chạy lúc boot và mỗi `1h` trong `cmd/gatewayd/main.go` + trigger `POST /api/v1/system/retention/run`.
+- **Node daemon (`node-daemon/daemon.mjs`):** `disk_analysis.mjs` (`measureDirBytes`), `owned_runtime_cleanup.mjs`, `ack_batch.mjs`, `swarm_kill.mjs`, `stream_backpressure.mjs`, `arch_p0_wave_k.mjs` (`createRuntimeCircuitBreaker`).
+- **Admin Console (`System.tsx`):** thêm dòng `Ops Postgres persistence` đọc cờ thật `ops_pg_wired` từ `/api/v1/system/capabilities`.
+
+## 8. Tồn đọng hạ tầng bên ngoài (ngoài phạm vi code)
 - OpenAI API key của `node_codex_01` đang hết quota (`Quota exceeded`).
 - NATS local đang dùng `nats://` plaintext nên `F16 run-event tap` chủ động tắt (fail-closed) cho tới khi bật `tls://` + credentials.
 - Các commit local trên `main` chưa được `git push`.

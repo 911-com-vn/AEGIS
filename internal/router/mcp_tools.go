@@ -9,6 +9,7 @@ import (
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/workitem"
+	"github.com/aegis/aegis/internal/redact"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/gofiber/fiber/v3"
 )
@@ -176,8 +177,11 @@ func RegisterMCPToolRoutesWithPolicy(app *fiber.App, idp auth.IdentityProvider, 
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
+		// F17-Δ13 #173 & F17-Δ6 #52: Scrub payment cards and enforce output cap.
+		scrubbed := redact.ScrubPaymentCards(string(wrapped))
+		capped := CapToolOutput(scrubbed, "Narrow query or paginate output.", ToolOutputMaxChars)
 		c.Set("Content-Type", "application/json")
-		return c.Send(wrapped)
+		return c.SendString(capped)
 	})
 }
 

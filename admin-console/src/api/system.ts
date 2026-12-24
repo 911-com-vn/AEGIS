@@ -17,6 +17,7 @@ export interface SystemCapabilities {
   mcp_access_wired: boolean;
   oauth_proxy_wired: boolean;
   webhook_hist_wired: boolean;
+  ops_pg_wired?: boolean;
 }
 
 export interface ModelPricingEntry {

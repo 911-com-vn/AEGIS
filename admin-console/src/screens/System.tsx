@@ -110,6 +110,7 @@ export default function System() {
         <SettingsRow label="Per-agent MCP access" help="/api/v1/mcp/access/:agentId/:server" control={<WiredBadge on={caps.mcp_access_wired} />} />
         <SettingsRow label="OAuth callback relay" help="/api/v1/oauth/relay" control={<WiredBadge on={caps.oauth_proxy_wired} />} />
         <SettingsRow label="Webhook call history" help="/api/v1/webhooks/history" control={<WiredBadge on={caps.webhook_hist_wired} />} />
+        <SettingsRow label="Ops Postgres persistence" help="0025–0027 (notifications, bundles, auth journal, metrics, TTL prune)" control={<WiredBadge on={Boolean(caps.ops_pg_wired)} />} />
       </SettingsGroup>
 
       <SettingsGroup title="Drain & Busy Modes">

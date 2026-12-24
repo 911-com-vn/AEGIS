@@ -69,4 +69,14 @@ func TestETagSupportBundleAndNotificationLevels(t *testing.T) {
 	if len(ring.Snapshot()) != 2 || ring.Snapshot()[0] != "b" {
 		t.Fatalf("unexpected ring snapshot: %v", ring.Snapshot())
 	}
+
+	// Verify /system/drain-status & /system/auth-journal mounted cleanly
+	for _, path := range []string{"/api/v1/system/drain-status", "/api/v1/system/auth-journal", "/api/v1/system/node-metrics"} {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		resp, err := app.Test(r)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200 for %s, got err=%v status=%v", path, err, resp.StatusCode)
+		}
+	}
 }

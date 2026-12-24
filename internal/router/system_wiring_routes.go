@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aegis/aegis/internal/approval"
+	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/budget"
@@ -31,6 +32,8 @@ type SystemWiringDeps struct {
 	ReleasePolicy  *config.ReleaseAssetPolicy
 	PluginConsent  *PluginConsentStore
 	Notifications  *approval.NotificationRegistry
+	OpsDB          *OpsPGStore
+	AuthJournal    *audit.AuthEventJournal
 }
 
 func RegisterSystemWiringRoutes(app *fiber.App, idp auth.IdentityProvider, d SystemWiringDeps) {
@@ -54,11 +57,16 @@ func RegisterSystemWiringRoutes(app *fiber.App, idp auth.IdentityProvider, d Sys
 		})
 	})
 
-	// F17-Δ19 #300: Per-agent notification levels (in-memory store backed by migration 0026 schema).
+	// F17-Δ19 #300: Per-agent notification levels — backed by Postgres 0026 when OpsDB is wired.
 	notifLevels := NewAgentNotificationLevelStore()
 	api.Get("/agents/:agentId/notifications", func(c fiber.Ctx) error {
 		id := c.Params("agentId")
-		return c.JSON(fiber.Map{"agent_id": id, "level": notifLevels.Get(id)})
+		if d.OpsDB != nil {
+			if lvl, err := d.OpsDB.GetNotificationLevel(c.Context(), id); err == nil {
+				return c.JSON(fiber.Map{"agent_id": id, "level": lvl, "storage": "postgres"})
+			}
+		}
+		return c.JSON(fiber.Map{"agent_id": id, "level": notifLevels.Get(id), "storage": "memory"})
 	})
 	api.Put("/agents/:agentId/notifications", func(c fiber.Ctx) error {
 		id := c.Params("agentId")
@@ -68,8 +76,66 @@ func RegisterSystemWiringRoutes(app *fiber.App, idp auth.IdentityProvider, d Sys
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
 		}
+		if d.OpsDB != nil {
+			lvl, err := d.OpsDB.SetNotificationLevel(c.Context(), id, body.Level)
+			if err == nil {
+				return c.JSON(fiber.Map{"agent_id": id, "level": lvl, "storage": "postgres"})
+			}
+		}
 		level := notifLevels.Set(id, body.Level)
-		return c.JSON(fiber.Map{"agent_id": id, "level": level})
+		return c.JSON(fiber.Map{"agent_id": id, "level": level, "storage": "memory"})
+	})
+
+	// F17-Δ21 #366: Auth event journal endpoint (reads Postgres 0027 when wired).
+	api.Get("/system/auth-journal", func(c fiber.Ctx) error {
+		limit, _ := strconv.Atoi(c.Query("limit", "50"))
+		if d.OpsDB != nil {
+			if items, err := d.OpsDB.ListAuthEvents(c.Context(), limit); err == nil {
+				return c.JSON(fiber.Map{"items": items, "storage": "postgres"})
+			}
+		}
+		if d.AuthJournal != nil {
+			return c.JSON(fiber.Map{"items": d.AuthJournal.Snapshot(), "storage": "memory"})
+		}
+		return c.JSON(fiber.Map{"items": []audit.AuthEvent{}, "storage": "none"})
+	})
+
+	// F17-Δ13 #188: Node machine metrics persisted in Postgres 0025.
+	api.Get("/system/node-metrics", func(c fiber.Ctx) error {
+		limit, _ := strconv.Atoi(c.Query("limit", "50"))
+		if d.OpsDB == nil {
+			return c.JSON(fiber.Map{"items": []NodeMetricRecord{}, "storage": "none"})
+		}
+		items, err := d.OpsDB.ListNodeMetrics(c.Context(), limit)
+		if err != nil {
+			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.JSON(fiber.Map{"items": items, "storage": "postgres"})
+	})
+	api.Post("/system/node-metrics", func(c fiber.Ctx) error {
+		if d.OpsDB == nil {
+			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": "postgres unavailable"})
+		}
+		var body NodeMetricRecord
+		if err := c.Bind().Body(&body); err != nil || body.NodeID == "" {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "node_id required"})
+		}
+		if err := d.OpsDB.RecordNodeMetrics(c.Context(), body); err != nil {
+			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.Status(http.StatusCreated).JSON(fiber.Map{"ok": true})
+	})
+
+	// F17-Δ13 #164: Live TTL retention prune trigger.
+	api.Post("/system/retention/run", func(c fiber.Ctx) error {
+		if d.OpsDB == nil {
+			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": "postgres unavailable"})
+		}
+		deleted, err := d.OpsDB.RunRetentionPrune(c.Context(), time.Now().UTC())
+		if err != nil {
+			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.JSON(fiber.Map{"deleted": deleted})
 	})
 
 	// Capabilities & live policy summary
@@ -98,6 +164,7 @@ func RegisterSystemWiringRoutes(app *fiber.App, idp auth.IdentityProvider, d Sys
 			"mcp_access_wired":     d.MCPAccess != nil,
 			"oauth_proxy_wired":    d.OAuthProxy != nil,
 			"webhook_hist_wired":   d.WebhookHistory != nil,
+			"ops_pg_wired":         d.OpsDB != nil,
 		})
 	})
 

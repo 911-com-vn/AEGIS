@@ -454,6 +454,7 @@ func main() {
 	var f20Deps *router.F20Deps
 	var f21Deps *router.F21Deps
 	var cronStore automation.CronStore
+	var opsPool *pgxpool.Pool
 	if dsn != "" {
 		pool, perr := pgxpool.New(context.Background(), dsn)
 		if perr != nil {
@@ -467,6 +468,7 @@ func main() {
 			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the F16 work item pool is unreachable: %v", perr)
 		}
 		defer pool.Close()
+		opsPool = pool
 
 		defStore := definition.NewPostgresStore(pool)
 		factoryStore = defStore
@@ -810,6 +812,32 @@ func main() {
 			releasePolicy := config.NewReleaseAssetPolicy()
 			pluginConsent := router.NewPluginConsentStore()
 			notifyReg := approval.NewNotificationRegistry()
+			opsDB := router.NewOpsPGStore(opsPool)
+			authJournal := audit.NewAuthEventJournal(256)
+			bootEv := audit.AuthEvent{EventType: "gateway.boot", PrincipalID: "system", Outcome: "ok", Reason: "gatewayd started"}
+			authJournal.Record(bootEv)
+			if opsDB != nil {
+				_ = opsDB.RecordAuthEvent(context.Background(), bootEv)
+				retCtx, retCancel := context.WithCancel(context.Background())
+				defer retCancel()
+				go func() {
+					t := time.NewTicker(1 * time.Hour)
+					defer t.Stop()
+					if del, rerr := opsDB.RunRetentionPrune(retCtx, time.Now().UTC()); rerr == nil {
+						log.Printf("aegis-gateway: initial retention prune complete: %v", del)
+					}
+					for {
+						select {
+						case <-retCtx.Done():
+							return
+						case now := <-t.C:
+							if del, rerr := opsDB.RunRetentionPrune(retCtx, now); rerr == nil {
+								log.Printf("aegis-gateway: scheduled retention prune complete: %v", del)
+							}
+						}
+					}
+				}()
+			}
 			router.RegisterSystemWiringRoutes(app.App, app.IDP, router.SystemWiringDeps{
 				Followups:      followups,
 				ApprovalCards:  cardStore,
@@ -820,6 +848,8 @@ func main() {
 				ReleasePolicy:  releasePolicy,
 				PluginConsent:  pluginConsent,
 				Notifications:  notifyReg,
+				OpsDB:          opsDB,
+				AuthJournal:    authJournal,
 			})
 			if snap, serr := cluster.ReadStateSnapshot("data/state_snapshot.json"); serr == nil {
 				log.Printf("aegis-gateway: loaded non-secret state snapshot (%d revoked sessions, cutoff=%d)", len(snap.RevokedSessions), snap.CutoffUnix)

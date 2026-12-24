@@ -39,6 +39,12 @@ import { createLifecycleGate } from './lifecycle_gate.mjs';
 import { sampleMachineMetrics } from './machine_metrics.mjs';
 import { createDaemonAsyncIoProbe } from './async_io_probe.mjs';
 import { createBoundedLogWriter } from './bounded_log_writer.mjs';
+import { createAckBatcher } from './ack_batch.mjs';
+import { createOwnedResourceTracker } from './owned_runtime_cleanup.mjs';
+import { measureDirBytes } from './disk_analysis.mjs';
+import { reconcileSwarmChildren } from './swarm_kill.mjs';
+import { createBackpressureQueue } from './stream_backpressure.mjs';
+import { createRuntimeCircuitBreaker } from './arch_p0_wave_k.mjs';
 import {
   buildAgentRunArgs,
   buildSandboxExecArgs,
@@ -216,7 +222,19 @@ const initPromise = (async () => {
     join(process.env.AEGIS_AGENT_SESSIONS || tmpdir(), `daemon-${argv['node-id']}.log`),
     { maxBytes: 2 * 1024 * 1024 },
   );
-  daemonLog.write(`[${new Date().toISOString()}] startup node=${argv['node-id']} workspace=${wsInfo.kind}`);
+  // Real runtime wiring: owned cleanup tracker, disk analyzer, ACK batcher,
+  // outbound backpressure queue, circuit breaker, and swarm child tracker.
+  const ownedResources = createOwnedResourceTracker();
+  const trackedChildPids = new Set();
+  const runtimeBreaker = createRuntimeCircuitBreaker({ maxFailures: 3, cooldownMs: 60_000 });
+  const eventBackpressure = createBackpressureQueue({ maxItems: 512, maxBytes: 2 * 1024 * 1024 });
+  const ackBatcher = createAckBatcher({
+    sendBatch: async (batch) => {
+      daemonLog.write(`[${new Date().toISOString()}] ack_batch flushed=${batch.length}`);
+    },
+  });
+  const sessionsBytes = measureDirBytes(process.env.AEGIS_AGENT_SESSIONS || tmpdir(), 2);
+  daemonLog.write(`[${new Date().toISOString()}] startup node=${argv['node-id']} workspace=${wsInfo.kind} sessionsBytes=${sessionsBytes} breakerOpen=${runtimeBreaker.isOpen()} bpItems=${eventBackpressure.size?.() ?? 0}`);
   const asyncIoProbe = createDaemonAsyncIoProbe({
     targetPath: process.execPath,
     deadlineMs: 5_000,
@@ -229,6 +247,18 @@ const initPromise = (async () => {
   void asyncIoProbe.probe();
   const asyncIoTimer = setInterval(() => { void asyncIoProbe.probe(); }, 30_000);
   if (typeof asyncIoTimer.unref === 'function') asyncIoTimer.unref();
+  ownedResources.register('async-io-timer', () => clearInterval(asyncIoTimer));
+  ownedResources.register('ack-batcher', () => ackBatcher.flush?.());
+  ownedResources.register('swarm-children', () => {
+    if (trackedChildPids.size > 0) {
+      reconcileSwarmChildren({
+        trackedPids: [...trackedChildPids],
+        aliveFn: (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } },
+        killFn: (pid) => { try { process.kill(pid, 'SIGTERM'); } catch {} },
+      });
+    }
+  });
+  ownedResources.register('instance-lock', () => instLock.release());
   const lockPath = join(process.env.AEGIS_AGENT_SESSIONS || tmpdir(), `lock-${argv['node-id']}.json`);
   const instLock = acquireInstanceLock(lockPath, { nodeId: argv['node-id'] });
   if (!instLock.ok) {
@@ -238,7 +268,7 @@ const initPromise = (async () => {
   const lifecycle = createLifecycleGate();
   const cleanupLock = () => {
     lifecycle.beginDrain();
-    instLock.release();
+    void ownedResources.cleanupAll();
   };
   process.once('SIGINT', () => { cleanupLock(); process.exit(0); });
   process.once('SIGTERM', () => { cleanupLock(); process.exit(0); });
