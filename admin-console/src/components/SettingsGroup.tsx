@@ -29,7 +29,7 @@ export function SettingsRow({
         <div className="text-sm">{label}</div>
         {help ? <div className="text-[12.5px] text-muted-foreground">{help}</div> : null}
       </div>
-      <div className="shrink-0">{control}</div>
+      <div className="min-w-0 max-w-[65%] flex justify-end">{control}</div>
     </div>
   );
 }
