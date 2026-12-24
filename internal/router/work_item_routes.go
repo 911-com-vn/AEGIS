@@ -19,7 +19,7 @@ func RegisterWorkItemRoutes(app *fiber.App, idp auth.IdentityProvider, ledger au
 	if app == nil || idp == nil || svc == nil {
 		return
 	}
-	g := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger), factoryAuditWorkspace)
+	g := newWorkspaceAPIGroup(app, idp, ledger)
 	h := factoryHandler
 
 	g.Post("/factories/:id/work-items", h(func(c fiber.Ctx) error { return wiCreate(c, svc) }))

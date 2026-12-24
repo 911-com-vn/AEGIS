@@ -64,7 +64,7 @@ func RegisterFactoryIntegrationRoutes(app *fiber.App, idp auth.IdentityProvider,
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	g := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger), factoryAuditWorkspace)
+	g := newWorkspaceAPIGroup(app, idp, ledger)
 	h := factoryHandler
 
 	g.Get("/factories/:id/automations", h(func(c fiber.Ctx) error { return f19ListAutomations(c, deps) }))

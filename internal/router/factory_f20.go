@@ -62,7 +62,7 @@ func RegisterF20Routes(app *fiber.App, idp auth.IdentityProvider, ledger audit.L
 	if ledger == nil {
 		ledger = audit.NoopLedger{}
 	}
-	g := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger), factoryAuditWorkspace)
+	g := newWorkspaceAPIGroup(app, idp, ledger)
 	h := factoryHandler
 
 	g.Get("/factories/:id/metrics", h(func(c fiber.Ctx) error { return f20Metrics(c, deps) }))

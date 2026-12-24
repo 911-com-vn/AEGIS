@@ -58,7 +58,7 @@ func RegisterFactoryRoutes(app *fiber.App, idp auth.IdentityProvider, ledger aud
 	if app == nil || idp == nil || store == nil {
 		return
 	}
-	g := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger), factoryAuditWorkspace)
+	g := newWorkspaceAPIGroup(app, idp, ledger)
 
 	g.Get("/factories", factoryHandler(func(c fiber.Ctx) error { return factoryList(c, store) }))
 	g.Post("/factories", factoryHandler(func(c fiber.Ctx) error { return factoryCreate(c, ledger, store, git) }))

@@ -850,6 +850,7 @@ func main() {
 				Notifications:  notifyReg,
 				OpsDB:          opsDB,
 				AuthJournal:    authJournal,
+				Ledger:         auditLedger,
 			})
 			if snap, serr := cluster.ReadStateSnapshot("data/state_snapshot.json"); serr == nil {
 				log.Printf("aegis-gateway: loaded non-secret state snapshot (%d revoked sessions, cutoff=%d)", len(snap.RevokedSessions), snap.CutoffUnix)

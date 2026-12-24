@@ -96,7 +96,7 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 	// middleware attached via Router.Use after a concrete route does
 	// not run for that route; passing the middlewares to app.Group()
 	// ensures they cover every /api/v1 path.
-	api := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger))
+	api := newAPIGroup(app, idp, ledger)
 
 	// F-learnings Task 7: advertise runtime services the way OpenHands
 	// server_info.runtime_services does - clients must never guess which

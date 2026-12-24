@@ -26,7 +26,7 @@ func RegisterWorkerRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audi
 	if app == nil || idp == nil || store == nil {
 		return
 	}
-	g := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger), factoryAuditWorkspace)
+	g := newWorkspaceAPIGroup(app, idp, ledger)
 	g.Get("/workers", factoryHandler(func(c fiber.Ctx) error {
 		p, ok := auth.PrincipalFrom(c)
 		if !ok {

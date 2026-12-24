@@ -33,7 +33,7 @@ type AttentionItem struct {
 
 // RegisterAttentionRoutes mounts GET /api/v1/attention (authenticated).
 func RegisterAttentionRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, approvals AttentionApprovalLister, runs cluster.RunStore) {
-	api := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger))
+	api := newAPIGroup(app, idp, ledger)
 
 	api.Get("/attention", func(c fiber.Ctx) error {
 		var items []AttentionItem

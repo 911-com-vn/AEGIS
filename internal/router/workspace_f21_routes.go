@@ -294,7 +294,7 @@ func RegisterWorkspaceF21Routes(app *fiber.App, idp auth.IdentityProvider, ledge
 		}
 	}
 
-	g := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger), factoryAuditWorkspace)
+	g := newWorkspaceAPIGroup(app, idp, ledger)
 	h := factoryHandler
 
 	// 3-Tier Integration Registry.

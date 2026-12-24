@@ -44,7 +44,7 @@ func RegisterEvalRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.
 	if app == nil || idp == nil || deps.Factory == nil {
 		return
 	}
-	g := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger), factoryAuditWorkspace)
+	g := newWorkspaceAPIGroup(app, idp, ledger)
 	h := factoryHandler
 
 	if deps.Store != nil && deps.Service != nil {

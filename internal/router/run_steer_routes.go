@@ -28,7 +28,7 @@ func SteerSubjectFor(workspaceID, runID string) string {
 // RegisterRunSteerRoutes mounts POST /api/v1/runs/:id/steer so operators can
 // steer an active ACP run mid-turn via `_session/steering` without cancelling.
 func RegisterRunSteerRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, runs cluster.RunStore, pub SteerPublisher) {
-	api := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger))
+	api := newAPIGroup(app, idp, ledger)
 
 	api.Post("/runs/:id/steer", func(c fiber.Ctx) error {
 		runID := strings.TrimSpace(c.Params("id"))
