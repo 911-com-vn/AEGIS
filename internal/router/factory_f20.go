@@ -55,14 +55,13 @@ type F20Deps struct {
 
 // RegisterF20Routes mounts every F20 endpoint behind bearer auth + audit +
 // workspace scoping (§7, R1, R29).
-func RegisterF20Routes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, deps F20Deps) {
-	if app == nil || idp == nil {
+func RegisterF20Routes(g fiber.Router, ledger audit.Ledger, deps F20Deps) {
+	if g == nil {
 		return
 	}
 	if ledger == nil {
 		ledger = audit.NoopLedger{}
 	}
-	g := newWorkspaceAPIGroup(app, idp, ledger)
 	h := factoryHandler
 
 	g.Get("/factories/:id/metrics", h(func(c fiber.Ctx) error { return f20Metrics(c, deps) }))

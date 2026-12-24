@@ -105,7 +105,7 @@ func f20deltaNewFixture(t *testing.T) *f20deltaFixture {
 		Ledger: ledger, Now: func() time.Time { return time.Now().UTC() },
 	}
 	app := fiber.New()
-	router.RegisterF20Routes(app, idp, ledger, router.F20Deps{
+	router.RegisterF20Routes(router.NewAPIGroup(app, idp, ledger), ledger, router.F20Deps{
 		Factories: f17f20deltaFactoryStore(f17f20deltaWS),
 		Artifacts: svc, SpendLimits: checker,
 	})

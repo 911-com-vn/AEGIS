@@ -31,7 +31,7 @@ func TestAutomationRoutesRequireAuthAndFire(t *testing.T) {
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
 	store := automation.NewInMemoryAutomationStore()
 	enq := &fakeDispatchEnqueuer{}
-	router.RegisterAutomationRoutes(app, idp, audit.NoopLedger{}, store, enq, nil)
+	router.RegisterAutomationRoutes(router.NewAPIGroup(app, idp, audit.NoopLedger{}), audit.NoopLedger{}, store, enq, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/automations", nil)
 	resp, err := app.Test(req)

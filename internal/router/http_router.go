@@ -83,20 +83,19 @@ func validTaskID(id string) bool {
 	return true
 }
 
-func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider, approvalDeps *ApprovalDeps, tb budget.TaskBudget, runs cluster.RunStore) {
+func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider, approvalDeps *ApprovalDeps, tb budget.TaskBudget, runs cluster.RunStore) {
 	if prov == nil {
 		prov = knowledge.Noop{}
+	}
+	if api == nil {
+		return
 	}
 	// Anonymous: /healthz
 	app.Get("/healthz", func(c fiber.Ctx) error { return c.SendString("ok") })
 
-	// Authenticated API.
-	// P0-C1 fix (F0-F11 review): auth + audit middlewares MUST be attached
-	// to the group BEFORE any route is registered. In Fiber v3, a
-	// middleware attached via Router.Use after a concrete route does
-	// not run for that route; passing the middlewares to app.Group()
-	// ensures they cover every /api/v1 path.
-	api := newAPIGroup(app, idp, ledger)
+	// Authenticated API. api comes from NewAPIGroup (see api_group.go): the
+	// auth + audit chain is attached to the group BEFORE any route is
+	// registered, so it covers every /api/v1 path (P0-C1).
 
 	// F-learnings Task 7: advertise runtime services the way OpenHands
 	// server_info.runtime_services does - clients must never guess which

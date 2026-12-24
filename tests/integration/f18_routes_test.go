@@ -36,7 +36,7 @@ func TestF18RoutesAuthScopeAndDTOAllowlist(t *testing.T) {
 	h := f18NewHarness(t)
 	idp := auth.NewMockProvider([]byte("f18-integration-key-32-bytes!!!"), "test-issuer", "aegis-test")
 	app := fiber.New()
-	router.RegisterEvalRoutes(app, idp, audit.NoopLedger{}, router.EvalDeps{
+	router.RegisterEvalRoutes(router.NewAPIGroup(app, idp, audit.NoopLedger{}), audit.NoopLedger{}, router.EvalDeps{
 		Store: h.Store, Service: h.Service, Factory: h.Defs, Env: f18Env(),
 	})
 	alice, err := idp.Issue(auth.Principal{ID: "usr_alice", Kind: auth.KindHuman, Workspaces: []string{f18WS}})

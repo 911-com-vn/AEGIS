@@ -40,11 +40,10 @@ type EvalDeps struct {
 // RegisterEvalRoutes mounts the 5 canonical + 3 optional F18 endpoints plus
 // the F17-Δ1 broker-traces timeline. A nil app/idp/deps leaves routes unmounted
 // so gateways without F18 keep working.
-func RegisterEvalRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, deps EvalDeps) {
-	if app == nil || idp == nil || deps.Factory == nil {
+func RegisterEvalRoutes(g fiber.Router, ledger audit.Ledger, deps EvalDeps) {
+	if g == nil || deps.Factory == nil {
 		return
 	}
-	g := newWorkspaceAPIGroup(app, idp, ledger)
 	h := factoryHandler
 
 	if deps.Store != nil && deps.Service != nil {

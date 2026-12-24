@@ -609,7 +609,7 @@ func main() {
 	router.RegisterTunnelRoute(app.App, reg)
 
 	// F17-Δ4 #7 & #10: unified Attention Queue + compact MCP tool discovery.
-	router.RegisterAttentionRoutes(app.App, app.IDP, auditLedger, approvalStore, runStore)
+	router.RegisterAttentionRoutes(app.API, approvalStore, runStore)
 	router.RegisterMCPDiscoveryRoutes(app.App, app.IDP, nil, auditLedger)
 
 	// Admin Console /api/v1/nodes backed by live tunnel registry.
@@ -798,7 +798,7 @@ func main() {
 			log.Printf("aegis-gateway: dispatch publisher failed (%v) — dispatch worker disabled", err)
 		} else {
 			dispatchPub = pub
-			router.RegisterRunSteerRoutes(app.App, app.IDP, auditLedger, runStore, pub)
+			router.RegisterRunSteerRoutes(app.API, runStore, pub)
 			mcpReg := router.NewMCPServerRegistry()
 			router.RegisterMCPRegistryRoutes(app.App, app.IDP, mcpReg)
 			oauthRelay := router.NewOAuthRelayBroker(5 * time.Minute)
@@ -838,7 +838,7 @@ func main() {
 					}
 				}()
 			}
-			router.RegisterSystemWiringRoutes(app.App, app.IDP, router.SystemWiringDeps{
+			router.RegisterSystemWiringRoutes(app.API, router.SystemWiringDeps{
 				Followups:      followups,
 				ApprovalCards:  cardStore,
 				AutoPolicy:     autoPolicy,
@@ -850,7 +850,6 @@ func main() {
 				Notifications:  notifyReg,
 				OpsDB:          opsDB,
 				AuthJournal:    authJournal,
-				Ledger:         auditLedger,
 			})
 			if snap, serr := cluster.ReadStateSnapshot("data/state_snapshot.json"); serr == nil {
 				log.Printf("aegis-gateway: loaded non-secret state snapshot (%d revoked sessions, cutoff=%d)", len(snap.RevokedSessions), snap.CutoffUnix)

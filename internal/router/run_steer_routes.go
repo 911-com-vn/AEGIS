@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/gofiber/fiber/v3"
@@ -27,8 +26,10 @@ func SteerSubjectFor(workspaceID, runID string) string {
 
 // RegisterRunSteerRoutes mounts POST /api/v1/runs/:id/steer so operators can
 // steer an active ACP run mid-turn via `_session/steering` without cancelling.
-func RegisterRunSteerRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, runs cluster.RunStore, pub SteerPublisher) {
-	api := newAPIGroup(app, idp, ledger)
+func RegisterRunSteerRoutes(api fiber.Router, runs cluster.RunStore, pub SteerPublisher) {
+	if api == nil {
+		return
+	}
 
 	api.Post("/runs/:id/steer", func(c fiber.Ctx) error {
 		runID := strings.TrimSpace(c.Params("id"))

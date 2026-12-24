@@ -49,6 +49,11 @@ type App struct {
 	// IDP is the identity provider, exposed so the binary can guard
 	// non-API routes (e.g. /status) with the same auth middleware (S3).
 	IDP auth.IdentityProvider
+	// API is the single /api/v1 group (see router.NewAPIGroup): bearer auth +
+	// audit + workspace attribution, attached once. Exposed so the binary can
+	// mount extra /api/v1 routes on the same authenticated, audited surface
+	// instead of building a second group. Nil in HealthOnly mode.
+	API fiber.Router
 	// RunStore tracks per-run status and task attribution for GET /runs/:id
 	// and GET /api/v1/tasks/:id. Written by the NATS consumer on run events.
 	// Postgres-backed when a DSN is configured, in-process otherwise.
@@ -223,6 +228,12 @@ func NewApp(cfg Config) *App {
 			ledger = audit.NoopLedger{}
 		}
 
+		// The single /api/v1 group (R1): created once here and handed to every
+		// Register*Routes call below, so auth + audit run exactly once per
+		// request instead of once per feature group.
+		api := router.NewAPIGroup(app, idp, ledger)
+		gatewayApp.API = api
+
 		var enq queue.Enqueuer
 		if sched != nil {
 			enq = sched
@@ -243,37 +254,37 @@ func NewApp(cfg Config) *App {
 			}
 		}
 
-		router.RegisterRoutes(app, hub, enq, idem, idp, ledger, nil, prov, approvalDeps, cfg.TaskBudget, runStore)
+		router.RegisterRoutes(app, api, hub, enq, idem, idp, ledger, nil, prov, approvalDeps, cfg.TaskBudget, runStore)
 
 		// Wire MCP WebSocket surface (Task 11).
 		router.RegisterMCPRoutes(app, hub, idp, nil)
 		// F13 v1: automation routes (only when a store is wired).
 		if cfg.AutomationStore != nil {
-			router.RegisterAutomationRoutes(app, idp, ledger, cfg.AutomationStore, enq, cfg.AutomationLocker)
+			router.RegisterAutomationRoutes(api, ledger, cfg.AutomationStore, enq, cfg.AutomationLocker)
 		}
 		// F15 v1: factory definition routes (auth + audit group attached before routes).
 		if cfg.FactoryStore != nil {
-			router.RegisterFactoryRoutes(app, idp, ledger, cfg.FactoryStore, cfg.FactoryGit)
+			router.RegisterFactoryRoutes(api, ledger, cfg.FactoryStore, cfg.FactoryGit)
 		}
 		// F16: work item routes + state driver.
 		if cfg.WorkItemService != nil {
 			if cfg.WorkerService != nil {
 				cfg.WorkItemService.SetResolver(cfg.WorkerService)
 			}
-			router.RegisterWorkItemRoutes(app, idp, ledger, cfg.WorkItemService)
+			router.RegisterWorkItemRoutes(api, cfg.WorkItemService)
 		}
 		// F17: read-only effective worker view.
 		if cfg.WorkerService != nil && cfg.FactoryStore != nil {
-			router.RegisterWorkerRoutes(app, idp, ledger, cfg.FactoryStore)
+			router.RegisterWorkerRoutes(api, cfg.FactoryStore)
 		}
 		// F18: scorers + benchmarks (auth + audit + workspace scoping, R23–R25).
 		if cfg.EvalDeps != nil {
-			router.RegisterEvalRoutes(app, idp, ledger, *cfg.EvalDeps)
+			router.RegisterEvalRoutes(api, ledger, *cfg.EvalDeps)
 		}
 		// F19: factory automations/integrations + webhook ingress. Register the
 		// webhook route AFTER RegisterRoutes so F5 /webhooks/approvals wins.
 		if cfg.IntegrationDeps != nil {
-			router.RegisterFactoryIntegrationRoutes(app, idp, ledger, *cfg.IntegrationDeps)
+			router.RegisterFactoryIntegrationRoutes(api, ledger, *cfg.IntegrationDeps)
 		}
 		if cfg.IntegrationWebhookDeps != nil {
 			router.RegisterFactoryWebhookRoutes(app, *cfg.IntegrationWebhookDeps)
@@ -281,12 +292,12 @@ func NewApp(cfg Config) *App {
 		// F20: self-improvement, metrics and artifacts + approval decision hooks.
 		if cfg.F20Deps != nil {
 			router.F20ApprovalDeps = cfg.F20Deps
-			router.RegisterF20Routes(app, idp, ledger, *cfg.F20Deps)
+			router.RegisterF20Routes(api, ledger, *cfg.F20Deps)
 		}
 		// F21: workspace business systems (3-tier connections, dynamic DB,
 		// backups, outbound webhooks, security scans, preview proxy, R33–R35).
 		if cfg.F21Deps != nil {
-			router.RegisterWorkspaceF21Routes(app, idp, ledger, *cfg.F21Deps)
+			router.RegisterWorkspaceF21Routes(app, api, idp, ledger, *cfg.F21Deps)
 		}
 
 		// F6: HTTP+SSE MCP tool surface (8 tools, 3 hidden per S11).

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/aegis/aegis/internal/audit"
-	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/integration"
@@ -48,8 +47,8 @@ type FactoryIntegrationDeps struct {
 //	GET  /api/v1/factories/:id/integrations
 //	GET  /api/v1/factories/:id/integrations/deliveries
 //	POST /api/v1/factories/:id/automations/:automation_id/fire
-func RegisterFactoryIntegrationRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, deps FactoryIntegrationDeps) {
-	if app == nil || idp == nil || deps.FactoryStore == nil {
+func RegisterFactoryIntegrationRoutes(g fiber.Router, ledger audit.Ledger, deps FactoryIntegrationDeps) {
+	if g == nil || deps.FactoryStore == nil {
 		return
 	}
 	if deps.Secrets == nil {
@@ -64,7 +63,6 @@ func RegisterFactoryIntegrationRoutes(app *fiber.App, idp auth.IdentityProvider,
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
-	g := newWorkspaceAPIGroup(app, idp, ledger)
 	h := factoryHandler
 
 	g.Get("/factories/:id/automations", h(func(c fiber.Ctx) error { return f19ListAutomations(c, deps) }))

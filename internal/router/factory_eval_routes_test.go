@@ -134,7 +134,7 @@ startingRepoRefs:
 	})
 	idp := auth.NewMockProvider([]byte("f18-route-secret-key-32-bytes!!"), "test-issuer", "aegis-test")
 	app := fiber.New()
-	RegisterEvalRoutes(app, idp, audit.NoopLedger{}, EvalDeps{
+	RegisterEvalRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), audit.NoopLedger{}, EvalDeps{
 		Store: store, Service: svc, Factory: fstores, Env: env,
 		RunContext: func(_ context.Context, runID string) (eval.RunContext, error) {
 			if runID == "run_1" {

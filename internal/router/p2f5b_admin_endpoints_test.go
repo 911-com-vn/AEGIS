@@ -21,9 +21,10 @@ import (
 
 func newP2F5BApp() *fiber.App {
 	app := fiber.New()
-	RegisterRoutes(app, nil, nil, nil, auth.NewMockProvider(
+	idp := auth.NewMockProvider(
 		[]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test",
-	), audit.NoopLedger{}, nil, nil, nil, nil, nil)
+	)
+	RegisterRoutes(app, NewAPIGroup(app, idp, audit.NoopLedger{}), nil, nil, nil, idp, audit.NoopLedger{}, nil, nil, nil, nil, nil)
 	return app
 }
 
@@ -73,7 +74,7 @@ func TestAdminEndpointsAuthorized(t *testing.T) {
 		[]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test",
 	)
 	app := fiber.New()
-	RegisterRoutes(app, nil, nil, nil, idp, audit.NoopLedger{}, nil, nil, nil, nil, nil)
+	RegisterRoutes(app, NewAPIGroup(app, idp, audit.NoopLedger{}), nil, nil, nil, idp, audit.NoopLedger{}, nil, nil, nil, nil, nil)
 
 	userTok, err := idp.Issue(auth.Principal{ID: "usr_plain", ExpiresAt: time.Now().Add(time.Hour)})
 	if err != nil {

@@ -322,7 +322,7 @@ func f20NewFixture(t *testing.T) *f20Fixture {
 		Approvals:        f.approvals,
 	}
 	f.app = fiber.New()
-	router.RegisterF20Routes(f.app, f.idp, f.ledger, f.deps)
+	router.RegisterF20Routes(router.NewAPIGroup(f.app, f.idp, f.ledger), f.ledger, f.deps)
 	// Wire the F20 reviewer-pool guard into an approval decision route mirroring F5,
 	// so tests prove agent/out-of-pool decisions are rejected before persistence.
 	f20MountApprovalDecision(f.app, f.idp, f.ledger, f.deps)
@@ -388,7 +388,7 @@ func f20MCPGate() *router.PolicyGate {
 
 func f20RebuildRoutes(f *f20Fixture) {
 	f.app = fiber.New()
-	router.RegisterF20Routes(f.app, f.idp, f.ledger, f.deps)
+	router.RegisterF20Routes(router.NewAPIGroup(f.app, f.idp, f.ledger), f.ledger, f.deps)
 	f20MountApprovalDecision(f.app, f.idp, f.ledger, f.deps)
 	router.RegisterMCPToolRoutesWithPolicy(f.app, f.idp, f.mcpReg, f20MCPGate())
 }

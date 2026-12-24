@@ -34,7 +34,7 @@ func TestAttentionQueueAggregatesApprovalsAndFailedRuns(t *testing.T) {
 	}}
 
 	app := fiber.New()
-	RegisterAttentionRoutes(app, idp, audit.NoopLedger{}, apprs, runs)
+	RegisterAttentionRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), apprs, runs)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/attention", nil)
 	req.Header.Set("Authorization", "Bearer "+tok)

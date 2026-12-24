@@ -280,7 +280,7 @@ func newFactoryApp(t *testing.T, store router.FactoryStore) (*fiber.App, *auth.M
 	t.Helper()
 	idp := auth.NewMockProvider([]byte("f15-test-secret-key-32-bytes!!"), "test-issuer", "aegis-test")
 	app := fiber.New()
-	router.RegisterFactoryRoutes(app, idp, audit.NoopLedger{}, store, nil)
+	router.RegisterFactoryRoutes(router.NewAPIGroup(app, idp, audit.NoopLedger{}), audit.NoopLedger{}, store, nil)
 	reg := router.NewMCPRegistry()
 	router.RegisterFactoryMCPTools(reg, store, nil)
 	router.RegisterMCPToolRoutes(app, idp, reg)

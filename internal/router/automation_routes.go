@@ -31,8 +31,10 @@ func randRunID() string {
 //	GET   /api/v1/automations               list
 //	PATCH /api/v1/automations/:id/enabled   toggle
 //	POST  /api/v1/automations/:id/fire      fire once now (manual/console)
-func RegisterAutomationRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, store automation.AutomationStore, enq queue.Enqueuer, locker automation.OccurrenceLocker) {
-	g := newWorkspaceAPIGroup(app, idp, ledger)
+func RegisterAutomationRoutes(g fiber.Router, ledger audit.Ledger, store automation.AutomationStore, enq queue.Enqueuer, locker automation.OccurrenceLocker) {
+	if g == nil {
+		return
+	}
 	limiter := integration.NewFireLimiterFromEnv()
 
 	g.Post("/automations", func(c fiber.Ctx) error {

@@ -275,8 +275,8 @@ func F21DepsFromBackend(b F21Backend) F21Deps {
 
 // RegisterWorkspaceF21Routes mounts every F21 route from spec §6 behind
 // auth.RequireBearerHandler + audit + workspace scope (R1, R33, R34).
-func RegisterWorkspaceF21Routes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, deps F21Deps) {
-	if app == nil || idp == nil {
+func RegisterWorkspaceF21Routes(app *fiber.App, g fiber.Router, idp auth.IdentityProvider, ledger audit.Ledger, deps F21Deps) {
+	if app == nil || idp == nil || g == nil {
 		return
 	}
 	if ledger == nil {
@@ -294,7 +294,6 @@ func RegisterWorkspaceF21Routes(app *fiber.App, idp auth.IdentityProvider, ledge
 		}
 	}
 
-	g := newWorkspaceAPIGroup(app, idp, ledger)
 	h := factoryHandler
 
 	// 3-Tier Integration Registry.

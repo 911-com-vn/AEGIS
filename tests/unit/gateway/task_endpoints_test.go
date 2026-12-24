@@ -44,7 +44,7 @@ func newTaskFixture(t *testing.T, withRunStore bool) *taskFixture {
 		runs = cluster.NewRunStateStore()
 	}
 	app := fiber.New()
-	router.RegisterRoutes(app, hub, &enqueueRecorder{}, idem, idp, audit.NoopLedger{}, nil, nil, nil, tb, runs)
+	router.RegisterRoutes(app, router.NewAPIGroup(app, idp, audit.NoopLedger{}), hub, &enqueueRecorder{}, idem, idp, audit.NoopLedger{}, nil, nil, nil, tb, runs)
 	return &taskFixture{app: app, idp: idp, runs: runs, budget: tb}
 }
 

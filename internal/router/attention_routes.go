@@ -5,8 +5,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/aegis/aegis/internal/audit"
-	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/gofiber/fiber/v3"
@@ -32,8 +30,10 @@ type AttentionItem struct {
 }
 
 // RegisterAttentionRoutes mounts GET /api/v1/attention (authenticated).
-func RegisterAttentionRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, approvals AttentionApprovalLister, runs cluster.RunStore) {
-	api := newAPIGroup(app, idp, ledger)
+func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister, runs cluster.RunStore) {
+	if api == nil {
+		return
+	}
 
 	api.Get("/attention", func(c fiber.Ctx) error {
 		var items []AttentionItem

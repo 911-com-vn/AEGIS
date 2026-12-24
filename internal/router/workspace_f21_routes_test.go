@@ -406,7 +406,7 @@ func newF21Fixture(t *testing.T) *f21Fixture {
 	deps.Now = func() time.Time { return fake.now }
 
 	app := fiber.New()
-	RegisterWorkspaceF21Routes(app, idp, ledger, deps)
+	RegisterWorkspaceF21Routes(app, NewAPIGroup(app, idp, ledger), idp, ledger, deps)
 
 	issue := func(id string, workspaces []string, admin bool) string {
 		p := auth.Principal{ID: id, Kind: auth.KindHuman, Workspaces: workspaces}

@@ -283,7 +283,7 @@ func TestF19FactoryIntegrationRoutesAuthAndFire(t *testing.T) {
 	app := fiber.New()
 	deliveries := newF19rDeliveryStore()
 	creator := &f19rCreator{}
-	RegisterFactoryIntegrationRoutes(app, idp, audit.NoopLedger{}, FactoryIntegrationDeps{
+	RegisterFactoryIntegrationRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), audit.NoopLedger{}, FactoryIntegrationDeps{
 		FactoryStore: &f19rFactoryStore{factory: fac, snap: snap},
 		Automations:  &f19rAutoStore{rows: []automation.FactoryAutomation{auto}},
 		Deliveries:   deliveries, Registry: integration.NewRegistry(nil, nil),

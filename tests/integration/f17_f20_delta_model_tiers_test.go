@@ -163,7 +163,7 @@ func TestF17Delta1BrokerTraceTimelineAuthAndWorkspaceScope(t *testing.T) {
 	})
 
 	app := fiber.New()
-	router.RegisterEvalRoutes(app, idp, ledger, router.EvalDeps{
+	router.RegisterEvalRoutes(router.NewAPIGroup(app, idp, ledger), ledger, router.EvalDeps{
 		Factory:      f17f20deltaFactoryStore(f17f20deltaWS),
 		BrokerTraces: traces,
 	})

@@ -177,7 +177,7 @@ func f19deltaNewHarness(t *testing.T) *f19deltaHarness {
 	idp := f17f20deltaProvider()
 	ledger := &f17f20deltaLedger{}
 	app := fiber.New()
-	router.RegisterFactoryIntegrationRoutes(app, idp, ledger, router.FactoryIntegrationDeps{
+	router.RegisterFactoryIntegrationRoutes(router.NewAPIGroup(app, idp, ledger), ledger, router.FactoryIntegrationDeps{
 		FactoryStore: f17f20deltaFactoryStore(f17f20deltaWS),
 		Automations:  autos, Deliveries: deliveries, Registry: integration.NewRegistry(nil, nil),
 		Secrets: integration.NewSecretResolver("", ""), Creator: svc,

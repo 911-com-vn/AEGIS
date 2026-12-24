@@ -122,7 +122,7 @@ func TestF19HighLegacyAutomationsWorkspaceScopeAndAdminFire(t *testing.T) {
 	store := automation.NewInMemoryAutomationStore()
 	app := fiber.New()
 	enq := &f19HighEnqueuer{}
-	RegisterAutomationRoutes(app, idp, audit.NoopLedger{}, store, enq, nil)
+	RegisterAutomationRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), audit.NoopLedger{}, store, enq, nil)
 
 	tokA, _ := idp.Issue(auth.Principal{ID: "usr_a", Kind: auth.KindHuman, Workspaces: []string{"ws_a"}})
 	adminA, _ := idp.Issue(auth.Principal{ID: "usr_admin_a", Kind: auth.KindHuman, Workspaces: []string{"ws_a"}, Flags: []string{"admin"}})
@@ -325,7 +325,7 @@ func TestF19HighManualFireRoleKeyRateAndAudit(t *testing.T) {
 	ledger := &f19HighLedger{}
 	creator := &f19rCreator{}
 	app := fiber.New()
-	RegisterFactoryIntegrationRoutes(app, idp, ledger, FactoryIntegrationDeps{
+	RegisterFactoryIntegrationRoutes(NewAPIGroup(app, idp, ledger), ledger, FactoryIntegrationDeps{
 		FactoryStore: &f19rFactoryStore{factory: fac, snap: snap},
 		Automations:  &f19rAutoStore{rows: []automation.FactoryAutomation{auto}},
 		Deliveries:   newF19rDeliveryStore(),

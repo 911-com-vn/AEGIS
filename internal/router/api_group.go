@@ -10,30 +10,23 @@ import (
 // requires a bearer token and is recorded in the audit ledger.
 const APIPrefix = "/api/v1"
 
-// newAPIGroup returns the /api/v1 group carrying the mandatory middleware
-// chain: bearer auth (R1), then audit recording (N5/R3).
+// NewAPIGroup returns THE /api/v1 group. It is created once per app and handed
+// to every Register*Routes function, so the whole surface shares one middleware
+// chain: bearer auth (R1), audit recording (N5/R3), then workspace attribution.
 //
-// The middlewares are handed to app.Group so they cover every route registered
-// on the returned router. In Fiber v3 a middleware attached with Router.Use
-// after a concrete route does not run for that route — that is the P0-C1
-// ordering trap documented in http_router.go.
+// One group instead of one per feature, because:
+//   - In Fiber v3 the middlewares of every group registered BEFORE the matching
+//     route run for that route. Twelve /api/v1 groups therefore authenticated
+//     each request up to twelve times and appended up to twelve identical audit
+//     rows for it. One group makes the chain run exactly once.
+//   - A sub-group with an empty prefix does NOT isolate middleware: it applies
+//     to every route registered afterwards on the parent group. Two different
+//     chains cannot coexist on one group, hence the single uniform chain.
 //
-// Every /api/v1 registration in this package MUST go through this helper or
-// newWorkspaceAPIGroup. The chain used to be re-typed at twelve call sites and
-// had already drifted: system_wiring mounted auth only, which left
-// /api/v1/system/* unaudited.
-func newAPIGroup(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger) fiber.Router {
-	return app.Group(APIPrefix, auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger))
-}
-
-// newWorkspaceAPIGroup is newAPIGroup plus workspace attribution: it stamps
-// audit.workspace_id from the caller's first workspace so audit rows for routes
-// that carry no workspace in their path stay attributable.
-//
-// Scope note: auditWorkspaceID prefers the Locals value over a ws_id path
-// param, and no /api/v1 route currently declares :ws_id — so this attribution
-// never overrides a path workspace today. Keep it that way, or make
-// auditWorkspaceID prefer the param before applying this to more routes.
-func newWorkspaceAPIGroup(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger) fiber.Router {
+// Ordering trap (P0-C1): the middlewares are handed to app.Group, so they cover
+// every route registered on the returned router. A Router.Use added after a
+// concrete route does not run for that route, so per-function middlewares
+// (WeakETag, slow-RPC ring) must be registered before that function's routes.
+func NewAPIGroup(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger) fiber.Router {
 	return app.Group(APIPrefix, auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger), factoryAuditWorkspace)
 }

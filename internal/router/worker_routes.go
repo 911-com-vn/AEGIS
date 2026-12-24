@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/worker"
@@ -22,11 +21,10 @@ type workerFactoryStore interface {
 }
 
 // RegisterWorkerRoutes mounts GET /api/v1/workers behind auth + audit (R1).
-func RegisterWorkerRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, store workerFactoryStore) {
-	if app == nil || idp == nil || store == nil {
+func RegisterWorkerRoutes(g fiber.Router, store workerFactoryStore) {
+	if g == nil || store == nil {
 		return
 	}
-	g := newWorkspaceAPIGroup(app, idp, ledger)
 	g.Get("/workers", factoryHandler(func(c fiber.Ctx) error {
 		p, ok := auth.PrincipalFrom(c)
 		if !ok {

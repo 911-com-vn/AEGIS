@@ -9,17 +9,15 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/gofiber/fiber/v3"
 )
 
-func RegisterWorkItemRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, svc *workitem.Service) {
-	if app == nil || idp == nil || svc == nil {
+func RegisterWorkItemRoutes(g fiber.Router, svc *workitem.Service) {
+	if g == nil || svc == nil {
 		return
 	}
-	g := newWorkspaceAPIGroup(app, idp, ledger)
 	h := factoryHandler
 
 	g.Post("/factories/:id/work-items", h(func(c fiber.Ctx) error { return wiCreate(c, svc) }))

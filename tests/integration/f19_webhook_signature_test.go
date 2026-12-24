@@ -278,7 +278,7 @@ func f19NewHarness(t *testing.T) *f19Harness {
 		Secrets: integration.NewSecretResolver("", ""),
 		Enqueuer: enq, Admission: admission, Ledger: audit.NoopLedger{},
 	})
-	router.RegisterFactoryIntegrationRoutes(app, idp, audit.NoopLedger{}, router.FactoryIntegrationDeps{
+	router.RegisterFactoryIntegrationRoutes(router.NewAPIGroup(app, idp, audit.NoopLedger{}), audit.NoopLedger{}, router.FactoryIntegrationDeps{
 		FactoryStore: f19FactoryStoreFor(snap, store),
 		Automations:  autos, Deliveries: deliveries, Registry: registry,
 		Secrets: integration.NewSecretResolver("", ""),

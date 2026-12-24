@@ -34,20 +34,16 @@ type SystemWiringDeps struct {
 	Notifications  *approval.NotificationRegistry
 	OpsDB          *OpsPGStore
 	AuthJournal    *audit.AuthEventJournal
-	// Ledger records every /api/v1/system/* request in the audit ledger (R1/N5).
-	// nil falls back to a no-op ledger so callers that build an empty deps
-	// struct keep working; gatewayd wires the Postgres-backed ledger.
-	Ledger audit.Ledger
 }
 
-func RegisterSystemWiringRoutes(app *fiber.App, idp auth.IdentityProvider, d SystemWiringDeps) {
-	// F17-Δ18 #269: Weak ETag conditional read (304 Not Modified) for hot read routes.
-	app.Use(WeakETagMiddleware("/api/v1/nodes", "/api/v1/system/capabilities", "/api/v1/models/pricing"))
-	ledger := d.Ledger
-	if ledger == nil {
-		ledger = audit.NoopLedger{}
+func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
+	if api == nil {
+		return
 	}
-	api := newAPIGroup(app, idp, ledger)
+	// F17-Δ18 #269: Weak ETag conditional read (304 Not Modified) for hot read routes.
+	// Registered on the shared group BEFORE this function's routes, so it covers
+	// them (Fiber v3: a Use after a concrete route does not run for that route).
+	api.Use(WeakETagMiddleware("/api/v1/nodes", "/api/v1/system/capabilities", "/api/v1/models/pricing"))
 
 	// F17-Δ19 #287 & #289: Real SlowRPC timing middleware + RelayHistoryRing on /api/v1.
 	relayRing := NewRelayHistoryRing(64)

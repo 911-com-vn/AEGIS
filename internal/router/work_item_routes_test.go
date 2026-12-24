@@ -790,7 +790,7 @@ func wifRouterApp(t *testing.T, svc *workitem.Service, gate *PolicyGate) (*fiber
 	t.Helper()
 	idp := auth.NewMockProvider([]byte("f16-test-secret-key-32-bytes!!"), "test-issuer", "aegis-test")
 	app := fiber.New()
-	RegisterWorkItemRoutes(app, idp, audit.NoopLedger{}, svc)
+	RegisterWorkItemRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), svc)
 	reg := NewMCPRegistry()
 	RegisterWorkItemMCPTools(reg, svc)
 	RegisterMCPToolRoutesWithPolicy(app, idp, reg, gate)

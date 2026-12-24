@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/gofiber/fiber/v3"
 )
@@ -18,7 +19,7 @@ func TestETagSupportBundleAndNotificationLevels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	RegisterSystemWiringRoutes(app, idp, SystemWiringDeps{})
+	RegisterSystemWiringRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), SystemWiringDeps{})
 
 	// #269 Weak ETag + 304 Not Modified
 	req1 := httptest.NewRequest(http.MethodGet, "/api/v1/system/capabilities", nil)

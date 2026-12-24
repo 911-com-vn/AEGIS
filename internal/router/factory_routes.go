@@ -54,11 +54,10 @@ type FactoryGitFetcher interface {
 // RegisterFactoryRoutes mounts the 7 F15 endpoints on /api/v1.
 // Passing nil store/git leaves the routes unmounted so gateways without the
 // F15 backend keep their existing behavior.
-func RegisterFactoryRoutes(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, store FactoryStore, git FactoryGitFetcher) {
-	if app == nil || idp == nil || store == nil {
+func RegisterFactoryRoutes(g fiber.Router, ledger audit.Ledger, store FactoryStore, git FactoryGitFetcher) {
+	if g == nil || store == nil {
 		return
 	}
-	g := newWorkspaceAPIGroup(app, idp, ledger)
 
 	g.Get("/factories", factoryHandler(func(c fiber.Ctx) error { return factoryList(c, store) }))
 	g.Post("/factories", factoryHandler(func(c fiber.Ctx) error { return factoryCreate(c, ledger, store, git) }))

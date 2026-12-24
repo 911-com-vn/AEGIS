@@ -36,7 +36,7 @@ func TestRunSteerRoute(t *testing.T) {
 	pub := &spySteerPub{}
 
 	app := fiber.New()
-	RegisterRunSteerRoutes(app, idp, audit.NoopLedger{}, runs, pub)
+	RegisterRunSteerRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), runs, pub)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs/run_abc/steer", bytes.NewBufferString(`{"text":"focus on tests"}`))
 	req.Header.Set("Authorization", "Bearer "+tok)

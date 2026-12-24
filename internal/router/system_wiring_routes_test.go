@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/aegis/aegis/internal/approval"
+	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/config"
@@ -20,7 +21,7 @@ func TestSystemWiringRoutesCapabilitiesAndPricing(t *testing.T) {
 	idp := auth.NewMockProvider([]byte("test-wiring-secret-32-bytes-long!"), "iss", "aud")
 	tok, _ := idp.Issue(auth.Principal{ID: "u1", Kind: auth.KindHuman, Workspaces: []string{"ws_a"}, ExpiresAt: time.Now().Add(time.Hour)})
 	fq, _ := queue.NewFollowupQueue("")
-	RegisterSystemWiringRoutes(app, idp, SystemWiringDeps{
+	RegisterSystemWiringRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), SystemWiringDeps{
 		Followups:      fq,
 		ApprovalCards:  approval.NewCardStateStore(),
 		AutoPolicy:     approval.NewAutomationPolicyStore(""),

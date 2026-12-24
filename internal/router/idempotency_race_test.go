@@ -100,8 +100,8 @@ func TestPostRunsConcurrentSameIdempotencyKeyDispatchesOnce(t *testing.T) {
 	for round := 0; round < rounds; round++ {
 		enq := &countingEnqueuer{}
 		app := fiber.New()
-		RegisterRoutes(app, nil, enq, idempotency.NewInMemoryStore(10*time.Minute),
-			idp, audit.NoopLedger{}, nil, nil, nil, nil, nil)
+		RegisterRoutes(app, NewAPIGroup(app, idp, audit.NoopLedger{}), nil, enq,
+			idempotency.NewInMemoryStore(10*time.Minute), idp, audit.NoopLedger{}, nil, nil, nil, nil, nil)
 
 		body := fmt.Sprintf(
 			`{"workspace_id":"ws_race","principal_id":"usr_race","prompt":"do the thing","idempotency_key":%q}`, key)
