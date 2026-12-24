@@ -39,7 +39,11 @@ export function handleHookEventLine(line, ctx) {
 // partial trailing line stays in a buffer and is only emitted once a newline
 // completes it, so a concurrent append cannot lose half a record.
 //
-export function startHookEventTail(path, { onLine, pollMs = 200 } = {}) {
+// F17-Δ21 #394 & #399: Rotation/truncation-safe bounded tail reader.
+// If the file shrinks below our last offset (truncate/rotate), reset to 0.
+const MAX_TAIL_CHUNK_BYTES = 1024 * 1024;
+
+export function startHookEventTail(path, { onLine, pollMs = 200, maxChunkBytes = MAX_TAIL_CHUNK_BYTES } = {}) {
   let offset = 0;
   let buffer = '';
   let stopped = false;
@@ -47,13 +51,18 @@ export function startHookEventTail(path, { onLine, pollMs = 200 } = {}) {
     if (stopped) return;
     let size;
     try { size = fs.statSync(path).size; } catch { return; }
-    if (size <= offset) return;
+    if (size < offset) {
+      offset = 0;
+      buffer = '';
+    }
+    if (size === offset) return;
     let fd = null;
     try {
+      const readLen = Math.min(size - offset, maxChunkBytes);
       fd = fs.openSync(path, 'r');
-      const b = Buffer.allocUnsafe(size - offset);
+      const b = Buffer.allocUnsafe(readLen);
       fs.readSync(fd, b, 0, b.length, offset);
-      offset = size;
+      offset += b.length;
       buffer += b.toString('utf8');
       let idx;
       while ((idx = buffer.indexOf('\n')) >= 0) {
@@ -65,5 +74,5 @@ export function startHookEventTail(path, { onLine, pollMs = 200 } = {}) {
   const timer = setInterval(sweep, pollMs);
   if (typeof timer.unref === 'function') timer.unref();
   sweep();
-  return { stop() { stopped = true; clearInterval(timer); } };
+  return { stop() { stopped = true; clearInterval(timer); }, getOffset: () => offset };
 }

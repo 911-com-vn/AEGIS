@@ -21,6 +21,7 @@ func TestReleasedMigrationsPresent(t *testing.T) {
 		"0024_orca_openbot_100.sql",
 		"0025_ui_system_next_100.sql",
 		"0026_ops_runtime_201_300.sql",
+		"0027_arch_ui_301_500.sql",
 	}
 	for _, name := range required {
 		st, err := os.Stat(filepath.Join(".", name))

@@ -161,23 +161,67 @@ export function EventStream({ url, onEvent }: EventStreamProps) {
     return () => es.close();
   }, [url, onEvent]);
 
+// F17-Δ22 #474: Group consecutive same-type noisy events (activity-group-timeline).
+function groupConsecutiveEvents(events: SSEEvent[]): Array<{ kind: 'single'; event: SSEEvent; idx: number } | { kind: 'group'; type: string; events: SSEEvent[]; startIdx: number }> {
+  const out: Array<{ kind: 'single'; event: SSEEvent; idx: number } | { kind: 'group'; type: string; events: SSEEvent[]; startIdx: number }> = [];
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i];
+    const prev = out[out.length - 1];
+    if (prev && (ev.type === 'stdout' || ev.type === 'run.tool.invoked')) {
+      if (prev.kind === 'group' && prev.type === ev.type) {
+        prev.events.push(ev);
+        continue;
+      }
+      if (prev.kind === 'single' && prev.event.type === ev.type) {
+        out[out.length - 1] = { kind: 'group', type: ev.type, events: [prev.event, ev], startIdx: prev.idx };
+        continue;
+      }
+    }
+    out.push({ kind: 'single', event: ev, idx: i });
+  }
+  return out;
+}
+
+  const grouped = groupConsecutiveEvents(eventsRef.current);
+
   return (
     <div className="rounded-md border border-border bg-muted/30 p-3 text-xs font-mono h-[28rem] overflow-y-auto">
-      {eventsRef.current.length === 0 ? (
+      {grouped.length === 0 ? (
         <p className="text-muted-foreground">Waiting for events…</p>
       ) : (
-        eventsRef.current.map((e, i) => (
-          <div key={e.seq ?? i} className="border-b border-border/40 py-1.5">
-            <span className="text-muted-foreground">{formatTime(e)}</span>{' '}
-            <span className="font-semibold text-foreground">{e.type}</span>
-            <pre
-              dir={detectTextDirection(renderEventBody(e))}
-              className="ml-4 whitespace-pre-wrap break-words text-muted-foreground"
-            >
-              {renderEventBody(e)}
-            </pre>
-          </div>
-        ))
+        grouped.map((g) => {
+          if (g.kind === 'group' && g.events.length >= 3) {
+            return (
+              <details key={`grp-${g.startIdx}`} className="border-b border-border/40 py-1.5">
+                <summary className="cursor-pointer text-foreground font-semibold">
+                  {formatTime(g.events[0])} {g.type} ({g.events.length} events)
+                </summary>
+                {g.events.map((e, j) => (
+                  <pre
+                    key={e.seq ?? `${g.startIdx}-${j}`}
+                    dir={detectTextDirection(renderEventBody(e))}
+                    className="ml-4 whitespace-pre-wrap break-words text-muted-foreground"
+                  >
+                    {renderEventBody(e)}
+                  </pre>
+                ))}
+              </details>
+            );
+          }
+          const list = g.kind === 'single' ? [g.event] : g.events;
+          return list.map((e, j) => (
+            <div key={e.seq ?? `${g.kind === 'single' ? g.idx : g.startIdx}-${j}`} className="border-b border-border/40 py-1.5">
+              <span className="text-muted-foreground">{formatTime(e)}</span>{' '}
+              <span className="font-semibold text-foreground">{e.type}</span>
+              <pre
+                dir={detectTextDirection(renderEventBody(e))}
+                className="ml-4 whitespace-pre-wrap break-words text-muted-foreground"
+              >
+                {renderEventBody(e)}
+              </pre>
+            </div>
+          ));
+        })
       )}
     </div>
   );

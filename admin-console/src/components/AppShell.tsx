@@ -10,6 +10,7 @@ import { ErrorBoundary } from '~/components/ErrorBoundary';
 import { StatusBar } from '~/components/StatusBar';
 import { ShortcutKeyCombo } from '~/components/ShortcutKeyCombo';
 import { DynamicIsland } from '~/components/DynamicIsland';
+import { ToastHost, type ToastItem } from '~/components/ToastHost';
 import { useStatusAnnouncement } from '~/hooks/useStatusAnnouncement';
 import { useSidebarResize } from '~/hooks/useSidebarResize';
 import { nextVimIndex } from '~/lib/wave_g_ui';
@@ -73,8 +74,24 @@ function QuickOpenPalette({
       role="dialog"
       aria-modal="true"
       aria-label="Quick open"
+      tabIndex={-1}
       className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center pt-24"
       onClick={onClose}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          onClose();
+          return;
+        }
+        const tag = (e.target as HTMLElement | null)?.tagName?.toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+        const vimNext = nextVimIndex(e.key, activeIdx, matches.length);
+        if (vimNext !== null) {
+          e.preventDefault();
+          setActiveIdx(vimNext);
+        } else if (e.key === 'Enter' && matches[activeIdx]) {
+          pick(matches[activeIdx]);
+        }
+      }}
     >
       <div
         className="w-full max-w-md rounded-lg border border-border bg-background shadow-lg p-3 space-y-2"
@@ -152,10 +169,15 @@ function AuthenticatedShell({ token }: { token: string }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [quickOpen, setQuickOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [isNarrow, setIsNarrow] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 960 : false,
+  );
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
   const { announce, liveRegion } = useStatusAnnouncement();
   const { width: sidebarWidth, startResize } = useSidebarResize();
 
-  const { data: attention } = useQuery({
+  const { data: attention, isError: attentionErr, refetch: refetchAttention } = useQuery({
     queryKey: ['attention'],
     queryFn: getAttention,
     enabled: Boolean(token),
@@ -163,6 +185,18 @@ function AuthenticatedShell({ token }: { token: string }) {
     retry: false,
   });
   const totalAttention = attention?.counts?.total ?? 0;
+
+  // F17-Δ23 #354: Update browser tab title with live attention count.
+  useEffect(() => {
+    document.title = totalAttention > 0 ? `(${totalAttention}) AEGIS Admin` : 'AEGIS Admin';
+  }, [totalAttention]);
+
+  // F17-Δ22 #497: Responsive narrow-window collapse (< 960px).
+  useEffect(() => {
+    const onResize = () => setIsNarrow(window.innerWidth < 960);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const { data: nodesData } = useQuery({
     queryKey: ['nodes'],
@@ -189,11 +223,26 @@ function AuthenticatedShell({ token }: { token: string }) {
   return (
     <div className="h-screen overflow-hidden flex flex-col" style={{ backgroundColor: 'var(--shell-frame)' }}>
       {liveRegion}
+      {isNarrow ? (
+        <div className="h-10 border-b border-border px-3 flex items-center justify-between shrink-0">
+          <Button size="sm" variant="ghost" onClick={() => setDrawerOpen((v) => !v)}>
+            {drawerOpen ? 'Close menu' : 'Menu'}
+          </Button>
+          <span className="text-sm font-semibold">AEGIS Admin</span>
+          <AttentionBadge count={totalAttention} />
+        </div>
+      ) : null}
       <div
         className="flex-1 grid min-h-0"
-        style={{ gridTemplateColumns: `${sidebarWidth}px 4px minmax(0, 1fr)` }}
+        style={{
+          gridTemplateColumns: isNarrow ? 'minmax(0, 1fr)' : `${sidebarWidth}px 4px minmax(0, 1fr)`,
+        }}
       >
-        <aside className="border-r border-border p-4 space-y-1 overflow-y-auto">
+        <aside
+          className={`border-r border-border p-4 space-y-1 overflow-y-auto ${
+            isNarrow && !drawerOpen ? 'hidden' : ''
+          }`}
+        >
           <Link to="/admin/approvals" className="flex items-center justify-between text-lg font-semibold mb-4">
             <span>AEGIS Admin</span>
             <AttentionBadge count={totalAttention} />
@@ -232,17 +281,31 @@ function AuthenticatedShell({ token }: { token: string }) {
             </Button>
           </div>
         </aside>
-        <div
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize sidebar"
-          className="cursor-col-resize hover:bg-primary/30 transition-colors"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            startResize(e.clientX);
-          }}
-        />
+        {!isNarrow ? (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize sidebar"
+            className="cursor-col-resize hover:bg-primary/30 transition-colors"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              startResize(e.clientX);
+            }}
+          />
+        ) : null}
         <main className="p-4 min-w-0 overflow-y-auto">
+          {attentionErr ? (
+            <div
+              role="alert"
+              data-slot="server-recovery"
+              className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive flex items-center justify-between gap-2"
+            >
+              <span>Gateway connection lost while polling attention status.</span>
+              <Button size="sm" variant="outline" onClick={() => void refetchAttention()}>
+                Retry
+              </Button>
+            </div>
+          ) : null}
           <div
             className="min-h-full border border-border bg-background p-6"
             style={{ borderRadius: 'var(--shell-card-radius)' }}
@@ -254,11 +317,18 @@ function AuthenticatedShell({ token }: { token: string }) {
         </main>
       </div>
       <DynamicIsland activeRuns={activeRuns} onClick={() => navigate('/admin/runs')} />
-      <StatusBar attentionCount={totalAttention} route={location.pathname} online />
+      <ToastHost
+        items={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+      />
+      <StatusBar attentionCount={totalAttention} route={location.pathname} online={!attentionErr} />
       <QuickOpenPalette
         open={quickOpen}
         onClose={() => setQuickOpen(false)}
-        onNavigate={(_path, label) => announce(`Navigated to ${label}`)}
+        onNavigate={(_path, label) => {
+          announce(`Navigated to ${label}`);
+          setDrawerOpen(false);
+        }}
       />
     </div>
   );

@@ -54,6 +54,28 @@ export interface AttentionSummary {
 
 export const getAttention = () => apiFetch<AttentionSummary>(api('/attention'));
 
+export interface FollowupItem {
+  id: string;
+  run_id: string;
+  text: string;
+  author?: string;
+  created_at: string;
+}
+
+export const listFollowups = (runId: string) =>
+  apiFetch<{ items: FollowupItem[] }>(api(`/runs/${runId}/followups`));
+
+export const enqueueFollowup = (runId: string, text: string, busyMode: 'queue' | 'steer' | 'interrupt') =>
+  apiFetch<{ item: FollowupItem; busy_mode: string }>(api(`/runs/${runId}/followups`), {
+    method: 'POST',
+    body: JSON.stringify({ text, busy_mode: busyMode }),
+  });
+
+export const cancelFollowup = (runId: string, itemId: string) =>
+  apiFetch<{ cancelled: boolean }>(api(`/runs/${runId}/followups/${itemId}`), {
+    method: 'DELETE',
+  });
+
 // runStreamURL feeds a browser EventSource, which cannot set headers — the
 // gateway accepts the bearer in the access_token query parameter, so the
 // live SSE stream authenticates the same way the REST calls do.

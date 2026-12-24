@@ -5,6 +5,8 @@ import { Badge } from '~/components/ui/badge';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { HostRuntimeBadge } from '~/components/HostRuntimeBadge';
 import { RadialProgress } from '~/components/RadialProgress';
+import { CopyActionButton } from '~/components/CopyActionButton';
+import { Sparkline } from '~/components/Sparkline';
 import type { NodeStatus } from '~/api/types';
 
 function NodeStatusBadge({ status }: { status: NodeStatus }) {
@@ -68,14 +70,24 @@ export default function Nodes() {
           <tbody>
             {items.map((n) => (
               <tr key={n.id} className={"border-t" + (!isNoNode(active) && n.id === (active as (typeof items)[number]).id ? " bg-muted/40" : "")}>
-                <td className="px-3 py-2"><code>{n.id}</code></td>
+                <td className="px-3 py-2">
+                  <span className="inline-flex items-center gap-1.5">
+                    <code>{n.id}</code>
+                    <CopyActionButton value={n.id} />
+                  </span>
+                </td>
                 <td className="px-3 py-2"><NodeStatusBadge status={n.status} /></td>
                 <td className="px-3 py-2"><HostRuntimeBadge labels={(n as { labels?: string[] }).labels} /></td>
                 <td className="px-3 py-2 text-xs" title={n.default_model ? `Default: ${n.default_model}` : undefined}>
                   {n.models?.length ?? 0}
                 </td>
                 <td className="px-3 py-2">{n.region}</td>
-                <td className="px-3 py-2"><RadialProgress value={n.active_runs} max={10} /></td>
+                <td className="px-3 py-2">
+                  <span className="inline-flex items-center gap-2">
+                    <RadialProgress value={n.active_runs} max={10} />
+                    <Sparkline values={[0, n.active_runs, Math.max(0, n.active_runs), n.active_runs]} label={`${n.id} load`} />
+                  </span>
+                </td>
                 <td className="px-3 py-2 text-muted-foreground text-xs">{ageOf(n.last_heartbeat_at)}</td>
               </tr>
             ))}

@@ -1,7 +1,7 @@
 # F17 — Workers + Skills + Model Router (AEGIS Software Factory)
 
-> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-24.16` · **Impl-Rev:** `2026-12-24.16 (v1 + Δ1–Δ20 — 300/300 OpenBot+Orca)` · **Phase:** F17
-> **✅ Deltas đã implement:** `F17-Δ1–Δ10` + Wave 6 (`#1`–`#100`) · `F17-Δ11`–`F17-Δ15` Waves A–E (`#101`–`#200`, §23) · **`F17-Δ16`–`F17-Δ20` Waves F–J (`#201`–`#300`, §24).**
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-24.21` · **Impl-Rev:** `2026-12-24.21 (v1 + Δ1–Δ26 — 500/500 OpenBot+Orca)` · **Phase:** F17
+> **✅ Deltas đã implement:** `F17-Δ1–Δ10` + Wave 6 (`#1`–`#100`) · `F17-Δ11`–`F17-Δ15` (`#101`–`#200`, §23) · `F17-Δ16`–`F17-Δ20` (`#201`–`#300`, §24) · **`F17-Δ21`–`F17-Δ26` Waves K–P (`#301`–`#500`, §25).**
 > **Contract anchor:** [2026-12-21-aegis-software-factory-spec-index.md](2026-12-21-aegis-software-factory-spec-index.md) — D1–D7, §3.2, §3.6–3.10.
 > **Phụ thuộc:** F15 (definition + snapshot + validate), F16 (work item, blueprint, stage dispatch). **Migration:** `db/migrations/0018_worker_runtime.sql`.
 > **Chuẩn ngoài:** Open Factory Spec v0.2.0 (OFS) §2, §4, §5.2 + `schemas/worker.schema.json`; Agent Skills `SKILL.md`; Warp `routers/<name>.yaml`.
@@ -556,3 +556,12 @@ Nguồn tham chiếu: `openbot-hub/openbot` (`docs/routines.md`, `docs/hosted-se
 - **Wave H (`F17-Δ18`, 21 System P0):** `async_io_probe.mjs` (live `daemon.mjs`), `bounded_log_writer.mjs` (live `daemon.mjs`), `acp.mjs` safe stdin & optional `skipOversized`, `etag_middleware.go` (live Weak ETag `304`), `support_bundle.go` (live `/api/v1/system/support-bundle` + button in `System.tsx`), `concurrency_wave_h.mjs`, `priority_semaphore.go`, `db_scrub_compact.go`, `provider_fakes/conformance.mjs`, `release-upgrade-safety.md`, `test-antipatterns-and-perf-contracts.md`.
 - **Wave I (`F17-Δ19`, 19 System P1 + `0026`):** `0026_ops_runtime_201_300.sql` (applied Postgres), `released_schemas_test.go`, `agent_notifications.go` (live `/api/v1/agents/:agentId/notifications`), `relay_trace_wave_i.go`, `db_replay_wave_i.go`, `workflow_dag.go`, `settings_reconcile.go`, `concurrency_wave_i.mjs`.
 - **Wave J (`F17-Δ20`, 10 System P2/P3):** `system_wave_j.mjs`, `wave_j_system.go`, `docs/runbooks/telemetry-cutover-gates.sql`.
+
+## 25. Orca + OpenBot Architecture & UI Waves K–P — `F17-Δ21` .. `F17-Δ26` (`#301`–`#500`, `2026-12-24.21`)
+
+- **Wave K (`F17-Δ21`, 25 Arch P0):** `client.ts` (`Retry-After` + single-flight refresh), `hook_events.mjs` (rotation/truncation-safe tail reader), `tunnel_drain.go` (`AdminGoAwayState`, `BoundedIngressQueue`, `BatchResumeIDs` + live `/api/v1/system/drain-status`), `same_secret.go`, `ed25519_sig.go`, `auth_event_journal.go`, `arch_p0_wave_k.go`, `arch_p0_wave_k.mjs`.
+- **Wave L (`F17-Δ22`, 13 UI P0):** live `AppShell.tsx` (`document.title`, `narrow-window < 960px`, `ToastHost`, `DefaultServerRecovery`, modal `j`/`k` vim keys), `Runs.tsx` (`/` search + status filters), `RunDetail.tsx` (`FollowUpsPanel` live `/followups`, `TasksPanel`), `EventStream.tsx` (`activity-group-timeline`), `Nodes.tsx` (`CopyActionButton`, `Sparkline`), `System.tsx` (`AgentUsagePanel`, `ServerVaultPanel`), `RailPage.tsx`.
+- **Wave M (`F17-Δ23`, 44 Arch P1):** `arch_p1_wave_m.mjs`, `arch_p1_wave_m.go`, `messaging_wave_m.go`, `sync_wave_m.ts`.
+- **Wave N (`F17-Δ24`, 31 Arch P2/P3):** `arch_p2_wave_n.mjs`, `arch_p2_wave_n.go`, `wave_n_helpers.ts`.
+- **Wave O (`F17-Δ25`, 42 UI P1):** `wave_o_ui.ts`, `WaveOCharts.tsx`, `ServerVaultPanel.tsx`.
+- **Wave P (`F17-Δ26`, 45 UI P2/P3 + `0027`):** `wave_p_ui.ts`, `0027_arch_ui_301_500.sql` (applied Postgres: `auth_event_journal`, `messaging_idempotency_keys`, `operator_presence_sessions`), `released_schemas_test.go` (`0016`–`0027`).

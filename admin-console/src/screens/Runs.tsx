@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { dispatchRun, listRuns } from '~/api/runs';
@@ -61,6 +61,22 @@ export default function Runs() {
   const [taskId, setTaskId] = useState('');
   const [prompt, setPrompt] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  // F17-Δ22 #412: Pressing `/` focuses the runs search bar.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toUpperCase();
+      if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const matchedNode = (nodesData?.items ?? []).find((n) =>
     (n.labels ?? []).includes(`engine:${engine}`),
@@ -114,7 +130,17 @@ export default function Runs() {
     });
   }
 
-  const items = data?.items ?? [];
+  const allItems = data?.items ?? [];
+  const items = allItems.filter((r) => {
+    if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      r.id.toLowerCase().includes(q) ||
+      r.workspace_id.toLowerCase().includes(q) ||
+      (r.prompt_preview ?? '').toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="space-y-6">
@@ -306,10 +332,33 @@ export default function Runs() {
         <DelayedLoadingStatus loading label="Loading runs…" />
       ) : error ? (
         <QueryErrorBanner resource="runs" error={error} />
-      ) : items.length === 0 ? (
+      ) : allItems.length === 0 ? (
         <EmptyState message="No runs yet." hint="Use the form above or POST /api/v1/runs to dispatch a run." />
       ) : (
-        <div className="rounded-md border border-border overflow-x-auto">
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Input
+              ref={searchRef}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter runs… (/ to focus)"
+              aria-label="Filter runs"
+              className="h-8 max-w-xs text-xs"
+            />
+            {['ALL', 'RUNNING', 'DONE', 'ERROR', 'ORPHANED'].map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className={`rounded-md border px-2 py-1 text-[11px] ${
+                  statusFilter === st ? 'border-primary bg-muted font-medium' : 'border-border text-muted-foreground hover:bg-muted/50'
+                }`}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+          <div className="rounded-md border border-border overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-left">
               <tr>
@@ -340,6 +389,7 @@ export default function Runs() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>

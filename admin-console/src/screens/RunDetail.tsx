@@ -8,6 +8,8 @@ import { EventStream } from '~/components/EventStream';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { NativeChatRecoveryBanner } from '~/components/NativeChatRecoveryBanner';
 import { DelayedLoadingStatus } from '~/components/DelayedLoadingStatus';
+import { FollowUpsPanel } from '~/components/FollowUpsPanel';
+import { TasksPanel, type TaskStep } from '~/components/TasksPanel';
 
 function formatStarted(iso?: string): string {
   if (!iso) return '—';
@@ -20,6 +22,7 @@ export default function RunDetail() {
   const { id = '' } = useParams();
   const [steerText, setSteerText] = useState('');
   const [steerStatus, setSteerStatus] = useState<string | null>(null);
+  const [taskSteps, setTaskSteps] = useState<TaskStep[]>([]);
   const { data, isLoading, error } = useQuery({
     queryKey: ['run', id],
     queryFn: () => getRun(id),
@@ -70,9 +73,18 @@ export default function RunDetail() {
         </Button>
       </form>
       {steerStatus ? <p className="text-xs text-muted-foreground">{steerStatus}</p> : null}
+      <FollowUpsPanel runId={id} />
+      <TasksPanel steps={taskSteps} />
       <div>
         <h2 className="text-sm font-semibold mb-2">Event stream</h2>
-        <EventStream url={runStreamURL(id)} />
+        <EventStream
+          url={runStreamURL(id)}
+          onEvent={(ev) => {
+            if (Array.isArray(ev.steps)) {
+              setTaskSteps(ev.steps as TaskStep[]);
+            }
+          }}
+        />
       </div>
     </div>
   );

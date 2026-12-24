@@ -5,6 +5,7 @@
 > - `db/migrations/0024_orca_openbot_100.sql` (11 bảng, tuân thủ R7 — không sửa `0005`–`0023`).
 > - `db/migrations/0025_ui_system_next_100.sql` (3 bảng: `relay_fences`, `retention_policies`, `node_machine_metrics`, tuân thủ R7 — không sửa `0005`–`0024`).
 > - `db/migrations/0026_ops_runtime_201_300.sql` (2 bảng: `agent_notification_levels`, `diagnostic_bundle_records`, tuân thủ R7 — không sửa `0005`–`0025`).
+> - `db/migrations/0027_arch_ui_301_500.sql` (3 bảng: `auth_event_journal`, `messaging_idempotency_keys`, `operator_presence_sessions`, tuân thủ R7 — không sửa `0005`–`0026`).
 
 Phân loại trung thực theo 3 mức:
 - **`LIVE_WIRED`:** đã nối trực tiếp vào `gatewayd`, `daemon.mjs`, hoặc `admin-console` và kiểm chứng live.
@@ -78,7 +79,19 @@ Phân loại trung thực theo 3 mức:
 | Wave I (`F17-Δ19`): `0026_ops_runtime_201_300.sql` + `released_schemas_test.go` + `/api/v1/agents/:agentId/notifications` | `SCHEMA_READY` / `LIVE_WIRED` | Đã apply lên Postgres `aegis` (`MIGRATE_0026_EXIT=0`); route mounted trong `system_wiring_routes.go` (in-memory store chờ adapter SQL) |
 | Wave I–J (`F17-Δ19/Δ20`): `concurrency_wave_i.mjs`, `system_wave_j.mjs`, `relay_trace_wave_i.go`, `db_replay_wave_i.go`, `workflow_dag.go`, `settings_reconcile.go`, `wave_j_system.go`, `telemetry-cutover-gates.sql` | `LIB_READY` | Unit test Go/Node xanh + SQL reference |
 
-## 6. Tồn đọng hạ tầng bên ngoài (ngoài phạm vi code)
+## 6. Next 200 Arch & UI (`#301`–`#500`, Waves K–P: `F17-Δ21` .. `F17-Δ26`)
+
+| Wave / Hạng mục | Trạng thái | Chi tiết |
+|---|---|---|
+| Wave K (`F17-Δ21`): `client.ts` (`Retry-After` + single-flight), `hook_events.mjs` (truncate-safe tail), `/api/v1/system/drain-status` | `LIVE_WIRED` | Hoạt động trực tiếp trong `admin-console`, `node-daemon`, `gatewayd` |
+| Wave K (`F17-Δ21`): `same_secret.go`, `ed25519_sig.go`, `auth_event_journal.go`, `arch_p0_wave_k.go`, `arch_p0_wave_k.mjs` | `LIB_READY` | Unit test Go/Node xanh |
+| Wave L (`F17-Δ22`): `document.title`, `narrow-window`, `ToastHost`, `DefaultServerRecovery`, `QuickOpen` modal `j`/`k`, `/` search + status filters, `FollowUpsPanel` live (`/runs/:id/followups`), `TasksPanel`, `activity-group-timeline`, `CopyActionButton`, `Sparkline`, `AgentUsagePanel`, `ServerVaultPanel` | `LIVE_WIRED` | Nối trực tiếp trong `AppShell.tsx`, `Runs.tsx`, `RunDetail.tsx`, `EventStream.tsx`, `Nodes.tsx`, `System.tsx` |
+| Wave L (`F17-Δ22`): `RailPage.tsx` | `LIB_READY` | Component dùng chung sẵn sàng áp cho các list screen tiếp theo |
+| Wave M–N (`F17-Δ23/Δ24`): `arch_p1_wave_m.*`, `arch_p2_wave_n.*`, `messaging_wave_m.go`, `sync_wave_m.ts`, `wave_n_helpers.ts` | `LIB_READY` | Unit test Go/Node/Vitest xanh |
+| Wave O–P (`F17-Δ25/Δ26`): `0027_arch_ui_301_500.sql` + `released_schemas_test.go` | `SCHEMA_READY` / `LIVE_WIRED` | Đã apply lên Postgres `aegis`; R7 guard khóa `0016`–`0027` |
+| Wave O–P (`F17-Δ25/Δ26`): `wave_o_ui.ts`, `WaveOCharts.tsx`, `wave_p_ui.ts` | `LIB_READY` | Unit test Vitest xanh (`wave_k_p_ui.test.tsx`) |
+
+## 7. Tồn đọng hạ tầng bên ngoài (ngoài phạm vi code)
 - OpenAI API key của `node_codex_01` đang hết quota (`Quota exceeded`).
 - NATS local đang dùng `nats://` plaintext nên `F16 run-event tap` chủ động tắt (fail-closed) cho tới khi bật `tls://` + credentials.
 - Các commit local trên `main` chưa được `git push`.

@@ -9,6 +9,8 @@ import { SettingsGroup, SettingsRow } from '~/components/SettingsGroup';
 import { SecuritySurface } from '~/components/SecuritySurface';
 import { ErrorReference } from '~/components/ErrorReference';
 import { SetupGuidePanel } from '~/components/SetupGuidePanel';
+import { AgentUsagePanel } from '~/components/AgentUsagePanel';
+import { ServerVaultPanel } from '~/components/ServerVaultPanel';
 import { formatUSD } from '~/lib/chart_format';
 
 function formatBytes(bytes: number): string {
@@ -83,6 +85,8 @@ export default function System() {
       {bundleMsg ? <p className="text-xs text-muted-foreground">{bundleMsg}</p> : null}
 
       <SetupGuidePanel caps={caps} activeNodeCount={activeNodeCount} />
+      <AgentUsagePanel pricing={pricing} />
+      <ServerVaultPanel />
 
       <SecuritySurface title="Security & Telemetry Policy" className="max-w-[720px]">
         <p className="text-xs text-muted-foreground">

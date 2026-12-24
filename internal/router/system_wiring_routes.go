@@ -43,6 +43,17 @@ func RegisterSystemWiringRoutes(app *fiber.App, idp auth.IdentityProvider, d Sys
 		return handleSupportBundle(c, d)
 	})
 
+	// F17-Δ21 #361/#362: Live drain/handoff status.
+	api.Get("/system/drain-status", func(c fiber.Ctx) error {
+		return c.JSON(fiber.Map{
+			"phase":           HandoffIdle,
+			"draining":        false,
+			"ingress_per_sec": DefaultIngressDrainPerSec,
+			"host_window_sec": int(DefaultHostDrainWindow.Seconds()),
+			"ws_close_code":   WSCloseServiceRestart,
+		})
+	})
+
 	// F17-Δ19 #300: Per-agent notification levels (in-memory store backed by migration 0026 schema).
 	notifLevels := NewAgentNotificationLevelStore()
 	api.Get("/agents/:agentId/notifications", func(c fiber.Ctx) error {

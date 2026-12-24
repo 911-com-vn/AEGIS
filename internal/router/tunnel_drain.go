@@ -57,3 +57,63 @@ func ComputeDrainWaves(totalSockets, perSecond int) (waveSize int, waves int) {
 	waves = (totalSockets + waveSize - 1) / waveSize
 	return waveSize, waves
 }
+
+// F17-Δ21 #361: Admin Go-Away drain state (OpenBot remote/api/src/admin-go-away.ts).
+type AdminGoAwayState struct {
+	Draining  bool      `json:"draining"`
+	Reason    string    `json:"reason,omitempty"`
+	StartedAt time.Time `json:"started_at,omitempty"`
+}
+
+// F17-Δ21 #362: WebSocket handoff phase enum.
+const (
+	HandoffIdle     = "idle"
+	HandoffDraining = "draining"
+	HandoffComplete = "complete"
+)
+
+// F17-Δ21 #363: Bounded ingress queue during gateway handoff.
+type BoundedIngressQueue struct {
+	cap   int
+	items []string
+}
+
+func NewBoundedIngressQueue(capacity int) *BoundedIngressQueue {
+	if capacity <= 0 {
+		capacity = 64
+	}
+	return &BoundedIngressQueue{cap: capacity}
+}
+
+func (q *BoundedIngressQueue) Enqueue(id string) bool {
+	if len(q.items) >= q.cap {
+		return false
+	}
+	q.items = append(q.items, id)
+	return true
+}
+
+func (q *BoundedIngressQueue) Drain() []string {
+	out := q.items
+	q.items = nil
+	return out
+}
+
+// F17-Δ21 #364: Batch reconnect IDs to avoid post-restart reconnect storms.
+func BatchResumeIDs(ids []string, batchSize int) [][]string {
+	if len(ids) == 0 {
+		return nil
+	}
+	if batchSize <= 0 {
+		batchSize = DefaultIngressDrainPerSec
+	}
+	var out [][]string
+	for i := 0; i < len(ids); i += batchSize {
+		end := i + batchSize
+		if end > len(ids) {
+			end = len(ids)
+		}
+		out = append(out, ids[i:end])
+	}
+	return out
+}
