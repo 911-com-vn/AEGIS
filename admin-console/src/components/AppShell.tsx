@@ -19,22 +19,14 @@ const NAV: { to: string; label: string }[] = [
   { to: '/admin/audit', label: 'Audit' },
 ];
 
-function AttentionBadge({ token }: { token: string }) {
-  const { data: attention } = useQuery({
-    queryKey: ['attention'],
-    queryFn: getAttention,
-    enabled: Boolean(token),
-    refetchInterval: 15_000,
-    retry: false,
-  });
-  const totalAttention = attention?.counts?.total ?? 0;
-  if (totalAttention <= 0) return null;
+function AttentionBadge({ count }: { count: number }) {
+  if (count <= 0) return null;
   return (
     <span
       className="rounded-full bg-destructive text-destructive-foreground text-xs px-2 py-0.5"
       title="Pending approvals & failed runs"
     >
-      {totalAttention}
+      {count}
     </span>
   );
 }
@@ -97,9 +89,34 @@ function QuickOpenPalette({ open, onClose }: { open: boolean; onClose: () => voi
 
 export function AppShell() {
   const token = useToken();
+  const location = useLocation();
+
+  if (!token) {
+    return (
+      <Navigate
+        to="/admin/login"
+        state={{ from: location.pathname + location.search }}
+        replace
+      />
+    );
+  }
+
+  return <AuthenticatedShell token={token} />;
+}
+
+function AuthenticatedShell({ token }: { token: string }) {
   const email = useAuthEmail();
   const location = useLocation();
   const [quickOpen, setQuickOpen] = useState(false);
+
+  const { data: attention } = useQuery({
+    queryKey: ['attention'],
+    queryFn: getAttention,
+    enabled: Boolean(token),
+    refetchInterval: 15_000,
+    retry: false,
+  });
+  const totalAttention = attention?.counts?.total ?? 0;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -114,23 +131,13 @@ export function AppShell() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  if (!token) {
-    return (
-      <Navigate
-        to="/admin/login"
-        state={{ from: location.pathname + location.search }}
-        replace
-      />
-    );
-  }
-
   return (
     <div className="min-h-screen flex flex-col" style={{ backgroundColor: 'var(--shell-frame)' }}>
       <div className="flex-1 grid grid-cols-[14rem_1fr] min-h-0">
         <aside className="border-r border-border p-4 space-y-1">
           <Link to="/admin/approvals" className="flex items-center justify-between text-lg font-semibold mb-4">
             <span>AEGIS Admin</span>
-            <AttentionBadge token={token} />
+            <AttentionBadge count={totalAttention} />
           </Link>
           <button
             type="button"
@@ -177,7 +184,7 @@ export function AppShell() {
           </div>
         </main>
       </div>
-      <StatusBar attentionCount={0} route={location.pathname} online />
+      <StatusBar attentionCount={totalAttention} route={location.pathname} online />
       <QuickOpenPalette open={quickOpen} onClose={() => setQuickOpen(false)} />
     </div>
   );

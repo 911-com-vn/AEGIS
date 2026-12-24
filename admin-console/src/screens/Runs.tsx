@@ -293,7 +293,7 @@ export default function Runs() {
       ) : items.length === 0 ? (
         <EmptyState message="No runs yet." hint="Use the form above or POST /api/v1/runs to dispatch a run." />
       ) : (
-        <div className="rounded-md border border-border overflow-hidden">
+        <div className="rounded-md border border-border overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-left">
               <tr>
