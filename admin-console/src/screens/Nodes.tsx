@@ -51,13 +51,14 @@ export default function Nodes() {
           Active node: <code className="text-foreground">{(active as (typeof items)[number]).id}</code>
         </p>
       )}
-      <div className="rounded-md border border-border overflow-hidden">
+      <div className="rounded-md border border-border overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-muted/50 text-left">
             <tr>
               <th className="px-3 py-2">ID</th>
               <th className="px-3 py-2">Status</th>
               <th className="px-3 py-2">Runtime</th>
+              <th className="px-3 py-2">Models</th>
               <th className="px-3 py-2">Region</th>
               <th className="px-3 py-2">Active runs</th>
               <th className="px-3 py-2">Last heartbeat</th>
@@ -69,6 +70,9 @@ export default function Nodes() {
                 <td className="px-3 py-2"><code>{n.id}</code></td>
                 <td className="px-3 py-2"><NodeStatusBadge status={n.status} /></td>
                 <td className="px-3 py-2"><HostRuntimeBadge labels={(n as { labels?: string[] }).labels} /></td>
+                <td className="px-3 py-2 text-xs" title={n.default_model ? `Default: ${n.default_model}` : undefined}>
+                  {n.models?.length ?? 0}
+                </td>
                 <td className="px-3 py-2">{n.region}</td>
                 <td className="px-3 py-2">{n.active_runs}</td>
                 <td className="px-3 py-2 text-muted-foreground text-xs">{ageOf(n.last_heartbeat_at)}</td>

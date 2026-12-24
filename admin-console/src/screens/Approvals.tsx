@@ -4,6 +4,7 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { EmptyState } from '~/components/EmptyState';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
+import { SecuritySurface } from '~/components/SecuritySurface';
 import type { Approval } from '~/api/types';
 
 function RiskBadge({ risk }: { risk: Approval['risk_class'] }) {
@@ -42,7 +43,8 @@ export default function Approvals() {
   return (
     <>
       <h1 className="text-2xl font-semibold mb-4">Pending approvals</h1>
-      <div className="rounded-md border border-border overflow-hidden">
+      <SecuritySurface title="Trust-isolated approval queue">
+        <div className="rounded-md border border-border overflow-x-auto bg-background">
         <table className="w-full text-sm">
           <thead className="bg-muted/50 text-left">
             <tr>
@@ -84,7 +86,8 @@ export default function Approvals() {
             ))}
           </tbody>
         </table>
-      </div>
+        </div>
+      </SecuritySurface>
     </>
   );
 }

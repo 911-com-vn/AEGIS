@@ -52,10 +52,12 @@ Phân loại trung thực theo 3 mức:
 | Wave / Hạng mục | Trạng thái | Chi tiết |
 |---|---|---|
 | Wave A (`F17-Δ11`): `index.css` tokens, control scale, elevation, reduced-motion, spring press, `check:ui` | `LIVE_WIRED` | `npm run check:ui` pass (`0` hex literal violations in TSX/TS); bundled trong `index-DAweCbsK.css` |
-| Wave A (`F17-Δ11`): `ErrorBoundary` + `StatusBar` + `ShortcutKeyCombo` (`Quick open…`) + shell-frame chrome | `LIVE_WIRED` | Nối trực tiếp trong `App.tsx` và `AppShell.tsx` |
-| Wave A (`F17-Δ11`): `SecuritySurface`, `UiBlockCard`, `ErrorReference`, `ui_feedback.ts`, `store/chunked.ts`, `status_transaction.ts` | `LIB_READY` | Component/helper có unit test xanh (`wave_a_b_ui.test.tsx`), sẵn sàng nối vào từng screen chuyên biệt |
-| Wave B (`F17-Δ12`): `HostRuntimeBadge` | `LIVE_WIRED` | Nối vào cột `Runtime` trong `admin-console/src/screens/Nodes.tsx` |
-| Wave B (`F17-Δ12`): `DynamicIsland`, `ReferenceChip`, `SettingsGroup`, `AgentCommandFailure`, `ui_ux_wave_b.ts`, `docs/UI_PRIMITIVES.md` | `LIB_READY` | Component/helper + docs đầy đủ, unit test xanh (`wave_a_b_ui.test.tsx`) |
+| Wave A (`F17-Δ11`): `ErrorBoundary` + sticky `StatusBar` + `ShortcutKeyCombo` (`Quick open…`, `role="dialog"`) + shell-frame chrome | `LIVE_WIRED` | Nối trực tiếp trong `App.tsx` và `AppShell.tsx` (`h-screen`, cuộn độc lập để `StatusBar` luôn ghim ở đáy viewport) |
+| Wave A (`F17-Δ11`): `SecuritySurface` + `ErrorReference` | `LIVE_WIRED` | `SecuritySurface` bọc `/admin/approvals` & policy `/admin/system`; `ErrorReference` (copy 1 click) nối trong `QueryErrorBanner.tsx` & `/admin/system` |
+| Wave A (`F17-Δ11`): `UiBlockCard`, `ui_feedback.ts`, `store/chunked.ts`, `status_transaction.ts` | `LIB_READY` | Component/helper có unit test xanh (`wave_a_b_ui.test.tsx`), sẵn sàng nối vào từng screen chuyên biệt |
+| Wave B (`F17-Δ12`): `HostRuntimeBadge` + cột `Models` | `LIVE_WIRED` | Nối vào cột `Runtime` & `Models` trong `admin-console/src/screens/Nodes.tsx` |
+| Wave B (`F17-Δ12`): `SettingsGroup`/`SettingsRow` + `DynamicIsland` | `LIVE_WIRED` | `/admin/system` (nối `/api/v1/system/capabilities` & `/api/v1/models/pricing`) và `DynamicIsland` theo dõi `activeRuns` live trong `AppShell.tsx` |
+| Wave B (`F17-Δ12`): `ReferenceChip`, `AgentCommandFailure`, `ui_ux_wave_b.ts`, `docs/UI_PRIMITIVES.md` | `LIB_READY` | Component/helper + docs đầy đủ, unit test xanh (`wave_a_b_ui.test.tsx`) |
 | Wave C (`F17-Δ13`): `0025_ui_system_next_100.sql` (`relay_fences`, `retention_policies`, `node_machine_metrics`) + `released_schemas_test.go` | `SCHEMA_READY` / `LIVE_WIRED` | Đã apply lên Postgres `aegis` (`MIGRATE_0025_EXIT=0`); R7 guard test kiểm tra `0016`–`0025` |
 | Wave C (`F17-Δ13`): `instance_lock.mjs`, `lifecycle_gate.mjs`, `machine_metrics.mjs` | `LIVE_WIRED` | Nối trực tiếp vào `node-daemon/daemon.mjs` |
 | Wave C (`F17-Δ13`): `fence_broker.go`, `retention.go`, `card_scrub.go`, `channel_scope.go`, `coalesced_passes.mjs`, `atomic_json.mjs`, `captcha_guard.mjs`, `origin_guard.mjs`, `cli_update_check.mjs`, `workspace_sandbox_guard.mjs`, `agy_turn_usage.mjs` | `LIB_READY` / `SCHEMA_READY` | Đã có unit test Go/Node xanh (`f17_d13_15_node_test.mjs`, `internal/cluster`, `internal/redact`, `internal/automation`); chưa gắn hết vào HTTP routes/cron live |

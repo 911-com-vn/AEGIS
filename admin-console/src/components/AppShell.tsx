@@ -3,11 +3,13 @@ import { NavLink, Outlet, Link, Navigate, useLocation, useNavigate } from 'react
 import { useQuery } from '@tanstack/react-query';
 import { useAuthEmail, useToken, clearAuth } from '~/auth/useAuth';
 import { getAttention } from '~/api/runs';
+import { listNodes } from '~/api/nodes';
 import { fuzzyScore } from '~/lib/quick_open';
 import { Button } from '~/components/ui/button';
 import { ErrorBoundary } from '~/components/ErrorBoundary';
 import { StatusBar } from '~/components/StatusBar';
 import { ShortcutKeyCombo } from '~/components/ShortcutKeyCombo';
+import { DynamicIsland } from '~/components/DynamicIsland';
 
 const NAV: { to: string; label: string }[] = [
   { to: '/admin/approvals', label: 'Approvals' },
@@ -17,6 +19,7 @@ const NAV: { to: string; label: string }[] = [
   { to: '/admin/workspaces', label: 'Workspaces' },
   { to: '/admin/nodes', label: 'Nodes' },
   { to: '/admin/audit', label: 'Audit' },
+  { to: '/admin/system', label: 'System' },
 ];
 
 function AttentionBadge({ count }: { count: number }) {
@@ -44,6 +47,9 @@ function QuickOpenPalette({ open, onClose }: { open: boolean; onClose: () => voi
   if (!open) return null;
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Quick open"
       className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center pt-24"
       onClick={onClose}
     >
@@ -107,6 +113,7 @@ export function AppShell() {
 function AuthenticatedShell({ token }: { token: string }) {
   const email = useAuthEmail();
   const location = useLocation();
+  const navigate = useNavigate();
   const [quickOpen, setQuickOpen] = useState(false);
 
   const { data: attention } = useQuery({
@@ -117,6 +124,15 @@ function AuthenticatedShell({ token }: { token: string }) {
     retry: false,
   });
   const totalAttention = attention?.counts?.total ?? 0;
+
+  const { data: nodesData } = useQuery({
+    queryKey: ['nodes'],
+    queryFn: listNodes,
+    enabled: Boolean(token),
+    refetchInterval: 10_000,
+    retry: false,
+  });
+  const activeRuns = (nodesData?.items ?? []).reduce((sum, n) => sum + (n.active_runs ?? 0), 0);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -132,9 +148,9 @@ function AuthenticatedShell({ token }: { token: string }) {
   }, []);
 
   return (
-    <div className="min-h-screen flex flex-col" style={{ backgroundColor: 'var(--shell-frame)' }}>
+    <div className="h-screen overflow-hidden flex flex-col" style={{ backgroundColor: 'var(--shell-frame)' }}>
       <div className="flex-1 grid grid-cols-[14rem_1fr] min-h-0">
-        <aside className="border-r border-border p-4 space-y-1">
+        <aside className="border-r border-border p-4 space-y-1 overflow-y-auto">
           <Link to="/admin/approvals" className="flex items-center justify-between text-lg font-semibold mb-4">
             <span>AEGIS Admin</span>
             <AttentionBadge count={totalAttention} />
@@ -173,9 +189,9 @@ function AuthenticatedShell({ token }: { token: string }) {
             </Button>
           </div>
         </aside>
-        <main className="p-4 min-w-0">
+        <main className="p-4 min-w-0 overflow-y-auto">
           <div
-            className="h-full border border-border bg-background p-6"
+            className="min-h-full border border-border bg-background p-6"
             style={{ borderRadius: 'var(--shell-card-radius)' }}
           >
             <ErrorBoundary fallbackTitle="This view encountered an error">
@@ -184,6 +200,7 @@ function AuthenticatedShell({ token }: { token: string }) {
           </div>
         </main>
       </div>
+      <DynamicIsland activeRuns={activeRuns} onClick={() => navigate('/admin/runs')} />
       <StatusBar attentionCount={totalAttention} route={location.pathname} online />
       <QuickOpenPalette open={quickOpen} onClose={() => setQuickOpen(false)} />
     </div>
