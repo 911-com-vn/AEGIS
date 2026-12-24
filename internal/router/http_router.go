@@ -542,6 +542,7 @@ func RegisterRoutes(app *fiber.App, hub *stream.Hub, sched queue.Enqueuer, idem 
 	apiV1.Get("/audit", func(c fiber.Ctx) error {
 		return c.JSON(fiber.Map{"items": listAuditItems(c, ledger)})
 	})
+	app.Use("/admin", ConsoleCSPMiddleware())
 	console.Mount(app, "/admin")
 }
 

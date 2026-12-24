@@ -606,7 +606,6 @@ func main() {
 	router.RegisterTunnelRoute(app.App, reg)
 
 	// F17-Δ4 #7 & #10: unified Attention Queue + compact MCP tool discovery.
-	app.App.Use("/admin", router.ConsoleCSPMiddleware())
 	router.RegisterAttentionRoutes(app.App, app.IDP, auditLedger, approvalStore, runStore)
 	router.RegisterMCPDiscoveryRoutes(app.App, app.IDP, nil, auditLedger)
 
