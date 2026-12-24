@@ -43,4 +43,19 @@ func TestMCPServerRegistryMaskingAndEngineRender(t *testing.T) {
 	if cfg.MCPServers["github"].Headers["Authorization"] != "Bearer super-secret" {
 		t.Fatalf("engine render must inject unmasked secret")
 	}
+
+	// F17-Δ6 #41: restricted MCP servers must never be forwarded unfiltered.
+	if err := reg.Upsert(MCPServerSpec{
+		Name:          "restricted-db",
+		Transport:     "stdio",
+		Command:       "mcp-pg",
+		ToolAllowlist: []string{"select_only"},
+		Enabled:       true,
+	}); err != nil {
+		t.Fatalf("upsert restricted: %v", err)
+	}
+	cfg2 := reg.RenderEngineConfig("antigravity")
+	if _, leaked := cfg2.MCPServers["restricted-db"]; leaked {
+		t.Fatal("tool-restricted MCP server must not be forwarded unfiltered")
+	}
 }

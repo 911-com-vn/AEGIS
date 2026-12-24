@@ -1,7 +1,7 @@
 # F17 — Workers + Skills + Model Router (AEGIS Software Factory)
 
-> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-24.2` · **Impl-Rev:** `2026-12-24.2 (v1 + Δ1/Δ2 + Δ3 P0 + Δ4 #1–#10 + Δ5 #1–#20)` · **Phase:** F17
-> **✅ Deltas đã implement:** `F17-Δ1` (Broker outbound call trace timeline, §8.2.1 #5) · `F17-Δ2` (Semantic Model Tiers `W16`, §7) · `F17-Δ3 P0` (`acp_flavors.mjs`, `acp.mjs`, OpenBot headless defaults, `CODEX_API_KEY`, auto model discovery cho ACP/`agy`) · **`F17-Δ4 #1–#10` (§17 hoàn tất)** · **`F17-Δ5 #1–#20` (§18 hoàn tất).**
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-24.3` · **Impl-Rev:** `2026-12-24.3 (v1 + Δ1–Δ6)` · **Phase:** F17
+> **✅ Deltas đã implement:** `F17-Δ1` · `F17-Δ2` · `F17-Δ3 P0` · `F17-Δ4 #1–#10` (§17) · `F17-Δ5 #1–#20` (§18) · **`F17-Δ6` Wave 1 (17 mục P0 từ OpenBot + Orca, §19).**
 > **Contract anchor:** [2026-12-21-aegis-software-factory-spec-index.md](2026-12-21-aegis-software-factory-spec-index.md) — D1–D7, §3.2, §3.6–3.10.
 > **Phụ thuộc:** F15 (definition + snapshot + validate), F16 (work item, blueprint, stage dispatch). **Migration:** `db/migrations/0018_worker_runtime.sql`.
 > **Chuẩn ngoài:** Open Factory Spec v0.2.0 (OFS) §2, §4, §5.2 + `schemas/worker.schema.json`; Agent Skills `SKILL.md`; Warp `routers/<name>.yaml`.
@@ -508,3 +508,21 @@ Nguồn tham chiếu: `openbot-hub/openbot` (`docs/routines.md`, `docs/hosted-se
 | 18 | **Raw Media Attachment Pass-Through Limits** | P2 | Kiểm tra giới hạn `100 MB/file`, `250 MB/msg`, `10 files/msg`, không decode/chặn lúc import. | `internal/router/media_limits.go` |
 | 19 | **Screen Region Capture & Redaction Markup** | P2 | Helper crop/redact vùng nhạy cảm trước khi đính kèm ảnh vào prompt run trên console. | `admin-console/src/lib/image_redact.ts` |
 | 20 | **Optional Computer-Use Sidecar (`cua-driver`)** | P2 | Adapter tùy chọn cho node có `cap:computer-use`, scale ảnh ≤ `1568px` long-edge và map tọa độ ngược chính xác. | `node-daemon/executors/cua_driver.mjs` |
+
+## 19. OpenBot + Orca Wave 1 — `F17-Δ6` (17 mục P0, `2026-12-24.3`)
+
+- **`#1` Blocklist populated:** `opencode: ["2.3.0","2.3.1","2.3.2"]`, `mistral: ["3.1.5"]` (`node-daemon/provider-runtime-blocklist.json`).
+- **`#2` ACP Minimum Floors:** `opencode >= 1.18.31 / 2.0.14`, `cursor >= 2.0.13 / 2026.10.21`, `agy >= 1.5.5` (`node-daemon/runtime_blocklist.mjs`).
+- **`#3` `agy acp` native (`1.6.3`):** preset `antigravity` dùng `['acp', '--stdio', '--disable-telemetry']` (`node-daemon/executors/acp_flavors.mjs`).
+- **`#4` `agy` env sanitizer:** `node-daemon/agy_env_sanitizer.mjs` (loại key trùng khác hoa/thường trên Windows, `GOOGLE_*`/`AGY_ACP_*`/`GEMINI_API_KEY`, Crashpad pipe).
+- **`#11`–`#12` `agy` quota groups & worst-bucket:** `internal/budget/quota_groups.go` (`gemini` / `3p` / `all`, `DeriveMostConstrainedWindow`).
+- **`#21` BusyMessageMode:** `internal/queue/busy_mode.go` (`queue|steer|interrupt`).
+- **`#22` Approval Automation Store:** `internal/approval/automation_store.go` (v3, fail-closed `DENY_ALL`, chặn khi đang xóa agent).
+- **`#23` Cron Schedule Spread:** `internal/automation/schedule_spread.go` (FNV-1a jitter, `once` giữ nguyên đúng hạn).
+- **`#31` Batched Relay ACKs:** `node-daemon/ack_batch.mjs` (`1000ms` cadence, `25ms` coalesce, max batch `64`).
+- **`#32` Two-tier Watchdog + OS Sleep:** `node-daemon/watchdog.mjs` (`stall`→`hang`, bỏ qua `suspend`).
+- **`#33`–`#34` Blue/Green WS Handoff & Wave Drain:** `internal/router/tunnel_drain.go` (`1012`, CPU steal ≤ `10%`, `ComputeDrainWaves`).
+- **`#41` MCP Tool Restriction Guard:** `internal/router/mcp_registry.go` (`HasToolRestriction()`).
+- **`#52` Tool Output Limits & Paging:** `internal/router/tool_output_limits.go` (`20k` cap, `16k`/page, `20` items, rune-safe).
+- **`#61` Hardened Quiet Marker:** `internal/automation/routine_policy.go` (bỏ qua code block, bắt token dính `NO_REPLYgm`, chặn regex backtrack).
+- **`#81` Repo Tool Requirements:** `node-daemon/preflight.mjs` (`inferRepoToolRequirements`).

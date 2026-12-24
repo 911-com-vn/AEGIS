@@ -23,9 +23,18 @@ type MCPServerSpec struct {
 	Command   string            `json:"command,omitempty"`
 	Args      []string          `json:"args,omitempty"`
 	URL       string            `json:"url,omitempty"`
-	Env       map[string]string `json:"env,omitempty"`
-	Headers   map[string]string `json:"headers,omitempty"`
-	Enabled   bool              `json:"enabled"`
+	Env            map[string]string `json:"env,omitempty"`
+	Headers        map[string]string `json:"headers,omitempty"`
+	ToolAllowlist  []string          `json:"tool_allowlist,omitempty"`
+	ToolDenylist   []string          `json:"tool_denylist,omitempty"`
+	Enabled        bool              `json:"enabled"`
+}
+
+// HasToolRestriction reports whether forwarding this MCP server unfiltered
+// would risk re-enabling user-restricted tools (F17-Δ6 #41, Orca
+// `antigravity-own-mcp-servers.ts`).
+func (s MCPServerSpec) HasToolRestriction() bool {
+	return len(s.ToolAllowlist) > 0 || len(s.ToolDenylist) > 0
 }
 
 // EngineMCPConfig is the normalized per-engine MCP injection payload.
@@ -116,7 +125,7 @@ func (r *MCPServerRegistry) RenderEngineConfig(engine string) EngineMCPConfig {
 		MCPServers: make(map[string]MCPServerSpec),
 	}
 	for name, s := range r.servers {
-		if !s.Enabled {
+		if !s.Enabled || s.HasToolRestriction() {
 			continue
 		}
 		cfg.MCPServers[name] = copyMCPServer(s, true)

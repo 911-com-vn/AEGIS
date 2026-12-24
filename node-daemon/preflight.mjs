@@ -123,3 +123,43 @@ export function preflightDispatch(engine, ctx = {}) {
       return { ok: true, placement, checks };
   }
 }
+
+// F17-Δ6 #81: Infer required CLI tools from repository manifests
+// (adapted from Orca `environment-doctor/repo-tool-requirements.ts`).
+const REPO_MARKER_TOOLS = [
+  { file: 'Cargo.toml', command: 'cargo' },
+  { file: 'go.mod', command: 'go' },
+  { file: 'uv.lock', command: 'uv' },
+  { file: 'Gemfile', command: 'bundle' },
+];
+
+export function inferRepoToolRequirements(fileExists, platform = process.platform) {
+  const reqs = [];
+  const add = (command, reason) => {
+    if (!reqs.some((r) => r.command === command)) reqs.push({ command, reason });
+  };
+  if (fileExists('pnpm-lock.yaml')) {
+    add('node', 'package.json');
+    add('pnpm', 'pnpm-lock.yaml');
+  } else if (fileExists('yarn.lock')) {
+    add('node', 'package.json');
+    add('yarn', 'yarn.lock');
+  } else if (fileExists('bun.lockb') || fileExists('bun.lock')) {
+    add('bun', 'bun.lock');
+  } else if (fileExists('package.json')) {
+    add('node', 'package.json');
+    add('npm', 'package.json');
+  }
+  for (const m of REPO_MARKER_TOOLS) {
+    if (fileExists(m.file)) add(m.command, m.file);
+  }
+  if (!reqs.some((r) => r.command === 'uv')) {
+    for (const py of ['pyproject.toml', 'requirements.txt']) {
+      if (fileExists(py)) {
+        add(platform === 'win32' ? 'python' : 'python3', py);
+        break;
+      }
+    }
+  }
+  return reqs;
+}

@@ -187,8 +187,8 @@ export const ACP_AGENT_PRESETS = Object.freeze({
     id: 'antigravity',
     name: 'Antigravity (AGY)',
     command: 'agy',
-    args: Object.freeze(['acp']),
-    defaultEnv: Object.freeze({ WSL_DISTRO_NAME: 'AEGIS' }),
+    args: Object.freeze(['acp', '--stdio', '--disable-telemetry']),
+    defaultEnv: Object.freeze({}),
     flavor: 'antigravity',
   }),
   cline: Object.freeze({

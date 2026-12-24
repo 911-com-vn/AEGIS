@@ -25,6 +25,7 @@ import { runCodingAgent } from './executors/coding_agent.mjs';
 import { runDeepSeek } from './executors/deepseek.mjs';
 import { runMockEngine } from './executors/mock_engine.mjs';
 import { runACPAgent, checkACPAgent, resolveACPPreset, buildOpenCodeConfigEnv } from './executors/acp.mjs';
+import { scrubAgyEnvironment } from './agy_env_sanitizer.mjs';
 import { createRunTemp, defaultTempRoot, sweepProviderTemp } from './provider_temp.mjs';
 import { classifyProviderError } from './diagnostics.mjs';
 import {
@@ -233,11 +234,14 @@ const initPromise = (async () => {
     const acpPreset = resolveACPPreset(process.env.AEGIS_ACP_PRESET || '');
     const probeCmd = process.env.AEGIS_ACP_COMMAND || acpPreset?.command || 'claude-code-acp';
     const probeArgs = acpPreset?.args ? [...acpPreset.args] : [];
-    const probeEnv = {
+    const rawProbeEnv = {
       ...process.env,
       ...(acpPreset?.defaultEnv ?? {}),
       ...(acpPreset?.id === 'opencode' ? buildOpenCodeConfigEnv({ readonly: false }) : {}),
     };
+    const probeEnv = acpPreset?.id === 'antigravity'
+      ? scrubAgyEnvironment(rawProbeEnv, { inherited: process.env }).env
+      : rawProbeEnv;
     const probeDir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'aegis-acp-probe-'));
     checkACPAgent({ command: probeCmd, args: probeArgs, env: probeEnv, cwd: probeDir, listModels: true, timeoutMs: 20_000 })
       .then((res) => {
@@ -245,7 +249,9 @@ const initPromise = (async () => {
           const def = process.env.AEGIS_ACP_MODEL || res.defaultModel || '';
           console.log(`aegis-node: discovered ${res.models.length} ACP model(s) from ${probeCmd} (default=${def || '—'})`);
           tunnel.updateIdentity({ models: res.models, defaultModel: def });
-        } else if (!res.ok) {
+        } else if (res.ok) {
+          console.warn(`aegis-node: ACP probe succeeded for ${probeCmd} but returned 0 models`);
+        } else {
           console.warn(`aegis-node: ACP model discovery skipped (${res.error})`);
         }
       })
