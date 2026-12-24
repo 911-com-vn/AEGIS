@@ -28,6 +28,12 @@ import { runACPAgent, checkACPAgent, resolveACPPreset, buildOpenCodeConfigEnv } 
 import { scrubAgyEnvironment } from './agy_env_sanitizer.mjs';
 import { createRunTemp, defaultTempRoot, sweepProviderTemp } from './provider_temp.mjs';
 import { classifyProviderError } from './diagnostics.mjs';
+import { startHeartbeatLoop } from './watchdog.mjs';
+import { createBreadcrumbRing } from './crash_breadcrumbs.mjs';
+import { createEventLoopDelayProbe } from './event_loop_probe.mjs';
+import { inspectWorkspaceKind } from './folder_workspace.mjs';
+import { isBlockedRuntimeVersion, meetsMinimumRuntimeVersion } from './runtime_blocklist.mjs';
+import { attachTransportMarker } from './relay_markers.mjs';
 import {
   buildAgentRunArgs,
   buildSandboxExecArgs,
@@ -193,6 +199,28 @@ const initPromise = (async () => {
   if (removedTmp.length > 0) {
     console.log(`aegis-node: swept ${removedTmp.length} stale temp dir(s)`);
   }
+  // F17-Δ5..Δ8 live runtime wiring: heartbeat watchdog, crash breadcrumbs,
+  // event-loop lag probe, and workspace kind check.
+  const breadcrumbs = createBreadcrumbRing(50);
+  const wsInfo = inspectWorkspaceKind(process.env.AEGIS_WORKSPACE_SRC || process.cwd());
+  breadcrumbs.add('startup', `node=${argv['node-id']} workspace=${wsInfo.kind}`);
+  console.log(`aegis-node: workspace kind=${wsInfo.kind}`);
+  const hbPath = join(process.env.AEGIS_AGENT_SESSIONS || tmpdir(), `heartbeat-${argv['node-id']}.json`);
+  startHeartbeatLoop({ filePath: hbPath, intervalMs: 30_000 });
+  const lagProbe = createEventLoopDelayProbe({ warnThresholdMs: 500 });
+  const lagTimer = setInterval(() => {
+    const s = lagProbe.sample(5000);
+    if (s.stalled) {
+      breadcrumbs.add('lag', `event-loop lag ${s.lagMs}ms`);
+      console.warn(`aegis-node: event-loop lag ${s.lagMs}ms (stalls=${s.stallCount})`);
+    }
+  }, 5000);
+  if (typeof lagTimer.unref === 'function') lagTimer.unref();
+  process.on('uncaughtException', (err) => {
+    breadcrumbs.add('crash', err?.message ?? String(err));
+    console.error('aegis-node: uncaughtException breadcrumbs:', JSON.stringify(breadcrumbs.snapshot()));
+    process.exit(1);
+  });
   const defaultNodeEngine = process.env.AEGIS_ENGINE || '';
   const initialModels = defaultNodeEngine === 'claude'
     ? [
@@ -217,11 +245,12 @@ const initPromise = (async () => {
       }
     },
     onEnvelope: (envelope) => {
+      const tagged = attachTransportMarker(envelope, 'ws');
       // Persist to local ring buffer FIRST (offline survival, §11.1.4).
-      buffer.publish(envelope);
+      buffer.publish(tagged);
       // Forward to NATS for the rest of the cluster.
       if (nats?.publish) {
-        nats.publish(envelope.subject, envelope).catch((err) => {
+        nats.publish(tagged.subject, tagged).catch((err) => {
           console.warn('aegis-node: nats publish failed:', err.message);
         });
       }
@@ -245,6 +274,17 @@ const initPromise = (async () => {
     const probeDir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'aegis-acp-probe-'));
     checkACPAgent({ command: probeCmd, args: probeArgs, env: probeEnv, cwd: probeDir, listModels: true, timeoutMs: 20_000 })
       .then((res) => {
+        if (res.ok && res.agentInfo?.version) {
+          const ver = res.agentInfo.version;
+          const eng = acpPreset?.id || probeCmd;
+          if (isBlockedRuntimeVersion(eng, ver)) {
+            console.warn(`aegis-node: BLOCKED ${eng} version ${ver} (see provider-runtime-blocklist.json)`);
+          }
+          const min = meetsMinimumRuntimeVersion(eng, ver);
+          if (!min.ok && min.minimum) {
+            console.warn(`aegis-node: ${eng} version ${ver} below minimum ${min.minimum}`);
+          }
+        }
         if (res.ok && Array.isArray(res.models) && res.models.length > 0) {
           const def = process.env.AEGIS_ACP_MODEL || res.defaultModel || '';
           console.log(`aegis-node: discovered ${res.models.length} ACP model(s) from ${probeCmd} (default=${def || '—'})`);

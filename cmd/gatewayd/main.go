@@ -38,6 +38,7 @@ import (
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/worker"
 	"github.com/aegis/aegis/internal/factory/workitem"
+	"github.com/aegis/aegis/internal/metrics"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/router"
 	tlspkg "github.com/aegis/aegis/internal/tls"
@@ -800,6 +801,37 @@ func main() {
 			router.RegisterMCPRegistryRoutes(app.App, app.IDP, mcpReg)
 			oauthRelay := router.NewOAuthRelayBroker(5 * time.Minute)
 			router.RegisterOAuthRelayRoutes(app.App, app.IDP, oauthRelay)
+			followups, _ := queue.NewFollowupQueue("data/followup_queue.json")
+			autoPolicy := approval.NewAutomationPolicyStore("data/approval_automation_policy.json")
+			cardStore := approval.NewCardStateStore()
+			mcpAccess := router.NewMCPAccessStore()
+			oauthProxy := router.NewOAuthProxyStore()
+			webhookHist := automation.NewWebhookCallHistory(500)
+			releasePolicy := config.NewReleaseAssetPolicy()
+			pluginConsent := router.NewPluginConsentStore()
+			notifyReg := approval.NewNotificationRegistry()
+			router.RegisterSystemWiringRoutes(app.App, app.IDP, router.SystemWiringDeps{
+				Followups:      followups,
+				ApprovalCards:  cardStore,
+				AutoPolicy:     autoPolicy,
+				MCPAccess:      mcpAccess,
+				OAuthProxy:     oauthProxy,
+				WebhookHistory: webhookHist,
+				ReleasePolicy:  releasePolicy,
+				PluginConsent:  pluginConsent,
+				Notifications:  notifyReg,
+			})
+			if snap, serr := cluster.ReadStateSnapshot("data/state_snapshot.json"); serr == nil {
+				log.Printf("aegis-gateway: loaded non-secret state snapshot (%d revoked sessions, cutoff=%d)", len(snap.RevokedSessions), snap.CutoffUnix)
+			}
+			log.Printf("aegis-gateway: telemetry enabled=%v (respects DO_NOT_TRACK)", metrics.TelemetryEnabled(os.Getenv))
+			defer func() {
+				_ = cluster.WriteStateSnapshot("data/state_snapshot.json", cluster.NonSecretStateSnapshot{CutoffUnix: time.Now().Unix()})
+				waveSize, waves := router.ComputeDrainWaves(len(reg.Online()), router.DefaultIngressDrainPerSec)
+				if waves > 0 {
+					log.Printf("aegis-gateway: shutdown drain plan: waveSize=%d waves=%d (close=%d)", waveSize, waves, router.WSCloseServiceRestart)
+				}
+			}()
 			if orphaned, oerr := cluster.SweepOrphanedRuns(runStore, nil, 30*time.Minute, time.Now()); oerr != nil {
 				log.Printf("aegis-gateway: boot orphan sweep failed: %v", oerr)
 			} else if len(orphaned) > 0 {

@@ -1,7 +1,9 @@
-import { NavLink, Outlet, Link, Navigate, useLocation } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { NavLink, Outlet, Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuthEmail, useToken, clearAuth } from '~/auth/useAuth';
 import { getAttention } from '~/api/runs';
+import { fuzzyScore } from '~/lib/quick_open';
 import { Button } from '~/components/ui/button';
 
 const NAV: { to: string; label: string }[] = [
@@ -34,10 +36,80 @@ function AttentionBadge({ token }: { token: string }) {
   );
 }
 
+function QuickOpenPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [query, setQuery] = useState('');
+  const navigate = useNavigate();
+  const matches = useMemo(
+    () =>
+      NAV.map((n) => ({ ...n, score: fuzzyScore(query, n.label) }))
+        .filter((n) => n.score > 0)
+        .sort((a, b) => b.score - a.score),
+    [query],
+  );
+  if (!open) return null;
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center pt-24"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md rounded-lg border border-border bg-background shadow-lg p-3 space-y-2"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Jump to screen… (Esc to close)"
+          className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') onClose();
+            if (e.key === 'Enter' && matches[0]) {
+              navigate(matches[0].to);
+              setQuery('');
+              onClose();
+            }
+          }}
+        />
+        <div className="space-y-1">
+          {matches.map((m) => (
+            <button
+              key={m.to}
+              type="button"
+              className="w-full text-left rounded-md px-3 py-2 text-sm hover:bg-muted"
+              onClick={() => {
+                navigate(m.to);
+                setQuery('');
+                onClose();
+              }}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function AppShell() {
   const token = useToken();
   const email = useAuthEmail();
   const location = useLocation();
+  const [quickOpen, setQuickOpen] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setQuickOpen((v) => !v);
+      } else if (e.key === 'Escape') {
+        setQuickOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   if (!token) {
     return (
@@ -56,6 +128,13 @@ export function AppShell() {
           <span>AEGIS Admin</span>
           <AttentionBadge token={token} />
         </Link>
+        <button
+          type="button"
+          onClick={() => setQuickOpen(true)}
+          className="w-full text-left rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted mb-2"
+        >
+          Quick open… (Ctrl+K)
+        </button>
         {NAV.map((n) => (
           <NavLink
             key={n.to}
@@ -85,6 +164,7 @@ export function AppShell() {
       <main className="p-6">
         <Outlet />
       </main>
+      <QuickOpenPalette open={quickOpen} onClose={() => setQuickOpen(false)} />
     </div>
   );
 }
