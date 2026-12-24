@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { resolveAgentExecutable } from '../managed_cli_registry.mjs';
+import { classifyVersionFormat, compareFlexibleVersions } from '../version_compare.mjs';
+import { resolveCompactWindow } from '../compaction_prefs.mjs';
+import { planLegacyWslAuthDrain } from '../legacy_wsl_auth_drain.mjs';
+import { nextConnectBackoffMs } from '../connect_retry.mjs';
+import { buildStallStackReport } from '../stall_stack.mjs';
+import { buildScaleSteps } from '../../tests/load/scale_step_plan.mjs';
+import { shouldIdleRestart } from '../idle_restart.mjs';
+import { checkLinuxSecretService } from '../linux_secret_service.mjs';
+import { evaluateDevicePollResponse } from '../github_device_flow.mjs';
+import { attachTransportMarker } from '../relay_markers.mjs';
+
+test('F17-Δ9 node suite (#7, #8, #18, #19, #30, #37, #39, #40, #43, #49, #58)', () => {
+  assert.equal(resolveAgentExecutable({ agent: 'codex', userBinaryPath: '/usr/bin/codex', managedBinaryPath: '/m/codex' }).source, 'user');
+  assert.equal(resolveAgentExecutable({ agent: 'codex', userBinaryPath: null, managedBinaryPath: '/m/codex' }).source, 'managed');
+  assert.equal(classifyVersionFormat('2026.10.21'), 'calendar');
+  assert.equal(classifyVersionFormat('2.0.13'), 'semver');
+  assert.equal(compareFlexibleVersions('2.0.14', '2.0.13'), 1);
+  assert.equal(resolveCompactWindow('claude', { claude: 100000 }), 100000);
+  assert.equal(planLegacyWslAuthDrain({ legacyPaths: ['/home/u/.codex/auth.json'], managedHomeExists: false }).safe, false);
+  assert.equal(planLegacyWslAuthDrain({ legacyPaths: ['/home/u/.codex/auth.json'], managedHomeExists: true }).remove.length, 1);
+  assert.equal(nextConnectBackoffMs(1, { baseMs: 500, maxMs: 5000 }), 1000);
+  assert.ok(buildStallStackReport({ lagMs: 400 }).frames.length > 0);
+  assert.equal(buildScaleSteps({ stepsRps: [10], stepSeconds: 5 })[0].totalRequests, 50);
+  assert.equal(shouldIdleRestart({ activeRuns: 0, idleMs: 20 * 60_000, rssBytes: 2e9, maxRssBytes: 1e9 }), true);
+  assert.equal(checkLinuxSecretService({}).available, false);
+  assert.equal(evaluateDevicePollResponse({ error: 'slow_down' }, 5).nextIntervalSec, 10);
+  assert.equal(attachTransportMarker({ id: 1 }, 'ws')._meta.transport, 'ws');
+});

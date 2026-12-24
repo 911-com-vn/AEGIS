@@ -37,3 +37,26 @@ export function translateRedactRectsToCrop(crop: Rect, masks: Rect[]): Rect[] {
     })
     .filter((m) => m.width > 0 && m.height > 0);
 }
+
+// F17-Δ8 #91: OpenBot agent-image-fit bounds & blank screenshot guard.
+export const MAX_IMAGE_EDGE = 2048;
+export const MAX_KEPT_IMAGE_BYTES = 3 * 1024 * 1024;
+export const SCREENSHOT_JPEG_QUALITY = 85;
+
+export function fitDimensionsForAgent(width: number, height: number, maxEdge = MAX_IMAGE_EDGE) {
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  const scale = Math.min(1, maxEdge / Math.max(w, h));
+  return {
+    width: Math.max(1, Math.round(w * scale)),
+    height: Math.max(1, Math.round(h * scale)),
+    scale,
+  };
+}
+
+export function hasNoVisiblePixel(rgba: Uint8Array | Uint8ClampedArray): boolean {
+  for (let i = 3; i < rgba.length; i += 4) {
+    if (rgba[i] !== 0) return false;
+  }
+  return true;
+}

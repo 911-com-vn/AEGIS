@@ -1,7 +1,7 @@
 # F17 — Workers + Skills + Model Router (AEGIS Software Factory)
 
-> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-24.3` · **Impl-Rev:** `2026-12-24.3 (v1 + Δ1–Δ6)` · **Phase:** F17
-> **✅ Deltas đã implement:** `F17-Δ1` · `F17-Δ2` · `F17-Δ3 P0` · `F17-Δ4 #1–#10` (§17) · `F17-Δ5 #1–#20` (§18) · **`F17-Δ6` Wave 1 (17 mục P0 từ OpenBot + Orca, §19).**
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-24.6` · **Impl-Rev:** `2026-12-24.6 (v1 + Δ1–Δ10 + F21+ Wave 6 — 100/100)` · **Phase:** F17
+> **✅ Deltas đã implement:** `F17-Δ1–Δ5` · `F17-Δ6` Wave 1 (17 P0) · `F17-Δ7` Wave 2 (22 P1) · `F17-Δ8` Wave 3 (17 P1) · **`F17-Δ9` Wave 4 (23 P2) · `F17-Δ10` Wave 5 (15 P2) · Wave 6 (6 P3) — HOÀN TẤT 100/100 (§22).**
 > **Contract anchor:** [2026-12-21-aegis-software-factory-spec-index.md](2026-12-21-aegis-software-factory-spec-index.md) — D1–D7, §3.2, §3.6–3.10.
 > **Phụ thuộc:** F15 (definition + snapshot + validate), F16 (work item, blueprint, stage dispatch). **Migration:** `db/migrations/0018_worker_runtime.sql`.
 > **Chuẩn ngoài:** Open Factory Spec v0.2.0 (OFS) §2, §4, §5.2 + `schemas/worker.schema.json`; Agent Skills `SKILL.md`; Warp `routers/<name>.yaml`.
@@ -526,3 +526,17 @@ Nguồn tham chiếu: `openbot-hub/openbot` (`docs/routines.md`, `docs/hosted-se
 - **`#52` Tool Output Limits & Paging:** `internal/router/tool_output_limits.go` (`20k` cap, `16k`/page, `20` items, rune-safe).
 - **`#61` Hardened Quiet Marker:** `internal/automation/routine_policy.go` (bỏ qua code block, bắt token dính `NO_REPLYgm`, chặn regex backtrack).
 - **`#81` Repo Tool Requirements:** `node-daemon/preflight.mjs` (`inferRepoToolRequirements`).
+
+## 20. OpenBot + Orca Wave 2 — `F17-Δ7` (22 mục P1, `2026-12-24.4`)
+
+`#5` `agy_retry_observer.mjs` · `#6` `subagent_tracker.mjs` (`2000ms` grace) · `#9` `tool_field_normalizer.mjs` · `#10` `security_warning.ts` · `#13` `inactive_quota.go` · `#15` `account_switch_blocker.go` · `#16` `host_limits.go` · `#20` `account_drift.mjs` · `#24` `tick_guard.go` · `#25` `lane_lock.go` · `#27` `orchestration_workers.go` · `#28` `stream_backpressure.mjs` · `#29` `swarm_kill.mjs` · `#35` `host_malloc_tunables.mjs` · `#36` `event_loop_probe.mjs` · `#38` `state_snapshot.go` · `#42` `dpapi_helper.mjs` · `#44` `csp_headers.go` (mounted `/admin`) · `#45` `provider_redact.go` · `#47` `mcp_access.go` · `#48` `worktree_trust.mjs` · `#50` `oauth_proxy.go`.
+
+## 21. OpenBot + Orca Wave 3 — `F17-Δ8` (17 mục P1, `2026-12-24.5`)
+
+`#51` `osc7501_precedence.mjs` · `#53` `tool_hook_gate.mjs` · `#57` `capability_trace.go` · `#59` `hook_spool.mjs` · `#62` `webhook_history.go` · `#64` `asker_prompt.go` · `#68` `anti_loop.go` · `#71` `persona_files.go` · `#72` `fact_line_parser.go` · `#82` `disk_analysis.mjs` · `#83` `folder_workspace.mjs` · `#84` `owned_runtime_cleanup.mjs` · `#86` `branch_claims.go` · `#90` `windows_path_merge.mjs` · `#91` `image_redact.ts` (fit `2048px`/blank guard) · `#92` `diff_annotations.ts` · `#95` `crash_breadcrumbs.mjs`.
+
+## 22. OpenBot + Orca Waves 4–6 — `F17-Δ9`, `F17-Δ10`, `F21+` (`44` mục, `2026-12-24.6`)
+
+- **Wave 4 (`F17-Δ9`, 23 P2):** `#7` `managed_cli_registry.mjs` · `#8` `version_compare.mjs` · `#14` `reset_credits.go` · `#17` `media_credit_gate.go` · `#18` `compaction_prefs.mjs` · `#19` `legacy_wsl_auth_drain.mjs` · `#26` `once_wait.go` · `#30` `connect_retry.mjs` · `#37` `stall_stack.mjs` · `#39` `tests/load/scale_step_plan.mjs` · `#40` `idle_restart.mjs` · `#43` `linux_secret_service.mjs` · `#46` `release_policy.go` · `#49` `github_device_flow.mjs` · `#54` `github_mcp_compact.go` · `#56` `plugin_consent.go` · `#58` `relay_markers.mjs` · `#63` `slack_card_limits.go` · `#65` `card_fallback.go` · `#66` `connector_contracts.go` · `#67` `workflow_wait.go` · `#69` `status_webhook.go` · `#70` `routine_calendar.go`.
+- **Wave 5 (`F17-Δ10`, 15 P2):** `#73` `skill_learner.go` · `#74` `session_search.go` · `#75` `session_page.go` · `#76` `instance_transfer.go` · `#77` `import_validator.go` · `#78` `github_skill_source.go` · `#80` `saved_projection.go` · `#85` `vm_wake_pairing.go` · `#87` `forge_detect.go` · `#88` `wsl_browser_relay.mjs` · `#89` `archive_hook_env.mjs` · `#94` `notify_dedup.go` · `#96` `perf_notice.go` · `#99` `quick_open.ts` · `#100` `visual_card.ts`.
+- **Wave 6 (`F21+`, 6 P3):** `#55` `plugin_manifest.go` · `#60` `vault_broker.go` · `#79` `dashboard_auth.go` · `#93` `design_mode.ts` · `#97` `dictation_cleanup.ts` · `#98` `emulator_sidecar.mjs`.

@@ -1,5 +1,16 @@
-// node-daemon/executors/subagent_tracker.mjs — F17-Δ5 #8:
-// Subagent-aware idle state and subagent token/cost rollup.
+// node-daemon/executors/subagent_tracker.mjs — F17-Δ5 #8 + F17-Δ7 #6:
+// Subagent-aware idle state, token/cost rollup, and agy done-vs-Stop grace.
+
+export const ANTIGRAVITY_PARENT_WAKE_GRACE_MS = 2000;
+
+export function shouldDeferDoneForSubagent({ engine, activeBackgroundCount, elapsedSinceDoneMs = 0 }) {
+  if (activeBackgroundCount <= 0) return { defer: false, retryAfterMs: 0 };
+  if (String(engine ?? '').toLowerCase() === 'agy' || String(engine ?? '').toLowerCase() === 'antigravity') {
+    const remaining = Math.max(0, ANTIGRAVITY_PARENT_WAKE_GRACE_MS - elapsedSinceDoneMs);
+    return { defer: remaining > 0, retryAfterMs: remaining };
+  }
+  return { defer: true, retryAfterMs: 0 };
+}
 
 export function createSubagentTracker(parentRunId) {
   let mainBusy = false;
