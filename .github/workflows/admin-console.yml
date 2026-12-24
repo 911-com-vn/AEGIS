@@ -2,9 +2,9 @@ name: admin-console
 
 on:
   push:
-    paths: ['admin-console/**', 'internal/console/**', 'internal/authz/**']
+    paths: ['admin-console/**', 'internal/console/**', 'internal/authz/**', '.github/workflows/admin-console.yml']
   pull_request:
-    paths: ['admin-console/**', 'internal/console/**', 'internal/authz/**']
+    paths: ['admin-console/**', 'internal/console/**', 'internal/authz/**', '.github/workflows/admin-console.yml']
 
 jobs:
   build-test:
@@ -19,7 +19,7 @@ jobs:
         with: { version: 10 }
 
       - uses: actions/setup-node@v4
-        with: { node-version: '22', cache: 'pnpm' }
+        with: { node-version: '22', cache: 'pnpm', cache-dependency-path: 'admin-console/pnpm-lock.yaml' }
 
       - name: Install
         run: pnpm install --frozen-lockfile
