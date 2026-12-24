@@ -11,6 +11,7 @@ import { StatusBar } from '~/components/StatusBar';
 import { ShortcutKeyCombo } from '~/components/ShortcutKeyCombo';
 import { DynamicIsland } from '~/components/DynamicIsland';
 import { ToastHost, type ToastItem } from '~/components/ToastHost';
+import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { useStatusAnnouncement } from '~/hooks/useStatusAnnouncement';
 import { useSidebarResize } from '~/hooks/useSidebarResize';
 import { nextVimIndex } from '~/lib/wave_g_ui';
@@ -169,6 +170,7 @@ function AuthenticatedShell({ token }: { token: string }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [quickOpen, setQuickOpen] = useState(false);
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isNarrow, setIsNarrow] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 960 : false,
@@ -272,10 +274,7 @@ function AuthenticatedShell({ token }: { token: string }) {
               size="sm"
               variant="outline"
               className="w-full"
-              onClick={() => {
-                clearAuth();
-                window.location.href = '/admin/login';
-              }}
+              onClick={() => setConfirmSignOut(true)}
             >
               Sign out
             </Button>
@@ -328,6 +327,22 @@ function AuthenticatedShell({ token }: { token: string }) {
         onNavigate={(_path, label) => {
           announce(`Navigated to ${label}`);
           setDrawerOpen(false);
+        }}
+      />
+      <ConfirmDialog
+        open={confirmSignOut}
+        title="Sign out of AEGIS Admin?"
+        description={
+          activeRuns > 0
+            ? `${activeRuns} run(s) are currently active on connected nodes. They will keep running in the background.`
+            : 'Your current session token will be cleared from this browser tab.'
+        }
+        confirmLabel="Sign out"
+        destructive
+        onCancel={() => setConfirmSignOut(false)}
+        onConfirm={() => {
+          clearAuth();
+          window.location.href = '/admin/login';
         }}
       />
     </div>

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { getModelPricing, getSupportBundle, getSystemCapabilities } from '~/api/system';
+import { getDrainStatus, getModelPricing, getOpsStatus, getSupportBundle, getSystemCapabilities, runRetentionPrune } from '~/api/system';
 import { listNodes } from '~/api/nodes';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
@@ -11,6 +11,7 @@ import { ErrorReference } from '~/components/ErrorReference';
 import { SetupGuidePanel } from '~/components/SetupGuidePanel';
 import { AgentUsagePanel } from '~/components/AgentUsagePanel';
 import { ServerVaultPanel } from '~/components/ServerVaultPanel';
+import { UiBlockCard } from '~/components/UiBlockCard';
 import { formatUSD } from '~/lib/chart_format';
 
 function formatBytes(bytes: number): string {
@@ -39,8 +40,30 @@ export default function System() {
     queryFn: listNodes,
     staleTime: 10_000,
   });
+  const drainQuery = useQuery({
+    queryKey: ['system', 'drain-status'],
+    queryFn: getDrainStatus,
+    staleTime: 15_000,
+  });
+  const opsQuery = useQuery({
+    queryKey: ['system', 'ops-status'],
+    queryFn: getOpsStatus,
+    staleTime: 15_000,
+  });
   const [bundleBusy, setBundleBusy] = useState(false);
   const [bundleMsg, setBundleMsg] = useState<string | null>(null);
+  const [pruneMsg, setPruneMsg] = useState<string | null>(null);
+
+  async function onRunRetention() {
+    setPruneMsg(null);
+    try {
+      const res = await runRetentionPrune();
+      setPruneMsg(`Retention prune OK: ${JSON.stringify(res.deleted)}`);
+      void opsQuery.refetch();
+    } catch (e) {
+      setPruneMsg(e instanceof Error ? e.message : String(e));
+    }
+  }
 
   async function onDownloadBundle() {
     setBundleBusy(true);
@@ -85,6 +108,26 @@ export default function System() {
       {bundleMsg ? <p className="text-xs text-muted-foreground">{bundleMsg}</p> : null}
 
       <SetupGuidePanel caps={caps} activeNodeCount={activeNodeCount} />
+      {opsQuery.data ? (
+        <UiBlockCard
+          title="Live Ops & Drain Status"
+          detail={`drain: ${drainQuery.data?.phase ?? 'idle'} · same_secret: ${opsQuery.data.same_secret_ok ? 'ok' : 'fail'} · workflow_dag: ${opsQuery.data.workflow_dag_acyclic ? 'acyclic' : 'cycle'}`}
+        >
+          {opsQuery.data.table_counts ? (
+            <div className="pt-1 flex flex-wrap gap-1.5">
+              {Object.entries(opsQuery.data.table_counts).map(([tbl, count]) => (
+                <Badge key={tbl} variant="outline">{tbl}: {count}</Badge>
+              ))}
+            </div>
+          ) : null}
+          <div className="pt-2 flex items-center gap-2 flex-wrap">
+            <Button size="sm" variant="outline" onClick={() => void onRunRetention()}>
+              Run retention prune
+            </Button>
+            {pruneMsg ? <span className="text-[11px] text-muted-foreground">{pruneMsg}</span> : null}
+          </div>
+        </UiBlockCard>
+      ) : null}
       <AgentUsagePanel pricing={pricing} />
       <ServerVaultPanel />
 

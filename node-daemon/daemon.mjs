@@ -44,7 +44,11 @@ import { createOwnedResourceTracker } from './owned_runtime_cleanup.mjs';
 import { measureDirBytes } from './disk_analysis.mjs';
 import { reconcileSwarmChildren } from './swarm_kill.mjs';
 import { createBackpressureQueue } from './stream_backpressure.mjs';
-import { createRuntimeCircuitBreaker } from './arch_p0_wave_k.mjs';
+import { createRuntimeCircuitBreaker, windowsJobObjectConfig } from './arch_p0_wave_k.mjs';
+import { checkEarlySafety, checkListenerBudget } from './arch_p1_wave_m.mjs';
+import { formatDaemonProcessTitle } from './arch_p2_wave_n.mjs';
+import { detectSystemCaBundle, createBusyDbThrottle, createPhysicalExitTracker, shouldIgnoreWatchPath } from './concurrency_wave_h.mjs';
+import { shouldEnableCompileCache } from './system_wave_j.mjs';
 import {
   buildAgentRunArgs,
   buildSandboxExecArgs,
@@ -234,7 +238,15 @@ const initPromise = (async () => {
     },
   });
   const sessionsBytes = measureDirBytes(process.env.AEGIS_AGENT_SESSIONS || tmpdir(), 2);
-  daemonLog.write(`[${new Date().toISOString()}] startup node=${argv['node-id']} workspace=${wsInfo.kind} sessionsBytes=${sessionsBytes} breakerOpen=${runtimeBreaker.isOpen()} bpItems=${eventBackpressure.size?.() ?? 0}`);
+  const nodeMajor = Number(String(process.versions.node).split('.')[0]);
+  const safety = checkEarlySafety({ nodeMajor, minMajor: 20 });
+  const listenerCheck = checkListenerBudget(process.eventNames().reduce((n, ev) => n + process.listenerCount(ev), 0), 50);
+  const caBundle = detectSystemCaBundle(process.env);
+  const busyThrottle = createBusyDbThrottle();
+  const exitTracker = createPhysicalExitTracker();
+  const jobPolicy = windowsJobObjectConfig();
+  try { process.title = formatDaemonProcessTitle(argv['node-id']); } catch {}
+  daemonLog.write(`[${new Date().toISOString()}] startup node=${argv['node-id']} workspace=${wsInfo.kind} sessionsBytes=${sessionsBytes} breakerOpen=${runtimeBreaker.isOpen()} bpItems=${eventBackpressure.size?.() ?? 0} safety=${safety.ok} listeners=${listenerCheck.count}/${listenerCheck.budget} compileCache=${shouldEnableCompileCache()} ca=${caBundle ? 'set' : 'default'} jobKill=${jobPolicy.killOnJobClose} ignoreNm=${shouldIgnoreWatchPath('node_modules/a.js')} busyReady=${typeof busyThrottle === 'function'} exitReady=${typeof exitTracker.canCleanWorkspace === 'function'}`);
   const asyncIoProbe = createDaemonAsyncIoProbe({
     targetPath: process.execPath,
     deadlineMs: 5_000,

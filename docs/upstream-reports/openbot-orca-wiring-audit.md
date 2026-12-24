@@ -91,18 +91,26 @@ Phân loại trung thực theo 3 mức:
 | Wave O–P (`F17-Δ25/Δ26`): `0027_arch_ui_301_500.sql` + `released_schemas_test.go` | `SCHEMA_READY` / `LIVE_WIRED` | Đã apply lên Postgres `aegis`; R7 guard khóa `0016`–`0027` |
 | Wave O–P (`F17-Δ25/Δ26`): `wave_o_ui.ts`, `WaveOCharts.tsx`, `wave_p_ui.ts` | `LIB_READY` | Unit test Vitest xanh (`wave_k_p_ui.test.tsx`) |
 
-## 7. Hot-Path & Postgres Promotion (Pass 2 — 2026-12-24)
+## 7. Hot-Path & Postgres Promotion (Passes 2–3 — 2026-12-24)
 
-Các module vừa nâng cấp từ `LIB_READY`/`SCHEMA_READY` lên **`LIVE_WIRED`**:
-- **Go hot-path:** `redact.ScrubPaymentCards` (`#173`) + `CapToolOutput` (`#52`) chạy trên mọi response trong `internal/router/mcp_tools.go` và `support_bundle.go`.
-- **Postgres thật (`internal/router/ops_pg_store.go`):**
-  - `agent_notification_levels` (`0026`) → `GET/PUT /api/v1/agents/:agentId/notifications` (`storage: "postgres"`).
-  - `diagnostic_bundle_records` (`0026`) → ghi log audit mỗi lần gọi `GET /api/v1/system/support-bundle`.
-  - `auth_event_journal` (`0027`) → ghi `gateway.boot` lúc khởi động, đọc qua `GET /api/v1/system/auth-journal`.
+Các module đã nâng cấp từ `LIB_READY`/`SCHEMA_READY` lên **`LIVE_WIRED`**:
+- **Go hot-path:** `redact.ScrubPaymentCards` (`#173`) + `CapToolOutput` (`#52`) trong `mcp_tools.go` và `support_bundle.go`; `SlowRPCMiddleware` (`#287`) + `RelayHistoryRing` (`#289`) trên `/api/v1`; `auth.SameSecret` (`#365`), `automation.HasWorkflowCycle` (`#294`), `config.ReconcileSettingsMap` (`#297`), `AcquireRelayFence` (`#151`) trong `system_wiring_routes.go`.
+- **Postgres thật (`internal/router/ops_pg_store.go`, `0024`–`0027`):**
+  - `run_followup_queue` (`0024`) → `/api/v1/runs/:id/followups*` (`storage: "postgres"`).
+  - `approval_cards` (`0024`) → `/api/v1/approvals/cards` (`storage: "postgres"`).
+  - `mcp_agent_grants` / `mcp_servers` (`0024`) → `/api/v1/mcp/access/:agentId/:server` (`storage: "postgres"`).
+  - `webhook_call_history` (`0024`) → `/api/v1/webhooks/history` (`storage: "postgres"`).
+  - `relay_fences` (`0025`) → `POST /api/v1/system/fences/:nodeId` (monotonic `fence_token`).
   - `node_machine_metrics` (`0025`) → `GET/POST /api/v1/system/node-metrics`.
-  - `cluster.DefaultRetentionRules` (`#164`) → ticker nền chạy lúc boot và mỗi `1h` trong `cmd/gatewayd/main.go` + trigger `POST /api/v1/system/retention/run`.
-- **Node daemon (`node-daemon/daemon.mjs`):** `disk_analysis.mjs` (`measureDirBytes`), `owned_runtime_cleanup.mjs`, `ack_batch.mjs`, `swarm_kill.mjs`, `stream_backpressure.mjs`, `arch_p0_wave_k.mjs` (`createRuntimeCircuitBreaker`).
-- **Admin Console (`System.tsx`):** thêm dòng `Ops Postgres persistence` đọc cờ thật `ops_pg_wired` từ `/api/v1/system/capabilities`.
+  - `agent_notification_levels` (`0026`) → `/api/v1/agents/:agentId/notifications`.
+  - `diagnostic_bundle_records` (`0026`) → ghi row mỗi lần tải `GET /api/v1/system/support-bundle`.
+  - `auth_event_journal` (`0027`) → ghi `gateway.boot` + `GET /api/v1/system/auth-journal`.
+  - `cluster.DefaultRetentionRules` (`#164`) → goroutine prune lúc boot & mỗi `1h` + `POST /api/v1/system/retention/run`.
+- **Node daemon (`node-daemon/daemon.mjs`):** `disk_analysis.mjs`, `owned_runtime_cleanup.mjs`, `ack_batch.mjs`, `swarm_kill.mjs`, `stream_backpressure.mjs`, `arch_p0_wave_k.mjs` (`createRuntimeCircuitBreaker`, `windowsJobObjectConfig`), `arch_p1_wave_m.mjs` (`checkEarlySafety`, `checkListenerBudget`), `arch_p2_wave_n.mjs` (`formatDaemonProcessTitle`), `concurrency_wave_h.mjs` (`detectSystemCaBundle`, `createBusyDbThrottle`, `createPhysicalExitTracker`, `shouldIgnoreWatchPath`), `system_wave_j.mjs` (`shouldEnableCompileCache`).
+- **Admin Console (`26 / 26` component mới đã `LIVE_WIRED`):** đã nối nốt `RailPage.tsx` (`Nodes.tsx`), `ConfirmDialog.tsx` (`AppShell.tsx` Sign out), `ReferenceChip.tsx` + `AgentCommandFailure.tsx` (`RunDetail.tsx`), `UiBlockCard.tsx` (`System.tsx` Live Ops & Drain Status + Retention Prune button).
+
+### Giới hạn thật không thể giả lập trên VPS Windows hiện tại
+Các module phụ thuộc phần cứng/OS/dịch vụ ngoài (macOS TCC/Keychain, Linux D-Bus Secret Service, Android/iOS emulator, IMAP/SMTP server, Obsidian plugin, WebRTC DataChannel, Bitwarden CLI, SSH multi-host pool) được giữ ở mức **`LIB_READY`** kèm unit test sạch — không nhét mock giả vào pipeline production.
 
 ## 8. Tồn đọng hạ tầng bên ngoài (ngoài phạm vi code)
 - OpenAI API key của `node_codex_01` đang hết quota (`Quota exceeded`).

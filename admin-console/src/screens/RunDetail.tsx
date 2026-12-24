@@ -10,6 +10,8 @@ import { NativeChatRecoveryBanner } from '~/components/NativeChatRecoveryBanner'
 import { DelayedLoadingStatus } from '~/components/DelayedLoadingStatus';
 import { FollowUpsPanel } from '~/components/FollowUpsPanel';
 import { TasksPanel, type TaskStep } from '~/components/TasksPanel';
+import { ReferenceChip } from '~/components/ReferenceChip';
+import { AgentCommandFailure } from '~/components/AgentCommandFailure';
 
 function formatStarted(iso?: string): string {
   if (!iso) return '—';
@@ -48,12 +50,22 @@ export default function RunDetail() {
       {error ? <QueryErrorBanner resource="run" error={error} /> : null}
       {data ? <NativeChatRecoveryBanner status={data.status} runId={id} /> : null}
       {data ? (
-        <div className="rounded-md border border-border p-4 text-sm space-y-1">
-          <div><span className="text-muted-foreground">Workspace:</span> {data.workspace_id || '—'}</div>
+        <div className="rounded-md border border-border p-4 text-sm space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <ReferenceChip kind="run" value={id} />
+            <ReferenceChip kind="work_item" value={data.workspace_id || 'ws_default'} />
+          </div>
           <div><span className="text-muted-foreground">Status:</span> {data.status}</div>
           <div><span className="text-muted-foreground">Lane:</span> {data.lane || '—'}</div>
           <div><span className="text-muted-foreground">Started:</span> {formatStarted(data.created_at)}</div>
         </div>
+      ) : null}
+      {data && data.status === 'ERROR' ? (
+        <AgentCommandFailure
+          command={`run:${id}`}
+          category="RUN_FAILED"
+          stderrTail="Run terminated with ERROR status. Inspect the event stream below for the last diagnostic line."
+        />
       ) : null}
       <form
         className="flex gap-2 items-center"

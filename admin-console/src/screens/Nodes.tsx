@@ -7,6 +7,7 @@ import { HostRuntimeBadge } from '~/components/HostRuntimeBadge';
 import { RadialProgress } from '~/components/RadialProgress';
 import { CopyActionButton } from '~/components/CopyActionButton';
 import { Sparkline } from '~/components/Sparkline';
+import { RailPage } from '~/components/RailPage';
 import type { NodeStatus } from '~/api/types';
 
 function NodeStatusBadge({ status }: { status: NodeStatus }) {
@@ -42,9 +43,7 @@ export default function Nodes() {
   // Allow 45s freshness window (10s heartbeat + 10s poll + jitter).
   const active = selectActiveNode(items, { now: new Date(), freshnessMs: 45_000 });
   return (
-    <>
-      <h1 className="text-2xl font-semibold mb-4">Nodes</h1>
-
+    <RailPage title="Nodes">
       {isNoNode(active) ? (
         <p className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-sm text-destructive">
           No healthy node available - runs will queue until a node heartbeats.
@@ -94,6 +93,6 @@ export default function Nodes() {
           </tbody>
         </table>
       </div>
-    </>
+    </RailPage>
   );
 }

@@ -165,3 +165,216 @@ func (s *OpsPGStore) RunRetentionPrune(ctx context.Context, now time.Time) (map[
 	}
 	return deleted, nil
 }
+
+// --- 0024 & 0025 real Postgres repositories ---
+
+type PGRunFollowup struct {
+	ID        string    `json:"id"`
+	RunID     string    `json:"run_id"`
+	Text      string    `json:"text"`
+	Author    string    `json:"author,omitempty"`
+	BusyMode  string    `json:"busy_mode"`
+	Paused    bool      `json:"paused"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (s *OpsPGStore) ListRunFollowups(ctx context.Context, runID string) ([]PGRunFollowup, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, run_id, body_text, COALESCE(author,''), busy_mode, paused, created_at
+		 FROM run_followup_queue WHERE run_id = $1 ORDER BY created_at ASC`,
+		runID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PGRunFollowup{}
+	for rows.Next() {
+		var it PGRunFollowup
+		if err := rows.Scan(&it.ID, &it.RunID, &it.Text, &it.Author, &it.BusyMode, &it.Paused, &it.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+func (s *OpsPGStore) InsertRunFollowup(ctx context.Context, it PGRunFollowup) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO run_followup_queue (id, run_id, body_text, author, busy_mode, paused, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		it.ID, it.RunID, it.Text, it.Author, it.BusyMode, it.Paused, it.CreatedAt,
+	)
+	return err
+}
+
+func (s *OpsPGStore) SetRunFollowupsPaused(ctx context.Context, runID string, paused bool) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE run_followup_queue SET paused = $2 WHERE run_id = $1`,
+		runID, paused,
+	)
+	return err
+}
+
+func (s *OpsPGStore) DeleteRunFollowup(ctx context.Context, runID, itemID string) (bool, error) {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM run_followup_queue WHERE run_id = $1 AND id = $2`,
+		runID, itemID,
+	)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+type PGApprovalCard struct {
+	ApprovalID string    `json:"approval_id"`
+	RunID      string    `json:"run_id"`
+	Action     string    `json:"action"`
+	Summary    string    `json:"summary"`
+	State      string    `json:"state"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+func (s *OpsPGStore) ListOpenApprovalCards(ctx context.Context, runID string) ([]PGApprovalCard, error) {
+	var (
+		rows interface {
+			Next() bool
+			Scan(dest ...any) error
+			Err() error
+			Close()
+		}
+		err error
+	)
+	if runID != "" {
+		rows, err = s.pool.Query(ctx,
+			`SELECT approval_id, run_id, action, summary, state, updated_at
+			 FROM approval_cards WHERE state = 'open' AND run_id = $1 ORDER BY updated_at DESC`, runID)
+	} else {
+		rows, err = s.pool.Query(ctx,
+			`SELECT approval_id, run_id, action, summary, state, updated_at
+			 FROM approval_cards WHERE state = 'open' ORDER BY updated_at DESC`)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PGApprovalCard{}
+	for rows.Next() {
+		var c PGApprovalCard
+		if err := rows.Scan(&c.ApprovalID, &c.RunID, &c.Action, &c.Summary, &c.State, &c.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *OpsPGStore) GetMCPAgentGrant(ctx context.Context, agentID, server string) (bool, error) {
+	var allowed bool
+	err := s.pool.QueryRow(ctx,
+		`SELECT allowed FROM mcp_agent_grants WHERE agent_id = $1 AND server_name = $2`,
+		agentID, server,
+	).Scan(&allowed)
+	return allowed, err
+}
+
+func (s *OpsPGStore) SetMCPAgentGrant(ctx context.Context, agentID, server string, allowed bool) error {
+	_, _ = s.pool.Exec(ctx,
+		`INSERT INTO mcp_servers (name, transport, enabled) VALUES ($1, 'http', TRUE)
+		 ON CONFLICT (name) DO NOTHING`,
+		server,
+	)
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO mcp_agent_grants (agent_id, server_name, allowed, updated_at)
+		 VALUES ($1, $2, $3, NOW())
+		 ON CONFLICT (agent_id, server_name) DO UPDATE SET allowed = EXCLUDED.allowed, updated_at = NOW()`,
+		agentID, server, allowed,
+	)
+	return err
+}
+
+type PGWebhookCall struct {
+	CallID     string    `json:"call_id"`
+	RuleID     string    `json:"rule_id"`
+	Source     string    `json:"source"`
+	Outcome    string    `json:"outcome"`
+	SkipReason string    `json:"skip_reason,omitempty"`
+	ReceivedAt time.Time `json:"received_at"`
+}
+
+func (s *OpsPGStore) ListWebhookCalls(ctx context.Context, ruleID string, limit int) ([]PGWebhookCall, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	var (
+		rows interface {
+			Next() bool
+			Scan(dest ...any) error
+			Err() error
+			Close()
+		}
+		err error
+	)
+	if ruleID != "" {
+		rows, err = s.pool.Query(ctx,
+			`SELECT call_id, rule_id, source, outcome, COALESCE(skip_reason,''), received_at
+			 FROM webhook_call_history WHERE rule_id = $1 ORDER BY received_at DESC LIMIT $2`, ruleID, limit)
+	} else {
+		rows, err = s.pool.Query(ctx,
+			`SELECT call_id, rule_id, source, outcome, COALESCE(skip_reason,''), received_at
+			 FROM webhook_call_history ORDER BY received_at DESC LIMIT $1`, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PGWebhookCall{}
+	for rows.Next() {
+		var w PGWebhookCall
+		if err := rows.Scan(&w.CallID, &w.RuleID, &w.Source, &w.Outcome, &w.SkipReason, &w.ReceivedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// AcquireRelayFence atomically increments the monotonic fence_token in Postgres 0025 relay_fences.
+func (s *OpsPGStore) AcquireRelayFence(ctx context.Context, nodeID, gatewayID string) (int64, error) {
+	var token int64
+	err := s.pool.QueryRow(ctx,
+		`INSERT INTO relay_fences (node_id, gateway_id, fence_token, updated_at)
+		 VALUES ($1, $2, 1, NOW())
+		 ON CONFLICT (node_id) DO UPDATE SET
+		     gateway_id = EXCLUDED.gateway_id,
+		     fence_token = relay_fences.fence_token + 1,
+		     updated_at = NOW()
+		 RETURNING fence_token`,
+		nodeID, gatewayID,
+	).Scan(&token)
+	return token, err
+}
+
+func (s *OpsPGStore) CountOpsTables(ctx context.Context) map[string]int64 {
+	counts := map[string]int64{}
+	queries := map[string]string{
+		"agent_notification_levels": `SELECT COUNT(*) FROM agent_notification_levels`,
+		"diagnostic_bundle_records": `SELECT COUNT(*) FROM diagnostic_bundle_records`,
+		"auth_event_journal":        `SELECT COUNT(*) FROM auth_event_journal`,
+		"node_machine_metrics":      `SELECT COUNT(*) FROM node_machine_metrics`,
+		"run_followup_queue":        `SELECT COUNT(*) FROM run_followup_queue`,
+		"approval_cards":            `SELECT COUNT(*) FROM approval_cards`,
+		"mcp_servers":               `SELECT COUNT(*) FROM mcp_servers`,
+		"mcp_agent_grants":          `SELECT COUNT(*) FROM mcp_agent_grants`,
+		"webhook_call_history":      `SELECT COUNT(*) FROM webhook_call_history`,
+		"relay_fences":              `SELECT COUNT(*) FROM relay_fences`,
+	}
+	for name, q := range queries {
+		var n int64
+		if err := s.pool.QueryRow(ctx, q).Scan(&n); err == nil {
+			counts[name] = n
+		}
+	}
+	return counts
+}

@@ -39,3 +39,24 @@ export const getModelPricing = () =>
 
 export const getSupportBundle = () =>
   apiFetch<Record<string, unknown>>(api('/system/support-bundle'));
+
+export interface DrainStatus {
+  phase: string;
+  draining: boolean;
+  ingress_per_sec: number;
+  host_window_sec: number;
+  ws_close_code: number;
+}
+
+export interface OpsStatus {
+  ops_pg_wired: boolean;
+  table_counts?: Record<string, number>;
+  slow_rpcs?: string[];
+  same_secret_ok: boolean;
+  workflow_dag_acyclic: boolean;
+}
+
+export const getDrainStatus = () => apiFetch<DrainStatus>(api('/system/drain-status'));
+export const getOpsStatus = () => apiFetch<OpsStatus>(api('/system/ops-status'));
+export const runRetentionPrune = () =>
+  apiFetch<{ deleted: Record<string, number> }>(api('/system/retention/run'), { method: 'POST' });
