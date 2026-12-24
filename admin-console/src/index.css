@@ -2,17 +2,95 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Canonical AEGIS tokens (OpenBot ui-foundation.md + Orca STYLEGUIDE.md, #101-#104, #133-#134). */
 @layer base {
   :root {
     --background: 0 0% 100%;
     --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --popover: 0 0% 100%;
     --primary: 222 47% 11%;
     --primary-foreground: 210 40% 98%;
+    --secondary: 210 40% 96%;
     --muted: 210 40% 96%;
     --muted-foreground: 215 16% 47%;
+    --accent: 210 40% 96%;
     --border: 214 32% 91%;
     --ring: 222 84% 5%;
     --destructive: 0 84% 60%;
     --destructive-foreground: 210 40% 98%;
+
+    /* Shell frame & split chrome (#111) */
+    --shell-frame: hsl(210 33% 97%);
+    --shell-card-radius: 10px;
+    --split-divider: hsl(var(--border));
+    --tab-active-base: hsl(var(--background));
+
+    /* Compact control scale (#103) */
+    --ctrl-xs: 24px;
+    --ctrl-sm: 28px;
+    --ctrl-md: 32px;
+    --ctrl-lg: 36px;
+
+    /* 3 elevation tiers (#104) */
+    --elev-border: 0 0 0 1px hsl(var(--border));
+    --elev-card: 0 1px 2px 0 rgba(15, 23, 42, 0.05);
+    --elev-floating: 0 8px 24px -6px rgba(15, 23, 42, 0.14);
+
+    /* Security surface tokens (#107) — immune to custom theme tinting */
+    --security-bg: #fff8f6;
+    --security-border: #e5b8b0;
+    --security-accent: #b42318;
+  }
+
+  .dark {
+    --background: 222 47% 7%;
+    --foreground: 210 40% 96%;
+    --card: 222 40% 10%;
+    --card-foreground: 210 40% 96%;
+    --popover: 222 40% 10%;
+    --primary: 210 40% 96%;
+    --primary-foreground: 222 47% 11%;
+    --secondary: 217 33% 17%;
+    --muted: 217 33% 17%;
+    --muted-foreground: 215 20% 65%;
+    --accent: 217 33% 17%;
+    --border: 217 33% 20%;
+    --ring: 212 27% 84%;
+    --destructive: 0 63% 45%;
+    --destructive-foreground: 210 40% 98%;
+    --shell-frame: hsl(222 47% 5%);
+    --security-bg: #1e1212;
+    --security-border: #5c2b26;
+    --security-accent: #f97066;
+  }
+}
+
+.aegis-tint-muted {
+  background-color: color-mix(in srgb, hsl(var(--muted)) 60%, hsl(var(--background)));
+}
+
+.aegis-security-surface {
+  background-color: var(--security-bg);
+  border: 1px solid var(--security-border);
+}
+
+.aegis-pressable:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .aegis-hover-row:hover {
+    background-color: hsl(var(--accent));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aegis-pressable:active {
+    transform: none;
+  }
+  * {
+    scroll-behavior: auto !important;
   }
 }

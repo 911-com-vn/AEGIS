@@ -3,6 +3,7 @@ import { listNodes } from '~/api/nodes';
 import { isNoNode, selectActiveNode } from '~/api/node-selection';
 import { Badge } from '~/components/ui/badge';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
+import { HostRuntimeBadge } from '~/components/HostRuntimeBadge';
 import type { NodeStatus } from '~/api/types';
 
 function NodeStatusBadge({ status }: { status: NodeStatus }) {
@@ -56,6 +57,7 @@ export default function Nodes() {
             <tr>
               <th className="px-3 py-2">ID</th>
               <th className="px-3 py-2">Status</th>
+              <th className="px-3 py-2">Runtime</th>
               <th className="px-3 py-2">Region</th>
               <th className="px-3 py-2">Active runs</th>
               <th className="px-3 py-2">Last heartbeat</th>
@@ -66,6 +68,7 @@ export default function Nodes() {
               <tr key={n.id} className={"border-t" + (!isNoNode(active) && n.id === (active as (typeof items)[number]).id ? " bg-muted/40" : "")}>
                 <td className="px-3 py-2"><code>{n.id}</code></td>
                 <td className="px-3 py-2"><NodeStatusBadge status={n.status} /></td>
+                <td className="px-3 py-2"><HostRuntimeBadge labels={(n as { labels?: string[] }).labels} /></td>
                 <td className="px-3 py-2">{n.region}</td>
                 <td className="px-3 py-2">{n.active_runs}</td>
                 <td className="px-3 py-2 text-muted-foreground text-xs">{ageOf(n.last_heartbeat_at)}</td>

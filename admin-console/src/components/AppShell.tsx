@@ -5,6 +5,9 @@ import { useAuthEmail, useToken, clearAuth } from '~/auth/useAuth';
 import { getAttention } from '~/api/runs';
 import { fuzzyScore } from '~/lib/quick_open';
 import { Button } from '~/components/ui/button';
+import { ErrorBoundary } from '~/components/ErrorBoundary';
+import { StatusBar } from '~/components/StatusBar';
+import { ShortcutKeyCombo } from '~/components/ShortcutKeyCombo';
 
 const NAV: { to: string; label: string }[] = [
   { to: '/admin/approvals', label: 'Approvals' },
@@ -122,48 +125,59 @@ export function AppShell() {
   }
 
   return (
-    <div className="min-h-screen grid grid-cols-[14rem_1fr]">
-      <aside className="border-r border-border p-4 space-y-1 bg-muted/30">
-        <Link to="/admin/approvals" className="flex items-center justify-between text-lg font-semibold mb-4">
-          <span>AEGIS Admin</span>
-          <AttentionBadge token={token} />
-        </Link>
-        <button
-          type="button"
-          onClick={() => setQuickOpen(true)}
-          className="w-full text-left rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted mb-2"
-        >
-          Quick open… (Ctrl+K)
-        </button>
-        {NAV.map((n) => (
-          <NavLink
-            key={n.to}
-            to={n.to}
-            className={({ isActive }) =>
-              `block rounded-md px-3 py-2 text-sm hover:bg-muted ${isActive ? 'bg-muted font-medium' : ''}`
-            }
+    <div className="min-h-screen flex flex-col" style={{ backgroundColor: 'var(--shell-frame)' }}>
+      <div className="flex-1 grid grid-cols-[14rem_1fr] min-h-0">
+        <aside className="border-r border-border p-4 space-y-1">
+          <Link to="/admin/approvals" className="flex items-center justify-between text-lg font-semibold mb-4">
+            <span>AEGIS Admin</span>
+            <AttentionBadge token={token} />
+          </Link>
+          <button
+            type="button"
+            onClick={() => setQuickOpen(true)}
+            className="w-full flex items-center justify-between rounded-md border border-border bg-background px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted mb-2 aegis-pressable"
           >
-            {n.label}
-          </NavLink>
-        ))}
-        <div className="pt-4 mt-4 border-t border-border space-y-2">
-          <div className="text-xs text-muted-foreground truncate">{email ?? 'Signed in'}</div>
-          <Button
-            size="sm"
-            variant="outline"
-            className="w-full"
-            onClick={() => {
-              clearAuth();
-              window.location.href = '/admin/login';
-            }}
+            <span>Quick open…</span>
+            <ShortcutKeyCombo keys={['Mod', 'K']} />
+          </button>
+          {NAV.map((n) => (
+            <NavLink
+              key={n.to}
+              to={n.to}
+              className={({ isActive }) =>
+                `block rounded-md px-3 py-2 text-sm hover:bg-muted ${isActive ? 'bg-muted font-medium' : ''}`
+              }
+            >
+              {n.label}
+            </NavLink>
+          ))}
+          <div className="pt-4 mt-4 border-t border-border space-y-2">
+            <div className="text-xs text-muted-foreground truncate">{email ?? 'Signed in'}</div>
+            <Button
+              size="sm"
+              variant="outline"
+              className="w-full"
+              onClick={() => {
+                clearAuth();
+                window.location.href = '/admin/login';
+              }}
+            >
+              Sign out
+            </Button>
+          </div>
+        </aside>
+        <main className="p-4 min-w-0">
+          <div
+            className="h-full border border-border bg-background p-6"
+            style={{ borderRadius: 'var(--shell-card-radius)' }}
           >
-            Sign out
-          </Button>
-        </div>
-      </aside>
-      <main className="p-6">
-        <Outlet />
-      </main>
+            <ErrorBoundary fallbackTitle="This view encountered an error">
+              <Outlet />
+            </ErrorBoundary>
+          </div>
+        </main>
+      </div>
+      <StatusBar attentionCount={0} route={location.pathname} online />
       <QuickOpenPalette open={quickOpen} onClose={() => setQuickOpen(false)} />
     </div>
   );

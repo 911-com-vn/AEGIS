@@ -1,7 +1,9 @@
-# OpenBot + Orca Wiring Audit (`F17-Δ4` .. `F17-Δ10` + `Wave 6`)
+# OpenBot + Orca Wiring Audit (`F17-Δ4` .. `F17-Δ15` + `Wave 6` + `Waves A–E`)
 
 > **Ngày kiểm toán:** 2026-12-24  
-> **Migration mới đã apply lên Postgres `aegis`:** `db/migrations/0024_orca_openbot_100.sql` (11 bảng, 1 transaction, tuân thủ R7 — không sửa `0005`–`0023`).
+> **Migrations mới đã apply lên Postgres `aegis`:**
+> - `db/migrations/0024_orca_openbot_100.sql` (11 bảng, tuân thủ R7 — không sửa `0005`–`0023`).
+> - `db/migrations/0025_ui_system_next_100.sql` (3 bảng: `relay_fences`, `retention_policies`, `node_machine_metrics`, tuân thủ R7 — không sửa `0005`–`0024`).
 
 Phân loại trung thực theo 3 mức:
 - **`LIVE_WIRED`:** đã nối trực tiếp vào `gatewayd`, `daemon.mjs`, hoặc `admin-console` và kiểm chứng live.
@@ -45,7 +47,22 @@ Phân loại trung thực theo 3 mức:
 - **`LIVE_WIRED`:** `AttentionBadge`, `Steer` form (`RunDetail.tsx`), `EventStream.tsx` (`question`, `diagnostic`, `retryUpdate`), `Runs.tsx` (auto model dropdown + profile guard), **`QuickOpenPalette` (`Ctrl+K` dùng `quick_open.ts`)**.
 - **`LIB_READY` / `OPT_IN`:** `design_mode.ts`, `dictation_cleanup.ts`, `diff_annotations.ts`, `image_redact.ts`, `security_warning.ts`, `visual_card.ts` (unit test xanh, sẵn sàng nối vào modal/editor tương ứng).
 
-## 4. Tồn đọng hạ tầng bên ngoài (ngoài phạm vi code)
+## 4. Next 100 UI & System (`#101`–`#200`, Waves A–E: `F17-Δ11` .. `F17-Δ15`)
+
+| Wave / Hạng mục | Trạng thái | Chi tiết |
+|---|---|---|
+| Wave A (`F17-Δ11`): `index.css` tokens, control scale, elevation, reduced-motion, spring press, `check:ui` | `LIVE_WIRED` | `npm run check:ui` pass (`0` hex literal violations in TSX/TS); bundled trong `index-DAweCbsK.css` |
+| Wave A (`F17-Δ11`): `ErrorBoundary` + `StatusBar` + `ShortcutKeyCombo` (`Quick open…`) + shell-frame chrome | `LIVE_WIRED` | Nối trực tiếp trong `App.tsx` và `AppShell.tsx` |
+| Wave A (`F17-Δ11`): `SecuritySurface`, `UiBlockCard`, `ErrorReference`, `ui_feedback.ts`, `store/chunked.ts`, `status_transaction.ts` | `LIB_READY` | Component/helper có unit test xanh (`wave_a_b_ui.test.tsx`), sẵn sàng nối vào từng screen chuyên biệt |
+| Wave B (`F17-Δ12`): `HostRuntimeBadge` | `LIVE_WIRED` | Nối vào cột `Runtime` trong `admin-console/src/screens/Nodes.tsx` |
+| Wave B (`F17-Δ12`): `DynamicIsland`, `ReferenceChip`, `SettingsGroup`, `AgentCommandFailure`, `ui_ux_wave_b.ts`, `docs/UI_PRIMITIVES.md` | `LIB_READY` | Component/helper + docs đầy đủ, unit test xanh (`wave_a_b_ui.test.tsx`) |
+| Wave C (`F17-Δ13`): `0025_ui_system_next_100.sql` (`relay_fences`, `retention_policies`, `node_machine_metrics`) + `released_schemas_test.go` | `SCHEMA_READY` / `LIVE_WIRED` | Đã apply lên Postgres `aegis` (`MIGRATE_0025_EXIT=0`); R7 guard test kiểm tra `0016`–`0025` |
+| Wave C (`F17-Δ13`): `instance_lock.mjs`, `lifecycle_gate.mjs`, `machine_metrics.mjs` | `LIVE_WIRED` | Nối trực tiếp vào `node-daemon/daemon.mjs` |
+| Wave C (`F17-Δ13`): `fence_broker.go`, `retention.go`, `card_scrub.go`, `channel_scope.go`, `coalesced_passes.mjs`, `atomic_json.mjs`, `captcha_guard.mjs`, `origin_guard.mjs`, `cli_update_check.mjs`, `workspace_sandbox_guard.mjs`, `agy_turn_usage.mjs` | `LIB_READY` / `SCHEMA_READY` | Đã có unit test Go/Node xanh (`f17_d13_15_node_test.mjs`, `internal/cluster`, `internal/redact`, `internal/automation`); chưa gắn hết vào HTTP routes/cron live |
+| Wave D (`F17-Δ14`): `relay_ha_wave_d.go`, `storage_wave_d.go`, `system_guards_wave_d.mjs`, `provider_internals_wave_d.go`, `truth-object-restore.md` | `LIB_READY` | Unit test Go/Node xanh (`f17_d13_15_node_test.mjs`, `f17_d14_15_worker_test.go`, `f17_d13_15_cluster_test.go`) + runbook |
+| Wave E (`F17-Δ15`): `wave_e_system.go`, `system_wave_e.mjs`, `template_validator.go`, `local-sqlite-tuning.md` | `LIB_READY` | Unit test Go/Node xanh + runbook |
+
+## 5. Tồn đọng hạ tầng bên ngoài (ngoài phạm vi code)
 - OpenAI API key của `node_codex_01` đang hết quota (`Quota exceeded`).
 - NATS local đang dùng `nats://` plaintext nên `F16 run-event tap` chủ động tắt (fail-closed) cho tới khi bật `tls://` + credentials.
 - Các commit local trên `main` chưa được `git push`.

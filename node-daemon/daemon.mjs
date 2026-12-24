@@ -34,6 +34,9 @@ import { createEventLoopDelayProbe } from './event_loop_probe.mjs';
 import { inspectWorkspaceKind } from './folder_workspace.mjs';
 import { isBlockedRuntimeVersion, meetsMinimumRuntimeVersion } from './runtime_blocklist.mjs';
 import { attachTransportMarker } from './relay_markers.mjs';
+import { acquireInstanceLock } from './instance_lock.mjs';
+import { createLifecycleGate } from './lifecycle_gate.mjs';
+import { sampleMachineMetrics } from './machine_metrics.mjs';
 import {
   buildAgentRunArgs,
   buildSandboxExecArgs,
@@ -207,6 +210,23 @@ const initPromise = (async () => {
   console.log(`aegis-node: workspace kind=${wsInfo.kind}`);
   const hbPath = join(process.env.AEGIS_AGENT_SESSIONS || tmpdir(), `heartbeat-${argv['node-id']}.json`);
   startHeartbeatLoop({ filePath: hbPath, intervalMs: 30_000 });
+  const lockPath = join(process.env.AEGIS_AGENT_SESSIONS || tmpdir(), `lock-${argv['node-id']}.json`);
+  const instLock = acquireInstanceLock(lockPath, { nodeId: argv['node-id'] });
+  if (!instLock.ok) {
+    console.error(`aegis-node: another daemon already holds ${lockPath} (pid=${instLock.holderPid})`);
+    process.exit(1);
+  }
+  const lifecycle = createLifecycleGate();
+  const cleanupLock = () => {
+    lifecycle.beginDrain();
+    instLock.release();
+  };
+  process.once('SIGINT', () => { cleanupLock(); process.exit(0); });
+  process.once('SIGTERM', () => { cleanupLock(); process.exit(0); });
+  const metrics = sampleMachineMetrics();
+  if (metrics.alerts.length > 0) {
+    console.warn(`aegis-node: machine alerts: ${metrics.alerts.join(', ')}`);
+  }
   const lagProbe = createEventLoopDelayProbe({ warnThresholdMs: 500 });
   const lagTimer = setInterval(() => {
     const s = lagProbe.sample(5000);

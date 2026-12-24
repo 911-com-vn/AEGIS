@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "lint:t9": "grep -rEl 'cuongtranhung|github.com/cuongtranhung|aegis-company' src internal || true",
+    "check:ui": "node scripts/check-ui.mjs",
     "build:lib": "vite build --config vite.lib.config.ts && tsc -p tsconfig.lib.json"
   },
   "dependencies": {

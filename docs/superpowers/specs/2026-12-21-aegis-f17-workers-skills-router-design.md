@@ -1,7 +1,7 @@
 # F17 — Workers + Skills + Model Router (AEGIS Software Factory)
 
-> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-24.6` · **Impl-Rev:** `2026-12-24.6 (v1 + Δ1–Δ10 + F21+ Wave 6 — 100/100)` · **Phase:** F17
-> **✅ Deltas đã implement:** `F17-Δ1–Δ5` · `F17-Δ6` Wave 1 (17 P0) · `F17-Δ7` Wave 2 (22 P1) · `F17-Δ8` Wave 3 (17 P1) · **`F17-Δ9` Wave 4 (23 P2) · `F17-Δ10` Wave 5 (15 P2) · Wave 6 (6 P3) — HOÀN TẤT 100/100 (§22).**
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-24.11` · **Impl-Rev:** `2026-12-24.11 (v1 + Δ1–Δ15 — 200/200 OpenBot+Orca)` · **Phase:** F17
+> **✅ Deltas đã implement:** `F17-Δ1–Δ10` + Wave 6 (`#1`–`#100`) · **`F17-Δ11`–`F17-Δ15` Waves A–E UI & System (`#101`–`#200`, §23).**
 > **Contract anchor:** [2026-12-21-aegis-software-factory-spec-index.md](2026-12-21-aegis-software-factory-spec-index.md) — D1–D7, §3.2, §3.6–3.10.
 > **Phụ thuộc:** F15 (definition + snapshot + validate), F16 (work item, blueprint, stage dispatch). **Migration:** `db/migrations/0018_worker_runtime.sql`.
 > **Chuẩn ngoài:** Open Factory Spec v0.2.0 (OFS) §2, §4, §5.2 + `schemas/worker.schema.json`; Agent Skills `SKILL.md`; Warp `routers/<name>.yaml`.
@@ -540,3 +540,11 @@ Nguồn tham chiếu: `openbot-hub/openbot` (`docs/routines.md`, `docs/hosted-se
 - **Wave 4 (`F17-Δ9`, 23 P2):** `#7` `managed_cli_registry.mjs` · `#8` `version_compare.mjs` · `#14` `reset_credits.go` · `#17` `media_credit_gate.go` · `#18` `compaction_prefs.mjs` · `#19` `legacy_wsl_auth_drain.mjs` · `#26` `once_wait.go` · `#30` `connect_retry.mjs` · `#37` `stall_stack.mjs` · `#39` `tests/load/scale_step_plan.mjs` · `#40` `idle_restart.mjs` · `#43` `linux_secret_service.mjs` · `#46` `release_policy.go` · `#49` `github_device_flow.mjs` · `#54` `github_mcp_compact.go` · `#56` `plugin_consent.go` · `#58` `relay_markers.mjs` · `#63` `slack_card_limits.go` · `#65` `card_fallback.go` · `#66` `connector_contracts.go` · `#67` `workflow_wait.go` · `#69` `status_webhook.go` · `#70` `routine_calendar.go`.
 - **Wave 5 (`F17-Δ10`, 15 P2):** `#73` `skill_learner.go` · `#74` `session_search.go` · `#75` `session_page.go` · `#76` `instance_transfer.go` · `#77` `import_validator.go` · `#78` `github_skill_source.go` · `#80` `saved_projection.go` · `#85` `vm_wake_pairing.go` · `#87` `forge_detect.go` · `#88` `wsl_browser_relay.mjs` · `#89` `archive_hook_env.mjs` · `#94` `notify_dedup.go` · `#96` `perf_notice.go` · `#99` `quick_open.ts` · `#100` `visual_card.ts`.
 - **Wave 6 (`F21+`, 6 P3):** `#55` `plugin_manifest.go` · `#60` `vault_broker.go` · `#79` `dashboard_auth.go` · `#93` `design_mode.ts` · `#97` `dictation_cleanup.ts` · `#98` `emulator_sidecar.mjs`.
+
+## 23. OpenBot + Orca UI & System Waves A–E — `F17-Δ11` .. `F17-Δ15` (`#101`–`#200`, `2026-12-24.11`)
+
+- **Wave A (`F17-Δ11`, 20 UI P0):** canonical CSS tokens light/dark (`index.css`), `scripts/check-ui.mjs`, `SecuritySurface.tsx`, `UiBlockCard.tsx`, `ShortcutKeyCombo.tsx`, `ErrorReference.tsx`, `ErrorBoundary.tsx` (live `App.tsx` + `AppShell.tsx`), `StatusBar.tsx` (live `AppShell.tsx`), `ui_feedback.ts`, `store/chunked.ts`, `status_transaction.ts`.
+- **Wave B (`F17-Δ12`, 30 UI UX):** `DynamicIsland.tsx`, `ReferenceChip.tsx`, `SettingsGroup.tsx`, `AgentCommandFailure.tsx`, `HostRuntimeBadge.tsx` (live `Nodes.tsx`), `ui_ux_wave_b.ts`, `admin-console/docs/UI_PRIMITIVES.md`.
+- **Wave C (`F17-Δ13`, 16 System P0 + `0025`):** `0025_ui_system_next_100.sql` (applied Postgres), `released_schemas_test.go`, `fence_broker.go`, `retention.go`, `card_scrub.go`, `channel_scope.go`, `coalesced_passes.mjs`, `atomic_json.mjs`, `captcha_guard.mjs`, `origin_guard.mjs`, `instance_lock.mjs` (live `daemon.mjs`), `lifecycle_gate.mjs` (live `daemon.mjs`), `machine_metrics.mjs` (live `daemon.mjs`), `cli_update_check.mjs`, `workspace_sandbox_guard.mjs`, `agy_turn_usage.mjs`.
+- **Wave D (`F17-Δ14`, 18 System P1):** `relay_ha_wave_d.go`, `storage_wave_d.go`, `docs/runbooks/truth-object-restore.md`, `system_guards_wave_d.mjs`, `provider_internals_wave_d.go`.
+- **Wave E (`F17-Δ15`, 16 System P2/P3):** `wave_e_system.go`, `docs/runbooks/local-sqlite-tuning.md`, `system_wave_e.mjs`, `template_validator.go`.
