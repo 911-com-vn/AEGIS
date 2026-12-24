@@ -2,10 +2,13 @@ package router
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -132,36 +135,68 @@ func (s *OpsPGStore) ListNodeMetrics(ctx context.Context, limit int) ([]NodeMetr
 	return out, rows.Err()
 }
 
+// retentionColumn is the timestamp column each retention table is pruned by.
+// The names must match the migration DDL: webhook_call_history keeps
+// received_at and non_secret_state_snapshots keeps written_at (0024), neither
+// has a created_at. Pruning by a column that does not exist failed on every
+// run, and the failure was swallowed as "table absent on an older schema", so
+// those two tables grew without bound while the log reported a completed prune.
+var retentionColumn = map[string]string{
+	"webhook_call_history":       "received_at",
+	"non_secret_state_snapshots": "written_at",
+	"node_machine_metrics":       "recorded_at",
+}
+
+// retentionStatement builds the prune statement for one allow-listed table.
+// Both table and column come from the maps above, never from a request.
+func retentionStatement(table, column string) string {
+	return fmt.Sprintf("DELETE FROM %s WHERE %s < $1", table, column)
+}
+
+// isUndefinedTable reports whether err is Postgres' "relation does not exist"
+// (SQLSTATE 42P01) - the one failure a prune may skip silently, because a
+// deployment on an older schema has not created that table yet.
+func isUndefinedTable(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "42P01"
+}
+
+// pruneTable deletes rows older than cutoff and records how many went. A
+// missing table is skipped; every other failure is returned, so a wrong column
+// or a permission problem can no longer masquerade as a clean prune.
+func (s *OpsPGStore) pruneTable(ctx context.Context, deleted map[string]int64, table, column string, cutoff time.Time) error {
+	tag, err := s.pool.Exec(ctx, retentionStatement(table, column), cutoff)
+	if err != nil {
+		if isUndefinedTable(err) {
+			return nil
+		}
+		return fmt.Errorf("retention prune %s: %w", table, err)
+	}
+	deleted[table] = tag.RowsAffected()
+	return nil
+}
+
 // RunRetentionPrune executes cluster.DefaultRetentionRules plus 0026/0027 TTL
 // cleanups against Postgres using hardcoded allow-listed statements.
 func (s *OpsPGStore) RunRetentionPrune(ctx context.Context, now time.Time) (map[string]int64, error) {
 	deleted := make(map[string]int64)
 	for _, r := range cluster.DefaultRetentionRules {
-		cutoff := cluster.CutoffForRule(r, now)
-		var q string
-		switch r.Table {
-		case "webhook_call_history":
-			q = `DELETE FROM webhook_call_history WHERE created_at < $1`
-		case "non_secret_state_snapshots":
-			q = `DELETE FROM non_secret_state_snapshots WHERE created_at < $1`
-		case "node_machine_metrics":
-			q = `DELETE FROM node_machine_metrics WHERE recorded_at < $1`
-		default:
+		column, ok := retentionColumn[r.Table]
+		if !ok {
 			continue
 		}
-		tag, err := s.pool.Exec(ctx, q, cutoff)
-		if err != nil {
-			// Skip tables absent on older schemas instead of aborting remaining rules.
-			continue
+		if err := s.pruneTable(ctx, deleted, r.Table, column, cluster.CutoffForRule(r, now)); err != nil {
+			return nil, err
 		}
-		deleted[r.Table] = tag.RowsAffected()
 	}
 	cutoff90 := now.UTC().Add(-90 * 24 * time.Hour)
-	if tag, err := s.pool.Exec(ctx, `DELETE FROM auth_event_journal WHERE created_at < $1`, cutoff90); err == nil {
-		deleted["auth_event_journal"] = tag.RowsAffected()
-	}
-	if tag, err := s.pool.Exec(ctx, `DELETE FROM diagnostic_bundle_records WHERE created_at < $1`, cutoff90); err == nil {
-		deleted["diagnostic_bundle_records"] = tag.RowsAffected()
+	for _, t := range []struct{ table, column string }{
+		{"auth_event_journal", "created_at"},
+		{"diagnostic_bundle_records", "created_at"},
+	} {
+		if err := s.pruneTable(ctx, deleted, t.table, t.column, cutoff90); err != nil {
+			return nil, err
+		}
 	}
 	return deleted, nil
 }
