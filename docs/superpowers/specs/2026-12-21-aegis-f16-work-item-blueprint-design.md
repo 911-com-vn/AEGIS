@@ -3,6 +3,13 @@
 > **Ngày:** 2026-12-21 · **Phase:** F16 · **Phụ thuộc:** F15 · **Migration:** `0017_work_items.sql` · **Trạng thái:** Draft for review.
 > **Contract anchor:** [`2026-12-21-aegis-software-factory-spec-index.md`](./2026-12-21-aegis-software-factory-spec-index.md) §3.3–3.10 (normative). Direction: [`aegis-software-factory-direction.md`](../../architecture/aegis-software-factory-direction.md). Chuẩn: Open Factory Spec v0.2.0 (`SPEC.md` §5.3, `schemas/factory.schema.json#/$defs/blueprint*`), docs.warp.dev Factories/Blueprints/Gates/Factory MCP. Plan implement viết riêng sau khi duyệt.
 
+> **Spec-Rev:** 2 · **Impl-Rev:** 2 · **Pending Deltas:** không còn.
+>
+> **F16-Δ1 (từ chối duyệt, thay §5.4/§5.5):** gate bị từ chối thì không duyệt gate kế và không đi theo cạnh `to`. Có `x-aegis.onChangesRequested` thì theo đích đó; không có thì chạy lại chính stage kèm lý do (`attempt+1`), tối đa 2 lần, sau đó `awaiting_human`.
+> **F16-Δ2 (follow-up / hand-back):** candidates của foreman gồm chạy lại stage hiện tại và các cạnh `to` của nó.
+> **F16-Δ3 (ngữ cảnh):** prompt của stage và foreman nhận kết quả stage trước, quyết định gate kèm lý do và hội thoại, mỗi mục một dòng JSON, tối đa 16 KiB, đánh dấu là dữ liệu không tin cậy.
+> **F16-Δ4 (migration `0028`):** `stage_runs.subject_stage_run_id` cho foreman turn; branch claim theo work item, lưu trong Postgres. Foreman turn không đổi `current_stage`.
+
 ## 1. Mục tiêu và phạm vi
 
 **Mục tiêu.** Biến `blueprint` trong `factory.yaml` thành runtime: một **work item** giữ identity từ intake đến handoff; **foreman** điều phối **stage** qua hệ run hiện có; **transition** prose đánh giá theo thứ tự (first match) kèm **decision evidence**; **gate** dừng ở approval broker F5; người trao đổi với foreman qua conversation; follow-up / hand-back / merge notification / cancel khép vòng đời.

@@ -16,8 +16,6 @@ import (
 )
 
 var (
-	// DefaultBranchClaims guards against concurrent runs claiming the same repo branch (#86).
-	DefaultBranchClaims = NewBranchClaimRegistry()
 	// DefaultOrchestrationTracker tracks active stage workers per work item (#27).
 	DefaultOrchestrationTracker = NewOrchestrationTracker()
 )
@@ -143,7 +141,7 @@ func svcMaxRuns(snap definition.Snapshot) int {
 	return int(v)
 }
 
-func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, kind, purpose, worker, actorID string, attempt int) (*StageRun, string, error) {
+func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, kind, purpose, worker, subject, actorID string, attempt int) (*StageRun, string, error) {
 	if s.cfg.Enqueuer == nil {
 		return nil, "dispatch_failed", fmt.Errorf("no enqueuer")
 	}
@@ -153,11 +151,17 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 	}
 	if repo, _ := wi.SourceRef["repo"].(string); repo != "" {
 		if branch, _ := wi.SourceRef["branch"].(string); branch != "" {
-			if cerr := DefaultBranchClaims.Claim(repo, branch, runID); cerr != nil {
+			// Claimed per work item: its later runs share the branch.
+			if cerr := s.cfg.Store.ClaimBranch(ctx, repo, branch, wi.ID); cerr != nil {
 				return nil, "dispatch_failed", cerr
 			}
 		}
 	}
+	earlier, err := s.svcStageContext(ctx, *wi)
+	if err != nil {
+		return nil, "dispatch_failed", err
+	}
+	spec.Prompt += earlier
 	prepared, prepErr := s.svcPrepare(ctx, *wi, snap, stageName, spec, attempt, srID, runID)
 	if prepErr != nil {
 		return nil, "dispatch_failed", prepErr
@@ -165,7 +169,7 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 	scopePath := strings.Join(wi.CurrentScopeNames(), "/")
 	sr := StageRun{
 		ID: srID, WorkItemID: wi.ID, Stage: stageName, Kind: kind, Purpose: purpose,
-		Worker: worker, Attempt: attempt, RunID: runID, TaskID: wi.BudgetTaskID,
+		Worker: worker, SubjectStageRunID: subject, Attempt: attempt, RunID: runID, TaskID: wi.BudgetTaskID,
 		Lane: "slow", SessionKey: fmt.Sprintf("%s|%s|%s", wi.ID, scopePath, worker),
 		PromptSHA256: prepared.PromptSHA256, CreatedAt: s.cfg.Now().UTC(),
 	}
@@ -229,7 +233,10 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 	}
 	DefaultOrchestrationTracker.Record(wi.ID, sr.ID, "running", now)
 	wi.ActiveStageRunID = sr.ID
-	wi.CurrentStage = stageName
+	// A foreman turn judges the current stage; it does not replace it.
+	if kind == KindStage {
+		wi.CurrentStage = stageName
+	}
 	wi.State = StateRunning
 	wi.UpdatedAt = now
 	if err := s.cfg.Store.Save(ctx, *wi); err != nil {
@@ -261,7 +268,7 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 		prep, err := s.cfg.Resolver.Prepare(ctx, StageRequest{
 			WorkItem: wi, Snapshot: snap, StageName: stageName, StageSpec: spec,
 			Attempt: attempt, TaskClass: spec.TaskClass,
-			Context:   map[string]any{"work_item_id": wi.ID, "stage": stageName, "stage_run_id": stageRunID, "run_id": runID},
+			Context:    map[string]any{"work_item_id": wi.ID, "stage": stageName, "stage_run_id": stageRunID, "run_id": runID},
 			StageRunID: stageRunID, RunID: runID,
 		})
 		if err != nil {

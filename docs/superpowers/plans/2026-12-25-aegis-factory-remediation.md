@@ -73,6 +73,10 @@ cấu hình mẫu NATS có TLS và mật khẩu, gateway báo lỗi rõ khi fact
 
 **Xong khi:** mọi lỗi B2–B6 có test trọn vòng; sau khi foreman quyết định, work item tới đúng bước.
 
+**Đã làm (2026-12-25).** B2–B6 và truyền ngữ cảnh (F16-Δ1..Δ4). Sửa thêm: lượt foreman `gate_when` ghi quyết định cổng vào chính run của nó;
+follow-up không đưa lựa chọn nào cho foreman; nhóm lồng nhau đọc lại `start_stage`. B2–B5 có test trọn vòng; B6 kiểm bằng test đơn vị và test Postgres,
+vì API không cho gắn `repo` từ nguồn `api`. Chưa làm: cổng khai trên chính một nhóm bước vẫn bị bỏ qua.
+
 **B. Đường thực thi**
 1. B8 và các trường hợp đầu ra còn lại theo hợp đồng ở đợt 0, thử cả `claude`, `codex`, `agy`.
 2. Đầu ra dài: giữ được khối `aegis-output` / `aegis-decision` khi bị cắt.
