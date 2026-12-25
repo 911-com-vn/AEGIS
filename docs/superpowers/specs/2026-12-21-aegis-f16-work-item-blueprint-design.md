@@ -3,7 +3,9 @@
 > **Ngày:** 2026-12-21 · **Phase:** F16 · **Phụ thuộc:** F15 · **Migration:** `0017_work_items.sql` · **Trạng thái:** Draft for review.
 > **Contract anchor:** [`2026-12-21-aegis-software-factory-spec-index.md`](./2026-12-21-aegis-software-factory-spec-index.md) §3.3–3.10 (normative). Direction: [`aegis-software-factory-direction.md`](../../architecture/aegis-software-factory-direction.md). Chuẩn: Open Factory Spec v0.2.0 (`SPEC.md` §5.3, `schemas/factory.schema.json#/$defs/blueprint*`), docs.warp.dev Factories/Blueprints/Gates/Factory MCP. Plan implement viết riêng sau khi duyệt.
 
-> **Spec-Rev:** 5 · **Impl-Rev:** 5 · **Pending Deltas:** không còn.
+> **Spec-Rev:** 6 · **Impl-Rev:** 6 · **Pending Deltas:** không còn.
+>
+> **F16-Δ8 (rẽ nhánh theo dữ liệu, 2026-12-26):** cạnh có điều kiện nhận `x-aegis.if: {output: <khóa>, equals|gte|lte: <giá trị>}`, xét trên `outputs` của bước vừa xong theo thứ tự cạnh. Cạnh đúng đầu tiên được đi mà không gọi foreman (`evidence.method = data`), trừ khi một điều kiện đứng trước chưa quyết được (thiếu khóa hoặc sai kiểu). Điều kiện sai thì cạnh đó bị loại, kể cả khỏi lựa chọn của foreman; loại hết thì hỏi người. Muốn không bao giờ gọi foreman thì mọi cạnh đều phải có `if`. Cạnh của `start` không được có `if`. `x-aegis.maxEntries` (1–10) trên bước hạ giới hạn số run của bước đó. `outputs` do agent viết nên điều kiện chỉ đáng tin bằng agent; cổng duyệt không đọc `outputs`. Migration `0030`.
 >
 > **F16-Δ7 (cổng trên nhóm bước, 2026-12-26):** khi nhóm xong, gateway ghi một stage run `completed` mang đầu ra của bước cuối (`purpose=group_review`, không có agent chạy) và xét `gates` của nhóm trên đó. Bị từ chối mà không có `onChangesRequested` thì chạy lại cả nhóm, theo giới hạn của Δ1.
 >

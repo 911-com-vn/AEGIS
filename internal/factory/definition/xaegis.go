@@ -106,6 +106,10 @@ var (
 	allowedStageXAegisKeys = map[string]bool{
 		"taskClass":  true,
 		"complexity": true,
+		"maxEntries": true,
+	}
+	allowedEdgeXAegisKeys = map[string]bool{
+		"if": true,
 	}
 	allowedGateXAegisKeys = map[string]bool{
 		"onApprove":          true,
@@ -211,6 +215,7 @@ func validateXAegis(t *Tree, opts Options) []Diagnostic {
 			}
 			// Blueprint stage & gate x-aegis
 			if bp, ok := m["blueprint"].(map[string]any); ok {
+				diags = append(diags, validateStartEdgesXAegis(t.factoryDoc, "/blueprint/start", bp["start"])...)
 				if stages, ok := bp["stages"].(map[string]any); ok {
 					diags = append(diags, validateBlueprintStagesXAegis(t, t.factoryDoc, "/blueprint/stages", stages, opts)...)
 				}
@@ -348,6 +353,19 @@ func validateBlueprintStagesXAegis(tree *Tree, doc *parsedDoc, basePtr string, s
 		if raw, exists := st["x-aegis"]; exists {
 			diags = append(diags, validateXAegisMap(tree, doc, stPtr+"/x-aegis", raw, allowedStageXAegisKeys, "stage", opts)...)
 		}
+		diags = append(diags, validateStartEdgesXAegis(doc, stPtr+"/start", st["start"])...)
+		if edges, ok := st["to"].([]any); ok {
+			for i, raw := range edges {
+				edge, ok := raw.(map[string]any)
+				if !ok {
+					continue
+				}
+				if x, exists := edge["x-aegis"]; exists {
+					ePtr := fmt.Sprintf("%s/to/%d/x-aegis", stPtr, i)
+					diags = append(diags, validateXAegisMap(tree, doc, ePtr, x, allowedEdgeXAegisKeys, "edge", opts)...)
+				}
+			}
+		}
 		if gates, ok := st["gates"].(map[string]any); ok {
 			for _, gName := range sortedKeys(gates) {
 				g, ok := gates[gName].(map[string]any)
@@ -365,6 +383,55 @@ func validateBlueprintStagesXAegis(tree *Tree, doc *parsedDoc, basePtr string, s
 		}
 	}
 	return diags
+}
+
+// validateStartEdgesXAegis rejects conditions on start edges: no stage has run
+// yet, so there are no outputs to read.
+func validateStartEdgesXAegis(doc *parsedDoc, ptr string, start any) []Diagnostic {
+	m, _ := start.(map[string]any)
+	edges, _ := m["to"].([]any)
+	var diags []Diagnostic
+	for i, raw := range edges {
+		edge, _ := raw.(map[string]any)
+		if _, exists := edge["x-aegis"]; !exists {
+			continue
+		}
+		ePtr := fmt.Sprintf("%s/to/%d/x-aegis", ptr, i)
+		line, col := lookupNodePos(doc, ePtr)
+		diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, ePtr, "a start edge cannot carry x-aegis: there are no stage outputs to test yet"))
+	}
+	return diags
+}
+
+// checkEdgeCondition returns why an edge's x-aegis.if is malformed, or "".
+func checkEdgeCondition(v any) string {
+	const shape = "x-aegis.if must be {output: <name>} with exactly one of equals, gte, lte"
+	m, ok := v.(map[string]any)
+	if !ok || len(m) != 2 {
+		return shape
+	}
+	if name, ok := m["output"].(string); !ok || name == "" {
+		return shape
+	}
+	if want, ok := m["equals"]; ok {
+		switch want.(type) {
+		case string, bool:
+			return ""
+		}
+		if _, ok := toFloat64(want); ok {
+			return ""
+		}
+		return "x-aegis.if.equals must be a string, a number or a boolean"
+	}
+	for _, op := range []string{"gte", "lte"} {
+		if bound, ok := m[op]; ok {
+			if _, ok := toFloat64(bound); !ok {
+				return "x-aegis.if." + op + " must be a number"
+			}
+			return ""
+		}
+	}
+	return shape
 }
 
 func checkXAegisHarnessConflict(doc *parsedDoc, obj, xa map[string]any) []Diagnostic {
@@ -402,6 +469,16 @@ func validateXAegisMap(tree *Tree, doc *parsedDoc, ptr string, raw any, allowed 
 		}
 		val := m[k]
 		switch k {
+		case "if":
+			if msg := checkEdgeCondition(val); msg != "" {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, msg))
+			}
+		case "maxEntries":
+			if n, ok := toInt64(val); !ok || n < 1 || n > 10 {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.maxEntries must be an integer from 1 to 10"))
+			}
 		case "workspaceId":
 			s, ok := val.(string)
 			if !ok || len(s) < 1 || len(s) > 128 {

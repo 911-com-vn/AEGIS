@@ -40,6 +40,7 @@ const (
 	EvidenceTransition  = "transition"
 	MethodDeterministic = "deterministic"
 	MethodForeman       = "foreman"
+	MethodData          = "data"
 
 	DecisionPending          = "pending"
 	DecisionApproved         = "approved"

@@ -42,7 +42,9 @@ if (/^# Self-improvement task/.test(prompt)) {
   const fs = require('node:fs');
   const dir = process.env.AEGIS_WORKDIR || '.';
   if (fs.existsSync(`${dir}/TRACE`)) fs.appendFileSync(`${dir}/stages.log`, `${stage}\n`);
-  reply = fence('aegis-output', { summary: `did: ${stage}`, outputs: {} });
+  // A stage asked for outputs.risk reports the body's "risk=<n>".
+  const risk = prompt.includes('Always report outputs.risk (number).') && (prompt.match(/risk=(\d+)/) || [])[1];
+  reply = fence('aegis-output', { summary: `did: ${stage}`, outputs: risk ? { risk: Number(risk) } : {} });
 }
 
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
