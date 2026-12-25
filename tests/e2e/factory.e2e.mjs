@@ -640,3 +640,41 @@ test('a gate is announced outside and decided by a signed webhook', { timeout: 1
   }, 60_000);
   assert.equal(await decideFromOutside(second, 'deny', 'too late'), 409);
 });
+
+test('stage outputs pick the next stage without a foreman turn', { timeout: 120_000 }, async () => {
+  const blueprint = spec + `      to:
+        - stage: implement
+          when: The change is risky.
+          x-aegis: { if: { output: risk, gte: 5 } }
+        - stage: end
+          when: The change is safe.
+          x-aegis: { if: { output: risk, lte: 4 } }
+    implement:
+      worker: impl
+      prompt: Implement the specification.
+      to: end
+`;
+  for (const [risk, stages] of [[2, 1], [7, 2]]) {
+    const { item, events } = await runWorkItem(blueprint, { body: `Build it.\nrisk=${risk}`, workers: { impl: 'claude' } });
+    assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
+    assert.equal(completedSummaries(events).length, stages, `risk=${risk}`);
+    // Ending the blueprint is the one transition whose evidence has an event.
+    // A foreman turn would have asked a human instead of finishing.
+    if (stages === 1) assert.match(JSON.stringify(events), /"method":"data"/);
+  }
+
+  // With a prose edge left, the foreman chooses, but not an edge the data ruled out.
+  const mixed = spec + `      to:
+        - stage: implement
+          when: The change is risky.
+          x-aegis: { if: { output: risk, gte: 5 } }
+        - stage: end
+          when: Anything else.
+    implement:
+      worker: impl
+      prompt: Implement the specification.
+      to: end
+`;
+  const { item } = await runWorkItem(mixed, { body: 'Build it.\nrisk=2\nchoose=implement', workers: { impl: 'claude' } });
+  assert.equal(item.state, 'awaiting_human');
+});

@@ -44,6 +44,8 @@ Xếp theo mức nguy hại. Làm trước các tính năng mới.
 H7 đã làm (F5-Δ1): [webhook quyết định phê duyệt](../specs/2026-12-26-aegis-approval-webhook-design.md).
 Còn lại: H6 (phía Local).
 
+J đã làm (F16-Δ8, migration `0030` vì nhánh `local/approvals-ui-overhaul` đang dùng `0029`).
+
 Chưa đưa vào đợt 3: `networkPolicy` (cần lớp chặn egress ngoài agent), `regressionGate`,
 `definition_pr`, tick tự cải tiến tự động (tự chạy là tự tiêu tiền), artifact trên S3.
 

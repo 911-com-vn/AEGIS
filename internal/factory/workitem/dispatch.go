@@ -260,6 +260,14 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 // svcPrepare uses the F17 WorkerResolver seam when present, otherwise falls
 // back to the worker body + x-aegis engine/model in the pinned snapshot.
 func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, attempt int, stageRunID, runID string) (PreparedInvocation, error) {
+	// Added to the stage prompt so that both the resolver and the fallback send it.
+	for _, e := range spec.To {
+		if e.If != nil {
+			// The next stage is chosen from these keys, with the stated types.
+			spec.Prompt = strings.TrimRight(spec.Prompt, "\n") +
+				fmt.Sprintf("\nAlways report outputs.%s (%s).", e.If.Output, conditionType(*e.If))
+		}
+	}
 	if s.cfg.Resolver != nil {
 		prep, err := s.cfg.Resolver.Prepare(ctx, StageRequest{
 			WorkItem: wi, Snapshot: snap, StageName: stageName, StageSpec: spec,
@@ -318,4 +326,14 @@ func svcBenchmarkModel(wi WorkItem, worker string) string {
 	models, _ := wi.SourceRef["models"].(map[string]any)
 	model, _ := models[worker].(string)
 	return model
+}
+
+func conditionType(c blueprint.Condition) string {
+	switch c.Equals.(type) {
+	case string:
+		return "string"
+	case bool:
+		return "boolean"
+	}
+	return "number"
 }
