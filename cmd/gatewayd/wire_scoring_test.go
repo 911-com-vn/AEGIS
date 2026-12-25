@@ -12,9 +12,9 @@ func TestStageForWorkerTakesTheFirstReachableStage(t *testing.T) {
 name: t
 repositories: [{owner: a, name: b}]
 workerDefaults: {model: m}
-automationBlueprint:
+blueprint:
   worker: foreman
-  start: [{to: plan}]
+  start: {to: plan}
   stages:
     later: {worker: impl, prompt: p, to: end}
     plan: {worker: foreman, prompt: p, to: first}
