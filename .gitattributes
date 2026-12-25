@@ -1,0 +1,4 @@
+# The CRLF fixture proves the definition hash ignores line endings, so git must
+# not normalise either side of that comparison.
+internal/factory/definition/testdata/valid/crlf/** -text
+internal/factory/definition/testdata/valid/minimal/** text eol=lf

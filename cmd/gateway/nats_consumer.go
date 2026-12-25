@@ -60,7 +60,37 @@ type wireRunEvent struct {
 	Line        string `json:"line"`
 	Text        string `json:"text"`
 	Delta       string `json:"delta"`
-	Content     string `json:"content"`
+	// Content and Messages stay raw: their shape varies by engine, and an
+	// unexpected one must not get the whole event rejected.
+	Content json.RawMessage `json:"content"`
+	// Messages is how turn events (wrappers, hooks, Claude's final-result
+	// fallback) carry the reply.
+	Messages json.RawMessage `json:"messages"`
+}
+
+func (e wireRunEvent) contentText() string {
+	var s string
+	_ = json.Unmarshal(e.Content, &s)
+	return s
+}
+
+// assistantText joins the agent's own words. Other roles are left out: a prompt
+// quotes the decision format and must never be read as a decision.
+func (e wireRunEvent) assistantText() string {
+	var msgs []struct {
+		Role    string `json:"role"`
+		Content any    `json:"content"`
+	}
+	if json.Unmarshal(e.Messages, &msgs) != nil {
+		return ""
+	}
+	var parts []string
+	for _, m := range msgs {
+		if s, ok := m.Content.(string); ok && m.Role == "assistant" && s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 // RunEvent is the normalized view of one run event consumed from NATS and
@@ -221,7 +251,10 @@ func (c *NatsConsumer) deliverTap(ev wireRunEvent, data []byte) {
 			chunk = ev.Delta
 		}
 		if chunk == "" {
-			chunk = ev.Content
+			chunk = ev.contentText()
+		}
+		if chunk == "" {
+			chunk = ev.assistantText()
 		}
 		if chunk != "" {
 			if !raw && !strings.HasSuffix(chunk, "\n") {
@@ -381,7 +414,7 @@ func StartNatsConsumer(url string, hub *stream.Hub, runStore cluster.RunStore, o
 				trusted = true
 				log.Printf("nats_consumer: AEGIS_DEV_ALLOW_PLAINTEXT_TAP=1 — enabling F16 run-event tap on plaintext NATS (dev only; do NOT use in production)")
 			} else {
-				log.Printf("nats_consumer: F16 run-event tap DISABLED — NATS bus is untrusted (%s); require tls:// with credentials", reason)
+				log.Printf("nats_consumer: WARNING F16 run-event tap DISABLED — NATS bus is untrusted (%s). Factory stages will never be seen to finish and will block on timeout. Use tls://user:password@host (deploy/nats), or for local development set AEGIS_DEV_AUTH=1 and AEGIS_DEV_ALLOW_PLAINTEXT_TAP=1", reason)
 			}
 		} else {
 			log.Printf("nats_consumer: F16 run-event tap enabled (TLS + credentials present in NATS URL)")

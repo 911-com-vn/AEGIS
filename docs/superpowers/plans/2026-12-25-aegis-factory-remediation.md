@@ -54,6 +54,13 @@ có rẽ nhánh, cổng duyệt và nhóm bước lồng nhau. Sau đó mới m�
 Trường hợp mặc định này cần B1 và B7, nên đợt 0 sửa luôn: bỏ qua nhãn `isolation:container` khi chọn node;
 cấu hình mẫu NATS có TLS và mật khẩu, gateway báo lỗi rõ khi factory bật mà không nghe được sự kiện.
 
+**Đã làm (2026-12-25).** Ngoài B1 và B7, test chạy trọn vòng lộ thêm các lỗi chặn đường này, đã sửa trong đợt 0:
+
+- Node đọc payload NATS dạng `Uint8Array` bằng `toString()`, nên trên đường TLS mọi lệnh dispatch đều bị bỏ.
+- Node bỏ qua biến `AEGIS_NATS_URL`, không gửi user và mật khẩu trong URL, và in cả mật khẩu ra log.
+- Gateway không đọc câu trả lời nằm trong `messages[]` của turn event.
+
+
 ### Đợt 1: bốn nhánh song song
 
 **A. Lõi điều phối** (nặng nhất, ưu tiên cao nhất)

@@ -33,20 +33,20 @@ type IntegrationEnqueuer interface {
 
 // WebhookDeps wires the F19 webhook ingress handler.
 type WebhookDeps struct {
-	Store       integration.DeliveryStore
-	Registry    *integration.Registry
-	Secrets     *integration.SecretResolver
-	Bindings    integration.WebhookBindingStore
-	Enqueuer    IntegrationEnqueuer
-	Admission   *integration.Admission
-	Ledger      audit.Ledger
-	RecordCall  func(context.Context, automation.WebhookCallRecord)
-	OpsDB       *OpsPGStore
-	MsgIdem     *cluster.IdempotencyStore
-	RateLimit   int // requests/min per (source, IP); 0 = disabled
-	Now         func() time.Time
-	rateMu      sync.Mutex
-	buckets     map[string]f19Bucket
+	Store      integration.DeliveryStore
+	Registry   *integration.Registry
+	Secrets    *integration.SecretResolver
+	Bindings   integration.WebhookBindingStore
+	Enqueuer   IntegrationEnqueuer
+	Admission  *integration.Admission
+	Ledger     audit.Ledger
+	RecordCall func(context.Context, automation.WebhookCallRecord)
+	OpsDB      *OpsPGStore
+	MsgIdem    *cluster.IdempotencyStore
+	RateLimit  int // requests/min per (source, IP); 0 = disabled
+	Now        func() time.Time
+	rateMu     *sync.Mutex // a pointer: WebhookDeps is passed by value
+	buckets    map[string]f19Bucket
 }
 
 type f19Bucket struct {
@@ -68,6 +68,7 @@ func RegisterFactoryWebhookRoutes(app *fiber.App, deps WebhookDeps) {
 		deps.RateLimit = 120
 	}
 	deps.buckets = map[string]f19Bucket{}
+	deps.rateMu = &sync.Mutex{}
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
@@ -288,7 +289,7 @@ func f19WebhookHandler(c fiber.Ctx, deps *WebhookDeps, connID string) error {
 	rowID := "dlv_" + payloadSHA[:20]
 	if boundConnID != "" {
 		ledgerDeliveryID = "conn:" + boundConnID + ":" + extID
-		rowID = "dlv_" + integration.PayloadSHA256([]byte(boundConnID+":"+payloadSHA))[:20]
+		rowID = "dlv_" + integration.PayloadSHA256([]byte(boundConnID + ":" + payloadSHA))[:20]
 	}
 	row := integration.Delivery{
 		ID:            rowID,

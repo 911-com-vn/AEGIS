@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Ngày đối chiếu code** | 2026-12-25 |
-| **Commit đối chiếu** | `72085d2` (nhánh `main`), cộng bản sửa hủy run trong cùng PR với tài liệu này |
+| **Commit đối chiếu** | `72085d2` (nhánh `main`), cộng đợt 0 của kế hoạch sửa factory (PR #5) cho các mục F17 và CI |
 | **Trạng thái** | Bản nháp, chờ chủ sản phẩm duyệt |
 | **Chủ sản phẩm** | _Cần điền_ |
 
@@ -140,7 +140,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 |---|---|---|
 | F15: Định nghĩa factory có phiên bản, bất biến | ✅ | `imports` / `extends` chưa hỗ trợ |
 | F16: Work item đi qua các bước và cổng duyệt | 🟡 | Rẽ nhánh, cổng có `when`, nhóm bước lồng nhau và từ chối duyệt còn lỗi; xem [kế hoạch sửa](superpowers/plans/2026-12-25-aegis-factory-remediation.md) |
-| F17: Worker theo vai trò, chọn model theo bậc | 🟡 | Run factory đòi nhãn `isolation:container` mà node mặc định không khai báo |
+| F17: Worker theo vai trò, chọn model theo bậc | 🟡 | Run mặc định đã tới được node; bậc `gvisor`/`microvm` cần node khai báo nhãn tương ứng. Chưa kiểm chứng việc chọn model theo bậc |
 | F18: Chấm điểm thủ công, LLM judge | 🟡 | Judge chạy khi được xếp hàng, nhưng run kết thúc không tự kích hoạt chấm điểm |
 | F18: Benchmark | 🔌 | Tạo được lượt chạy, nhưng không có gì khởi chạy các lần thử nên lượt đó nằm chờ |
 | F19: Nhận việc từ GitHub, Linear, Slack | ✅ | Có kiểm tra chữ ký |
@@ -236,14 +236,13 @@ Chi tiết ở [runbook](operations/runbook.md).
 | `AEGIS_WEBHOOK_SECRET` có giá trị mặc định trong mã nguồn | Có thể giả mạo chữ ký nếu quên đặt | P1 |
 | Token node dùng chung | Một node bị chiếm có thể giả làm node khác | P1 |
 | `/metrics` không cần đăng nhập | Lộ thông tin vận hành | P2 |
-| Quy trình CI chính (`ci.yml`) đang tắt | Test Go không tự chạy khi có thay đổi | P1 |
 
 ## 8. Lộ trình đề xuất
 
 Thứ tự dưới đây là đề xuất dựa trên hiện trạng code, chưa được chủ sản phẩm duyệt.
 
 1. **Giữ lời hứa kiểm soát:** trần chi phí chặn mọi run, lưu ngay khi khóa tài khoản, sửa lỗi mạo danh.
-2. **Đo được:** phát số đo SLO, bật lại CI.
+2. **Đo được:** phát số đo SLO.
 3. **Khép vòng factory:** tự chấm điểm, chạy benchmark, xử lý kết quả tự cải tiến, trả lời ngược về nguồn.
 4. **Hoàn thiện hoặc cắt bỏ** các phần 🔌 còn lại.
 5. **Mở rộng sang khối nghiệp vụ:** nguồn dữ liệu chỉ đọc và Ops Runner.

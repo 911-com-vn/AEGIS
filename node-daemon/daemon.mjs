@@ -17,6 +17,7 @@
 //
 // CLI flags: --node-id, --gateway-url, --workspace-mount, --nats-url.
 
+import { redactNatsUrl } from './nats_url.mjs';
 import minimist from 'minimist';
 import { createTunnel, takeNodeToken } from './tunnel.mjs';
 import { createNatsClient } from './nats_client.mjs';
@@ -136,7 +137,7 @@ const argv = minimist(process.argv.slice(2), {
   alias: { h: 'help', u: 'gateway-url', n: 'node-id' },
   default: {
     'node-id': 'node_local_01',
-    'gateway-url': 'ws://localhost:8443/aegis/v1/tunnel',
+    'gateway-url': process.env.AEGIS_GATEWAY_WSS_URL || 'ws://localhost:8443/aegis/v1/tunnel',
     // The workspace source must be a directory that actually exists. The old
     // hard-coded /var/data/workspaces does not exist on macOS, so Docker
     // created an empty root-owned dir and every agent ran with an empty
@@ -146,7 +147,7 @@ const argv = minimist(process.argv.slice(2), {
     'workspace-mount': process.env.AEGIS_WORKSPACE_SRC
       ? `${process.env.AEGIS_WORKSPACE_SRC}:/app/workspaces`
       : `${process.cwd()}:/app/workspaces`,
-    'nats-url': 'nats://localhost:4222',
+    'nats-url': process.env.AEGIS_NATS_URL || 'nats://localhost:4222',
   },
 });
 
@@ -168,7 +169,7 @@ console.log(`aegis-node starting
   node-id:        ${argv['node-id']}
   gateway-url:    ${argv['gateway-url']}
   workspace-mount: ${argv['workspace-mount']}
-  nats-url:       ${argv['nats-url']}`);
+  nats-url:       ${redactNatsUrl(argv['nats-url'])}`);
 
 // F17 §8.1 / W13: node runner labels (advertised over the tunnel so the
 // gateway's PickNodeFor can match runnerLabels + isolation:*) and the optional

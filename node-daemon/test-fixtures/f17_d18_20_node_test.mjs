@@ -25,6 +25,13 @@ import {
 } from '../concurrency_wave_i.mjs';
 import { memoizeSuccessful, proxyPoolKey, timelineLanePriority } from '../system_wave_j.mjs';
 
+// Production timers are unref'ed on purpose. Keep the loop alive while a test
+// waits on one, or node cancels every test still pending.
+import { before as keepBefore, after as keepAfter } from 'node:test';
+let keepAlive;
+keepBefore(() => { keepAlive = setInterval(() => {}, 1000); });
+keepAfter(() => clearInterval(keepAlive));
+
 test('Waves H-J node suite (#251-#290)', async () => {
   // #251 DaemonAsyncIoProbe
   const transitions = [];

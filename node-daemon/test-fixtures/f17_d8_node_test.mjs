@@ -12,6 +12,13 @@ import { createOwnedResourceTracker } from '../owned_runtime_cleanup.mjs';
 import { mergePathSegments } from '../windows_path_merge.mjs';
 import { createBreadcrumbRing } from '../crash_breadcrumbs.mjs';
 
+// Production timers are unref'ed on purpose. Keep the loop alive while a test
+// waits on one, or node cancels every test still pending.
+import { before as keepBefore, after as keepAfter } from 'node:test';
+let keepAlive;
+keepBefore(() => { keepAlive = setInterval(() => {}, 1000); });
+keepAfter(() => clearInterval(keepAlive));
+
 test('F17-Δ8 node suite (#51, #53, #59, #82, #83, #84, #90, #95)', async () => {
   assert.equal(resolveStatusPrecedence({ hookState: 'working', hookTs: 1000, oscState: 'idle', oscTs: 5000, now: 60_000 }).source, 'hook');
   assert.equal(resolveStatusPrecedence({ hookState: 'working', hookTs: 1000, oscState: 'idle', oscTs: 150_000, now: 160_000 }).source, 'osc7501');

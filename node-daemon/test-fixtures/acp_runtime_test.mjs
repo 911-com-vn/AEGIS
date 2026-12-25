@@ -19,6 +19,13 @@ import {
   runACPAgent,
 } from '../executors/acp.mjs';
 
+// Production timers are unref'ed on purpose. Keep the loop alive while a test
+// waits on one, or node cancels every test still pending.
+import { before as keepBefore, after as keepAfter } from 'node:test';
+let keepAlive;
+keepBefore(() => { keepAlive = setInterval(() => {}, 1000); });
+keepAfter(() => clearInterval(keepAlive));
+
 function waitForTerminal(events, timeoutMs = 4000) {
   return new Promise((resolve, reject) => {
     const start = Date.now();

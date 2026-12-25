@@ -801,13 +801,18 @@ func main() {
 		// events. nats_consumer delivers the tap exclusively when the bus URL
 		// has TLS + credentials; a plaintext bus disables the tap loudly and
 		// the reconcile tick remains the safety net.
-		gateway.SetRunEventListener(func(ev gateway.RunEvent) {
+		// Every consumer of finished runs registers its own hook, so adding one
+		// does not mean editing the others.
+		var runHooks runEventHooks
+		runHooks.add(func(ev gateway.RunEvent) {
 			if ev.Terminal && strings.HasPrefix(ev.TaskID, "auto:") {
 				dec := automation.CheckRoutineQuietOutput(ev.OutputText, "side")
 				if dec.Suppress {
 					log.Printf("gatewayd: quiet routine exit suppressed for %s (%s, scope=%s)", ev.RunID, dec.Reason, dec.ThreadScope)
 				}
 			}
+		})
+		runHooks.add(func(ev gateway.RunEvent) {
 			if ev.Terminal {
 				turns := int(reviewTurnCounter.Add(1))
 				if should, reason := knowledge.ShouldTriggerMemoryReview(knowledge.ReviewInput{TurnsSinceReview: turns}); should {
@@ -815,6 +820,8 @@ func main() {
 					log.Printf("gatewayd: memory review threshold reached (%s, turns=%d)", reason, turns)
 				}
 			}
+		})
+		runHooks.add(func(ev gateway.RunEvent) {
 			if ev.Terminal && strings.HasPrefix(ev.RunID, "run_") && followupDisp != nil {
 				fctx, fcancel := context.WithTimeout(context.Background(), 15*time.Second)
 				if _, _, ferr := followupDisp.DrainCompletedRun(fctx, ev.RunID); ferr != nil {
@@ -822,6 +829,8 @@ func main() {
 				}
 				fcancel()
 			}
+		})
+		runHooks.add(func(ev gateway.RunEvent) {
 			if workItemSvc == nil || !ev.Terminal || !strings.HasPrefix(ev.RunID, "run_") {
 				return
 			}
@@ -831,6 +840,7 @@ func main() {
 				log.Printf("gatewayd: F16 run terminal hook %s: %v", ev.RunID, err)
 			}
 		})
+		gateway.SetRunEventListener(runHooks.dispatch)
 		log.Printf("gatewayd: F16 work item service -> postgres (tick every 10s; run-event tap requires trusted NATS bus)")
 	} else {
 		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - F16 work items, gates and blueprint runtime are NOT mounted")
