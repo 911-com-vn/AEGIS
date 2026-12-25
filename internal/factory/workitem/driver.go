@@ -32,9 +32,22 @@ func (s *Service) withWorkItemTx(ctx context.Context, fn func(context.Context) e
 	if _, inTx := TxFromContext(ctx); inTx {
 		return fn(ctx)
 	}
+	var sends sendQueue
+	// An agent is told to start even if the request that caused it is gone.
+	outside := context.WithoutCancel(ctx)
+	ctx, owner := withAfterCommit(ctx, &sends)
+	run := func() {
+		if owner {
+			for _, send := range sends {
+				send(outside)
+			}
+		}
+	}
 	b, ok := s.cfg.Store.(txBeginner)
 	if !ok {
-		return fn(ctx)
+		err := fn(ctx)
+		run()
+		return err
 	}
 	tx, err := b.BeginTx(ctx)
 	if err != nil {
@@ -44,7 +57,11 @@ func (s *Service) withWorkItemTx(ctx context.Context, fn func(context.Context) e
 	if err := fn(WithTx(ctx, tx)); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	run()
+	return nil
 }
 
 func (s *Service) svcHasStageEvent(ctx context.Context, wiID, stageRunID, eventType string) bool {
@@ -92,6 +109,11 @@ func (s *Service) advance(ctx context.Context, id string) error {
 				sr, err := s.cfg.Store.GetStageRun(ctx, wi.ActiveStageRunID)
 				if err != nil {
 					return err
+				}
+				if sr.State == "queued" && s.cfg.Now().Sub(sr.CreatedAt) > dispatchGrace {
+					// Committed but never marked sent: the gateway stopped in
+					// between. Cancel in case the agent did get it, then retry.
+					return s.svcAbandonRun(ctx, &wi, sr, compiled, snap, errDispatchLost)
 				}
 				if sr.State == "queued" || sr.State == "running" {
 					if sr.StartedAt != nil && s.cfg.Now().Sub(*sr.StartedAt) > s.cfg.StageTimeout {
@@ -176,6 +198,13 @@ func (s *Service) svcRunStage(ctx context.Context, wi *WorkItem, st blueprint.St
 	if reason != "" {
 		return s.svcTransition(ctx, wi, "", StateBlocked, reason, st.Name, decisionID, "system", actorID, nil)
 	}
+	entries, err := s.svcStageEntries(ctx, wi.ID, st.Name)
+	if err != nil {
+		return err
+	}
+	if entries >= maxStageEntries {
+		return s.svcTransition(ctx, wi, "", StateBlocked, "stage_entry_limit", st.Name, decisionID, "system", actorID, nil)
+	}
 	_, failReason, err := s.svcDispatch(ctx, wi, snap, st.Name, st, KindStage, "", st.Worker, "", actorID, attempt)
 	if err != nil {
 		if failReason == "dispatch_failed" {
@@ -202,6 +231,10 @@ func (s *Service) svcPopScope(ctx context.Context, wi *WorkItem, c *blueprint.Co
 }
 
 func (s *Service) svcHandleTerminalRun(ctx context.Context, wi *WorkItem, sr StageRun, c *blueprint.Compiled, snap definition.Snapshot) error {
+	if sr.State != "completed" && sr.ErrorCode == errEnqueueFailed {
+		wi.ActiveStageRunID = ""
+		return s.svcTransition(ctx, wi, "", StateBlocked, "dispatch_failed", sr.Stage, "", "system", "system:foreman", map[string]any{"error": sr.ErrorMessage})
+	}
 	if sr.Kind == KindForemanTurn {
 		return s.svcHandleForemanTerminal(ctx, wi, sr, c, snap)
 	}
@@ -212,6 +245,19 @@ func (s *Service) svcHandleTerminalRun(ctx context.Context, wi *WorkItem, sr Sta
 				"stage_run_id": sr.ID, "run_id": sr.RunID, "error_code": sr.ErrorCode, "error_message": sr.ErrorMessage,
 			})
 			s.svcAudit(ctx, *wi, "system:foreman", "stage.failed", sr.RunID, "failed", sr.ErrorCode)
+		}
+		retry, err := s.svcMayRetry(ctx, sr)
+		if err != nil {
+			return err
+		}
+		if st, ok := svcScope(c, *wi).Stages[sr.Stage]; ok && retry {
+			if _, err := s.svcAppendEvent(ctx, wi.ID, "stage.retry", "system", "system:foreman", sr.ID, "", "", map[string]any{
+				"stage": sr.Stage, "error_code": sr.ErrorCode,
+			}); err != nil {
+				return err
+			}
+			// Same attempt number: attempts count reworks after a rejection.
+			return s.svcRunStage(ctx, wi, st, snap, "", "system:foreman", sr.Attempt)
 		}
 		return s.svcTransition(ctx, wi, "", StateBlocked, "stage_failed", sr.Stage, "", "system", "system:foreman", map[string]any{"stage_run_id": sr.ID})
 	}

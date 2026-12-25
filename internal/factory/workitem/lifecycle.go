@@ -340,6 +340,9 @@ func (s *Service) onRunTerminal(ctx context.Context, runID, state, outputText st
 	if state == "completed" || strings.EqualFold(state, "DONE") {
 		terminal = "completed"
 	}
+	if strings.EqualFold(state, "cancelled") && errCode == "" {
+		errCode = errRunCancelled
+	}
 	if terminal == "completed" && outputJSON == nil {
 		if env, ok := ParseOutputEnvelope(outputText); ok {
 			outputJSON = env

@@ -362,6 +362,18 @@ test('codex in a container and agy on the node report their results too', { time
     ['did: Write the specification.', 'codex did: Implement the specification.', 'agy did: Review the specification.']);
 });
 
+test('a stage whose agent crashes is run again', { timeout: 120_000 }, async () => {
+  const { item, events } = await runWorkItem(spec + `      to: implement
+    implement:
+      worker: impl
+      prompt: Implement the flaky part.
+      to: end
+`);
+  assert.equal(item.state, 'done', JSON.stringify(events.slice(-6)));
+  assert.equal(events.filter((e) => e.type === 'stage.retry').length, 1);
+  assert.equal(events.filter((e) => e.type === 'stage.failed').length, 1);
+});
+
 const evalFiles = [
   { path: 'scorers/quality/scorer.md', content: `---
 name: Code Quality

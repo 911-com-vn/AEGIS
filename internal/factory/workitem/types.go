@@ -240,6 +240,9 @@ type Store interface {
 	ActiveStageRun(ctx context.Context, wiID string) (*StageRun, error)
 	ClaimStageRunTerminal(ctx context.Context, id, state, outputText string, outputJSON map[string]any, errCode, errMsg string) (*StageRun, error)
 	StageRunCount(ctx context.Context, wiID string) (int, error)
+	// MarkStageRunRunning records that a queued run was sent to the queue. A
+	// run that already finished is left alone.
+	MarkStageRunRunning(ctx context.Context, id string) error
 	// ListStageRuns returns every run of the work item, oldest first.
 	ListStageRuns(ctx context.Context, wiID string) ([]StageRun, error)
 	// ClaimBranch reserves a repo branch for one work item until ReleaseBranches.

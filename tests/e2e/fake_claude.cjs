@@ -5,6 +5,17 @@ const cli = require('node:path').basename(process.argv[1]);
 const prompt = process.env.AEGIS_PROMPT || [...process.argv.slice(2)].sort((a, b) => b.length - a.length)[0] || '';
 const fence = (kind, v) => 'Working.\n```' + kind + '\n' + JSON.stringify(v) + '\n```';
 
+// "Implement the flaky part." dies the first time it runs in a workspace.
+if (/^Implement the flaky part\.$/m.test(prompt)) {
+  const fs = require('node:fs');
+  const marker = require('node:path').join(process.env.AEGIS_WORKDIR || '.', 'flaky-ran');
+  if (!fs.existsSync(marker)) {
+    fs.writeFileSync(marker, '');
+    process.stderr.write('simulated crash\n');
+    process.exit(1);
+  }
+}
+
 let reply;
 if (/^You are the foreman for work item/m.test(prompt)) {
   if (/^Purpose: gate_when/m.test(prompt)) {

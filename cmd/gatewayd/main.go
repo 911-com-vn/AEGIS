@@ -758,6 +758,7 @@ func main() {
 			Ledger:         auditLedger,
 			Resolver:       workerSvc,
 			ReplySink:      nil, // replies are relayed from the event log (wire_replies.go)
+			CancelRun:      router.EmitRunCancel,
 			RunRecorder: func(runID, taskID, workspaceID, lane, promptPreview string) {
 				if runStore == nil || runID == "" {
 					return

@@ -114,13 +114,15 @@ func TestTickIdempotency_StageFailedBlocked_NoDuplicateEvents(t *testing.T) {
 	if err := h.svc.Advance(ctx, h.wi.ID); err != nil {
 		t.Fatalf("Advance entry: %v", err)
 	}
-	tasks := h.enqueuer.recorded()
-	if len(tasks) != 1 {
-		t.Fatalf("expected 1 dispatched task, got %d", len(tasks))
-	}
-
-	if err := h.svc.OnRunTerminal(ctx, tasks[0].RunID, "failed", "", nil, "run_failed", "agent_failure"); err != nil {
-		t.Fatalf("OnRunTerminal failed: %v", err)
+	// The run and both retries fail.
+	for i := 0; i <= maxStageRetries; i++ {
+		tasks := h.enqueuer.recorded()
+		if len(tasks) != i+1 {
+			t.Fatalf("expected %d dispatched tasks, got %d", i+1, len(tasks))
+		}
+		if err := h.svc.OnRunTerminal(ctx, tasks[i].RunID, "failed", "", nil, "run_failed", "agent_failure"); err != nil {
+			t.Fatalf("OnRunTerminal failed: %v", err)
+		}
 	}
 
 	// Simulate 5 consecutive ticks while blocked.
@@ -145,8 +147,8 @@ func TestTickIdempotency_StageFailedBlocked_NoDuplicateEvents(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListEvents: %v", err)
 	}
-	if got := countEventType(events, "stage.failed"); got != 1 {
-		t.Fatalf("expected exactly 1 stage.failed after 5 ticks in blocked, got %d", got)
+	if got := countEventType(events, "stage.failed"); got != 3 {
+		t.Fatalf("expected exactly 3 stage.failed after 5 ticks in blocked, got %d", got)
 	}
 	if got := countEventType(events, "work_item.transition"); got != 1 {
 		t.Fatalf("expected exactly 1 work_item.transition after 5 ticks in blocked, got %d", got)

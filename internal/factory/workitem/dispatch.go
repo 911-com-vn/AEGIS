@@ -98,6 +98,7 @@ func svcStageTimeoutBlock(ctx context.Context, s *Service, wi *WorkItem, sr Stag
 	if claimed == nil {
 		return nil
 	}
+	s.svcCancelRun(ctx, wi.WorkspaceID, sr.RunID)
 	wi.ActiveStageRunID = ""
 	if err := s.svcTransition(ctx, wi, "", StateBlocked, reason, sr.Stage, "", "system", actorID, map[string]any{"stage_run_id": sr.ID}); err != nil {
 		return err
@@ -202,20 +203,10 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 		WorkloadToken: prepared.WorkloadToken, WorkerInvocationID: prepared.WorkerInvocationID,
 		Context: taskCtx,
 	}
-	if _, err := s.cfg.Enqueuer.Enqueue(ctx, task); err != nil {
-		sr.State = "failed"
-		sr.ErrorCode = "enqueue_failed"
-		sr.ErrorMessage = err.Error()
-		t := s.cfg.Now().UTC()
-		sr.EndedAt = &t
-		if cerr := s.cfg.Store.CreateStageRun(ctx, sr); cerr != nil {
-			return nil, "dispatch_failed", cerr
-		}
-		return nil, "dispatch_failed", err
-	}
-	sr.State = "running"
+	// Recorded first and sent after the commit (see svcSend), so an agent never
+	// runs for work the database does not know about.
 	now := s.cfg.Now().UTC()
-	sr.StartedAt = &now
+	sr.State, sr.StartedAt = "queued", &now
 	if err := s.cfg.Store.CreateStageRun(ctx, sr); err != nil {
 		return nil, "dispatch_failed", err
 	}
@@ -258,6 +249,7 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 		auditDetail += ",mcp=" + strings.Join(mcpNames, "|")
 	}
 	s.svcAudit(ctx, *wi, actorID, "stage.started", runID, "ok", auditDetail)
+	afterCommit(ctx, func(ctx context.Context) { s.svcSend(ctx, sr, task) })
 	return &sr, "", nil
 }
 
