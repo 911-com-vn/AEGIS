@@ -1,7 +1,7 @@
 // API types mirroring the AEGIS JSON Schemas (F0 schema lock + ADR-0001
 // deferred codegen — these are hand-written).
 
-export type RiskClass = 'read' | 'write.isolated' | 'write.shared' | 'destructive';
+export type RiskClass = 'read' | 'write.local' | 'write.isolated' | 'write.shared' | 'destructive';
 export type ApprovalState = 'pending' | 'approved' | 'denied' | 'expired';
 export type PrincipalKind = 'human' | 'agent';
 export type RunStatus =
@@ -17,6 +17,8 @@ export type NodeStatus = 'active' | 'standby' | 'offline';
 
 export interface Approval {
   id: string;
+  task_id?: string;
+  run_id?: string;
   workspace_id: string;
   principal_id: string;
   action: string;
@@ -27,6 +29,7 @@ export interface Approval {
   created_at: string;
   expires_at: string;
   decision_by?: string;
+  decision_at?: string;
   decision_reason?: string;
 }
 
