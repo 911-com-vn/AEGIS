@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   getAgentNotificationLevel,
@@ -403,7 +404,18 @@ export default function System() {
       <SettingsGroup title="Runtime Wiring">
         <SettingsRow label="Follow-up FIFO queue" help="/api/v1/runs/:id/followups" control={<WiredBadge on={caps.followup_wired} />} />
         <SettingsRow label="Approval cards store" help="/api/v1/approvals/cards" control={<WiredBadge on={caps.cards_wired} />} />
-        <SettingsRow label="Approval auto-policy" help="/api/v1/approvals/automation/:agentId" control={<WiredBadge on={caps.auto_policy_wired} />} />
+        <SettingsRow
+          label="Approval auto-policy"
+          help="/api/v1/approvals/automation/:agentId"
+          control={
+            <div className="flex items-center gap-2">
+              <WiredBadge on={caps.auto_policy_wired} />
+              <Link className="text-xs underline text-muted-foreground hover:text-foreground" to="/admin/approvals?tab=policies">
+                Manage
+              </Link>
+            </div>
+          }
+        />
         <SettingsRow label="Per-agent MCP access" help="/api/v1/mcp/access/:agentId/:server" control={<WiredBadge on={caps.mcp_access_wired} />} />
         <SettingsRow label="OAuth callback relay" help="/api/v1/oauth/relay" control={<WiredBadge on={caps.oauth_proxy_wired} />} />
         <SettingsRow label="Webhook call history" help="/api/v1/webhooks/history" control={<WiredBadge on={caps.webhook_hist_wired} />} />

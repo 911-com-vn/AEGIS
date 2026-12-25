@@ -1,8 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '~/components/ui/button';
+import { Input } from '~/components/ui/input';
 
 /**
  * F17-Δ16 #219: Accessible ConfirmDialog replacing window.confirm().
+ * Supports optional typed confirmation (`requireConfirmText`) for S4 destructive approvals.
  */
 export function ConfirmDialog({
   open,
@@ -11,6 +13,9 @@ export function ConfirmDialog({
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   destructive = false,
+  requireConfirmText,
+  confirmHint,
+  confirmDisabled = false,
   onConfirm,
   onCancel,
 }: {
@@ -20,11 +25,19 @@ export function ConfirmDialog({
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
-  onConfirm: () => void;
+  requireConfirmText?: string;
+  confirmHint?: string;
+  confirmDisabled?: boolean;
+  onConfirm: (typedText?: string) => void;
   onCancel: () => void;
 }) {
+  const [typed, setTyped] = useState('');
+
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setTyped('');
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onCancel();
     };
@@ -33,6 +46,11 @@ export function ConfirmDialog({
   }, [open, onCancel]);
 
   if (!open) return null;
+
+  const trimmed = typed.trim();
+  const textMatches = !requireConfirmText || trimmed === requireConfirmText;
+  const isDisabled = confirmDisabled || !textMatches;
+
   return (
     <div
       role="alertdialog"
@@ -47,6 +65,28 @@ export function ConfirmDialog({
       >
         <h2 className="text-base font-semibold">{title}</h2>
         <p className="text-sm text-muted-foreground">{description}</p>
+        {requireConfirmText ? (
+          <div className="space-y-1.5 pt-1">
+            <label className="block text-xs text-muted-foreground">
+              {confirmHint ?? (
+                <>
+                  Type <code className="rounded bg-muted px-1 py-0.5 text-foreground">{requireConfirmText}</code> to confirm:
+                </>
+              )}
+            </label>
+            <Input
+              autoFocus
+              aria-label="Confirmation text"
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              placeholder={requireConfirmText}
+              className="font-mono text-xs"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !isDisabled) onConfirm(trimmed);
+              }}
+            />
+          </div>
+        ) : null}
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="ghost" size="sm" onClick={onCancel}>
             {cancelLabel}
@@ -54,7 +94,8 @@ export function ConfirmDialog({
           <Button
             variant={destructive ? 'destructive' : 'default'}
             size="sm"
-            onClick={onConfirm}
+            disabled={isDisabled}
+            onClick={() => onConfirm(requireConfirmText ? trimmed : undefined)}
           >
             {confirmLabel}
           </Button>

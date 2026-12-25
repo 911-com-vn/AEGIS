@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import Approvals from '~/screens/Approvals';
@@ -54,10 +54,12 @@ describe('Approvals screen', () => {
       },
     ]);
     renderApprovals();
-    await waitFor(() => expect(screen.getByRole('heading', { name: /Pending approvals/i })).toBeInTheDocument());
-    expect(screen.getByText('ws_test')).toBeInTheDocument();
-    expect(screen.getByText('destructive')).toBeInTheDocument();
-    expect(screen.getByText(/usr_alice → usr_bob/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('apr_1')).toBeInTheDocument());
+    expect(screen.getByRole('heading', { name: /Pending approvals/i })).toBeInTheDocument();
+    const table = screen.getByRole('table');
+    expect(within(table).getByText('ws_test')).toBeInTheDocument();
+    expect(within(table).getByText('destructive')).toBeInTheDocument();
+    expect(within(table).getByText(/usr_alice → usr_bob/)).toBeInTheDocument();
     expect(screen.getByText('Approve')).toBeInTheDocument();
     expect(screen.getByText('Deny')).toBeInTheDocument();
   });
@@ -108,7 +110,7 @@ describe('Approvals screen', () => {
 
     renderApprovals();
     await waitFor(() => expect(screen.getByText('apr_pg_1')).toBeInTheDocument());
-    expect(screen.getByText('ws_default')).toBeInTheDocument();
+    expect(within(screen.getByRole('table')).getByText('ws_default')).toBeInTheDocument();
     expect(screen.getByText('system:foreman')).toBeInTheDocument();
     expect(screen.getByText(/Gate: human-signoff \(review\)/)).toBeInTheDocument();
     expect(screen.getByText('wi_123')).toBeInTheDocument();
