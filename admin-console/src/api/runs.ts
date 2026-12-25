@@ -44,6 +44,19 @@ export const steerRun = (id: string, text: string) =>
     body: JSON.stringify({ text }),
   });
 
+export interface CancelRunResponse {
+  run_id: string;
+  status: string;
+  cancelled: boolean;
+  already_terminal: boolean;
+  cancelled_by?: string;
+}
+
+export const cancelRun = (id: string) =>
+  apiFetch<CancelRunResponse>(api(`/runs/${encodeURIComponent(id)}/cancel`), {
+    method: 'POST',
+  });
+
 export interface AttentionSummary {
   items: Array<{
     id: string;

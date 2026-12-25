@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { dispatchRun, listRuns, searchRuns } from '~/api/runs';
+import { cancelRun, dispatchRun, listRuns, searchRuns } from '~/api/runs';
 import { listNodes } from '~/api/nodes';
 import { validateAttachments } from '~/api/system';
 import { Badge } from '~/components/ui/badge';
@@ -11,6 +11,8 @@ import { Label } from '~/components/ui/label';
 import { EmptyState } from '~/components/EmptyState';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { MenuItemBlockedReason } from '~/components/MenuItemBlockedReason';
+import { ConfirmDialog } from '~/components/ConfirmDialog';
+import { emitToast } from '~/components/ToastHost';
 import { DelayedLoadingStatus } from '~/components/DelayedLoadingStatus';
 import { loadRecentInputs, pushRecentInput } from '~/lib/recent_input';
 import {
@@ -88,6 +90,24 @@ export default function Runs() {
   const [search, setSearch] = useState(() => retained?.search ?? '');
   const [statusFilter, setStatusFilter] = useState<string>(() => retained?.statusFilter ?? 'ALL');
   const [serverMatches, setServerMatches] = useState<RunSummary[] | null>(null);
+  const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
+  const cancelMut = useMutation({
+    mutationFn: (runId: string) => cancelRun(runId),
+    onSuccess: (res) => {
+      setCancelTargetId(null);
+      qc.invalidateQueries({ queryKey: ['runs'] });
+      qc.invalidateQueries({ queryKey: ['run', res.run_id] });
+      if (res.cancelled) {
+        emitToast(`Cancelled run ${res.run_id}`, 'success');
+      } else {
+        emitToast(`Run ${res.run_id} is already ${res.status}`, 'default');
+      }
+    },
+    onError: (e: unknown) => {
+      setCancelTargetId(null);
+      emitToast(e instanceof Error ? e.message : String(e), 'error');
+    },
+  });
   const [attachmentMeta, setAttachmentMeta] = useState<{
     name: string;
     size_bytes: number;
@@ -551,7 +571,7 @@ export default function Runs() {
                 Reset search
               </Button>
             ) : null}
-            {['ALL', 'RUNNING', 'DONE', 'ERROR', 'FAILED', 'ORPHANED'].map((st) => (
+            {['ALL', 'RUNNING', 'DONE', 'ERROR', 'FAILED', 'CANCELLED', 'ORPHANED'].map((st) => (
               <button
                 key={st}
                 type="button"
@@ -577,10 +597,13 @@ export default function Runs() {
                 <th className="px-3 py-2">Lane</th>
                 <th className="px-3 py-2">Prompt</th>
                 <th className="px-3 py-2">Created</th>
+                <th className="px-3 py-2 text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {items.map((r) => (
+              {items.map((r) => {
+                const isLive = r.status === 'RUNNING' || r.status === 'QUEUED' || r.status === 'PENDING';
+                return (
                 <tr key={r.id} className="border-t hover:bg-muted/30">
                   <td className="px-3 py-2">
                     <Link className="text-primary underline inline-flex items-center gap-1.5" to={`/admin/runs/${r.id}`}>
@@ -595,11 +618,39 @@ export default function Runs() {
                   <td className="px-3 py-2 text-xs text-muted-foreground">
                     {new Date(r.created_at).toLocaleString()}
                   </td>
+                  <td className="px-3 py-2 text-right">
+                    {isLive ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        disabled={cancelMut.isPending && cancelTargetId === r.id}
+                        onClick={() => setCancelTargetId(r.id)}
+                      >
+                        Cancel
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">—</span>
+                    )}
+                  </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           </div>
+          <ConfirmDialog
+            open={cancelTargetId !== null}
+            title="Cancel active run?"
+            description={cancelTargetId ? `Stop run ${cancelTargetId} immediately via the F7 cancel channel?` : ''}
+            confirmLabel="Cancel run"
+            cancelLabel="Keep running"
+            destructive
+            onConfirm={() => {
+              if (cancelTargetId) cancelMut.mutate(cancelTargetId);
+            }}
+            onCancel={() => setCancelTargetId(null)}
+          />
         </div>
       )}
     </div>

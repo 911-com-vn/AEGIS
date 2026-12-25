@@ -469,6 +469,62 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		return c.Status(fiber.StatusNotImplemented).SendString(`{"error":"interrupt not yet implemented"}`)
 	})
 
+	// POST /api/v1/runs/:id/cancel — stop a single live run via F7 NATS cancel channel.
+	api.Post("/runs/:id/cancel", func(c fiber.Ctx) error {
+		runID := strings.TrimSpace(c.Params("id"))
+		store := runs
+		if approvalDeps != nil && approvalDeps.RunStore != nil {
+			store = approvalDeps.RunStore
+		}
+		if store == nil {
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "run store not configured"})
+		}
+		rec, ok := store.Record(runID)
+		if !ok {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown run " + runID})
+		}
+		principal, _ := auth.PrincipalFrom(c)
+		if rec.WorkspaceID != "" && !principal.HasWorkspaceAccess(rec.WorkspaceID) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown run " + runID})
+		}
+		if cluster.Terminal(rec.Status) {
+			return c.JSON(fiber.Map{
+				"run_id":           runID,
+				"status":           runStatusToSPA(rec.Status),
+				"cancelled":        false,
+				"already_terminal": true,
+				"cancelled_by":     principal.ID,
+			})
+		}
+		if err := EmitRunCancel(c.Context(), rec.WorkspaceID, runID); err != nil {
+			log.Printf("router: run.cancel for %s failed: %v", runID, err)
+		}
+		store.SetRecord(cluster.RunRecord{
+			RunID:       runID,
+			TaskID:      rec.TaskID,
+			WorkspaceID: rec.WorkspaceID,
+			Status:      cluster.RunCancelled,
+		})
+		if ledger != nil {
+			_, _ = ledger.Append(c.Context(), audit.Event{
+				OccurredAt:  time.Now().UTC(),
+				WorkspaceID: rec.WorkspaceID,
+				TaskID:      rec.TaskID,
+				RunID:       runID,
+				PrincipalID: principal.ID,
+				Action:      "run.cancel",
+				Outcome:     "ok",
+			})
+		}
+		return c.JSON(fiber.Map{
+			"run_id":           runID,
+			"status":           "CANCELLED",
+			"cancelled":        true,
+			"already_terminal": false,
+			"cancelled_by":     principal.ID,
+		})
+	})
+
 	// GET /api/v1/runs/:id/events — SSE stream
 	api.Get("/runs/:id/events", func(c fiber.Ctx) error {
 		runID := c.Params("id")

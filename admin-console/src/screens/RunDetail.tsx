@@ -1,9 +1,10 @@
 import { useCallback, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { getRun, runStreamURL, steerRun } from '~/api/runs';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { cancelRun, getRun, runStreamURL, steerRun } from '~/api/runs';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
+import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { EventStream, type SSEEvent } from '~/components/EventStream';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { NativeChatRecoveryBanner } from '~/components/NativeChatRecoveryBanner';
@@ -37,6 +38,7 @@ interface PendingQuestion {
 
 export default function RunDetail() {
   const { id = '' } = useParams();
+  const qc = useQueryClient();
   const [steerText, setSteerText] = useState('');
   const [steerStatus, setSteerStatus] = useState<string | null>(null);
   const [steerError, setSteerError] = useState<string | null>(null);
@@ -48,11 +50,29 @@ export default function RunDetail() {
   const [diffLine, setDiffLine] = useState('1');
   const [diffComment, setDiffComment] = useState('');
   const [showDiffReview, setShowDiffReview] = useState(false);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
 
   const { data, isLoading, error } = useQuery({
     queryKey: ['run', id],
     queryFn: () => getRun(id),
     refetchInterval: 5_000,
+  });
+  const cancelMut = useMutation({
+    mutationFn: () => cancelRun(id),
+    onSuccess: (res) => {
+      setConfirmCancelOpen(false);
+      qc.invalidateQueries({ queryKey: ['run', id] });
+      qc.invalidateQueries({ queryKey: ['runs'] });
+      if (res.cancelled) {
+        emitToast(`Cancelled run ${id}`, 'success');
+      } else {
+        emitToast(`Run ${id} is already ${res.status}`, 'default');
+      }
+    },
+    onError: (e: unknown) => {
+      setConfirmCancelOpen(false);
+      emitToast(e instanceof Error ? e.message : String(e), 'error');
+    },
   });
   const steer = useMutation({
     mutationFn: (text: string) => steerRun(id, text),
@@ -107,14 +127,39 @@ export default function RunDetail() {
   }, []);
 
   const isFailureStatus = data?.status === 'ERROR' || data?.status === 'FAILED';
+  const isLiveStatus =
+    data?.status === 'RUNNING' || data?.status === 'QUEUED' || data?.status === 'PENDING';
   const formattedSteerError = formatFieldError(steerError);
 
   return (
     <div className="space-y-4">
-      <div>
-        <Link to="/admin/runs" className="text-sm text-muted-foreground underline">← Runs</Link>
-        <h1 className="text-2xl font-semibold mt-1">Run <code>{id}</code></h1>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <Link to="/admin/runs" className="text-sm text-muted-foreground underline">← Runs</Link>
+          <h1 className="text-2xl font-semibold mt-1">Run <code>{id}</code></h1>
+        </div>
+        {data && isLiveStatus ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            disabled={cancelMut.isPending}
+            onClick={() => setConfirmCancelOpen(true)}
+          >
+            {cancelMut.isPending ? 'Cancelling…' : 'Cancel run'}
+          </Button>
+        ) : null}
       </div>
+      <ConfirmDialog
+        open={confirmCancelOpen}
+        title="Cancel active run?"
+        description={`Stop run ${id} immediately via the F7 cancel channel?`}
+        confirmLabel="Cancel run"
+        cancelLabel="Keep running"
+        destructive
+        onConfirm={() => cancelMut.mutate()}
+        onCancel={() => setConfirmCancelOpen(false)}
+      />
       {isLoading ? <DelayedLoadingStatus loading label="Loading run…" /> : null}
       {error ? <QueryErrorBanner resource="run" error={error} /> : null}
       {data ? <NativeChatRecoveryBanner status={data.status} runId={id} /> : null}
