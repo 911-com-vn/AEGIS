@@ -1,11 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import Approvals from '~/screens/Approvals';
 import * as approvalsApi from '~/api/approvals';
 
-vi.mock('~/api/approvals');
+vi.mock('~/api/approvals', async () => {
+  const actual = await vi.importActual<typeof import('~/api/approvals')>('~/api/approvals');
+  return {
+    ...actual,
+    listApprovals: vi.fn(),
+    decideApproval: vi.fn(),
+  };
+});
 
 const mockApprovals = (items: unknown[]) => {
   vi.mocked(approvalsApi.listApprovals).mockResolvedValue({ items } as never);
@@ -53,5 +60,72 @@ describe('Approvals screen', () => {
     expect(screen.getByText(/usr_alice → usr_bob/)).toBeInTheDocument();
     expect(screen.getByText('Approve')).toBeInTheDocument();
     expect(screen.getByText('Deny')).toBeInTheDocument();
+  });
+
+  it('renders Go PascalCase factory.gate approval without authority_chain and switches filter tabs', async () => {
+    vi.mocked(approvalsApi.listApprovals).mockImplementation(async (state) => {
+      if (state === 'approved') {
+        return {
+          items: [
+            approvalsApi.normalizeApproval({
+              ID: 'apr_done_1',
+              WorkspaceID: 'ws_default',
+              PrincipalID: 'system:foreman',
+              Action: 'factory.gate',
+              RiskClass: 'write.shared',
+              State: 'approved',
+              DecisionBy: 'usr_dev_admin',
+              DecisionReason: 'Looks good',
+              Payload: { gate: 'human-signoff', stage: 'review', prompt: 'Approve release' },
+              CreatedAt: '2026-12-25T10:00:00Z',
+              ExpiresAt: '2026-12-26T10:00:00Z',
+            }),
+          ],
+        };
+      }
+      return {
+        items: [
+          approvalsApi.normalizeApproval({
+            ID: 'apr_pg_1',
+            WorkspaceID: 'ws_default',
+            PrincipalID: 'system:foreman',
+            Action: 'factory.gate',
+            RiskClass: 'write.shared',
+            State: 'pending',
+            Payload: {
+              gate: 'human-signoff',
+              stage: 'review',
+              work_item_id: 'wi_123',
+              prompt: 'Xác nhận phê duyệt thay đổi trước khi hoàn tất.',
+            },
+            CreatedAt: '2026-12-25T10:00:00Z',
+            ExpiresAt: '2026-12-26T10:00:00Z',
+          }),
+        ],
+      };
+    });
+    vi.mocked(approvalsApi.decideApproval).mockResolvedValue({} as never);
+
+    renderApprovals();
+    await waitFor(() => expect(screen.getByText('apr_pg_1')).toBeInTheDocument());
+    expect(screen.getByText('ws_default')).toBeInTheDocument();
+    expect(screen.getByText('system:foreman')).toBeInTheDocument();
+    expect(screen.getByText(/Gate: human-signoff \(review\)/)).toBeInTheDocument();
+    expect(screen.getByText('wi_123')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await waitFor(() =>
+      expect(approvalsApi.decideApproval).toHaveBeenCalledWith(
+        'apr_pg_1',
+        'approve',
+        'admin console approve',
+        undefined,
+      ),
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Approved' }));
+    await waitFor(() => expect(screen.getByText('apr_done_1')).toBeInTheDocument());
+    expect(screen.getByText('usr_dev_admin')).toBeInTheDocument();
+    expect(screen.getByText('Looks good')).toBeInTheDocument();
   });
 });
