@@ -1,7 +1,7 @@
 # F20 — Self-improvement + Metrics + Artifacts/Preview (Design Spec)
 
 > **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-23.2` · **Impl-Rev:** `2026-12-23.2 (v1 + Δ1)` · **Phase:** F20
-> **✅ Delta đã implement (2026-12-23):** `F20-Δ1` (Per-Member Rolling Spend Ceiling `F20-D11` + `/api/v1/workspaces/{id}/spend-limits` + hard-delete artifact `/purge`) — migration additive `0022_f17_f20_zite_deltas.sql`, không sửa `0021` đã ship (R7). Xem `docs/runbooks/F17-F20-deltas-handoff.md`.
+> **✅ Delta đã implement (2026-12-23 · Pending Deltas: none):** `F20-Δ1` (Per-Member Rolling Spend Ceiling `F20-D11` + `/api/v1/workspaces/{id}/spend-limits` + hard-delete artifact `/purge`) — migration additive `0022_f17_f20_zite_deltas.sql`, không sửa `0021` đã ship (R7). Xem `docs/runbooks/F17-F20-deltas-handoff.md`.
 > **Contract anchor:** `docs/superpowers/specs/2026-12-21-aegis-software-factory-spec-index.md` (D5, D7, §3.2, §3.3, §3.6, §3.7, §3.10). **Direction:** `docs/architecture/aegis-software-factory-direction.md` §2.2 (#10–#12), §5.
 > **Phụ thuộc:** F15/F16/F17 (definition, `work_items`/`stage_runs`, worker), F18 (`scorer_results`), F19 (GitHub adapter, normalized events, `integration_deliveries`).
 > **Migration:** `db/migrations/0021_self_improvement.sql` (up-only, 1 transaction; không sửa `0016`–`0020`). **Open Factory Spec:** v0.2.0 — `SPEC.md` §1 (strict core: `additionalProperties:false` + `^x-`), `schemas/factory.schema.json`, `schemas/scorer.schema.json`.

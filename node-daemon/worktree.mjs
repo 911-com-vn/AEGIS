@@ -11,45 +11,86 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { createWorktreeTrustStore } from './worktree_trust.mjs';
+import { inspectWorkspaceKind } from './folder_workspace.mjs';
+import { buildArchiveHookEnv } from './archive_hook_env.mjs';
+import { isPathInsideWorkspace } from './workspace_sandbox_guard.mjs';
+import { createKeyedSerializer } from './concurrency_wave_h.mjs';
+
+const defaultTrustStore = createWorktreeTrustStore(
+  String(process.env.AEGIS_TRUSTED_WORKTREES ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+);
+const worktreeSerializer = createKeyedSerializer();
+
+export function serializeWorktreeOp(key, fn) {
+  return worktreeSerializer(String(key || 'default'), fn);
+}
+
+export function canRunWorktreeSetupHooks(repoDir, trustStore = defaultTrustStore) {
+  return trustStore.canRunSetupHooks(resolve(repoDir));
+}
+
+export function trustWorktreeRepo(repoDir, trustStore = defaultTrustStore) {
+  trustStore.trust(resolve(repoDir));
+}
 
 export function parentOf(p) {
   return dirname(resolve(p));
 }
 
 /**
- * createWorktree({ repoDir, workspaceId, slug }) → { path, parentOfWorktree, reused }
+ * createWorktree({ repoDir, workspaceId, slug }) → { path, parentOfWorktree, reused, kind }
  *
  * Path layout (arch §13.3 — sibling, not nested):
  *   <repoParent>/.aegis-worktrees/<workspaceId>/<slug>/
  *
- * Implementation: `git worktree add --detach <path>` (detached; we
- * branch only at PR stage, after human approval).
+ * Non-git folder workspaces are handled cleanly via inspectWorkspaceKind without
+ * forcing `git worktree add`.
  */
 export function createWorktree({ repoDir, workspaceId, slug }) {
   if (!existsSync(repoDir)) {
     throw new Error(`worktree.create: repoDir not found: ${repoDir}`);
   }
+  const ws = inspectWorkspaceKind(repoDir);
+  if (!ws.supportsWorktrees) {
+    return {
+      path: ws.path,
+      parentOfWorktree: parentOf(ws.path),
+      reused: true,
+      kind: ws.kind,
+    };
+  }
   const repoParent = parentOf(repoDir);
-  const wtParent = join(repoParent, '.aegis-worktrees', workspaceId);
+  const wtRoot = join(repoParent, '.aegis-worktrees');
+  const wtParent = join(wtRoot, workspaceId);
   const wtPath = join(wtParent, slug);
+  if (!isPathInsideWorkspace(wtRoot, wtPath)) {
+    throw new Error(`worktree.create: unsafe worktree path escapes root: ${wtPath}`);
+  }
   if (!existsSync(wtParent)) mkdirSync(wtParent, { recursive: true });
   if (existsSync(wtPath)) {
     // Reuse existing worktree if present — match idempotent retry
     // semantics from F2 dispatch.
-    return { path: wtPath, parentOfWorktree: repoParent, reused: true };
+    return { path: wtPath, parentOfWorktree: repoParent, reused: true, kind: 'git' };
   }
   execFileSync('git', ['-C', repoDir, 'worktree', 'add', '--detach', wtPath], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  return { path: wtPath, parentOfWorktree: repoParent, reused: false };
+  return { path: wtPath, parentOfWorktree: repoParent, reused: false, kind: 'git' };
 }
 
 /**
- * discardWorktree({ repoDir, path }) — best-effort cleanup. Failures
- * are swallowed because the worktree may have already been removed by
- * a prior run or out-of-band `git worktree prune`.
+ * discardWorktree({ repoDir, path, workspaceId, onArchiveHook }) — best-effort cleanup.
+ * Builds minimal safe archive hook environment and removes worktree cleanly.
  */
-export function discardWorktree({ repoDir, path }) {
+export function discardWorktree({ repoDir, path, workspaceId = '', onArchiveHook } = {}) {
+  const archiveEnv = buildArchiveHookEnv({ workspaceId, worktreePath: path, repoDir });
+  if (typeof onArchiveHook === 'function') {
+    try { onArchiveHook(archiveEnv); } catch { /* best effort */ }
+  }
   try {
     execFileSync('git', ['-C', repoDir, 'worktree', 'remove', '--force', path], {
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -62,6 +103,7 @@ export function discardWorktree({ repoDir, path }) {
   } catch {
     /* gone */
   }
+  return { archiveEnv };
 }
 
 // F17-Δ5 #15: Multi-Worktree Binary & State Pinning.

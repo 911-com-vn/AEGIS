@@ -1,118 +1,212 @@
-# OpenBot + Orca Wiring Audit (`F17-Δ4` .. `F17-Δ15` + `Wave 6` + `Waves A–E`)
+# OpenBot + Orca 530-Item Wiring Audit (`Batch 0a` .. `Batch 4` + `F17-Δ3`)
 
-> **Ngày kiểm toán:** 2026-12-24  
-> **Migrations mới đã apply lên Postgres `aegis`:**
-> - `db/migrations/0024_orca_openbot_100.sql` (11 bảng, tuân thủ R7 — không sửa `0005`–`0023`).
-> - `db/migrations/0025_ui_system_next_100.sql` (3 bảng: `relay_fences`, `retention_policies`, `node_machine_metrics`, tuân thủ R7 — không sửa `0005`–`0024`).
-> - `db/migrations/0026_ops_runtime_201_300.sql` (2 bảng: `agent_notification_levels`, `diagnostic_bundle_records`, tuân thủ R7 — không sửa `0005`–`0025`).
-> - `db/migrations/0027_arch_ui_301_500.sql` (3 bảng: `auth_event_journal`, `messaging_idempotency_keys`, `operator_presence_sessions`, tuân thủ R7 — không sửa `0005`–`0026`).
+> **Ngày kiểm toán & đồng bộ:** 2026-12-25  
+> **Phạm vi kiểm kê:** Toàn bộ **530 hạng mục** (`Batch 0a` 10 + `Batch 0b` 20 + `Batch 1` 100 + `Batch 2` 100 + `Batch 3` 100 + `Batch 4` 200) và hoàn tất **P1/P2 của `F17-Δ3`** (cầu nối ACP `onPermission` NATS request-reply).  
+> **Migrations Postgres `aegis` (`0024`–`0027`, tuân thủ R7 — không sửa `0005`–`0027`):**
+> - `db/migrations/0024_orca_openbot_100.sql` (11 bảng: `mcp_servers`, `mcp_agent_grants`, `oauth_relay_sessions`, `run_followup_queue`, `approval_cards`, `approval_automation_policies`, `webhook_call_history`, `local_skill_revisions`, `local_skill_installs`, `branch_claims`, `non_secret_state_snapshots`).
+> - `db/migrations/0025_ui_system_next_100.sql` (3 bảng: `relay_fences`, `retention_policies`, `node_machine_metrics`).
+> - `db/migrations/0026_ops_runtime_201_300.sql` (2 bảng: `agent_notification_levels`, `diagnostic_bundle_records`).
+> - `db/migrations/0027_arch_ui_301_500.sql` (3 bảng: `auth_event_journal`, `messaging_idempotency_keys`, `operator_presence_sessions`).
 
-Phân loại trung thực theo 3 mức:
-- **`LIVE_WIRED`:** đã nối trực tiếp vào `gatewayd`, `daemon.mjs`, hoặc `admin-console` và kiểm chứng live.
-- **`SCHEMA_READY`:** đã có bảng Postgres trong `0024_orca_openbot_100.sql` + API/struct Go (còn tùy chọn chuyển adapter in-mem/file sang SQL repository).
-- **`LIB_READY` / `OPT_IN`:** module thuần + unit test xanh, chỉ bật theo nền tảng/label/tính năng nâng cao (tránh over-engineering đường chạy chính).
+## 1. Quy ước phân loại & Bảng đối soát tổng hợp (530 hạng mục)
 
-## 1. Go / Gateway / Postgres (`LIVE_WIRED` & `SCHEMA_READY`)
+- **`LIVE_WIRED`:** đã nối trực tiếp vào đường chạy thực thi (`gatewayd`, `cmd/gateway`, `internal/*`, `node-daemon/*`, hoặc `admin-console/src/*`) kèm persistence Postgres/runtime thật, không dùng wrapper giả/vứt bỏ kết quả trong pipeline chính.
+- **`SCHEMA_READY`:** chỉ mới có DDL/adapter chuẩn bị sẵn, chưa nối HTTP/runtime. *(Hiện tại `0` mục — toàn bộ 19 bảng trong `0024`–`0027` đều đã có repository `OpsPGStore` + route/hook live).*
+- **`OPT_IN` / `LIB_READY`:** module thuần đã có unit test xanh, được giữ ở trạng thái opt-in/library do phụ thuộc phần cứng, hệ điều hành ngoài Windows VPS (macOS Keychain/TCC, Linux D-Bus/glibc/lsof, WSL2 guest, Android/iOS emulator), hạ tầng multi-slot/VM wake chưa cấp phát trên cụm đơn local (`#85`, `#152`, `#153`, `#156`, `#157`), dịch vụ ngoài chưa cấp phát (IMAP/SMTP, Bitwarden CLI, Obsidian, Discord/Telegram polling, SSH pool), cơ chế lưu trữ cục bộ SQLite/file thay thế bằng Postgres `run_state` + `RunRetentionPrune` (`#165`, `#166`, `#264`, `#320`), hoặc phần tử chưa có bảng/ticker chuyên biệt (`#67`, `#369`, `#384`), `cap:computer-use`, WebRTC, hoặc helper UI dự phòng cho màn hình tương lai.
 
-| Hạng mục | Trạng thái | Chi tiết |
-|---|---|---|
-| `Δ4 #2` Principal suspend guard | `LIVE_WIRED` | `POST /api/v1/runs` (`403`) + `DispatchHandler` (`asynq.SkipRetry`) |
-| `Δ4 #6` Mid-turn steer | `LIVE_WIRED` | `POST /api/v1/runs/:id/steer` + NATS + `RunDetail.tsx` |
-| `Δ4 #7` Unified Attention Queue | `LIVE_WIRED` | `GET /api/v1/attention` + `AttentionBadge` |
-| `Δ4 #10` MCP tool discovery | `LIVE_WIRED` | Route mounted (truyền `nil` cho `*MCPRegistry` động khi chưa cấu hình) |
-| `Δ5 #2` SSOT MCP registry & `Δ6 #41` guard | `LIVE_WIRED` / `SCHEMA_READY` | `/api/v1/mcp/servers` + bảng `mcp_servers` (`0024`) |
-| `Δ5 #4` Boot orphan sweep & label standby | `LIVE_WIRED` | `SweepOrphanedRuns` + `ApplyStandbyByLabel` |
-| `Δ5 #6` OAuth callback relay | `LIVE_WIRED` / `SCHEMA_READY` | `/api/v1/oauth/relay` + `/oauth/relay/callback` + bảng `oauth_relay_sessions` (`0024`) |
-| `Δ5 #7` FIFO follow-up queue & `Δ6 #21` BusyMode | `LIVE_WIRED` / `SCHEMA_READY` | `/api/v1/runs/:id/followups*` (`data/followup_queue.json`) + bảng `run_followup_queue` (`0024`) |
-| `Δ5 #7` Persistent approval cards | `LIVE_WIRED` / `SCHEMA_READY` | `/api/v1/approvals/cards` + bảng `approval_cards` (`0024`) |
-| `Δ5 #14` Pricing catalog | `LIVE_WIRED` | `GET /api/v1/models/pricing` |
-| `Δ5 #17` `DO_NOT_TRACK` telemetry policy | `LIVE_WIRED` | Log boot + `GET /api/v1/system/capabilities` |
-| `Δ5 #18` Raw media attachment limits | `LIVE_WIRED` | `POST /api/v1/attachments/validate` |
-| `Δ6 #22` Approval automation policy | `LIVE_WIRED` / `SCHEMA_READY` | `/api/v1/approvals/automation/:agentId` (`data/approval_automation_policy.json`) + bảng `0024` |
-| `Δ6 #33–#34` Wave drain plan | `LIVE_WIRED` | Log drain plan lúc shutdown + exposed trong `/system/capabilities` |
-| `Δ7 #38` Non-secret state snapshot | `LIVE_WIRED` / `SCHEMA_READY` | Load boot / ghi shutdown `data/state_snapshot.json` + bảng `0024` |
-| `Δ7 #44` CSP middleware | `LIVE_WIRED` | Mounted trước `console.Mount(app, "/admin")`, đã verify header thật |
-| `Δ7 #47` Per-agent MCP access | `LIVE_WIRED` / `SCHEMA_READY` | `/api/v1/mcp/access/:agentId/:server` + bảng `mcp_agent_grants` (`0024`) |
-| `Δ8 #62` Webhook call history | `LIVE_WIRED` / `SCHEMA_READY` | `GET /api/v1/webhooks/history` + bảng `webhook_call_history` (`0024`) |
-| `Δ9 #46` Release asset policy | `LIVE_WIRED` | `GET /api/v1/releases/check` |
-| `Δ9 #56` Plugin consent | `LIVE_WIRED` | `/api/v1/plugins/consent/:id/:version` |
-| `Δ9 #70` Routine calendar preview | `LIVE_WIRED` | `GET /api/v1/automations/calendar-preview` (kèm FNV-1a spread) |
-| Các helper chuyên biệt (`TurnSlots`, `account_pool`, `quota_groups`, `skill_library`, `skill_learner`, `persona_files`, `memory_review`, `fact_line_parser`, `session_search`, `branch_claims`, `orchestration_workers`, `channel_trigger`, `routine_policy`, `media_credit_gate`, `reset_credits`, `once_wait`, `workflow_wait`, `vault_broker`, `dashboard_auth`, `perf_notice`, …) | `LIB_READY` / `SCHEMA_READY` | Đã có unit test đầy đủ (và bảng `0024` cho skill library / branch claims) để nối vào các flow F18–F21 khi bật |
+| Batch / Wave | Phạm vi | Tổng | `LIVE_WIRED` | `SCHEMA_READY` | `OPT_IN` / `LIB_READY` | Ghi chú chính |
+|---|---|---:|---:|---:|---:|---|
+| **Batch 0a (`F17-Δ4`)** | §17 Top 10 (+ `F17-Δ3` bridge) | 10 | 10 | 0 | 0 | `TurnSlots`, `PickSpreadAccount`, `compaction`, `skill_compat`, ACP `onPermission` NATS bridge (`RiskRead` → `write.local`) |
+| **Batch 0b (`F17-Δ5`)** | §18 Wave 2 | 20 | 19 | 0 | 1 | `handoff`, `work_steps`, `runTransientWithRetry`, `subagent_tracker`, `oauth_relay` PG, `skill_library` PG, `image_redact`; `Δ5 #20 cua_driver` giữ `OPT_IN` |
+| **Batch 1 — Wave 1 (`F17-Δ6`)** | 17 P0 | 17 | 17 | 0 | 0 | `quota_groups`, `CronTick` spread, `ackBatcher`, `DrainController` + WS `1012`, `probeRepoToolRequirements` |
+| **Batch 1 — Wave 2 (`F17-Δ7`)** | 22 P1 | 22 | 21 | 0 | 1 | `#35 host_malloc_tunables.mjs` giữ `OPT_IN` (Linux glibc only) |
+| **Batch 1 — Wave 3 (`F17-Δ8`)** | 17 P1 | 17 | 17 | 0 | 0 | `tool_hook_gate`, `capability_trace`, `hook_spool`, `EvaluateChannelIntake`, `persona_files` (`LoadPersonaBlock`), `branch_claims` PG, `windows_path_merge`, `diff_annotations` |
+| **Batch 1 — Wave 4 (`F17-Δ9`)** | 23 P2 | 23 | 18 | 0 | 5 | `#67 workflow_wait.go` giữ `LIB_READY` (chưa có bảng/ticker wait-recipe Postgres); `#19`, `#39`, `#43`, `#49` giữ `OPT_IN` |
+| **Batch 1 — Wave 5 (`F17-Δ10`)** | 15 P2 | 15 | 13 | 0 | 2 | `#73` `SkillDraftHook` → `skillLib` + `local_skill_revisions`; `#85 vm_wake_pairing.go` giữ `LIB_READY` (không có VM wake host driver); `#88 wsl_browser_relay.mjs` giữ `OPT_IN` |
+| **Batch 1 — Wave 6 (`F21+`)** | 6 P3 | 6 | 0 | 0 | 6 | `#55, #60, #79, #93, #97, #98` (plugin iframe, Bitwarden CLI, F21+ dashboard auth, design picker, dictation, mobile emulator) |
+| **Batch 2 — Wave A (`F17-Δ11`)** | 20 UI P0 | 20 | 20 | 0 | 0 | `UiBlockClosedRow`, `feedbackModeForDuration`, `createChunkedStore`, `createStatusTransactionQueue`, `ErrorBoundary`, `StatusBar`, `SecuritySurface` |
+| **Batch 2 — Wave B (`F17-Δ12`)** | 30 UI UX | 30 | 17 | 0 | 13 | Đã nối `HostRuntimeBadge`, `DynamicIsland`, `SettingsGroup`, `ReferenceChip`, `AgentCommandFailure` (`FAILED`+`ERROR`), `saveDraftPrompt`, `createRetainedViewStore`, `findTypeAheadIndex`, `formatRollingPrice`, `toastLayerZIndex`, `nextModalMountState`, `createDismissibleTips`, `isGroupedWithPrevious`, `paneSurfacePolarity` |
+| **Batch 2 — Wave C (`F17-Δ13`)** | 16 System P0 | 16 | 14 | 0 | 2 | `#169` `SchemaVersionStatus` query `schema_migrations`; `#172 captcha_guard.mjs`, `#180 origin_guard.mjs` giữ `OPT_IN` (`cap:computer-use`) |
+| **Batch 2 — Wave D (`F17-Δ14`)** | 18 System P1 | 18 | 4 | 0 | 14 | `LIVE_WIRED`: `#155` `DefaultRouteCache`, `#191` `ComputeContextCategories`, `#192` `DetectLostSkills`, `#196` `RecordBackgroundWait`. Giữ `LIB_READY`: `#152, #153, #156, #157, #165, #166` (cùng `#162, #168, #174, #177, #182, #184, #189, #195`) |
+| **Batch 2 — Wave E (`F17-Δ15`)** | 16 System P2/P3 | 16 | 3 | 0 | 13 | Đã nối `PushNotification` (`notifier.go`), `warnIfCursorHeadlessMcpDisabled` (`acp.mjs`), `ValidateCustomProviderSpec` (`worker_routes.go`) |
+| **Batch 3 — Wave F (`F17-Δ16`)** | 20 UI P0/P1 | 20 | 18 | 0 | 2 | Đã nối thêm `slidingTabOffset`, `formatFieldError`, `createInlineSuccessState`, `extractLinkAndFileRefs`, `ConfirmDialog` trên `Approvals.tsx` |
+| **Batch 3 — Wave G (`F17-Δ17`)** | 30 UI Charts/I18n | 30 | 9 | 0 | 21 | Đã nối `nextVimIndex`, `local-only` badge, `DynamicIsland` priority, `parseChatChartSpec`, `computeFunnelStages`, `RadialProgress`, `chart_format.ts`, `detectTextDirection`, `i18n/messages.ts` (`en`/`vi`) |
+| **Batch 3 — Wave H (`F17-Δ18`)** | 21 System P0 | 21 | 14 | 0 | 7 | Sửa bug `acp.mjs` + bật `skipOversized: true`, nối `PrioritySemaphore`, `createInFlightDedupe`, `createKeyedSerializer`, `createBoundedOutputDrain`, `createPhysicalExitTracker`, `detectSystemCaBundle`; `#264 ScrubDeletedBatch` giữ `LIB_READY` (dùng Postgres `RunRetentionPrune`) |
+| **Batch 3 — Wave I (`F17-Δ19`)** | 19 System P1 | 19 | 14 | 0 | 5 | Sửa `levelAwareNotifier` khớp `('all','mentions','muted')`, nối `SchemaVersionStatus` + `CheckSchemaVersionRange`, `PlanIndexRepair`, `FoldRunStatusEvents` (`recordAndFoldStatus`), `mapWithConcurrency`, `createCapabilityProbeCache`, `abortAwareDelay`, `isWindowsDeletedDirError`, `buildChildProxyEnv`, `translateNetworkError`, `ValidateWorkflowGraph` |
+| **Batch 3 — Wave J (`F17-Δ20`)** | 10 System P2/P3 | 10 | 4 | 0 | 6 | Đã nối `memoizeSuccessful`, `timelineLanePriority`, `WriteAttribution`, `shouldEnableCompileCache` |
+| **Batch 4 — Wave K (`F17-Δ21`)** | 25 Arch P0 | 25 | 21 | 0 | 4 | Đã nối `DrainController` + `POST /system/drain`, `ClosedRunWriteFence`, `QuitCoordinator`, `ReadinessState`, `WrapSnapshotChecksum`, `ClaimMessagingIdempotencyKey`, `buildEscalatingStopSteps`, `withControlTimeout`, `windowsUserOnlyAclCommand`, `buildGroupKillTargets`, `createRuntimeCircuitBreaker` |
+| **Batch 4 — Wave L (`F17-Δ22`)** | 13 UI P0 | 13 | 13 | 0 | 0 | Sửa bug `/` trên `Runs.tsx`; nối `Sparkline` với `/system/node-metrics` thật và `emitToast` toàn cục |
+| **Batch 4 — Wave M (`F17-Δ23`)** | 44 Arch P1 | 44 | 16 | 0 | 28 | Đã nối `operator_presence_sessions` (`0027`) + `/system/presence`, `ShouldShedLoad`, `ResolveSkillRootPriority`, `ChunkMessageSafe`, `ExtractMentionsOutsideCode` (`#383` trong `levelAwareNotifier`), `pickTopDynamicIsland`, `formatErrorChain`, `sanitizeSubagentId`, `isBootstrapReady`, `resolveSessionCandidates`, `selectPrunableVersions`, `mergeLivePolicyFlags`; `#369` & `#384` giữ `LIB_READY` |
+| **Batch 4 — Wave N (`F17-Δ24`)** | 31 Arch P2/P3 | 31 | 5 | 0 | 26 | Đã nối `bootstrap-marker`, `formatDaemonProcessTitle`, `resolveAttentionIconState`, `SuggestStructuredTitle`; `#320 PruneDeletedRefs` giữ `LIB_READY` (Postgres `RunRetentionPrune`), macOS/IMAP/Obsidian/Discord giữ `OPT_IN` |
+| **Batch 4 — Wave O (`F17-Δ25`)** | 42 UI P1 | 42 | 13 | 0 | 29 | Đã nối `nextRovingTabIndex`, `preserveDraftOnHarnessSwitch`, `AttentionDot`, `formatSearchCountStatus`, `computeTrendBaseline`, `computeRingSlices`, `computeRadialBarPercent`, `HostRuntimeBadge` dot shape, `groupEventsByDay` |
+| **Batch 4 — Wave P (`F17-Δ26`)** | 45 UI P2/P3 | 45 | 3 | 0 | 42 | Đã nối `billingWordingFor` (`System.tsx`), `slugifyWorkspaceName` (`Workspaces.tsx`, `WorkspaceApps.tsx`), `computeWrappedSummary` (`Runs.tsx`); `0027` + R7 guard |
+| **TỔNG CỘNG** | **530 hạng mục** | **530** | **303** | **0** | **227** | **303 + 0 + 227 = 530** *(không trùng, không sót)* |
 
-## 2. Node Daemon (`daemon.mjs`)
+---
 
-- **`LIVE_WIRED`:** `provider_temp.mjs`, `diagnostics.mjs`, `agy_env_sanitizer.mjs`, `agy 1.6.3 acp` preset, `watchdog.mjs` (`heartbeat-<nodeId>.json`), `crash_breadcrumbs.mjs`, `event_loop_probe.mjs`, `folder_workspace.mjs`, `runtime_blocklist.mjs` (blocklist + ACP min floors), `relay_markers.mjs` (`transport: 'ws'`).
-- **`LIB_READY` / `OPT_IN`:** `ack_batch`, `account_drift`, `agy_retry_observer`, `archive_hook_env`, `compaction`, `compaction_prefs`, `connect_retry`, `credential_envelope`, `cua_driver` (`cap:computer-use`), `disk_analysis`, `dpapi_helper`, `emulator_sidecar` (`cap:emulator`), `github_device_flow`, `handoff`, `hook_spool`, `host_malloc_tunables` (Linux), `idle_restart`, `legacy_wsl_auth_drain`, `linux_secret_service` (Linux), `managed_cli_registry`, `osc7501_precedence`, `owned_runtime_cleanup`, `stall_stack`, `stream_backpressure`, `subagent_tracker`, `swarm_kill`, `tool_field_normalizer`, `version_compare`, `windows_path_merge`, `worktree_trust`, `work_steps`, `wsl_browser_relay`.
+## 2. Hoàn tất `F17-Δ3`, Gate 2 Hardening & 2 Sửa lỗi UI đã ghi nhận
 
-## 3. Admin Console (`admin-console/src/`)
+### 2.1 Cầu nối ACP `onPermission` NATS Request-Reply (`F17-Δ3` P1/P2 + `Δ4 #6`)
+- **Node (`node-daemon/executors/acp.mjs`, `node-daemon/daemon.mjs`):**
+  - `createNatsPermissionRequester` trong `acp.mjs` đăng ký reply subject `aegis.v1.<ws>.run.<run_id>.permission.reply.<request_id>` (timeout mặc định `120000ms` qua `AEGIS_ACP_PERMISSION_TIMEOUT_MS`), publish yêu cầu lên `aegis.v1.<ws>.run.<run_id>.permission.request`, và ánh xạ phản hồi qua `mapPermissionOutcome`.
+  - **Fail-closed:** khi NATS mất kết nối, JSON không hợp lệ, timeout hoặc bị từ chối không có option `reject_once`, trả `{ outcome: { outcome: 'cancelled' } }` (không bao giờ tự duyệt).
+  - `daemon.mjs` truyền `onPermission` trực tiếp vào `runACPAgent`.
+- **Gateway (`cmd/gateway/nats_consumer.go`, `cmd/gatewayd/main.go`, `internal/router/approval.go`, `internal/router/approve.go`):**
+  - `NatsConsumer.publishToHub` kiểm tra định dạng reply subject qua `isValidPermissionReplySubject` (chặn wildcard/token injection) và gọi `SetPermissionRequestHandler`.
+  - `handleACPPermissionRequest` trong `cmd/gatewayd/main.go` ánh xạ `RiskRead` → `capability.RiskWriteLocal` (`write.local` để khớp CHECK constraint `('write.local','write.shared','destructive')` của migration `0007_approvals.sql` mà vẫn lưu `original_risk_class` trong `Payload`), tạo pending approval trong `ApprovalStore` (fail-closed `deny` nếu `store.Create` lỗi ngoài conflict `23505`), kích hoạt `ApprovalCardHook("open")` và `permNotifier`.
+  - Khi operator quyết định qua `POST /api/v1/approvals/:id/decision` (`DecisionRequest.OptionID`) hoặc route UI legacy `POST /admin/approvals/:id/decide`, `PermissionReplyHook` gọi `router.PublishPermissionReply` phát JSON quyết định về `reply_subject`; nhánh legacy `/admin/approvals/:id/decide` giữ nguyên guard không tự gửi `run.cancel` cho `acp.permission:*` để daemon xử lý theo `option_id`.
+- **Console (`admin-console/src/screens/Approvals.tsx`, `RunDetail.tsx`):**
+  - `Approvals.tsx` hiển thị `extractSecurityWarning(options)` và selector `option_id` gửi kèm quyết định; `RunDetail.tsx` hiển thị banner `pendingQuestion` từ `run.question.asked` kèm nút trả lời nhanh qua steer.
 
-- **`LIVE_WIRED`:** `AttentionBadge`, `Steer` form (`RunDetail.tsx`), `EventStream.tsx` (`question`, `diagnostic`, `retryUpdate`), `Runs.tsx` (auto model dropdown + profile guard), **`QuickOpenPalette` (`Ctrl+K` dùng `quick_open.ts`)**.
-- **`LIB_READY` / `OPT_IN`:** `design_mode.ts`, `dictation_cleanup.ts`, `diff_annotations.ts`, `image_redact.ts`, `security_warning.ts`, `visual_card.ts` (unit test xanh, sẵn sàng nối vào modal/editor tương ứng).
+### 2.2 Gate 2 Hardening trong Go & Admin Console (`System.tsx` / `system.ts`)
+- **`cmd/gateway/nats_consumer.go`:** `NatsConsumer.recordAndFoldStatus` ghi lịch sử event từng run và gọi `cluster.FoldRunStatusEvents` liên tục để suy luận trạng thái hợp lệ trước khi ghi `runStore`.
+- **`internal/router/ops_pg_store_wiring.go` & `system_wiring_routes.go`:** `OpsPGStore.SchemaVersionStatus` query trực tiếp bảng `schema_migrations` và `pg_index` (`indisvalid = false`), thay thế kiểm tra tĩnh và trả về `schema_check` thật qua `/api/v1/system/ops-status`.
+- **`cmd/gatewayd/main.go`:**
+  - `selfimprove.SkillDraftHook` phát hành thật vào `skillLib.Publish(...)` và ghi vào Postgres `local_skill_revisions` qua `opsDB.InsertSkillRevision(...)`.
+  - `levelAwareNotifier` xử lý đúng 3 mức `agent_notification_levels` (`'all'`, `'mentions'`, `'muted'`) và kiểm tra `automation.ExtractMentionsOutsideCode` (`#383`) cho mức `'mentions'`.
+  - `statusWebhookNotifier.SendStatusWebhook` (`#69`) gửi trạng thái `up` lúc boot và `draining` lúc shutdown.
+- **`internal/factory/worker/prompt.go`:** tích hợp `LoadPersonaBlock` (`#71`) và `ComputeContextCategories` (`#191`) trực tiếp vào luồng `ComposePrompt`.
+- **`internal/approval/notifier.go`:** tích hợp `FormatOutboundCard` (`#63`, `#65`, `#158`, `#382`) trực tiếp vào `WebhookNotifier.Send`.
+- **`internal/workspace/webhooks/service.go`:** tích hợp `ValidateWorkflowGraph` (`HasWorkflowCycle`, `#294`) khi đăng ký webhook workflow.
+- **`admin-console/src/api/system.ts` & `System.tsx`:** đồng bộ type `OpsStatus` (`schema_check`, `quota_groups.configured_accounts`, `most_constrained`, `perf_notices`, `capacity.active_runs`/`queue_depth`/`cpu_percent`/`shed_load`) khớp 100% với JSON thật từ `GET /api/v1/system/ops-status`.
 
-## 4. Next 100 UI & System (`#101`–`#200`, Waves A–E: `F17-Δ11` .. `F17-Δ15`)
+### 2.3 Hai sửa lỗi UI trong `admin-console`
+1. **Phím `/` trên `/admin/runs` (`admin-console/src/screens/Runs.tsx`):**
+   - Chuyển listener sang **capture phase** (`window.addEventListener('keydown', onKey, true)` + `keyup` tương ứng), bỏ qua khi `defaultPrevented`/modifier/`repeat` hoặc đang focus trong `INPUT`/`TEXTAREA`/`SELECT`/`isContentEditable`, gọi `e.preventDefault()`, `e.stopPropagation()`, gắn cờ `suppressSlashRef.current = true` và focus `searchRef.current`.
+   - `<Input ref={searchRef}>` gắn thêm `onBeforeInput` và guard trong `onChange` để chặn ký tự `/` bị lọt vào value ngay sau khi chuyển focus, trong khi gõ `/` trực tiếp khi ô lọc đã focus vẫn hoạt động bình thường.
+2. **`AgentCommandFailure` cho cả `FAILED` và `ERROR` (`admin-console/src/api/types.ts`, `RunDetail.tsx`, `Runs.tsx`):**
+   - Mở rộng `RunStatus` trong `types.ts` thêm `'FAILED'` và `'ORPHANED'`.
+   - `RunDetail.tsx` dùng `const isFailureStatus = data?.status === 'ERROR' || data?.status === 'FAILED';`, trích xuất `ev.exit_code ?? ev.exitCode`, `ev.diagnostic?.category ?? ev.category`, `ev.error` từ SSE event `failed` / `run.failed`, và render `<AgentCommandFailure>` cho cả hai trạng thái.
+   - `Runs.tsx` cập nhật `StatusBadge` (`FAILED` badge destructive) và thanh lọc trạng thái `['ALL', 'RUNNING', 'DONE', 'ERROR', 'FAILED', 'ORPHANED']`.
 
-| Wave / Hạng mục | Trạng thái | Chi tiết |
-|---|---|---|
-| Wave A (`F17-Δ11`): `index.css` tokens, control scale, elevation, reduced-motion, spring press, `check:ui` | `LIVE_WIRED` | `npm run check:ui` pass (`0` hex literal violations in TSX/TS); bundled trong `index-DAweCbsK.css` |
-| Wave A (`F17-Δ11`): `ErrorBoundary` + sticky `StatusBar` + `ShortcutKeyCombo` (`Quick open…`, `role="dialog"`) + shell-frame chrome | `LIVE_WIRED` | Nối trực tiếp trong `App.tsx` và `AppShell.tsx` (`h-screen`, cuộn độc lập để `StatusBar` luôn ghim ở đáy viewport) |
-| Wave A (`F17-Δ11`): `SecuritySurface` + `ErrorReference` | `LIVE_WIRED` | `SecuritySurface` bọc `/admin/approvals` & policy `/admin/system`; `ErrorReference` (copy 1 click) nối trong `QueryErrorBanner.tsx` & `/admin/system` |
-| Wave A (`F17-Δ11`): `UiBlockCard`, `ui_feedback.ts`, `store/chunked.ts`, `status_transaction.ts` | `LIB_READY` | Component/helper có unit test xanh (`wave_a_b_ui.test.tsx`), sẵn sàng nối vào từng screen chuyên biệt |
-| Wave B (`F17-Δ12`): `HostRuntimeBadge` + cột `Models` | `LIVE_WIRED` | Nối vào cột `Runtime` & `Models` trong `admin-console/src/screens/Nodes.tsx` |
-| Wave B (`F17-Δ12`): `SettingsGroup`/`SettingsRow` + `DynamicIsland` | `LIVE_WIRED` | `/admin/system` (nối `/api/v1/system/capabilities` & `/api/v1/models/pricing`) và `DynamicIsland` theo dõi `activeRuns` live trong `AppShell.tsx` |
-| Wave B (`F17-Δ12`): `ReferenceChip`, `AgentCommandFailure`, `ui_ux_wave_b.ts`, `docs/UI_PRIMITIVES.md` | `LIB_READY` | Component/helper + docs đầy đủ, unit test xanh (`wave_a_b_ui.test.tsx`) |
-| Wave C (`F17-Δ13`): `0025_ui_system_next_100.sql` (`relay_fences`, `retention_policies`, `node_machine_metrics`) + `released_schemas_test.go` | `SCHEMA_READY` / `LIVE_WIRED` | Đã apply lên Postgres `aegis` (`MIGRATE_0025_EXIT=0`); R7 guard test kiểm tra `0016`–`0025` |
-| Wave C (`F17-Δ13`): `instance_lock.mjs`, `lifecycle_gate.mjs`, `machine_metrics.mjs` | `LIVE_WIRED` | Nối trực tiếp vào `node-daemon/daemon.mjs` |
-| Wave C (`F17-Δ13`): `fence_broker.go`, `retention.go`, `card_scrub.go`, `channel_scope.go`, `coalesced_passes.mjs`, `atomic_json.mjs`, `captcha_guard.mjs`, `origin_guard.mjs`, `cli_update_check.mjs`, `workspace_sandbox_guard.mjs`, `agy_turn_usage.mjs` | `LIB_READY` / `SCHEMA_READY` | Đã có unit test Go/Node xanh (`f17_d13_15_node_test.mjs`, `internal/cluster`, `internal/redact`, `internal/automation`); chưa gắn hết vào HTTP routes/cron live |
-| Wave D (`F17-Δ14`): `relay_ha_wave_d.go`, `storage_wave_d.go`, `system_guards_wave_d.mjs`, `provider_internals_wave_d.go`, `truth-object-restore.md` | `LIB_READY` | Unit test Go/Node xanh (`f17_d13_15_node_test.mjs`, `f17_d14_15_worker_test.go`, `f17_d13_15_cluster_test.go`) + runbook |
-| Wave E (`F17-Δ15`): `wave_e_system.go`, `system_wave_e.mjs`, `template_validator.go`, `local-sqlite-tuning.md` | `LIB_READY` | Unit test Go/Node xanh + runbook |
+---
 
-## 5. Next 100 UI & System (`#201`–`#300`, Waves F–J: `F17-Δ16` .. `F17-Δ20`)
+## 3. Chi tiết kết nối theo từng Batch (`LIVE_WIRED` vs `OPT_IN` / `LIB_READY`)
 
-| Wave / Hạng mục | Trạng thái | Chi tiết |
-|---|---|---|
-| Wave F (`F17-Δ16`): composed `quick_open.ts`, `useStatusAnnouncement`, `useSidebarResize`, `queryClient` pause polling, `DelayedLoadingStatus`, `MenuItemBlockedReason`, `recent_input`, `NativeChatRecoveryBanner`, `ChartSize`, `SetupGuidePanel` | `LIVE_WIRED` | Nối trực tiếp trong `AppShell.tsx`, `Runs.tsx`, `RunDetail.tsx`, `FactoryMetrics.tsx`, `System.tsx`, `queryClient.ts` |
-| Wave F (`F17-Δ16`): `ConfirmDialog`, `wave_f_primitives.ts` | `LIB_READY` | Component/helper có unit test xanh (`wave_f_g_ui.test.tsx`) |
-| Wave G (`F17-Δ17`): `RadialProgress`, `chart_format.ts`, vim `j`/`k` trong `QuickOpen`, `dir="auto"` trong `EventStream` | `LIVE_WIRED` | Nối trực tiếp trong `Nodes.tsx`, `System.tsx`, `AppShell.tsx`, `EventStream.tsx` |
-| Wave G (`F17-Δ17`): `WaveGCharts.tsx`, `wave_g_ui.ts`, `i18n/messages.ts` | `LIB_READY` | Chart/i18n/UX helpers có unit test xanh (`wave_f_g_ui.test.tsx`) |
-| Wave H (`F17-Δ18`): `async_io_probe.mjs`, `bounded_log_writer.mjs`, `acp.mjs` (`EPIPE` + `skipOversized`), `etag_middleware.go` (`304`), `support_bundle.go` (`/api/v1/system/support-bundle` + nút tải `/admin/system`) | `LIVE_WIRED` | Nối trực tiếp trong `daemon.mjs`, `acp.mjs`, `system_wiring_routes.go`, `System.tsx` |
-| Wave H (`F17-Δ18`): `concurrency_wave_h.mjs`, `priority_semaphore.go`, `db_scrub_compact.go`, `provider_fakes/conformance.mjs`, `release-upgrade-safety.md`, `test-antipatterns-and-perf-contracts.md` | `LIB_READY` | Unit test Go/Node + conformance harness 0-token + runbooks |
-| Wave I (`F17-Δ19`): `0026_ops_runtime_201_300.sql` + `released_schemas_test.go` + `/api/v1/agents/:agentId/notifications` | `SCHEMA_READY` / `LIVE_WIRED` | Đã apply lên Postgres `aegis` (`MIGRATE_0026_EXIT=0`); route mounted trong `system_wiring_routes.go` (in-memory store chờ adapter SQL) |
-| Wave I–J (`F17-Δ19/Δ20`): `concurrency_wave_i.mjs`, `system_wave_j.mjs`, `relay_trace_wave_i.go`, `db_replay_wave_i.go`, `workflow_dag.go`, `settings_reconcile.go`, `wave_j_system.go`, `telemetry-cutover-gates.sql` | `LIB_READY` | Unit test Go/Node xanh + SQL reference |
+### 3.1 Batch 0a — `F17-Δ4` (§17 OpenBot Top 10: `10 LIVE_WIRED`, `0 OPT_IN / LIB_READY`)
 
-## 6. Next 200 Arch & UI (`#301`–`#500`, Waves K–P: `F17-Δ21` .. `F17-Δ26`)
+| ID | Hạng mục | Trạng thái | Đường dẫn chạy thật đã xác minh |
+|---|---|---|---|
+| `Δ4 #1` | Provider Temp Isolation & Disk Guard | `LIVE_WIRED` | `node-daemon/provider_temp.mjs` (`sweepProviderTemp`, `createRunTemp`) → `node-daemon/daemon.mjs` |
+| `Δ4 #2` | Principal Suspend Re-check & MCP Isolation | `LIVE_WIRED` | `internal/router/http_router.go` (`IsPrincipalSuspended`), `internal/queue/worker.go` (`WithPrincipalGuard` + `ErrPrincipalSuspended`), `cmd/gatewayd/main.go` |
+| `Δ4 #3` | Structured Provider/MCP/Telemetry Diagnostics | `LIVE_WIRED` | `node-daemon/diagnostics.mjs` (`classifyProviderError`) → `daemon.mjs` `emitEnv('failed')` → `admin-console/src/components/EventStream.tsx` |
+| `Δ4 #4` | Provider CLI Canary CI + Blocklist | `LIVE_WIRED` | `node-daemon/runtime_blocklist.mjs`, `provider-runtime-blocklist.json`, `.github/workflows/provider-cli-canary.yml`, `node-daemon/preflight.mjs` (`preflightDispatch`), `daemon.mjs` |
+| `Δ4 #5` | Human-First Queue Priority (`TurnSlots`) | `LIVE_WIRED` | `internal/queue/turn_slots.go` → `internal/queue/worker.go` (`DispatchHandler.ProcessTask` kiểm tra `isHuman` vs `turnSlots.MayStart`) |
+| `Δ4 #6` | Permission-as-Question & Live Steering Bridge | `LIVE_WIRED` | `internal/router/run_steer_routes.go`, `cmd/gateway/nats_consumer.go` (`SetPermissionRequestHandler`, `isValidPermissionReplySubject`), `cmd/gatewayd/main.go` (`handleACPPermissionRequest`), `internal/router/approval.go`, `approve.go` (`PublishPermissionReply`), `acp.mjs` (`createNatsPermissionRequester`), `daemon.mjs`, `RunDetail.tsx`, `Approvals.tsx` |
+| `Δ4 #7` | Unified Attention Queue | `LIVE_WIRED` | `internal/router/attention_routes.go` (`GET /api/v1/attention`), `admin-console/src/components/AppShell.tsx` (`AttentionBadge`) |
+| `Δ4 #8` | Quota-Aware Multi-Account Pool | `LIVE_WIRED` | `internal/budget/account_pool.go` (`PickSpreadAccount`) → `internal/router/system_wiring_routes.go` (`GET /api/v1/system/ops-status`) |
+| `Δ4 #9` | Pre-Compaction & Cache-Expiry Compaction | `LIVE_WIRED` | `node-daemon/compaction.mjs` (`shouldPrepareCompaction`, `createCacheExpiryCompactor`) → `node-daemon/daemon.mjs` (`checkCompactionThreshold`, `cacheCompactor`) |
+| `Δ4 #10` | Cross-Engine Skill Sync & MCP Tool Discovery | `LIVE_WIRED` | `internal/router/mcp_discovery.go` (`RegisterMCPDiscoveryRoutes`), `internal/factory/worker/skill_compat.go` (`CheckSkillCompatibility`) → `GET /api/v1/skills/compatibility` |
 
-| Wave / Hạng mục | Trạng thái | Chi tiết |
-|---|---|---|
-| Wave K (`F17-Δ21`): `client.ts` (`Retry-After` + single-flight), `hook_events.mjs` (truncate-safe tail), `/api/v1/system/drain-status` | `LIVE_WIRED` | Hoạt động trực tiếp trong `admin-console`, `node-daemon`, `gatewayd` |
-| Wave K (`F17-Δ21`): `same_secret.go`, `ed25519_sig.go`, `auth_event_journal.go`, `arch_p0_wave_k.go`, `arch_p0_wave_k.mjs` | `LIB_READY` | Unit test Go/Node xanh |
-| Wave L (`F17-Δ22`): `document.title`, `narrow-window`, `ToastHost`, `DefaultServerRecovery`, `QuickOpen` modal `j`/`k`, `/` search + status filters, `FollowUpsPanel` live (`/runs/:id/followups`), `TasksPanel`, `activity-group-timeline`, `CopyActionButton`, `Sparkline`, `AgentUsagePanel`, `ServerVaultPanel` | `LIVE_WIRED` | Nối trực tiếp trong `AppShell.tsx`, `Runs.tsx`, `RunDetail.tsx`, `EventStream.tsx`, `Nodes.tsx`, `System.tsx` |
-| Wave L (`F17-Δ22`): `RailPage.tsx` | `LIB_READY` | Component dùng chung sẵn sàng áp cho các list screen tiếp theo |
-| Wave M–N (`F17-Δ23/Δ24`): `arch_p1_wave_m.*`, `arch_p2_wave_n.*`, `messaging_wave_m.go`, `sync_wave_m.ts`, `wave_n_helpers.ts` | `LIB_READY` | Unit test Go/Node/Vitest xanh |
-| Wave O–P (`F17-Δ25/Δ26`): `0027_arch_ui_301_500.sql` + `released_schemas_test.go` | `SCHEMA_READY` / `LIVE_WIRED` | Đã apply lên Postgres `aegis`; R7 guard khóa `0016`–`0027` |
-| Wave O–P (`F17-Δ25/Δ26`): `wave_o_ui.ts`, `WaveOCharts.tsx`, `wave_p_ui.ts` | `LIB_READY` | Unit test Vitest xanh (`wave_k_p_ui.test.tsx`) |
+### 3.2 Batch 0b — `F17-Δ5` (§18 OpenBot Wave 2: `19 LIVE_WIRED`, `1 OPT_IN`)
 
-## 7. Hot-Path & Postgres Promotion (Passes 2–3 — 2026-12-24)
+| ID | Hạng mục | Trạng thái | Đường dẫn / Lý do |
+|---|---|---|---|
+| `Δ5 #1` | Structured Session Handoff Packet (`32k`) | `LIVE_WIRED` | `node-daemon/handoff.mjs` (`buildHandoffPacket`) → `node-daemon/daemon.mjs` khi dispatch có `context.previous_messages` / `context.handoff` |
+| `Δ5 #2` | SSOT MCP Injection & Masked Secret | `LIVE_WIRED` | `internal/router/mcp_registry.go`, `ops_pg_store_wiring.go` (`0024 mcp_servers`), `http_router.go` (`DispatchMCPServersHook`), `claude_staging.mjs` (`syncClaudeStaging`) |
+| `Δ5 #3` | Transient Provider Retry & `retryUpdate` | `LIVE_WIRED` | `node-daemon/run_recovery.mjs` (`runTransientWithRetry`) → `daemon.mjs` (`deepseek` retry loop) → `EventStream.tsx` |
+| `Δ5 #4` | Boot Orphan Recovery & Drain Gate | `LIVE_WIRED` | `internal/cluster/drain_and_orphan.go` (`SweepOrphanedRuns`), `standby_controller.go` (`ApplyStandbyByLabel`), `cmd/gatewayd/main.go` |
+| `Δ5 #5` | Scoped Work-Steps Capture (`v2`) | `LIVE_WIRED` | `node-daemon/work_steps.mjs` (`appendWorkStep`) → `daemon.mjs` (`recordRunStep` trên `tool_use`/`completed`/`failed`) |
+| `Δ5 #6` | Remote OAuth Callback Relay | `LIVE_WIRED` | `internal/router/oauth_relay.go` + `ops_pg_store_wiring.go` (`Create/Complete/Consume/PruneOAuthRelaySession` bảng `0024 oauth_relay_sessions` với `expires_at > NOW()`) |
+| `Δ5 #7` | Crash-Safe FIFO Follow-ups & Approval Cards | `LIVE_WIRED` | `internal/router/followup_consumer.go`, `ops_pg_store_wiring.go` (`PopNextRunFollowup`), `approval.go` (`ApprovalCardHook`), `RunDetail.tsx` (`FollowUpsPanel`) |
+| `Δ5 #8` | Subagent-Aware Idle State & Token Rollup | `LIVE_WIRED` | `node-daemon/executors/subagent_tracker.mjs` (`createSubagentTracker`, `shouldDeferDoneForSubagent`) → `daemon.mjs` (`subagent_rollup` trên `completed`/`run.note`) |
+| `Δ5 #9` | Daemon Heartbeat Watchdog (`10m`) | `LIVE_WIRED` | `node-daemon/watchdog.mjs` (`startHeartbeatLoop`) → `daemon.mjs` |
+| `Δ5 #10` | Immutable Local Skill Library | `LIVE_WIRED` | `internal/factory/worker/skill_library.go` + `ops_pg_store_wiring.go` (`0024 local_skill_revisions`, `local_skill_installs`) + `GET/POST /api/v1/skills/library` + `POST /api/v1/skills/library/:id/install` |
+| `Δ5 #11` | Quiet Routine Exit & Side-Thread | `LIVE_WIRED` | `internal/automation/routine_policy.go` → `internal/automation/fire.go` (`CheckRoutineQuietOutput`) |
+| `Δ5 #12` | Background Memory Review & LRU | `LIVE_WIRED` | `internal/knowledge/memory_review.go` (`ShouldTriggerMemoryReview`, `CurateLRUMemories`) → `cmd/gatewayd/main.go` (`reviewTurnCounter`) + `POST /api/v1/knowledge/memory/review` |
+| `Δ5 #13` | Channel Event Triggers & Approval Gate | `LIVE_WIRED` | `internal/automation/channel_trigger.go` (`EvaluateChannelIntake`) + `internal/router/factory_webhook_routes.go` |
+| `Δ5 #14` | Model Pricing Catalog & Background Tier | `LIVE_WIRED` | `internal/budget/pricing.go` → `GET /api/v1/models/pricing` → `System.tsx` (`AgentUsagePanel`) |
+| `Δ5 #15` | Multi-Worktree Binary & State Pinning | `LIVE_WIRED` | `node-daemon/worktree.mjs` (`worktreeEnvPaths`) → `node-daemon/claude_staging.mjs` (`stageDir` khi bật `AEGIS_WORKTREE_ISOLATE`) |
+| `Δ5 #16` | Encrypted Credential Envelope (`0600`) | `LIVE_WIRED` | `node-daemon/credential_envelope.mjs` → `node-daemon/auth_probe.mjs` (`loadAuthCredentialEnvelope`) → `daemon.mjs` |
+| `Δ5 #17` | Privacy-First Telemetry Opt-Out (`DO_NOT_TRACK`) | `LIVE_WIRED` | `internal/metrics/telemetry_policy.go` → `cmd/gatewayd/main.go`, `system_wiring_routes.go` (`/system/capabilities`), `System.tsx` |
+| `Δ5 #18` | Raw Media Attachment Limits | `LIVE_WIRED` | `internal/router/media_limits.go` → `POST /api/v1/attachments/validate` → `Runs.tsx` (`onAttachImage`) |
+| `Δ5 #19` | Screen Region Capture & Redaction | `LIVE_WIRED` | `admin-console/src/lib/image_redact.ts` (`fitDimensionsForAgent`, `clampRect`) → `Runs.tsx` (`onAttachImage`) |
+| `Δ5 #20` | Optional Computer-Use Sidecar (`cua-driver`) | `OPT_IN` | `node-daemon/executors/cua_driver.mjs` — yêu cầu `cap:computer-use` (GUI desktop automation sidecar, không bật trên headless Windows VPS) |
 
-Các module đã nâng cấp từ `LIB_READY`/`SCHEMA_READY` lên **`LIVE_WIRED`**:
-- **Go hot-path:** `redact.ScrubPaymentCards` (`#173`) + `CapToolOutput` (`#52`) trong `mcp_tools.go` và `support_bundle.go`; `SlowRPCMiddleware` (`#287`) + `RelayHistoryRing` (`#289`) trên `/api/v1`; `auth.SameSecret` (`#365`), `automation.HasWorkflowCycle` (`#294`), `config.ReconcileSettingsMap` (`#297`), `AcquireRelayFence` (`#151`) trong `system_wiring_routes.go`.
-- **Postgres thật (`internal/router/ops_pg_store.go`, `0024`–`0027`):**
-  - `run_followup_queue` (`0024`) → `/api/v1/runs/:id/followups*` (`storage: "postgres"`).
-  - `approval_cards` (`0024`) → `/api/v1/approvals/cards` (`storage: "postgres"`).
-  - `mcp_agent_grants` / `mcp_servers` (`0024`) → `/api/v1/mcp/access/:agentId/:server` (`storage: "postgres"`).
-  - `webhook_call_history` (`0024`) → `/api/v1/webhooks/history` (`storage: "postgres"`).
-  - `relay_fences` (`0025`) → `POST /api/v1/system/fences/:nodeId` (monotonic `fence_token`).
-  - `node_machine_metrics` (`0025`) → `GET/POST /api/v1/system/node-metrics`.
-  - `agent_notification_levels` (`0026`) → `/api/v1/agents/:agentId/notifications`.
-  - `diagnostic_bundle_records` (`0026`) → ghi row mỗi lần tải `GET /api/v1/system/support-bundle`.
-  - `auth_event_journal` (`0027`) → ghi `gateway.boot` + `GET /api/v1/system/auth-journal`.
-  - `cluster.DefaultRetentionRules` (`#164`) → goroutine prune lúc boot & mỗi `1h` + `POST /api/v1/system/retention/run`.
-- **Node daemon (`node-daemon/daemon.mjs`):** `disk_analysis.mjs`, `owned_runtime_cleanup.mjs`, `ack_batch.mjs`, `swarm_kill.mjs`, `stream_backpressure.mjs`, `arch_p0_wave_k.mjs` (`createRuntimeCircuitBreaker`, `windowsJobObjectConfig`), `arch_p1_wave_m.mjs` (`checkEarlySafety`, `checkListenerBudget`), `arch_p2_wave_n.mjs` (`formatDaemonProcessTitle`), `concurrency_wave_h.mjs` (`detectSystemCaBundle`, `createBusyDbThrottle`, `createPhysicalExitTracker`, `shouldIgnoreWatchPath`), `system_wave_j.mjs` (`shouldEnableCompileCache`).
-- **Admin Console (`26 / 26` component mới đã `LIVE_WIRED`):** đã nối nốt `RailPage.tsx` (`Nodes.tsx`), `ConfirmDialog.tsx` (`AppShell.tsx` Sign out), `ReferenceChip.tsx` + `AgentCommandFailure.tsx` (`RunDetail.tsx`), `UiBlockCard.tsx` (`System.tsx` Live Ops & Drain Status + Retention Prune button).
+### 3.3 Batch 1 — `#1`–`#100` (Waves 1–6: `86 LIVE_WIRED`, `14 OPT_IN / LIB_READY`)
 
-### Giới hạn thật không thể giả lập trên VPS Windows hiện tại
-Các module phụ thuộc phần cứng/OS/dịch vụ ngoài (macOS TCC/Keychain, Linux D-Bus Secret Service, Android/iOS emulator, IMAP/SMTP server, Obsidian plugin, WebRTC DataChannel, Bitwarden CLI, SSH multi-host pool) được giữ ở mức **`LIB_READY`** kèm unit test sạch — không nhét mock giả vào pipeline production.
+- **Wave 1 (`F17-Δ6`, `17 / 17 LIVE_WIRED`):**
+  - `#1` (`provider-runtime-blocklist.json`, `daemon.mjs`), `#2` (`runtime_blocklist.mjs`, `preflight.mjs`, `daemon.mjs`), `#3` (`acp_flavors.mjs` `antigravity`), `#4` (`agy_env_sanitizer.mjs`, `daemon.mjs`).
+  - `#11`–`#12` (`internal/budget/quota_groups.go` → `GET /api/v1/system/ops-status`).
+  - `#21` (`busy_mode.go`, `system_wiring_routes.go` `FollowupSteerHook`, `FollowUpsPanel.tsx`), `#22` (`automation_store.go`, `ops_pg_store_wiring.go`, `policy_gate.go`, `approval.go`, `cmd/gatewayd/main.go`), `#23` (`schedule_spread.go` → `internal/automation/cron.go` `WithCronSpread(15s)` từ `cmd/gatewayd/main.go` + `routine_calendar.go`).
+  - `#31` (`ackBatcher.ack` trong `daemon.mjs`), `#32` (`watchdog.mjs` `classifySilenceEpisode` trong `startHeartbeatLoop`), `#33`–`#34` (`tunnel_drain.go` `DrainController` + `DrainActiveTunnelsWave` trong `cmd/gatewayd/main.go`, `tunnel.go`, `system_wiring_routes.go`).
+  - `#41` (`mcp_registry.go` `HasToolRestriction`), `#52` (`tool_output_limits.go` `CapToolOutput` trong `mcp_tools.go`), `#61` (`routine_policy.go` trong `fire.go`), `#81` (`preflight.mjs` `probeRepoToolRequirements` trong `daemon.mjs`).
+- **Wave 2 (`F17-Δ7`, `21 LIVE_WIRED`, `1 OPT_IN`):**
+  - `LIVE_WIRED` (21): `#5` (`agy_retry_observer.mjs` `parseAgyTranscriptRetryLine` trong `acp.mjs`), `#6` (`subagent_tracker.mjs` trong `daemon.mjs`), `#9` (`tool_field_normalizer.mjs` trong `acp.mjs` `mapACPUpdate`), `#10` (`security_warning.ts` trong `Approvals.tsx`), `#13` (`inactive_quota.go` `RankInactiveAccounts` trong `/system/ops-status`), `#15` (`account_switch_blocker.go` → `POST /api/v1/principals/switch-check` trong `admin_console_data_routes.go`), `#16` (`host_limits.go` trong `internal/queue/worker.go`), `#20` (`account_drift.mjs` trong `auth_probe.mjs`), `#24` (`tick_guard.go` trong `cmd/gatewayd/main.go`), `#25` (`lane_lock.go` trong `internal/automation/fire.go`), `#27` (`orchestration_workers.go` `DefaultOrchestrationTracker` trong `internal/factory/workitem/service_impl.go`), `#28` (`stream_backpressure.mjs` trong `daemon.mjs` `emitEnv`/`onEnvelope`), `#29` (`swarm_kill.mjs` trong `daemon.mjs` `ownedResources`), `#36` (`event_loop_probe.mjs` trong `daemon.mjs`), `#38` (`state_snapshot.go` + `ops_pg_store_wiring.go` `0024 non_secret_state_snapshots` + `admin_console_data_routes.go`), `#42` (`dpapi_helper.mjs` trong `auth_probe.mjs`), `#44` (`csp_headers.go` trong `cmd/gateway/main.go`), `#45` (`provider_redact.go` trong `support_bundle.go` & `factory_integration_routes.go`), `#47` (`mcp_access.go`, `ops_pg_store_wiring.go`, `system_wiring_routes.go`), `#48` (`worktree_trust.mjs` trong `worktree.mjs`), `#50` (`oauth_proxy.go` → `GET/POST /api/v1/oauth/proxy/tokens/:provider` trong `system_wiring_routes.go`).
+  - `OPT_IN` (1): `#35` (`node-daemon/host_malloc_tunables.mjs` — chỉ áp dụng cho Linux `GLIBC_TUNABLES`, không dùng trên Windows host).
+- **Wave 3 (`F17-Δ8`, `17 / 17 LIVE_WIRED`):**
+  - `#51` (`osc7501_precedence.mjs` trong `hook_events.mjs`), `#53` (`tool_hook_gate.mjs` `runToolHookFailOpen` trong `acp.mjs`, `hook_events.mjs`, `daemon.mjs`), `#57` (`capability_trace.go` trong `node_registry.go`), `#59` (`hook_spool.mjs` trong `daemon.mjs`), `#62` (`webhook_history.go`, `factory_webhook_routes.go`, `ops_pg_store.go`, `system_wiring_routes.go`), `#64` & `#68` (`asker_prompt.go` & `anti_loop.go` trong `channel_trigger.go` `EvaluateChannelIntake` + `factory_webhook_routes.go`), `#71` (`persona_files.go` → `worker/prompt.go` `LoadPersonaBlock` + `GET/PUT /api/v1/workers/:id/persona` trong `worker_routes.go`), `#72` (`fact_line_parser.go` → `POST /api/v1/knowledge/memory/review`), `#82` (`disk_analysis.mjs` trong `daemon.mjs`), `#83` (`folder_workspace.mjs` trong `daemon.mjs` & `worktree.mjs`), `#84` (`owned_runtime_cleanup.mjs` trong `daemon.mjs`), `#86` (`branch_claims.go`, `ops_pg_store_wiring.go` `0024 branch_claims`, `GET/POST/DELETE /api/v1/branch-claims`, `workitem/service_impl.go`), `#90` (`windows_path_merge.mjs` trong `preflight.mjs`), `#91` (`image_redact.ts` trong `Runs.tsx`), `#92` (`diff_annotations.ts` trong `RunDetail.tsx`), `#95` (`crash_breadcrumbs.mjs` trong `daemon.mjs`).
+- **Wave 4 (`F17-Δ9`, `18 LIVE_WIRED`, `5 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (18): `#7` (`managed_cli_registry.mjs` trong `preflight.mjs`), `#8` (`version_compare.mjs` trong `runtime_blocklist.mjs`), `#14` (`reset_credits.go` trong `/system/ops-status`), `#17` (`media_credit_gate.go` trong `POST /api/v1/attachments/validate`), `#18` (`compaction_prefs.mjs` trong `daemon.mjs`), `#26` (`once_wait.go` trong `internal/automation/fire.go`), `#30` (`connect_retry.mjs` trong `tunnel.mjs`), `#37` (`stall_stack.mjs` trong `daemon.mjs` `lagProbe`), `#40` (`idle_restart.mjs` trong `daemon.mjs`), `#46` (`release_policy.go` → `GET /api/v1/releases/check`), `#54` (`github_mcp_compact.go` trong `mcp_tools.go`), `#56` (`plugin_consent.go` → `GET/POST /api/v1/plugins/consent/:id/:version`), `#58` (`relay_markers.mjs` trong `daemon.mjs`), `#63` & `#65` (`slack_card_limits.go`, `card_fallback.go` trong `internal/approval/notifier.go` `FormatOutboundCard`), `#66` (`connector_contracts.go` trong `/system/capabilities`), `#69` (`status_webhook.go` trong `notifier.go` `SendStatusWebhook` + `cmd/gatewayd/main.go`), `#70` (`routine_calendar.go` → `GET /api/v1/automations/calendar-preview`).
+  - `OPT_IN / LIB_READY` (5): `#67` (`internal/automation/workflow_wait.go` — giữ `LIB_READY` do chưa có bảng/ticker wait-recipe trong Postgres), `#19` (`legacy_wsl_auth_drain.mjs` — di trú auth WSL distro), `#39` (`tests/load/scale_step_plan.mjs` — bộ sinh tải offline), `#43` (`linux_secret_service.mjs` — Linux D-Bus Secret Service), `#49` (`github_device_flow.mjs` — đăng nhập CLI GitHub Device Flow theo yêu cầu).
+- **Wave 5 (`F17-Δ10`, `13 LIVE_WIRED`, `2 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (13): `#73` (`skill_learner.go` → `cmd/gatewayd/main.go` `selfimprove.SkillDraftHook` ghi `skillLib.Publish` + `opsDB.InsertSkillRevision`), `#74` (`session_search.go` → `GET /api/v1/runs/search` trong `http_router.go` + `Runs.tsx`), `#75` (`session_page.go` → `GET /api/v1/runs?limit=&cursor=` trong `http_router.go`), `#76` (`instance_transfer.go` → `GET /api/v1/system/transfer/export` & `POST /api/v1/system/transfer/validate` trong `system_wiring_routes.go`), `#77` (`import_validator.go` → `POST /api/v1/workers/import/validate` trong `worker_routes.go`), `#78` (`github_skill_source.go` → `POST /api/v1/skills/library` trong `system_wiring_routes.go`), `#80` (`saved_projection.go` → `GET /api/v1/automations?view=compact` trong `automation_routes.go`), `#87` (`forge_detect.go` → `factory_integration_routes.go` `DetectForgeProvider`), `#89` (`archive_hook_env.mjs` trong `worktree.mjs` `discardWorktree`), `#94` (`notify_dedup.go` trong `cmd/gatewayd/main.go` `levelAwareNotifier`), `#96` (`perf_notice.go` trong `system_wiring_routes.go` middleware + `/system/ops-status`), `#99` (`quick_open.ts` trong `AppShell.tsx`), `#100` (`visual_card.ts` `isSafeVisualCardHTML` trong `EventStream.tsx`).
+  - `OPT_IN / LIB_READY` (2): `#85` (`internal/cluster/vm_wake_pairing.go` `VMWakeRegistry` — giữ `LIB_READY` do cụm local Windows chưa có ephemeral VM wake host driver), `#88` (`wsl_browser_relay.mjs` — cầu nối trình duyệt từ WSL2 guest về localhost Windows).
+- **Wave 6 (`F21+`, `0 LIVE_WIRED`, `6 OPT_IN / LIB_READY`):**
+  - `#55` (`plugin_manifest.go`), `#60` (`vault_broker.go`), `#79` (`dashboard_auth.go`), `#93` (`design_mode.ts`), `#97` (`dictation_cleanup.ts`), `#98` (`emulator_sidecar.mjs`).
 
-## 8. Tồn đọng hạ tầng bên ngoài (ngoài phạm vi code)
+### 3.4 Batch 2 — `#101`–`#200` (Waves A–E: `58 LIVE_WIRED`, `42 OPT_IN / LIB_READY`)
+
+- **Wave A (`F17-Δ11`, `20 / 20 LIVE_WIRED`):**
+  - `#101`–`#105` (`admin-console/src/index.css` tokens/scale/elevation/motion + `scripts/check-ui.mjs`), `#107` (`SecuritySurface.tsx` trong `Approvals.tsx`, `System.tsx`), `#111` (`AppShell.tsx`), `#117` (`StatusBar.tsx` trong `AppShell.tsx`), `#120` (`ShortcutKeyCombo.tsx` trong `AppShell.tsx`), `#121` (`UiBlockCard.tsx` trong `System.tsx`), `#123`–`#125` (`UiBlockClosedRow` trong `Approvals.tsx`), `#126` (`ConfirmDialog.tsx`), `#131` (`feedbackModeForDuration` trong `Runs.tsx`), `#132` (`min-w-[130px]` button trong `Runs.tsx`), `#140` (`ErrorReference.tsx` trong `QueryErrorBanner.tsx`, `System.tsx`, `AgentCommandFailure.tsx`), `#141` (`store/chunked.ts` trong `AppShell.tsx`), `#144` (`status_transaction.ts` trong `EventStream.tsx`), `#149` (`ErrorBoundary.tsx` trong `App.tsx`, `AppShell.tsx`).
+- **Wave B (`F17-Δ12`, `17 LIVE_WIRED`, `13 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (17): `#109`–`#110` (`paneSurfacePolarity`/`relativeLuminance` trong `EventStream.tsx`), `#115` (`SettingsGroup` trong `System.tsx`), `#118` (`DynamicIsland` trong `AppShell.tsx`), `#122` (`isGroupedWithPrevious` trong `EventStream.tsx`), `#128` (`ReferenceChip` trong `RunDetail.tsx`), `#130` (`formatRollingPrice` trong `RunDetail.tsx`), `#133`–`#134` (`index.css`), `#135` (`toastLayerZIndex` trong `ToastHost.tsx`), `#137` (`findTypeAheadIndex` trong `Runs.tsx`), `#142` (`nextModalMountState` trong `AppShell.tsx`), `#143` (`createRetainedViewStore` trong `Runs.tsx`), `#145` (`saveDraftPrompt`/`loadDraftPrompt` trong `Runs.tsx`), `#146` (`AgentCommandFailure` trong `RunDetail.tsx` — xử lý cả `FAILED` và `ERROR`), `#148` (`createDismissibleTips` trong `System.tsx`), `#150` (`HostRuntimeBadge` trong `Nodes.tsx`).
+  - `OPT_IN / LIB_READY` (13): `#108` (`admin-console/docs/UI_PRIMITIVES.md`), `#119` (multi-window popout), `#136` (a11y discipline), `#147` (offline fixture guidelines), cùng các quy ước/helper phụ `#106, #112–#114, #116, #127, #129, #138–#139` (phủ test bởi `wave_a_b_ui.test.tsx`).
+- **Wave C (`F17-Δ13`, `14 LIVE_WIRED`, `2 OPT_IN`):**
+  - `LIVE_WIRED` (14): `#151` (`fence_broker.go`, `ops_pg_store.go`, `tunnel.go`, `system_wiring_routes.go`), `#154` (`coalesced_passes.mjs` trong `daemon.mjs`), `#161` (`released_schemas_test.go`), `#163` (`atomic_json.mjs` trong `watchdog.mjs`, `daemon.mjs`, `claude_staging.mjs`), `#164` (`retention.go`, `ops_pg_store_wiring.go` `0025 retention_policies`, `GET/PUT /api/v1/system/retention/policies`, `POST /api/v1/system/retention/run`, `cmd/gatewayd/main.go`), `#169` (`OpsPGStore.SchemaVersionStatus` query `schema_migrations` lúc boot trong `cmd/gatewayd/main.go` & `/system/ops-status`), `#173` (`card_scrub.go` trong `support_bundle.go`, `mcp_tools.go`), `#181` (`instance_lock.mjs` trong `daemon.mjs`), `#186` (`lifecycle_gate.mjs` trong `daemon.mjs`), `#188` (`machine_metrics.mjs` trong `daemon.mjs`, `tunnel.mjs`, `ops_pg_store.go`), `#190` (`cli_update_check.mjs` trong `daemon.mjs`), `#193` (`workspace_sandbox_guard.mjs` trong `daemon.mjs` & `worktree.mjs`), `#197` (`agy_turn_usage.mjs` trong `acp.mjs`), `#199` (`channel_scope.go` trong `channel_trigger.go` `EvaluateChannelIntake`).
+  - `OPT_IN` (2): `#172` (`captcha_guard.mjs`) và `#180` (`origin_guard.mjs`) — thuộc sidecar browser automation (`cap:computer-use`).
+- **Wave D (`F17-Δ14`, `4 LIVE_WIRED`, `14 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (4): `#155` (`DefaultRouteCache` trong `node_registry.go`, `system_wiring_routes.go`, `cmd/gatewayd/main.go`), `#191` (`ComputeContextCategories` trong `worker/prompt.go` `ComposePrompt`), `#192` (`DetectLostSkills` trong `system_wiring_routes.go` `/skills/compatibility`), `#196` (`RecordBackgroundWait` trong `attention_routes.go`).
+  - `OPT_IN / LIB_READY` (14):
+    - `#152`, `#156`, `#157` (`RelayEndpoint`, `FirstHealthyMetricsSlot`, `DiffTruthSets` — giữ `LIB_READY`: chế độ single-gateway local không có multi-slot blue/green shadow metrics endpoints).
+    - `#153` (`ShouldWakeForEvent` — giữ `LIB_READY` cùng `#85`: chưa có ephemeral VM wake host driver trên Windows local).
+    - `#165`, `#166` (`BuildConversationSnapshot`, `NewAttachmentOwnerIndex` — giữ `LIB_READY`: `gatewayd` dùng Postgres `run_state` + `RunRetentionPrune` SQL retention thay vì local SQLite/file GC).
+    - `#162` (`storage_wave_d.go` SQLite retention), `#168` (`docs/runbooks/truth-object-restore.md`), `#174, #177` (`system_guards_wave_d.mjs` CUA browser guards), `#182, #184` (`system_guards_wave_d.mjs` SSH host-key pool & one-hop binary updater script), `#189` (`planRollingUpdateBatches` helper), `#195` (`IsCodexSandboxDenial` helper).
+- **Wave E (`F17-Δ15`, `3 LIVE_WIRED`, `13 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (3): `#158` (`PushNotification` trong `internal/approval/notifier.go`), `#194` (`warnIfCursorHeadlessMcpDisabled` trong `node-daemon/executors/acp.mjs`), `#200` (`ValidateCustomProviderSpec` trong `internal/router/worker_routes.go`).
+  - `OPT_IN / LIB_READY` (13): `#159`–`#160, #170` (`wave_e_system.go` egress mux / deferred search helpers), `#167` (`docs/runbooks/local-sqlite-tuning.md`), `#171, #175–#176, #178–#179` (`system_wave_e.mjs` CUA screencast/DOM/renderer recovery), `#183` (SSH remote catalog cache), `#185` (WSL tmux pane root), `#187` (`shouldKeepAwake` desktop sleep lease), `#198` (`isDisallowedSyncFsCall` helper).
+
+### 3.5 Batch 3 — `#201`–`#300` (Waves F–J: `59 LIVE_WIRED`, `41 OPT_IN / LIB_READY`)
+
+- **Wave F (`F17-Δ16`, `18 LIVE_WIRED`, `2 LIB_READY`):**
+  - `LIVE_WIRED` (18): `#201, #203, #206–#207` (`quick_open.ts`, `AppShell.tsx`), `#204` (`MenuItemBlockedReason.tsx` trong `Runs.tsx`), `#211` (`DelayedLoadingStatus.tsx` trong `Runs.tsx`, `RunDetail.tsx`), `#216` (`slidingTabOffset` trong `WorkspaceApps.tsx`), `#219` (`ConfirmDialog.tsx` trong `AppShell.tsx` & `Approvals.tsx`), `#220` (`formatFieldError` trong `RunDetail.tsx`), `#223` (`ChartSize.tsx` trong `FactoryMetrics.tsx`), `#231` (`useStatusAnnouncement.tsx` trong `AppShell.tsx`), `#232` (`queryClient.ts`), `#235` (`recent_input.ts` trong `Runs.tsx`), `#237` (`createInlineSuccessState` trong `CopyActionButton.tsx`), `#241` (`NativeChatRecoveryBanner.tsx` trong `RunDetail.tsx`), `#247` (`extractLinkAndFileRefs` trong `EventStream.tsx`), `#248` (`useSidebarResize.ts` trong `AppShell.tsx`), `#249` (`SetupGuidePanel.tsx` trong `System.tsx`).
+  - `LIB_READY` (2): `#215, #238` (`wave_f_primitives.ts` helpers phủ test trong `wave_f_g_ui.test.tsx`).
+- **Wave G (`F17-Δ17`, `9 LIVE_WIRED`, `21 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (9): `#202` (`nextVimIndex` trong `AppShell.tsx`), `#209` (`local-only` badge trong `Nodes.tsx`), `#217` (`DynamicIsland.tsx`), `#222` (`parseChatChartSpec` trong `EventStream.tsx`), `#224` (`computeFunnelStages` trong `FactoryMetrics.tsx`), `#226` (`RadialProgress.tsx` trong `Nodes.tsx`), `#229` (`chart_format.ts` trong `System.tsx`), `#233` (`detectTextDirection` trong `EventStream.tsx`), `#240` (`i18n/messages.ts` `en`/`vi` trong `StatusBar.tsx`, `AppShell.tsx`, `System.tsx`).
+  - `OPT_IN / LIB_READY` (21): `#205, #208, #210, #212–#214, #218, #221, #225, #227–#228, #230, #234, #236, #239, #242–#246, #250` (SSH host recovery, mobile QR pairing, trackpad swipe, và chart/markdown helpers trong `WaveGCharts.tsx` & `wave_g_ui.ts`).
+- **Wave H (`F17-Δ18`, `14 LIVE_WIRED`, `7 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (14): `#251` (`async_io_probe.mjs` trong `daemon.mjs`), `#252` (`createInFlightDedupe` trong `tunnel.mjs`, `auth_probe.mjs`), `#254` (`PrioritySemaphore` trong `internal/queue/worker.go`), `#255` (`createKeyedSerializer` trong `worktree.mjs`), `#262` (`createBusyDbThrottle` trong `daemon.mjs`), `#269` (`WeakETagMiddleware` trong `system_wiring_routes.go`), `#271` (`skipOversized: true` + sửa `onEvent` thành `onAgentEvent` trong `acp.mjs` & `daemon.mjs`), `#273` (`createBoundedOutputDrain` trong `coding_agent.mjs`), `#274` (`sendJson` safe stdin trong `acp.mjs`), `#275` (`createPhysicalExitTracker` trong `daemon.mjs`), `#277` (`shouldIgnoreWatchPath` trong `daemon.mjs`), `#281` (`detectSystemCaBundle` trong `daemon.mjs`), `#285` (`createBoundedLogWriter` trong `daemon.mjs`), `#286` (`support_bundle.go` + `ops_pg_store.go` `RecordDiagnosticBundle` + `System.tsx`).
+  - `OPT_IN / LIB_READY` (7): `#264` (`ScrubDeletedBatch` trong `db_scrub_compact.go` — giữ `LIB_READY` vì `gatewayd` dùng Postgres `run_state` + `RunRetentionPrune` SQL retention thay vì local SQLite/file GC), `#253` (`concurrency_wave_h.mjs` helper), `#261` (`wal_checkpointer_cfg` SQLite local), `#266` (`ThreadEventCompaction` SQLite local), `#291` (`provider_fakes/conformance.mjs`), `#292`–`#293` (runbooks).
+- **Wave I (`F17-Δ19`, `14 LIVE_WIRED`, `5 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (14): `#256` (`mapWithConcurrency` trong `preflight.mjs`), `#257` (`createCapabilityProbeCache` trong `acp.mjs` `checkACPAgentCached`), `#259` (`abortAwareDelay` trong `tunnel.mjs`), `#265` (`OpsPGStore.SchemaVersionStatus` + `CheckSchemaVersionRange` trong `cmd/gatewayd/main.go` & `system_wiring_routes.go`), `#267` (`NatsConsumer.recordAndFoldStatus` gọi `FoldRunStatusEvents` trong `cmd/gateway/nats_consumer.go`), `#270` (`SchemaVersionStatus` + `PlanIndexRepair` trong `system_wiring_routes.go`), `#278` (`isWindowsDeletedDirError` trong `hook_events.mjs`), `#282` (`buildChildProxyEnv` trong `env_allowlist.mjs`), `#284` (`translateNetworkError` trong `diagnostics.mjs`), `#287` (`SlowRPCMiddleware` trong `system_wiring_routes.go`), `#289` (`RelayHistoryRing` trong `system_wiring_routes.go`), `#294` (`ValidateWorkflowGraph` gọi `HasWorkflowCycle` trong `internal/workspace/webhooks/service.go` + `system_wiring_routes.go`), `#297` (`ReconcileSettingsMap` trong `system_wiring_routes.go`), `#300` (`agent_notifications.go` + `ops_pg_store.go` `0026 agent_notification_levels` + `levelAwareNotifier` sửa chuẩn `'all'|'mentions'|'muted'` + `System.tsx`).
+  - `OPT_IN / LIB_READY` (5): `#258` (`yieldEventLoop` helper), `#263, #268` (foreign SQLite IDE DB readers opt-in), `#272, #276` (`concurrency_wave_i.mjs` helpers).
+- **Wave J (`F17-Δ20`, `4 LIVE_WIRED`, `6 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (4): `#260` (`memoizeSuccessful` trong `preflight.mjs`), `#280` (`timelineLanePriority` trong `daemon.mjs`), `#288` (`WriteAttribution` trong `http_router.go`), `#290` (`shouldEnableCompileCache` trong `daemon.mjs`).
+  - `OPT_IN / LIB_READY` (6): `#279` (`lsof` POSIX only), `#283` (`system_wave_j.mjs` helper), `#295, #296, #298` (`wave_j_system.go` helpers), `#299` (`telemetry-cutover-gates.sql`).
+
+### 3.6 Batch 4 — `#301`–`#500` (Waves K–P: `71 LIVE_WIRED`, `129 OPT_IN / LIB_READY`)
+
+- **Wave K (`F17-Δ21`, `21 LIVE_WIRED`, `4 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (21): `#301` (`createRuntimeCircuitBreaker` trong `daemon.mjs`), `#311` (`WrapSnapshotChecksum` trong `state_snapshot.go`), `#312` (`ClosedRunWriteFence` trong `nats_consumer.go`), `#315` (`ValidateWriteScope` trong `worker_routes.go`), `#322` (`ReadinessState` trong `cmd/gatewayd/main.go` `/status` & `system_wiring_routes.go`), `#331` (`buildGroupKillTargets` trong `coding_agent.mjs`), `#332` (`buildEscalatingStopSteps` trong `acp.mjs` & `coding_agent.mjs`), `#341` (`windowsJobObjectConfig` trong `daemon.mjs`), `#342` (`windowsUserOnlyAclCommand` trong `claude_staging.mjs`), `#351` (`QuitCoordinator` trong `cmd/gatewayd/main.go`), `#361`–`#364` (`DrainController`, `AdminGoAwayState`, `DrainActiveTunnelsWave`, `POST /api/v1/system/drain`, `GET /api/v1/system/drain-status` trong `tunnel_drain.go`, `tunnel.go`, `system_wiring_routes.go`), `#365` (`auth.SameSecret` trong `system_wiring_routes.go`), `#366` (`auth_event_journal.go`, `auth/middleware.go`, `ops_pg_store.go`, `cmd/gatewayd/main.go`), `#372, #378` (`admin-console/src/api/client.ts`), `#381` (`IdempotencyStore` + `ClaimMessagingIdempotencyKey` bảng `0027` trong `factory_webhook_routes.go` & `ops_pg_store_wiring.go`), `#394` (`hook_events.mjs` rotation/truncation-safe tail), `#400` (`withControlTimeout` trong `acp.mjs`).
+  - `OPT_IN / LIB_READY` (4): `#313, #321, #330` (`arch_p0_wave_k.*` helpers), `#371` (`ed25519_sig.go` helper; `/system/ops-status` báo `ed25519_configured`).
+- **Wave L (`F17-Δ22`, `13 / 13 LIVE_WIRED`):**
+  - `#411` (`RailPage.tsx` trong `Nodes.tsx`), `#412` (`/` capture-phase + `onBeforeInput` trong `Runs.tsx`), `#422` (`Runs.tsx` search + status filter gồm `FAILED`), `#426` (`Runs.tsx` prompt draft), `#441` (`CopyActionButton.tsx` trong `Nodes.tsx`), `#451` (`Sparkline.tsx` trong `Nodes.tsx` lấy dữ liệu `/api/v1/system/node-metrics`), `#462` (`ToastHost.tsx` + `emitToast`), `#473` (`TasksPanel.tsx` trong `RunDetail.tsx`), `#474` (`EventStream.tsx`), `#478` (`FollowUpsPanel.tsx` trong `RunDetail.tsx`), `#487` (`DefaultServerRecovery` trong `AppShell.tsx`), `#489` (`AgentUsagePanel.tsx` trong `System.tsx`), `#497` (`narrow-window < 960px` trong `AppShell.tsx`).
+- **Wave M (`F17-Δ23`, `16 LIVE_WIRED`, `28 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (16): `#302` (`checkEarlySafety` trong `daemon.mjs`), `#304` (`mergeLivePolicyFlags` trong `daemon.mjs`), `#305` (`selectPrunableVersions` trong `daemon.mjs`), `#333` (`formatErrorChain` trong `diagnostics.mjs`), `#335` (`isBootstrapReady` trong `acp.mjs`), `#352` (`checkListenerBudget` trong `daemon.mjs`), `#354` (`document.title` trong `AppShell.tsx`), `#367` (`ShouldShedLoad` trong `system_wiring_routes.go`), `#374` (`operator_presence_sessions` bảng `0027` + `GET/PUT /api/v1/system/presence` + `AppShell.tsx` + `System.tsx` + `levelAwareNotifier`), `#376` (`pickTopDynamicIsland` trong `DynamicIsland.tsx`), `#382` (`ChunkMessageSafe` trong `notifier.go`), `#383` (`ExtractMentionsOutsideCode` trong `cmd/gatewayd/main.go` `levelAwareNotifier` cho mức `'mentions'`), `#395` (`resolveSessionCandidates` trong `auth_probe.mjs`), `#396` (`sanitizeSubagentId` trong `daemon.mjs`), `#398` (`ResolveSkillRootPriority` trong `system_wiring_routes.go`), `#399` (`hook_events.mjs` rotate).
+  - `OPT_IN / LIB_READY` (28): `#369` (`TenantRelayRoom` — giữ `LIB_READY`, standalone multi-tenant relay room chưa bật trên single-gateway local), `#384` (Slack thread coalescing — giữ `LIB_READY`, trình gom thread Slack chưa nối outbound batcher), `#343` (ConPTY fallback), `#360` (SSH remote host runner opt-in), cùng `#303, #307, #314, #316–#318, #323, #326–#328, #334, #336, #345–#346, #353, #355, #368, #373, #375, #379–#380, #385, #390–#391` (`arch_p1_wave_m.*`, `messaging_wave_m.go`, `sync_wave_m.ts`).
+- **Wave N (`F17-Δ24`, `5 LIVE_WIRED`, `26 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (5): `#306, #309` (atomic `bootstrap-marker` trong `daemon.mjs`), `#324` (`formatDaemonProcessTitle` trong `daemon.mjs`), `#358` (`resolveAttentionIconState` trong `AppShell.tsx`), `#397` (`SuggestStructuredTitle` trong `http_router.go`).
+  - `OPT_IN / LIB_READY` (26): `#320` (`PruneDeletedRefs` — giữ `LIB_READY` vì `gatewayd` dùng Postgres `run_state` + `RunRetentionPrune` SQL retention thay vì local file/SQLite GC), `#349, #350, #357` (macOS Keychain/FDA-TCC/menu bar tray — macOS only), `#370, #386–#388, #392, #393` (Discord/Telegram polling, IMAP/SMTP email autoconfig/drafts, browser extension, Obsidian bridge — dịch vụ ngoài chưa cấp phát), `#308, #310, #319, #325, #329, #337–#340, #344, #347–#348, #356, #359, #377, #389` (`arch_p2_wave_n.*`, `wave_n_helpers.ts`).
+- **Wave O (`F17-Δ25`, `13 LIVE_WIRED`, `29 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (13): `#417` (`nextRovingTabIndex` trong `AppShell.tsx`), `#428` (`preserveDraftOnHarnessSwitch` trong `Runs.tsx`), `#432` (`AttentionDot` trong `Runs.tsx`), `#446` (`ConfirmDialog` sign-out trong `AppShell.tsx`), `#448` (`formatSearchCountStatus` trong `Runs.tsx`), `#449` (filter pills trong `Runs.tsx`), `#452, #453, #460` (`computeTrendBaseline` trong `FactoryMetrics.tsx`; `computeRingSlices` & `computeRadialBarPercent` trong `System.tsx`), `#466` (`HostRuntimeBadge.tsx` shape marker), `#475` (`groupEventsByDay` trong `EventStream.tsx`), `#490` (`refetchInterval` trong `queryClient.ts`), `#496` (`ServerVaultPanel.tsx` trong `System.tsx`).
+  - `OPT_IN / LIB_READY` (29): `#401–#402, #404, #408, #410, #413–#414, #421, #423, #427, #429, #431, #433–#434, #436–#437, #443, #445, #454, #461, #464, #472, #479–#482, #485–#486, #491` (`wave_o_ui.ts`, `WaveOCharts.tsx`).
+- **Wave P (`F17-Δ26`, `3 LIVE_WIRED`, `42 OPT_IN / LIB_READY`):**
+  - `LIVE_WIRED` (3): `#444` (`billingWordingFor` trong `System.tsx`), `#447` (`slugifyWorkspaceName` trong `Workspaces.tsx` & `WorkspaceApps.tsx`), `#500` (`computeWrappedSummary` trong `Runs.tsx`), kèm `0027_arch_ui_301_500.sql` & `released_schemas_test.go` R7 guard.
+  - `OPT_IN / LIB_READY` (42): `#430` (WSL bridge guard), `#465, #484` (voice/speech), `#492` (email draft slots), `#493` (dashboard HTML sandbox preview), `#495` (WebRTC DataChannel), và các UI helper P2/P3 dự phòng trong `wave_p_ui.ts`.
+
+---
+
+## 4. Tồn đọng hạ tầng bên ngoài (ngoài phạm vi code)
 - OpenAI API key của `node_codex_01` đang hết quota (`Quota exceeded`).
-- NATS local đang dùng `nats://` plaintext nên `F16 run-event tap` chủ động tắt (fail-closed) cho tới khi bật `tls://` + credentials.
+- NATS local dùng `nats://` plaintext nên `F16 run-event tap` chủ động tắt (fail-closed) cho tới khi bật `tls://` + credentials.
 - Các commit local trên `main` chưa được `git push`.

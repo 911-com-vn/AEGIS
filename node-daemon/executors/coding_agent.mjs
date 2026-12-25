@@ -11,8 +11,11 @@
 // docs/architecture/engine-provider-matrix.md and enforced by
 // tests/integration/engine_matrix_test.mjs.
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { engineCommand } from './engine_matrix.mjs';
+import { killProcessGroup } from './acp_flavors.mjs';
+import { buildEscalatingStopSteps, buildGroupKillTargets } from '../arch_p0_wave_k.mjs';
+import { createBoundedOutputDrain } from '../concurrency_wave_h.mjs';
 
 // Build the CLI args for an engine + optional sessionId. Delegates to the
 // canonical matrix so code and docs cannot drift apart.
@@ -28,6 +31,26 @@ export function buildCodingAgentCommand(engine, prompt, sessionId, extra = {}) {
   // CLI last - the fail-closed guarantee lives in tool_policy.mjs.
   if (extra.args && extra.args.length) args.push(...extra.args);
   return { command, args };
+}
+
+/**
+ * Stop a spawned coding-agent process using escalating stop steps and
+ * cross-platform process-group kill targets (Windows taskkill /T /F or POSIX -pid).
+ */
+export function stopCodingAgentProcess(child, { graceMs = 2_000, platform = process.platform, runSync = spawnSync } = {}) {
+  if (!child || child.exitCode !== null) return;
+  const steps = buildEscalatingStopSteps(graceMs);
+  if (platform === 'win32' && Number.isInteger(child.pid) && child.pid > 0) {
+    const targets = buildGroupKillTargets(child.pid, platform);
+    for (const t of targets) {
+      if (t.cmd) {
+        try { runSync(t.cmd, t.args, { stdio: 'ignore', windowsHide: true }); } catch {}
+      }
+    }
+    try { child.kill(); } catch {}
+    return;
+  }
+  killProcessGroup(child, steps[0]?.waitMs ?? graceMs);
 }
 
 /**
@@ -56,14 +79,18 @@ export function runCodingAgent(engine, prompt, onEvent, opts = {}) {
       cwd: opts.cwd || process.cwd(),
       env: { ...process.env, ...(opts.env || {}) },
       stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+      windowsHide: true,
     });
   } catch (e) {
     onEvent({ kind: 'error', error: e.message });
     return null;
   }
+  const errDrain = createBoundedOutputDrain(64 * 1024);
   const read = (stream, tag) => {
     let buf = '';
     stream.on('data', (d) => {
+      if (tag === 'err') errDrain.push(d);
       buf += d.toString('utf8');
       let nl;
       while ((nl = buf.indexOf('\n')) >= 0) {
@@ -77,7 +104,12 @@ export function runCodingAgent(engine, prompt, onEvent, opts = {}) {
   };
   read(child.stdout, 'out');
   read(child.stderr, 'err');
-  child.on('exit', (code) => onEvent({ kind: 'eof', code: code ?? 0 }));
+  child.on('exit', (code) => {
+    const exitCode = code ?? 0;
+    const stderrTail = errDrain.text().trim();
+    onEvent({ kind: 'eof', code: exitCode, ...(exitCode !== 0 && stderrTail ? { stderrTail } : {}) });
+  });
   child.on('error', (e) => onEvent({ kind: 'error', error: e.message }));
+  child.stop = () => stopCodingAgentProcess(child, { graceMs: opts.stopGraceMs ?? 2_000 });
   return child;
 }

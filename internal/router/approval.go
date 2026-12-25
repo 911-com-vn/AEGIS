@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/aegis/aegis/internal/approval"
@@ -33,6 +34,7 @@ type CreateApprovalRequest struct {
 type DecisionRequest struct {
 	Decision string `json:"decision"` // "approve" | "deny"
 	Reason   string `json:"reason,omitempty"`
+	OptionID string `json:"option_id,omitempty"`
 }
 
 // F20ApprovalDeps is set by the gateway when F20 is wired. It enables the
@@ -93,9 +95,7 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 		if err := store.Create(c.Context(), a); err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		if ledger != nil {
-			_, _ = ledger.Append(c.Context(), auditEventFor(a, "approval.create", a.PrincipalID))
-		}
+		maybeAutoApproveAndNotifyCard(c.Context(), store, ledger, &a)
 		return c.Status(fiber.StatusCreated).JSON(a)
 	})
 
@@ -135,7 +135,7 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 		}
 		// F6 S7: agent principal cannot approve risk ≥ write.shared
 		// unless the bearer carries `agent.approve.write.shared`.
-		if req.Decision == "approve" && isAgentApprover(c, a) && !hasAgentApproveFlag(c) && a.RiskClass >= capability.RiskWriteShared {
+		if req.Decision == "approve" && isAgentApprover(c, a) && !hasAgentApproveFlag(c) && RiskRank(a.RiskClass) >= RiskRank(capability.RiskWriteShared) {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "S7: agent cannot approve risk >= write.shared"})
 		}
 		var action string
@@ -172,8 +172,17 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 		if err := applyApprovalUpdate(c, store, a, before, F20ApprovalDeps); err != nil {
 			return approvalUpdateErr(c, err)
 		}
-		// F4 design D4: rejection propagates as run.cancel via F7 NATS subject.
-		if action == "approval.deny" && a.RunID != "" {
+		if ApprovalCardHook != nil {
+			ApprovalCardHook(c.Context(), a, "resolved")
+		}
+		if PermissionReplyHook != nil && strings.HasPrefix(a.Action, "acp.permission:") {
+			if perr := PermissionReplyHook(c.Context(), a, req.Decision, req.OptionID, decidedBy); perr != nil {
+				log.Printf("router: permission reply %s: %v", a.ID, perr)
+			}
+		}
+		// F4 design D4: rejection propagates as run.cancel via F7 NATS subject
+		// (except acp.permission:* where the daemon handles option outcome).
+		if action == "approval.deny" && a.RunID != "" && !strings.HasPrefix(a.Action, "acp.permission:") {
 			_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
 		}
 		return c.JSON(a)
@@ -198,6 +207,14 @@ type approvalUpdateWithHook interface {
 }
 
 var errF20HookFailed = errors.New("f20 decision hook failed")
+
+// ApprovalCardHook is notified when an approval is created ("open") or decided
+// ("resolved") so persistent approval card state tracks real broker events.
+var ApprovalCardHook func(ctx context.Context, a capability.Approval, state string)
+
+// PermissionReplyHook publishes cross-process ACP onPermission decisions back
+// to the waiting node daemon over NATS (§4.3).
+var PermissionReplyHook func(ctx context.Context, a capability.Approval, decision, optionID, decidedBy string) error
 
 // applyApprovalUpdate persists the decision and runs the F20 improvement hook
 // fail-closed (F20-F3). Stores implementing UpdateWithHook run the CAS update
@@ -261,6 +278,45 @@ func auditEventFor(a capability.Approval, action, principalID string) audit.Even
 		Action:      action,
 		Outcome:     "ok",
 		ApprovalID:  a.ID,
+	}
+}
+
+// RiskRank returns an ordinal severity rank for RiskClass, failing closed (99)
+// on unknown values so lexicographical string ordering never inverts risk gates.
+func RiskRank(rc capability.RiskClass) int {
+	switch rc {
+	case capability.RiskRead:
+		return 1
+	case capability.RiskWriteLocal:
+		return 2
+	case capability.RiskWriteShared:
+		return 3
+	case capability.RiskDestructive:
+		return 4
+	default:
+		return 99
+	}
+}
+
+func maybeAutoApproveAndNotifyCard(ctx context.Context, store ApprovalStore, ledger audit.Ledger, a *capability.Approval) {
+	if a == nil {
+		return
+	}
+	cardState := "open"
+	auditAction := "approval.create"
+	if ApprovalAutoPolicyHook != nil && RiskRank(a.RiskClass) < RiskRank(capability.RiskWriteShared) && ApprovalAutoPolicyHook(ctx, a.PrincipalID, a.RiskClass) {
+		if err := a.Approve("system:auto-policy", "agent auto-approve policy", ctx); err == nil {
+			if err := store.Update(ctx, *a); err == nil {
+				cardState = "resolved"
+				auditAction = "approval.auto_approve"
+			}
+		}
+	}
+	if ledger != nil {
+		_, _ = ledger.Append(ctx, auditEventFor(*a, auditAction, a.PrincipalID))
+	}
+	if ApprovalCardHook != nil {
+		ApprovalCardHook(ctx, *a, cardState)
 	}
 }
 
@@ -386,9 +442,7 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 		if err := store.Create(c.Context(), a); err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		if ledger != nil {
-			_, _ = ledger.Append(c.Context(), auditEventFor(a, "approval.create", a.PrincipalID))
-		}
+		maybeAutoApproveAndNotifyCard(c.Context(), store, ledger, &a)
 		// F5: fan-out notification (non-blocking — failure is logged).
 		if notifier != nil {
 			evtBody, _ := json.Marshal(map[string]any{
@@ -445,7 +499,7 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 		}
 		// F6 S7: agent principal cannot approve risk ≥ write.shared
 		// unless the bearer carries `agent.approve.write.shared`.
-		if req.Decision == "approve" && isAgentApprover(c, a) && !hasAgentApproveFlag(c) && a.RiskClass >= capability.RiskWriteShared {
+		if req.Decision == "approve" && isAgentApprover(c, a) && !hasAgentApproveFlag(c) && RiskRank(a.RiskClass) >= RiskRank(capability.RiskWriteShared) {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "S7: agent cannot approve risk >= write.shared"})
 		}
 		var action string
@@ -492,7 +546,15 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 		if err := applyApprovalUpdate(c, store, a, before, F20ApprovalDeps); err != nil {
 			return approvalUpdateErr(c, err)
 		}
-		if action == "approval.deny" && a.RunID != "" {
+		if ApprovalCardHook != nil {
+			ApprovalCardHook(c.Context(), a, "resolved")
+		}
+		if PermissionReplyHook != nil && strings.HasPrefix(a.Action, "acp.permission:") {
+			if perr := PermissionReplyHook(c.Context(), a, req.Decision, req.OptionID, decidedBy); perr != nil {
+				log.Printf("router: permission reply %s: %v", a.ID, perr)
+			}
+		}
+		if action == "approval.deny" && a.RunID != "" && !strings.HasPrefix(a.Action, "acp.permission:") {
 			_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
 		}
 		return c.JSON(a)
@@ -586,10 +648,6 @@ func RegisterApprovalRoutesUI(app *fiber.App, store ApprovalStore) {
 			_ = a.Approve(principal.ID, reason, c.Context())
 		} else {
 			_ = a.Deny(principal.ID, reason, c.Context())
-			// F4 design D4: rejection propagates as run.cancel via F7 NATS subject.
-			if a.RunID != "" {
-				_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
-			}
 		}
 		// P1-C4: persist the UI-side decision too (fail-closed on conflict).
 		if err := store.Update(c.Context(), a); err != nil {
@@ -597,6 +655,19 @@ func RegisterApprovalRoutesUI(app *fiber.App, store ApprovalStore) {
 				return c.Redirect().To("/admin/approvals?err=conflict")
 			}
 			return c.Redirect().To("/admin/approvals?err=persist")
+		}
+		if ApprovalCardHook != nil {
+			ApprovalCardHook(c.Context(), a, "resolved")
+		}
+		if PermissionReplyHook != nil && strings.HasPrefix(a.Action, "acp.permission:") {
+			if perr := PermissionReplyHook(c.Context(), a, decision, "", principal.ID); perr != nil {
+				log.Printf("router: permission reply %s: %v", a.ID, perr)
+			}
+		}
+		// F4 design D4: rejection propagates as run.cancel via F7 NATS subject
+		// (except acp.permission:* where the daemon handles option outcome).
+		if decision != "approve" && a.RunID != "" && !strings.HasPrefix(a.Action, "acp.permission:") {
+			_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
 		}
 		return c.Redirect().To("/admin/approvals")
 	})

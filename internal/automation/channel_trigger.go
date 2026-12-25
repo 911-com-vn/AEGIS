@@ -82,3 +82,23 @@ func containsCI(list []string, target string) bool {
 	}
 	return false
 }
+
+// EvaluateChannelIntake combines anti-loop suppression (#68), trigger matching
+// (Δ5 #13), channel scope isolation (#199), and asker prompt framing (#64).
+func EvaluateChannelIntake(workspaceID string, rule ChannelTriggerRule, ev ChannelEvent, botActorID string, seenDeliveryIDs map[string]bool, deliveryID string) (allowed bool, scopeKey, askerPrompt string, needsApproval bool) {
+	if IsSelfTriggeredEvent(botActorID, ev.Sender, seenDeliveryIDs, deliveryID) {
+		return false, "", "", false
+	}
+	if !MatchesChannelTrigger(rule, ev) {
+		return false, "", "", false
+	}
+	scopeKey = ChannelHistoryScopeKey(workspaceID, ev.Channel, ev.SubChan)
+	needsApproval = rule.RequireConfirm || RequiresExternalApproval(ev)
+	askerPrompt = FormatConnectorAskerContext(AskerContext{
+		Channel:   ev.Channel,
+		Place:     ev.SubChan,
+		SenderID:  ev.Sender,
+		CanMutate: !needsApproval,
+	})
+	return true, scopeKey, askerPrompt, needsApproval
+}

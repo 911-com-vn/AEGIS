@@ -155,9 +155,12 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(fiber.StatusBadRequest).SendString(`{"error":"invalid body"}`)
 		}
-		// F17-Δ4 #2: reject suspended callers (or target principals) at intake.
+		// F17-Δ4 #2 + Δ7 #38: reject suspended callers and revoked sessions at intake.
 		if p, ok := auth.PrincipalFrom(c); ok && IsPrincipalSuspended(p.ID) {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "principal_suspended"})
+		}
+		if sid := strings.TrimSpace(c.Get("X-Session-Id")); sid != "" && IsSessionRevoked(sid) {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "session_revoked"})
 		}
 		if body.PrincipalID != "" && IsPrincipalSuspended(body.PrincipalID) {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "principal_suspended"})
@@ -283,6 +286,33 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 			if task.DeptID == "" {
 				task.DeptID = auth.DeptFromGroups(p.Groups)
 			}
+			if task.Context == nil {
+				task.Context = map[string]any{}
+			}
+			if _, exists := task.Context["origin_kind"]; !exists {
+				task.Context["origin_kind"] = string(p.Kind)
+			}
+			// F17-Δ20 #288 + Δ24 #397: record write attribution & structured title.
+			attr := cluster.WriteAttribution{
+				PrincipalID: p.ID,
+				ClientID:    c.Get("X-Client-Id"),
+				Action:      "run.dispatch",
+				At:          time.Now().UTC(),
+			}
+			task.Context["write_attribution"] = attr.PrincipalID + ":" + attr.Action
+			if title := cluster.SuggestStructuredTitle(body.Prompt, 48); title != "" {
+				task.Context["structured_title"] = title
+			}
+		}
+		if DispatchMCPServersHook != nil {
+			if mcpServers := DispatchMCPServersHook(body.Engine); len(mcpServers) > 0 {
+				if task.Context == nil {
+					task.Context = map[string]any{}
+				}
+				if _, exists := task.Context["mcp_servers"]; !exists {
+					task.Context["mcp_servers"] = mcpServers
+				}
+			}
 		}
 		if sched == nil {
 			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"scheduler not configured"}`)
@@ -300,13 +330,86 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 	})
 
 	// GET /api/v1/runs — list every run the gateway knows about, newest first.
-	// Used by the admin console Runs screen. Fields returned match the SPA's
-	// RunSummary type: id, workspace_id, status (mapped to the SPA enum),
-	// lane, prompt_preview, created_at. The NATS consumer keeps the
-	// RunStore current as run events arrive, so this endpoint reflects the
-	// latest state of every run the gateway has dispatched or observed.
+	// Used by the admin console Runs screen. Supports optional ?limit=&offset=
+	// or ?cursor= pagination (F17-Δ10 #75) while preserving default full list.
 	api.Get("/runs", func(c fiber.Ctx) error {
-		return c.JSON(fiber.Map{"items": listRunSummaries(runs, approvalDeps)})
+		limitRaw := strings.TrimSpace(c.Query("limit"))
+		offsetRaw := strings.TrimSpace(c.Query("offset"))
+		cursorRaw := strings.TrimSpace(c.Query("cursor"))
+		if limitRaw == "" && offsetRaw == "" && cursorRaw == "" {
+			return c.JSON(fiber.Map{"items": listRunSummaries(runs, approvalDeps)})
+		}
+		store := runs
+		if approvalDeps != nil && approvalDeps.RunStore != nil {
+			store = approvalDeps.RunStore
+		}
+		var all []cluster.RunRecord
+		if store != nil {
+			all, _ = store.ListAll()
+		}
+		offset := 0
+		if offsetRaw != "" {
+			offset, _ = strconv.Atoi(offsetRaw)
+		} else if cursorRaw != "" {
+			offset, _ = strconv.Atoi(cursorRaw)
+		}
+		limit, _ := strconv.Atoi(limitRaw)
+		page := cluster.PageRunRecords(all, offset, limit)
+		items := make([]fiber.Map, 0, len(page.Items))
+		for _, rec := range page.Items {
+			items = append(items, runSummaryMap(rec))
+		}
+		resp := fiber.Map{
+			"items":  items,
+			"total":  page.Total,
+			"offset": page.Offset,
+			"limit":  page.Limit,
+		}
+		if page.Offset+len(page.Items) < page.Total {
+			resp["next_cursor"] = strconv.Itoa(page.Offset + len(page.Items))
+		}
+		return c.JSON(resp)
+	})
+
+	// GET /api/v1/runs/search — bounded keyword search over runs (F17-Δ10 #74).
+	// Registered BEFORE /runs/:id so "search" is never shadowed by :id.
+	api.Get("/runs/search", func(c fiber.Ctx) error {
+		q := strings.TrimSpace(c.Query("q"))
+		limit, _ := strconv.Atoi(c.Query("limit", "20"))
+		offset, _ := strconv.Atoi(c.Query("offset", "0"))
+		if offset < 0 {
+			offset = 0
+		}
+		store := runs
+		if approvalDeps != nil && approvalDeps.RunStore != nil {
+			store = approvalDeps.RunStore
+		}
+		var all []cluster.RunRecord
+		if store != nil {
+			all, _ = store.ListAll()
+		}
+		docs := make([]knowledge.SessionDoc, 0, len(all))
+		byID := make(map[string]cluster.RunRecord, len(all))
+		for _, rec := range all {
+			byID[rec.RunID] = rec
+			docs = append(docs, knowledge.SessionDoc{
+				SessionID: rec.RunID,
+				Title:     rec.RunID + " " + rec.WorkspaceID + " " + rec.Lane + " " + rec.Status,
+				Body:      rec.PromptPreview,
+			})
+		}
+		hits := knowledge.SearchSessionDocs(docs, q, offset, limit)
+		items := make([]fiber.Map, 0, len(hits))
+		for _, h := range hits {
+			if rec, ok := byID[h.SessionID]; ok {
+				items = append(items, runSummaryMap(rec))
+			}
+		}
+		return c.JSON(fiber.Map{
+			"items": items,
+			"query": q,
+			"total": len(hits),
+		})
 	})
 
 	api.Get("/audit", authz.RequireAdminFlag, func(c fiber.Ctx) error {
@@ -545,6 +648,21 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 	console.Mount(app, "/admin")
 }
 
+func runSummaryMap(rec cluster.RunRecord) fiber.Map {
+	ts := rec.UpdatedAt
+	if ts.IsZero() {
+		ts = rec.CreatedAt
+	}
+	return fiber.Map{
+		"id":             rec.RunID,
+		"workspace_id":   rec.WorkspaceID,
+		"status":         runStatusToSPA(rec.Status),
+		"lane":           rec.Lane,
+		"prompt_preview": rec.PromptPreview,
+		"created_at":     ts.UTC().Format(time.RFC3339Nano),
+	}
+}
+
 func listRunSummaries(runs cluster.RunStore, approvalDeps *ApprovalDeps) []fiber.Map {
 	items := []fiber.Map{}
 	store := runs
@@ -556,14 +674,7 @@ func listRunSummaries(runs cluster.RunStore, approvalDeps *ApprovalDeps) []fiber
 	}
 	if recs, err := store.ListAll(); err == nil {
 		for _, rec := range recs {
-			items = append(items, fiber.Map{
-				"id":             rec.RunID,
-				"workspace_id":   rec.WorkspaceID,
-				"status":         runStatusToSPA(rec.Status),
-				"lane":           rec.Lane,
-				"prompt_preview": rec.PromptPreview,
-				"created_at":     rec.UpdatedAt.UTC().Format(time.RFC3339Nano),
-			})
+			items = append(items, runSummaryMap(rec))
 		}
 	}
 	return items

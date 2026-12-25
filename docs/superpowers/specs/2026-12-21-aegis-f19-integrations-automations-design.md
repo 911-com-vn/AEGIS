@@ -1,7 +1,7 @@
 # F19 — Integrations + Automations (event-driven) + Factory endpoints/MCP
 
 > **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-23.2` · **Impl-Rev:** `2026-12-23.2 (v1 + Δ1/Δ2)` · **Phase:** F19
-> **✅ Deltas đã implement (2026-12-23):** `F19-Δ1` (Automation DX `D19.11`) · `F19-Δ2` (Safe Import/Clone Unpublished `D19.12`) — migration additive `0022_f17_f20_zite_deltas.sql`, không sửa `0020` đã ship (R7). Xem `docs/runbooks/F17-F20-deltas-handoff.md`.
+> **✅ Deltas đã implement (2026-12-23 · Pending Deltas: none):** `F19-Δ1` (Automation DX `D19.11`) · `F19-Δ2` (Safe Import/Clone Unpublished `D19.12`) — migration additive `0022_f17_f20_zite_deltas.sql`, không sửa `0020` đã ship (R7). Xem `docs/runbooks/F17-F20-deltas-handoff.md`.
 > **Contract anchor:** [spec index](./2026-12-21-aegis-software-factory-spec-index.md) — D1–D7, §3; direction: [aegis-software-factory-direction.md](../../architecture/aegis-software-factory-direction.md)
 > **Phụ thuộc:** F15 (`0016`), F16 (`0017`), F17 (`0018`), F13 (`0015`); F20 dùng lại PR event của F19
 > **Migration:** `db/migrations/0020_automation_triggers.sql` (up-only, một transaction; **không sửa** `0015_automations.sql` — R7)

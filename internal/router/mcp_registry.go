@@ -45,13 +45,23 @@ type EngineMCPConfig struct {
 
 // MCPServerRegistry stores workspace MCP server definitions as SSOT.
 type MCPServerRegistry struct {
-	mu      sync.RWMutex
-	servers map[string]MCPServerSpec
+	mu       sync.RWMutex
+	servers  map[string]MCPServerSpec
+	onUpsert func(MCPServerSpec) error
+	onDelete func(string) error
 }
 
 // NewMCPServerRegistry creates an empty registry.
 func NewMCPServerRegistry() *MCPServerRegistry {
 	return &MCPServerRegistry{servers: map[string]MCPServerSpec{}}
+}
+
+// SetPersistence attaches optional persistence callbacks (e.g. Postgres 0024).
+func (r *MCPServerRegistry) SetPersistence(onUpsert func(MCPServerSpec) error, onDelete func(string) error) {
+	r.mu.Lock()
+	r.onUpsert = onUpsert
+	r.onDelete = onDelete
+	r.mu.Unlock()
 }
 
 // Upsert validates and stores an MCP server specification.
@@ -87,18 +97,27 @@ func (r *MCPServerRegistry) Upsert(spec MCPServerSpec) error {
 
 	r.mu.Lock()
 	r.servers[name] = spec
+	cb := r.onUpsert
 	r.mu.Unlock()
+	if cb != nil {
+		return cb(spec)
+	}
 	return nil
 }
 
 // Delete removes a server by name.
 func (r *MCPServerRegistry) Delete(name string) bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if _, ok := r.servers[name]; !ok {
+		r.mu.Unlock()
 		return false
 	}
 	delete(r.servers, name)
+	cb := r.onDelete
+	r.mu.Unlock()
+	if cb != nil {
+		_ = cb(name)
+	}
 	return true
 }
 

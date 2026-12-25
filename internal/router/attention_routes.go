@@ -3,14 +3,35 @@ package router
 import (
 	"context"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/factory/worker"
 	"github.com/gofiber/fiber/v3"
 )
 
 const maxAttentionItems = 50
+
+var (
+	bgWaitMu sync.RWMutex
+	bgWaits  = map[string]worker.BackgroundWait{}
+)
+
+// RecordBackgroundWait registers or clears a background command wait descriptor (#196).
+func RecordBackgroundWait(w worker.BackgroundWait) {
+	bgWaitMu.Lock()
+	defer bgWaitMu.Unlock()
+	if w.RunID == "" {
+		return
+	}
+	if w.Reason == "" {
+		delete(bgWaits, w.RunID)
+		return
+	}
+	bgWaits[w.RunID] = w
+}
 
 // AttentionApprovalLister lists pending approvals for the unified Attention Queue.
 type AttentionApprovalLister interface {
@@ -80,6 +101,19 @@ func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister
 				}
 			}
 		}
+
+		bgWaitMu.RLock()
+		for _, bw := range bgWaits {
+			items = append(items, AttentionItem{
+				ID:         "bgwait:" + bw.RunID,
+				Kind:       "background_wait",
+				Title:      bw.Command,
+				Summary:    bw.Reason,
+				TargetHref: "/admin/runs/" + bw.RunID,
+				OccurredAt: time.Now().UTC(),
+			})
+		}
+		bgWaitMu.RUnlock()
 
 		sort.Slice(items, func(i, j int) bool {
 			return items[i].OccurredAt.After(items[j].OccurredAt)

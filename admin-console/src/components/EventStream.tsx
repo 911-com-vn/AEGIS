@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { EventDedup } from '~/lib/event-dedup';
+import { createStatusTransactionQueue } from '~/lib/status_transaction';
+import { isGroupedWithPrevious, paneSurfacePolarity } from '~/lib/ui_ux_wave_b';
+import { extractLinkAndFileRefs } from '~/lib/wave_f_primitives';
+import { isSafeVisualCardHTML } from '~/lib/visual_card';
+import { groupEventsByDay } from '~/lib/wave_o_ui';
 import { detectTextDirection } from '~/lib/wave_g_ui';
+import { parseChatChartSpec } from '~/components/charts/WaveGCharts';
 
 export interface SSEEvent {
   seq?: number;
@@ -121,10 +127,23 @@ export function EventStream({ url, onEvent }: EventStreamProps) {
   // hub tail (R2), so duplicate events must not render twice.
   const dedupRef = useRef(new EventDedup());
 
+  const onEventRef = useRef(onEvent);
+  onEventRef.current = onEvent;
+
   useEffect(() => {
     eventsRef.current = [];
     dedupRef.current = new EventDedup();
     setTick((n) => n + 1);
+
+    const txQueue = createStatusTransactionQueue<SSEEvent>((batch) => {
+      if (batch.length === 0) return;
+      eventsRef.current.push(...batch);
+      if (eventsRef.current.length > MAX) eventsRef.current = eventsRef.current.slice(-MAX);
+      setTick((n) => n + 1);
+      for (const item of batch) {
+        onEventRef.current?.(item);
+      }
+    }, 16);
 
     const es = new EventSource(url);
     // The gateway frames every event with an `event:` line (`auth_probe`,
@@ -146,10 +165,11 @@ export function EventStream({ url, onEvent }: EventStreamProps) {
         })) {
           return;
         }
-        eventsRef.current.push(normalized);
-        if (eventsRef.current.length > MAX) eventsRef.current = eventsRef.current.slice(-MAX);
-        setTick((n) => n + 1);
-        onEvent?.(normalized);
+        txQueue.push(normalized);
+        // Flush low-volume streams immediately; coalesce high-rate bursts over 16ms.
+        if (eventsRef.current.length < 20) {
+          txQueue.flush();
+        }
       } catch {
         // ignore non-JSON keepalives
       }
@@ -158,8 +178,11 @@ export function EventStream({ url, onEvent }: EventStreamProps) {
     es.onerror = () => {
       // EventSource auto-reconnects natively.
     };
-    return () => es.close();
-  }, [url, onEvent]);
+    return () => {
+      txQueue.flush();
+      es.close();
+    };
+  }, [url]);
 
 // F17-Δ22 #474: Group consecutive same-type noisy events (activity-group-timeline).
 function groupConsecutiveEvents(events: SSEEvent[]): Array<{ kind: 'single'; event: SSEEvent; idx: number } | { kind: 'group'; type: string; events: SSEEvent[]; startIdx: number }> {
@@ -183,13 +206,19 @@ function groupConsecutiveEvents(events: SSEEvent[]): Array<{ kind: 'single'; eve
 }
 
   const grouped = groupConsecutiveEvents(eventsRef.current);
+  const dayBuckets = groupEventsByDay(eventsRef.current);
+  const multiDay = Object.keys(dayBuckets).length > 1;
+  const polarity = paneSurfacePolarity(248, 250, 252);
 
   return (
-    <div className="rounded-md border border-border bg-muted/30 p-3 text-xs font-mono h-[28rem] overflow-y-auto">
+    <div
+      data-polarity={polarity}
+      className="rounded-md border border-border bg-muted/30 p-3 text-xs font-mono h-[28rem] overflow-y-auto"
+    >
       {grouped.length === 0 ? (
         <p className="text-muted-foreground">Waiting for events…</p>
       ) : (
-        grouped.map((g) => {
+        grouped.map((g, gIdx) => {
           if (g.kind === 'group' && g.events.length >= 3) {
             return (
               <details key={`grp-${g.startIdx}`} className="border-b border-border/40 py-1.5">
@@ -209,18 +238,90 @@ function groupConsecutiveEvents(events: SSEEvent[]): Array<{ kind: 'single'; eve
             );
           }
           const list = g.kind === 'single' ? [g.event] : g.events;
-          return list.map((e, j) => (
-            <div key={e.seq ?? `${g.kind === 'single' ? g.idx : g.startIdx}-${j}`} className="border-b border-border/40 py-1.5">
-              <span className="text-muted-foreground">{formatTime(e)}</span>{' '}
-              <span className="font-semibold text-foreground">{e.type}</span>
-              <pre
-                dir={detectTextDirection(renderEventBody(e))}
-                className="ml-4 whitespace-pre-wrap break-words text-muted-foreground"
+          return list.map((e, j) => {
+            const flatIdx = g.kind === 'single' ? g.idx : g.startIdx + j;
+            const prevEv = flatIdx > 0 ? eventsRef.current[flatIdx - 1] : undefined;
+            const groupedTurn = isGroupedWithPrevious(
+              prevEv as { sender?: string; turn_id?: string } | undefined,
+              e as { sender?: string; turn_id?: string },
+            );
+            const curDay = e.ts ? e.ts.slice(0, 10) : '';
+            const prevDay = prevEv?.ts ? prevEv.ts.slice(0, 10) : '';
+            const showDayHeader = multiDay && curDay && curDay !== prevDay && curDay !== 'unknown';
+            const bodyText = renderEventBody(e);
+            const refs = extractLinkAndFileRefs(bodyText);
+            const chartSpec = parseChatChartSpec((e as { chart?: unknown }).chart);
+            const cardHtml = typeof (e as { visual_card_html?: unknown }).visual_card_html === 'string'
+              ? ((e as { visual_card_html?: string }).visual_card_html ?? '')
+              : '';
+            return (
+              <div
+                key={e.seq ?? `${gIdx}-${j}`}
+                className={groupedTurn ? 'py-1 pl-2 border-l-2 border-primary/30' : 'border-b border-border/40 py-1.5'}
               >
-                {renderEventBody(e)}
-              </pre>
-            </div>
-          ));
+                {showDayHeader ? (
+                  <div className="text-[10px] uppercase tracking-wider text-muted-foreground py-1">
+                    {curDay}
+                  </div>
+                ) : null}
+                {!groupedTurn ? (
+                  <>
+                    <span className="text-muted-foreground">{formatTime(e)}</span>{' '}
+                    <span className="font-semibold text-foreground">{e.type}</span>
+                  </>
+                ) : null}
+                <pre
+                  dir={detectTextDirection(bodyText)}
+                  className="ml-4 whitespace-pre-wrap break-words text-muted-foreground"
+                >
+                  {bodyText}
+                </pre>
+                {cardHtml ? (
+                  isSafeVisualCardHTML(cardHtml) ? (
+                    <div
+                      data-slot="visual-card"
+                      className="ml-4 mt-1 rounded border border-border bg-background p-2 text-foreground"
+                      dangerouslySetInnerHTML={{ __html: cardHtml }}
+                    />
+                  ) : (
+                    <span className="ml-4 text-[10px] text-destructive">Blocked unsafe visual card HTML</span>
+                  )
+                ) : null}
+                {chartSpec ? (
+                  <div data-slot="chat-chart" className="ml-4 mt-1 rounded border border-border bg-background p-2">
+                    {chartSpec.title ? <div className="text-[11px] font-semibold mb-1">{chartSpec.title}</div> : null}
+                    <div className="space-y-1">
+                      {chartSpec.labels.map((lbl, idx) => {
+                        const maxVal = Math.max(...chartSpec.values, 1);
+                        const pct = Math.max(2, Math.round((chartSpec.values[idx] / maxVal) * 100));
+                        return (
+                          <div key={`${lbl}-${idx}`} className="flex items-center gap-2 text-[10px]">
+                            <span className="w-20 truncate">{lbl}</span>
+                            <div className="flex-1 h-2 bg-muted rounded overflow-hidden">
+                              <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
+                            </div>
+                            <span>{chartSpec.values[idx]}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+                {refs.length > 0 ? (
+                  <div className="ml-4 mt-1 flex flex-wrap gap-1">
+                    {refs.slice(0, 4).map((r, rIdx) => (
+                      <span
+                        key={`${r.kind}-${rIdx}`}
+                        className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                      >
+                        {r.kind}: {r.value}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            );
+          });
         })
       )}
     </div>

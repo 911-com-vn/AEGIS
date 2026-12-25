@@ -71,3 +71,12 @@ export function formatCleanupBytes(bytes: number): string {
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${bytes} B`;
 }
+
+// #428: Preserve unsent prompt draft when switching agent harness/engine.
+export function preserveDraftOnHarnessSwitch(
+  draft: string,
+  _prevEngine: string,
+  _nextEngine: string,
+): string {
+  return draft;
+}

@@ -5,6 +5,11 @@
 // Gives operators and F20 metrics actionable failure categories instead of
 // conflating billing/quota limits or noisy OTel export errors with agent bugs.
 
+import { translateNetworkError } from './concurrency_wave_i.mjs';
+import { formatErrorChain } from './arch_p1_wave_m.mjs';
+
+export { translateNetworkError, formatErrorChain };
+
 /**
  * True when a log line originates from OpenTelemetry / telemetry export
  * infrastructure rather than the agent or its provider.
@@ -25,14 +30,27 @@ export function isMcpSubsystemDiagnostic(message) {
 }
 
 /**
- * Classify a failure/error string into a structured diagnostic object.
+ * Classify a failure/error string (or Error with cause chain) into a structured
+ * diagnostic object.
  *
- * @param {string} message
- * @returns {{category: string, retryable: boolean, summary: string}}
+ * @param {string|Error} message
+ * @returns {{category: string, retryable: boolean, summary: string, networkHint?: string}}
  */
 export function classifyProviderError(message) {
-  const text = String(message ?? '').trim();
+  const errObj = message && typeof message === 'object' ? message : null;
+  const text = errObj ? formatErrorChain(errObj).trim() : String(message ?? '').trim();
   if (!text) return { category: 'unknown', retryable: false, summary: 'empty error' };
+
+  let chainCode = '';
+  for (let cur = errObj, depth = 0; cur && depth < 4; cur = cur.cause, depth += 1) {
+    if (typeof cur.code === 'string' && cur.code.trim()) {
+      chainCode = cur.code.trim().toUpperCase();
+      break;
+    }
+  }
+  const codeMatch = /\b(ECONNRESET|ETIMEDOUT|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|CERT_[A-Z_]+)\b/i.exec(text);
+  const netCode = chainCode || (codeMatch ? codeMatch[1].toUpperCase() : '');
+  const withNetHint = (diag) => (netCode ? { ...diag, networkHint: translateNetworkError(netCode) } : diag);
 
   if (isTelemetryExportDiagnostic(text)) {
     return { category: 'telemetry_noise', retryable: false, summary: 'telemetry export error (non-fatal to agent)' };
@@ -81,9 +99,12 @@ export function classifyProviderError(message) {
   }
 
   // Transient network / server failures
-  if (/\bECONNREFUSED\b|\bECONNRESET\b|\bENOTFOUND\b|\bETIMEDOUT\b|\bEAI_AGAIN\b|\btls handshake timeout\b|\bUNAVAILABLE\b|\bDEADLINE_EXCEEDED\b|\b(?:HTTP|status|code)\W{0,4}50[0-4]\b/i.test(text)) {
-    return { category: 'network', retryable: true, summary: 'transient provider network or 5xx error' };
+  if (
+    /\bECONNREFUSED\b|\bECONNRESET\b|\bENOTFOUND\b|\bETIMEDOUT\b|\bEAI_AGAIN\b|\btls handshake timeout\b|\bUNAVAILABLE\b|\bDEADLINE_EXCEEDED\b|\b(?:HTTP|status|code)\W{0,4}50[0-4]\b/i.test(text) ||
+    /^(ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN)$/.test(netCode)
+  ) {
+    return withNetHint({ category: 'network', retryable: true, summary: 'transient provider network or 5xx error' });
   }
 
-  return { category: 'unknown', retryable: false, summary: text.slice(0, 140) };
+  return withNetHint({ category: 'unknown', retryable: false, summary: text.slice(0, 140) });
 }

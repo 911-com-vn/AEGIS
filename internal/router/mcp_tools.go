@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/factory/definition"
@@ -145,6 +146,9 @@ func RegisterMCPToolRoutesWithPolicy(app *fiber.App, idp auth.IdentityProvider, 
 		if !ok {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
 		}
+		if MCPAccessCheckHook != nil && !MCPAccessCheckHook(c.Context(), p.ID, name) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "mcp_access_denied", "tool": name})
+		}
 		if gate != nil {
 			allowed, status, body := gate.Wrap(name, args)
 			if !allowed {
@@ -171,6 +175,12 @@ func RegisterMCPToolRoutesWithPolicy(app *fiber.App, idp auth.IdentityProvider, 
 				status = fiber.StatusUnprocessableEntity
 			}
 			return c.Status(status).JSON(fiber.Map{"error": code})
+		}
+		// F17-Δ9 #54: Compact GitHub PR/issue MCP results before context injection.
+		if strings.Contains(strings.ToLower(name), "github") {
+			if m, ok := out.(map[string]any); ok {
+				out = CompactGitHubItem(m)
+			}
 		}
 		// S8 — agent-facing serialization when the consumer is an agent.
 		wrapped, err := stream.SendAsAgent(out, true)

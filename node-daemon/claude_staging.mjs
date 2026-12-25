@@ -17,11 +17,14 @@
 // container runs `node /app/agent-run.mjs` once and exits. A new dispatch is
 // the restart.
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, chmodSync, accessSync, constants as fsConstants } from 'node:fs';
+import { readFileSync, mkdirSync, existsSync, statSync, chmodSync, accessSync, constants as fsConstants } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { planDispatch } from './interceptors/select.mjs';
 import { dockerMountList } from './docker_path.mjs';
+import { worktreeEnvPaths } from './worktree.mjs';
+import { writeAtomicJson } from './atomic_json.mjs';
+import { windowsUserOnlyAclCommand } from './arch_p0_wave_k.mjs';
 
 /** Host Claude home (default ~/.claude); overridable for tests. */
 export function hostClaudeHome(env = process.env) {
@@ -35,7 +38,15 @@ export function hostClaudeJson(env = process.env) {
 
 /** Staging dir mounted read-only into the container. */
 export function stageDir(env = process.env) {
-  return env.AEGIS_CLAUDE_STAGE || '/tmp/aegis-claude';
+  if (env.AEGIS_CLAUDE_STAGE) return env.AEGIS_CLAUDE_STAGE;
+  if ((env.AEGIS_WORKTREE_ISOLATE === '1' || env.AEGIS_WORKTREE_ISOLATE === 'true') && env.AEGIS_WORKTREE_PATH) {
+    return worktreeEnvPaths({
+      worktreePath: env.AEGIS_WORKTREE_PATH,
+      nodeId: env.AEGIS_NODE_ID || 'default',
+      baseStateDir: env.AEGIS_WORKTREE_STATE_DIR,
+    }).stageDir;
+  }
+  return '/tmp/aegis-claude';
 }
 
 /**
@@ -133,7 +144,7 @@ export function syncClaudeStaging(opts = {}) {
     const doc = JSON.parse(readFileSync(claudeJsonPath, 'utf8'));
     mcpSource = doc.mcpServers || {};
     doc.mcpServers = mergedMcpServers(mcpSource, extra);
-    writeFileSync(join(stage, 'claude.json'), JSON.stringify(doc, null, 2), { mode: 0o644 });
+    writeAtomicJson(join(stage, 'claude.json'), doc, { mode: 0o644 });
   }
 
   // 2. settings.json — host settings + the full container MCP catalog, so
@@ -162,7 +173,7 @@ export function syncClaudeStaging(opts = {}) {
   if (hooksStaged) {
     staged = mergeClaudeHooks(staged, { cliPath: opts.hookCliPath });
   }
-  writeFileSync(join(stage, 'settings.json'), JSON.stringify(staged, null, 2), { mode: 0o644 });
+  writeAtomicJson(join(stage, 'settings.json'), staged, { mode: 0o644 });
 
   const mount = dockerMountList([
     `${home}:/home/agent/.claude:ro`,
@@ -210,7 +221,8 @@ export function verifyStagingReadability(opts = {}) {
         problems.push(`${what}: ${path} (mode ${(st.mode & 0o777).toString(8)})`);
       }
     } catch (err) {
-      problems.push(`${what}: ${path} — ${err.code ?? err.message}`);
+      const hint = platform === 'win32' ? ` (run: ${windowsUserOnlyAclCommand(path)})` : '';
+      problems.push(`${what}: ${path} — ${err.code ?? err.message}${hint}`);
     }
   };
 

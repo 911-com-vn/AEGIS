@@ -58,6 +58,9 @@ type App struct {
 	// and GET /api/v1/tasks/:id. Written by the NATS consumer on run events.
 	// Postgres-backed when a DSN is configured, in-process otherwise.
 	RunStore cluster.RunStore
+	// MCPRegistry holds the gateway's registered MCP tools (F6, factory,
+	// work items, F20, F21) so discovery routes search the live catalog.
+	MCPRegistry *router.MCPRegistry
 }
 
 // Config is a subset of config.Config that NewApp reads.
@@ -219,6 +222,11 @@ func NewApp(cfg Config) *App {
 			}
 		}
 		gatewayApp.IDP = idp
+		if devAuth {
+			if mockIDP, ok := idp.(*auth.MockProvider); ok {
+				router.RegisterDevAuthRoutes(app, mockIDP)
+			}
+		}
 
 		// F3: audit ledger. Real PostgreSQL backend wired in production via
 		// cfg.AuditLedger; otherwise a no-op stub so RecordMiddleware's
@@ -306,6 +314,7 @@ func NewApp(cfg Config) *App {
 		// permission policy (allow/ask/deny) in front of every tool POST;
 		// nil keeps the legacy ungated surface.
 		mcpReg := router.NewF6MCPRegistry()
+		gatewayApp.MCPRegistry = mcpReg
 		if cfg.FactoryStore != nil {
 			router.RegisterFactoryMCPTools(mcpReg, cfg.FactoryStore, cfg.FactoryGit)
 		}

@@ -4,7 +4,15 @@
 export type RiskClass = 'read' | 'write.isolated' | 'write.shared' | 'destructive';
 export type ApprovalState = 'pending' | 'approved' | 'denied' | 'expired';
 export type PrincipalKind = 'human' | 'agent';
-export type RunStatus = 'PENDING' | 'QUEUED' | 'RUNNING' | 'DONE' | 'ERROR' | 'CANCELLED';
+export type RunStatus =
+  | 'PENDING'
+  | 'QUEUED'
+  | 'RUNNING'
+  | 'DONE'
+  | 'FAILED'
+  | 'ERROR'
+  | 'CANCELLED'
+  | 'ORPHANED';
 export type NodeStatus = 'active' | 'standby' | 'offline';
 
 export interface Approval {

@@ -14,6 +14,7 @@
 // forwarding.
 
 import { authEnvFor } from './executors/engine_matrix.mjs';
+import { buildChildProxyEnv } from './concurrency_wave_i.mjs';
 
 /** Escape hatch for a deployment that genuinely needs one more variable. */
 export const EXTRA_ENV_VAR = 'AEGIS_ENGINE_EXTRA_ENV';
@@ -66,4 +67,14 @@ export function withheldCredentialNames(engine, env = process.env) {
     .filter((k) => !allowed.has(k))
     .filter((k) => /(KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)/i.test(k))
     .sort();
+}
+
+/**
+ * Build allowlisted engine env plus safe child proxy env (preserving localhost NO_PROXY).
+ */
+export function buildSafeChildEnv(engine, env = process.env) {
+  return {
+    ...buildChildProxyEnv(env),
+    ...pickEngineEnv(engine, env),
+  };
 }

@@ -28,3 +28,40 @@ test('createTunnel emits open/close events', async () => {
   assert.equal(typeof tunnel.send, 'function');
   await tunnel.close();
 });
+
+test('createTunnel includes machine_metrics in identity when getMachineMetrics is set', async () => {
+  const { WebSocketServer } = await import('ws');
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise((resolve, reject) => {
+    wss.once('listening', resolve);
+    wss.once('error', reject);
+  });
+  const port = wss.address().port;
+  const received = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout waiting for identity')), 3000);
+    wss.on('connection', (sock) => {
+      sock.on('message', (buf) => {
+        const msg = JSON.parse(buf.toString());
+        if (msg.kind === 'identity') {
+          clearTimeout(timer);
+          resolve(msg);
+        }
+      });
+    });
+  });
+  const tunnel = createTunnel({
+    url: `ws://127.0.0.1:${port}`,
+    nodeId: 'node_metrics_test',
+    getMachineMetrics: () => ({ cpu_pct: 0.5, ram_used_pct: 55.2, disk_free_bytes: 9999 }),
+    onEvent: () => {},
+  });
+  try {
+    const idMsg = await received;
+    assert.equal(idMsg.node_id, 'node_metrics_test');
+    assert.equal(idMsg.machine_metrics?.ram_used_pct, 55.2);
+  } finally {
+    await tunnel.close();
+    for (const c of wss.clients) c.terminate();
+    await new Promise((resolve) => wss.close(resolve));
+  }
+});

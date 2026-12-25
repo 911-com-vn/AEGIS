@@ -65,10 +65,16 @@ type cronOptions struct {
 	admission      *integration.Admission
 	source         string
 	authorityChain string
+	maxSpread      time.Duration
 }
 
 func WithCronAdmission(a *integration.Admission, source, chain string) CronOption {
 	return func(o *cronOptions) { o.admission, o.source, o.authorityChain = a, source, chain }
+}
+
+// WithCronSpread enables deterministic schedule spread jitter (#23) during CronTick.
+func WithCronSpread(maxSpread time.Duration) CronOption {
+	return func(o *cronOptions) { o.maxSpread = maxSpread }
 }
 
 // cronParser supports 5-field cron expressions and @descriptors in UTC.
@@ -159,6 +165,35 @@ func CronTick(ctx context.Context, store CronStore, create CronCreateFunc, locke
 		}
 		occ := CronOccurrenceID(a.ID, prev)
 		if occ == a.LastOccurrence {
+			continue
+		}
+		// F17-Δ6 #23: Deterministic schedule spread when configured.
+		spread := cfg.maxSpread
+		if rawSpread, ok := a.TriggerSpec["spread_seconds"].(float64); ok && rawSpread > 0 {
+			spread = time.Duration(rawSpread) * time.Second
+		}
+		isOnce, _ := a.TriggerSpec["once"].(bool)
+		if isOnce {
+			attemptsF, _ := a.TriggerSpec["once_attempts"].(float64)
+			maxAttF, _ := a.TriggerSpec["once_max_attempts"].(float64)
+			if maxAttF <= 0 {
+				maxAttF = 3
+			}
+			finished, _ := a.TriggerSpec["once_finished"].(bool)
+			retryable, _ := a.TriggerSpec["once_retryable"].(bool)
+			decision := EvaluateOnceWait(OnceWaitRecord{
+				ID:            a.ID,
+				DueAt:         prev,
+				Attempts:      int(attemptsF),
+				MaxAttempts:   int(maxAttF),
+				Finished:      finished,
+				LastRetryable: retryable,
+			}, now)
+			if decision != "run" && decision != "retry" {
+				continue
+			}
+		}
+		if spread > 0 && !IsScheduleDue(prev, now, a.ID, occ, isOnce, spread) {
 			continue
 		}
 		ttl := next.Sub(prev)

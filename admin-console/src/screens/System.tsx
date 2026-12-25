@@ -1,9 +1,25 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { getDrainStatus, getModelPricing, getOpsStatus, getSupportBundle, getSystemCapabilities, runRetentionPrune } from '~/api/system';
+import {
+  getAgentNotificationLevel,
+  getDrainStatus,
+  getModelPricing,
+  getOpsStatus,
+  getPresence,
+  getRetentionPolicies,
+  getSupportBundle,
+  getSystemCapabilities,
+  runRetentionPrune,
+  setAgentNotificationLevel,
+  updatePresence,
+  updateRetentionPolicy,
+  type NotificationLevel,
+  type PresenceState,
+} from '~/api/system';
 import { listNodes } from '~/api/nodes';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
+import { Input } from '~/components/ui/input';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { SettingsGroup, SettingsRow } from '~/components/SettingsGroup';
 import { SecuritySurface } from '~/components/SecuritySurface';
@@ -12,7 +28,14 @@ import { SetupGuidePanel } from '~/components/SetupGuidePanel';
 import { AgentUsagePanel } from '~/components/AgentUsagePanel';
 import { ServerVaultPanel } from '~/components/ServerVaultPanel';
 import { UiBlockCard } from '~/components/UiBlockCard';
+import { emitToast } from '~/components/ToastHost';
 import { formatUSD } from '~/lib/chart_format';
+import { createDismissibleTips } from '~/lib/ui_ux_wave_b';
+import { billingWordingFor } from '~/lib/wave_p_ui';
+import { computeRadialBarPercent, computeRingSlices } from '~/components/charts/WaveOCharts';
+import type { Locale } from '~/i18n/messages';
+
+const tipsStore = createDismissibleTips();
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${Math.round(bytes / (1024 * 1024))} MB`;
@@ -50,9 +73,89 @@ export default function System() {
     queryFn: getOpsStatus,
     staleTime: 15_000,
   });
+  const presenceQuery = useQuery({
+    queryKey: ['system', 'presence'],
+    queryFn: getPresence,
+    staleTime: 15_000,
+    retry: false,
+  });
+  const retentionQuery = useQuery({
+    queryKey: ['system', 'retention-policies'],
+    queryFn: getRetentionPolicies,
+    staleTime: 30_000,
+    retry: false,
+  });
+  const [notifAgentId, setNotifAgentId] = useState('default');
+  const notifQuery = useQuery({
+    queryKey: ['agents', notifAgentId, 'notifications'],
+    queryFn: () => getAgentNotificationLevel(notifAgentId),
+    enabled: notifAgentId.trim() !== '',
+    staleTime: 15_000,
+    retry: false,
+  });
   const [bundleBusy, setBundleBusy] = useState(false);
   const [bundleMsg, setBundleMsg] = useState<string | null>(null);
   const [pruneMsg, setPruneMsg] = useState<string | null>(null);
+  const [policyTtlEdits, setPolicyTtlEdits] = useState<Record<string, string>>({});
+  const [presenceState, setPresenceState] = useState<PresenceState>('online');
+  const [locale, setLocale] = useState<Locale>(() => {
+    try {
+      return window.localStorage.getItem('aegis:locale') === 'vi' ? 'vi' : 'en';
+    } catch {
+      return 'en';
+    }
+  });
+  const [tipVisible, setTipVisible] = useState(() => tipsStore.isVisible('ops-tip'));
+
+  function onToggleLocale(next: Locale) {
+    setLocale(next);
+    try {
+      window.localStorage.setItem('aegis:locale', next);
+      window.dispatchEvent(new Event('aegis:locale'));
+    } catch {
+      // ignore storage failure
+    }
+  }
+
+  async function onSavePresence(nextState: PresenceState) {
+    setPresenceState(nextState);
+    try {
+      await updatePresence({
+        operator_id: 'operator_admin',
+        state: nextState,
+        client_kind: 'admin-console',
+      });
+      emitToast(`Presence set to ${nextState}`, 'success');
+      void presenceQuery.refetch();
+    } catch (e) {
+      emitToast(e instanceof Error ? e.message : String(e), 'error');
+    }
+  }
+
+  async function onSaveRetention(tableName: string, ttlRaw: string) {
+    const ttl = Number(ttlRaw);
+    if (!Number.isFinite(ttl) || ttl <= 0) {
+      emitToast('TTL hours must be > 0', 'error');
+      return;
+    }
+    try {
+      await updateRetentionPolicy(tableName, ttl);
+      emitToast(`Retention updated for ${tableName}`, 'success');
+      void retentionQuery.refetch();
+    } catch (e) {
+      emitToast(e instanceof Error ? e.message : String(e), 'error');
+    }
+  }
+
+  async function onSetNotifLevel(level: NotificationLevel) {
+    try {
+      await setAgentNotificationLevel(notifAgentId.trim() || 'default', level);
+      emitToast(`Notification level: ${level}`, 'success');
+      void notifQuery.refetch();
+    } catch (e) {
+      emitToast(e instanceof Error ? e.message : String(e), 'error');
+    }
+  }
 
   async function onRunRetention() {
     setPruneMsg(null);
@@ -108,17 +211,69 @@ export default function System() {
       {bundleMsg ? <p className="text-xs text-muted-foreground">{bundleMsg}</p> : null}
 
       <SetupGuidePanel caps={caps} activeNodeCount={activeNodeCount} />
+      {tipVisible ? (
+        <div className="max-w-[720px] rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs flex items-center justify-between gap-2">
+          <span>
+            {billingWordingFor('quota')} · Telemetry honors DO_NOT_TRACK and support bundles scrub secrets &amp; cards.
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              tipsStore.dismiss('ops-tip');
+              setTipVisible(false);
+            }}
+          >
+            Dismiss
+          </Button>
+        </div>
+      ) : null}
       {opsQuery.data ? (
         <UiBlockCard
           title="Live Ops & Drain Status"
-          detail={`drain: ${drainQuery.data?.phase ?? 'idle'} · same_secret: ${opsQuery.data.same_secret_ok ? 'ok' : 'fail'} · workflow_dag: ${opsQuery.data.workflow_dag_acyclic ? 'acyclic' : 'cycle'}`}
+          detail={`drain: ${drainQuery.data?.phase ?? 'idle'} · same_secret: ${opsQuery.data.same_secret_ok ? 'ok' : 'fail'} · workflow_dag: ${opsQuery.data.workflow_dag_acyclic ? 'acyclic' : 'cycle'}${opsQuery.data.readiness?.ready !== undefined ? ` · ready: ${opsQuery.data.readiness.ready ? 'yes' : 'no'}` : ''}`}
         >
+          <div className="pt-1 flex flex-wrap gap-1.5">
+            {opsQuery.data.schema_check ? (
+              <Badge variant={opsQuery.data.schema_check.ok ? 'success' : 'destructive'}>
+                schema: {opsQuery.data.schema_check.ok ? `ok (v${opsQuery.data.schema_check.current_version ?? '?'})` : 'mismatch'}
+              </Badge>
+            ) : null}
+            {opsQuery.data.ed25519_configured !== undefined ? (
+              <Badge variant="outline">ed25519: {opsQuery.data.ed25519_configured ? 'on' : 'off'}</Badge>
+            ) : null}
+            {opsQuery.data.capacity ? (
+              <Badge variant={opsQuery.data.capacity.shed_load ? 'destructive' : 'outline'}>
+                capacity: {opsQuery.data.capacity.active_runs ?? 0} active · {opsQuery.data.capacity.queue_depth ?? 0} queued ({computeRadialBarPercent(opsQuery.data.capacity.cpu_percent ?? 0, 100)}% CPU)
+              </Badge>
+            ) : null}
+            {opsQuery.data.quota_groups?.configured_accounts !== undefined ? (
+              <Badge variant="outline">
+                accounts: {opsQuery.data.quota_groups.configured_accounts}
+              </Badge>
+            ) : null}
+            {opsQuery.data.quota_groups?.most_constrained ? (
+              <Badge variant="secondary">
+                quota: {Math.round(opsQuery.data.quota_groups.most_constrained.UsedPercent ?? 0)}%/{opsQuery.data.quota_groups.most_constrained.WindowDurationMins ?? 0}m
+              </Badge>
+            ) : null}
+          </div>
           {opsQuery.data.table_counts ? (
             <div className="pt-1 flex flex-wrap gap-1.5">
-              {Object.entries(opsQuery.data.table_counts).map(([tbl, count]) => (
-                <Badge key={tbl} variant="outline">{tbl}: {count}</Badge>
+              {computeRingSlices(
+                Object.entries(opsQuery.data.table_counts).map(([label, value]) => ({ label, value })),
+              ).map((slice) => (
+                <Badge key={slice.label} variant="outline" title={`${Math.round(slice.ratio * 100)}%`}>
+                  {slice.label}: {slice.value}
+                </Badge>
               ))}
             </div>
+          ) : null}
+          {opsQuery.data.perf_notices && opsQuery.data.perf_notices.length > 0 ? (
+            <p className="text-[11px] text-muted-foreground pt-1">
+              Perf: {opsQuery.data.perf_notices.slice(0, 3).map((n) => n.operation).join(' · ')}
+            </p>
           ) : null}
           <div className="pt-2 flex items-center gap-2 flex-wrap">
             <Button size="sm" variant="outline" onClick={() => void onRunRetention()}>
@@ -130,6 +285,105 @@ export default function System() {
       ) : null}
       <AgentUsagePanel pricing={pricing} />
       <ServerVaultPanel />
+
+      <SettingsGroup title="Operator Preferences & Notifications">
+        <SettingsRow
+          label="Console language"
+          help="Switches navigation & status bar copy (en / vi)"
+          control={
+            <div className="flex gap-1">
+              {(['en', 'vi'] as const).map((lang) => (
+                <Button
+                  key={lang}
+                  type="button"
+                  size="sm"
+                  variant={locale === lang ? 'default' : 'outline'}
+                  onClick={() => onToggleLocale(lang)}
+                >
+                  {lang.toUpperCase()}
+                </Button>
+              ))}
+            </div>
+          }
+        />
+        <SettingsRow
+          label="Operator presence"
+          help={`${presenceQuery.data?.items?.length ?? 0} active session(s)`}
+          control={
+            <select
+              aria-label="Operator presence state"
+              className="rounded-md border border-border bg-background px-2 py-1 text-xs"
+              value={presenceState}
+              onChange={(e) => void onSavePresence(e.target.value as PresenceState)}
+            >
+              <option value="online">online</option>
+              <option value="away">away</option>
+              <option value="offline">offline</option>
+            </select>
+          }
+        />
+        <SettingsRow
+          label="Agent notification level"
+          help="Postgres 0026 agent_notification_levels (all | mentions | muted)"
+          control={
+            <div className="flex items-center gap-1.5">
+              <Input
+                aria-label="Notification agent ID"
+                value={notifAgentId}
+                onChange={(e) => setNotifAgentId(e.target.value)}
+                className="h-7 w-28 text-xs"
+              />
+              <select
+                aria-label="Agent notification level"
+                className="rounded-md border border-border bg-background px-2 py-1 text-xs"
+                value={notifQuery.data?.level ?? 'all'}
+                onChange={(e) => void onSetNotifLevel(e.target.value as NotificationLevel)}
+              >
+                <option value="all">all</option>
+                <option value="mentions">mentions</option>
+                <option value="muted">muted</option>
+              </select>
+            </div>
+          }
+        />
+      </SettingsGroup>
+
+      {retentionQuery.data?.items && retentionQuery.data.items.length > 0 ? (
+        <SettingsGroup title="Retention Policies (TTL hours)">
+          {retentionQuery.data.items.map((pol) => {
+            const val = policyTtlEdits[pol.table_name] ?? String(pol.ttl_hours);
+            return (
+              <SettingsRow
+                key={pol.table_name}
+                label={pol.table_name}
+                help={pol.updated_at ? `Updated ${new Date(pol.updated_at).toLocaleString()}` : undefined}
+                control={
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      type="number"
+                      min="1"
+                      aria-label={`TTL hours for ${pol.table_name}`}
+                      value={val}
+                      onChange={(e) =>
+                        setPolicyTtlEdits((prev) => ({ ...prev, [pol.table_name]: e.target.value }))
+                      }
+                      className="h-7 w-20 text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void onSaveRetention(pol.table_name, val)}
+                    >
+                      Save
+                    </Button>
+                  </div>
+                }
+              />
+            );
+          })}
+        </SettingsGroup>
+      ) : null}
 
       <SecuritySurface title="Security & Telemetry Policy" className="max-w-[720px]">
         <p className="text-xs text-muted-foreground">

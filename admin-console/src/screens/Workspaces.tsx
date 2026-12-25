@@ -7,6 +7,7 @@ import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
 import { Badge } from '~/components/ui/badge';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
+import { slugifyWorkspaceName } from '~/lib/wave_p_ui';
 
 const DATASOURCES = ['pg-main', 'mysql-billing', 's3-archive', 'bigquery-warehouse'];
 
@@ -17,6 +18,7 @@ export default function Workspaces() {
     queryFn: listWorkspaces,
   });
   const [form, setForm] = useState({ id: '', display_name: '', datasource_id: DATASOURCES[0] });
+  const [idEdited, setIdEdited] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const register = useMutation({
@@ -24,6 +26,7 @@ export default function Workspaces() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['workspaces'] });
       setForm({ id: '', display_name: '', datasource_id: DATASOURCES[0] });
+      setIdEdited(false);
       setError(null);
     },
     onError: (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
@@ -76,11 +79,31 @@ export default function Workspaces() {
         <h2 className="text-sm font-semibold">Register workspace</h2>
         <div className="space-y-1">
           <Label htmlFor="ws-id">Workspace ID</Label>
-          <Input id="ws-id" value={form.id} onChange={(e) => setForm((f) => ({ ...f, id: e.target.value }))} placeholder="ws_super_app" />
+          <Input
+            id="ws-id"
+            value={form.id}
+            onChange={(e) => {
+              setIdEdited(true);
+              setForm((f) => ({ ...f, id: e.target.value }));
+            }}
+            placeholder="ws_super_app"
+          />
         </div>
         <div className="space-y-1">
           <Label htmlFor="ws-name">Display name</Label>
-          <Input id="ws-name" value={form.display_name} onChange={(e) => setForm((f) => ({ ...f, display_name: e.target.value }))} placeholder="Super App" />
+          <Input
+            id="ws-name"
+            value={form.display_name}
+            onChange={(e) => {
+              const display_name = e.target.value;
+              setForm((f) => ({
+                ...f,
+                display_name,
+                ...(idEdited ? {} : { id: display_name.trim() ? `ws-${slugifyWorkspaceName(display_name)}` : '' }),
+              }));
+            }}
+            placeholder="Super App"
+          />
         </div>
         <div className="space-y-1">
           <Label htmlFor="ws-ds">DataSource</Label>

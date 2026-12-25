@@ -9,13 +9,53 @@ import (
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/authz"
+	"github.com/aegis/aegis/internal/identity"
 	"github.com/gofiber/fiber/v3"
 )
 
 var (
 	suspendedMu         sync.RWMutex
 	suspendedPrincipals = map[string]bool{}
+	revokedSessions     = map[string]bool{}
 )
+
+// IsSessionRevoked reports whether sid was recorded as revoked in the
+// persisted non-secret state snapshot (#38).
+func IsSessionRevoked(sid string) bool {
+	sid = strings.TrimSpace(sid)
+	if sid == "" {
+		return false
+	}
+	suspendedMu.RLock()
+	defer suspendedMu.RUnlock()
+	return revokedSessions[sid]
+}
+
+// RevokeSessionID records sid as revoked in the in-memory revocation table.
+func RevokeSessionID(sid string) {
+	sid = strings.TrimSpace(sid)
+	if sid == "" {
+		return
+	}
+	suspendedMu.Lock()
+	revokedSessions[sid] = true
+	suspendedMu.Unlock()
+}
+
+// SnapshotRevokedIDs returns copies of currently suspended principals and revoked sessions.
+func SnapshotRevokedIDs() (sessions, principals []string) {
+	suspendedMu.RLock()
+	defer suspendedMu.RUnlock()
+	for s := range revokedSessions {
+		sessions = append(sessions, s)
+	}
+	for p := range suspendedPrincipals {
+		principals = append(principals, p)
+	}
+	sort.Strings(sessions)
+	sort.Strings(principals)
+	return sessions, principals
+}
 
 // IsPrincipalSuspended reports whether id is currently suspended in the admin
 // registry (F17-Δ4 #2: checked both at POST /api/v1/runs and before dispatch).
@@ -256,5 +296,21 @@ func registerAdminConsoleDataRoutes(api fiber.Router, ledger audit.Ledger) {
 			})
 		}
 		return c.Status(fiber.StatusCreated).JSON(*rec)
+	})
+
+	// F17-Δ7 #15: Account switch preflight check verifying no connectors remain bound to another owner.
+	api.Post("/principals/switch-check", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		var body struct {
+			NextUserID string                    `json:"next_user_id"`
+			Bound      []identity.BoundConnector `json:"bound"`
+		}
+		if err := c.Bind().Body(&body); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		}
+		blocked, reason := identity.CheckAccountSwitchBlocked(body.Bound, body.NextUserID)
+		if blocked {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"blocked": true, "reason": reason})
+		}
+		return c.JSON(fiber.Map{"blocked": false})
 	})
 }

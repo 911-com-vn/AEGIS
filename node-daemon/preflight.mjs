@@ -19,9 +19,14 @@
 //
 // Fail-open knob: AEGIS_PREFLIGHT_DISABLED=1 skips everything.
 
-import { statSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { delimiter, extname, join } from 'node:path';
 import { ENGINES, DEFAULT_ENGINE } from './executors/engine_matrix.mjs';
+import { mergePathSegments } from './windows_path_merge.mjs';
+import { resolveAgentExecutable } from './managed_cli_registry.mjs';
+import { mapWithConcurrency } from './concurrency_wave_i.mjs';
+import { memoizeSuccessful } from './system_wave_j.mjs';
+import { isBlockedRuntimeVersion, meetsMinimumRuntimeVersion } from './runtime_blocklist.mjs';
 
 /** True when an env var is set to a truthy value. */
 function on(v) {
@@ -35,9 +40,13 @@ function on(v) {
  * @returns {(binary: string) => string|null} absolute path or null
  */
 export function hostBinaryResolver(env = process.env) {
-  const pathVal = env.PATH || env.Path || '';
-  const sep = process.platform === 'win32' ? delimiter : ':';
-  const dirs = pathVal.split(sep).filter(Boolean);
+  const rawPath = env.PATH || env.Path || '';
+  const extraDirs = typeof env.AEGIS_EXTRA_BIN_DIRS === 'string'
+    ? env.AEGIS_EXTRA_BIN_DIRS.split(delimiter).filter(Boolean)
+    : [];
+  const mergedPath = mergePathSegments(rawPath, extraDirs, { platform: process.platform });
+  const sep = process.platform === 'win32' ? ';' : ':';
+  const dirs = mergedPath.split(sep).filter(Boolean);
   const exts = process.platform === 'win32'
     ? (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
     : [''];
@@ -63,12 +72,20 @@ export function hostBinaryResolver(env = process.env) {
  * Preflight an engine that runs as a host CLI (agy, qodercli).
  * @returns {{ok: boolean, checks: object[]}}
  */
-function preflightHost(spec, resolveBin, checks) {
+function preflightHost(engine, spec, resolveBin, checks, ctx = {}) {
   const binary = spec.command;
   if (!binary) return { ok: false, checks };
-  const resolved = resolveBin(binary);
-  checks.push({ kind: 'host_binary', binary, ok: !!resolved, ...(resolved ? { resolved } : {}) });
-  return { ok: !!resolved, checks };
+  const userBinaryPath = resolveBin(binary);
+  const managedBinaryPath = typeof ctx.resolveManagedBin === 'function' ? ctx.resolveManagedBin(engine, binary) : ctx.managedBinaryPath;
+  const resolved = resolveAgentExecutable({ agent: engine, userBinaryPath, managedBinaryPath });
+  checks.push({
+    kind: 'host_binary',
+    binary,
+    source: resolved.source,
+    ok: Boolean(resolved.path),
+    ...(resolved.path ? { resolved: resolved.path } : {}),
+  });
+  return { ok: Boolean(resolved.path), checks };
 }
 
 /**
@@ -98,10 +115,23 @@ export function preflightDispatch(engine, ctx = {}) {
   if (on(env.AEGIS_PREFLIGHT_DISABLED)) {
     return { ok: true, skipped: true, placement, checks };
   }
+  const version = ctx.version || env.AEGIS_AGENT_VERSION || '';
+  if (version) {
+    if (isBlockedRuntimeVersion(engine, version)) {
+      checks.push({ kind: 'runtime_version', version, ok: false, reason: 'blocked' });
+      return { ok: false, placement, error: `preflight: engine "${engine}" version ${version} is blocklisted`, checks };
+    }
+    const min = meetsMinimumRuntimeVersion(engine, version);
+    if (!min.ok) {
+      checks.push({ kind: 'runtime_version', version, minimum: min.minimum, ok: false, reason: 'below_minimum' });
+      return { ok: false, placement, error: `preflight: engine "${engine}" version ${version} is below minimum ${min.minimum}`, checks };
+    }
+    checks.push({ kind: 'runtime_version', version, ok: true });
+  }
   switch (placement) {
     case 'host': {
       const resolve = ctx.resolveBin || hostBinaryResolver(env);
-      const r = preflightHost(spec, resolve, checks);
+      const r = preflightHost(engine, spec, resolve, checks, ctx);
       if (!r.ok) {
         return { ok: false, placement, error: `preflight: engine "${engine}" needs "${spec.command}" on PATH but it could not be resolved`, checks: r.checks };
       }
@@ -162,4 +192,46 @@ export function inferRepoToolRequirements(fileExists, platform = process.platfor
     }
   }
   return reqs;
+}
+
+const memoizedPathResolverCache = new Map();
+
+export async function probeRepoToolRequirements({
+  workspaceDir,
+  fileExists,
+  env = process.env,
+  resolveBin,
+  concurrency = 4,
+  platform = process.platform,
+} = {}) {
+  const existsFn = fileExists || ((rel) => Boolean(workspaceDir) && existsSync(join(workspaceDir, rel)));
+  const reqs = inferRepoToolRequirements(existsFn, platform);
+  if (reqs.length === 0) return { requirements: [], missing: [] };
+
+  const baseResolve = resolveBin || hostBinaryResolver(env);
+  const probeOne = async (req) => {
+    const useSharedCache = !resolveBin;
+    const cacheKey = `${req.command}:${env.PATH || env.Path || ''}`;
+    let fn = useSharedCache ? memoizedPathResolverCache.get(cacheKey) : null;
+    if (!fn) {
+      fn = memoizeSuccessful(async () => {
+        const path = baseResolve(req.command);
+        if (!path) throw new Error(`missing:${req.command}`);
+        return path;
+      });
+      if (useSharedCache) memoizedPathResolverCache.set(cacheKey, fn);
+    }
+    try {
+      const resolved = await fn();
+      return { ...req, ok: true, resolved };
+    } catch {
+      return { ...req, ok: false, resolved: null };
+    }
+  };
+
+  const results = await mapWithConcurrency(reqs, concurrency, probeOne);
+  return {
+    requirements: results,
+    missing: results.filter((r) => !r.ok).map((r) => r.command),
+  };
 }

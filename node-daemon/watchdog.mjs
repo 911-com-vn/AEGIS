@@ -4,15 +4,16 @@
 // if the main loop stopped advancing past maxStaleMs (default 10 minutes),
 // allowing systemd/supervisor to cleanly restart a hung daemon.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { writeAtomicJson } from './atomic_json.mjs';
 
 export const DEFAULT_MAX_STALE_MS = 10 * 60 * 1000;
 
 export function touchHeartbeat(filePath, now = Date.now()) {
   if (!filePath) return;
   mkdirSync(dirname(filePath), { recursive: true });
-  writeFileSync(filePath, JSON.stringify({ ts: now, pid: process.pid }), 'utf8');
+  writeAtomicJson(filePath, { ts: now, pid: process.pid }, { mode: 0o600 });
 }
 
 export function checkHeartbeat(filePath, { maxStaleMs = DEFAULT_MAX_STALE_MS, now = Date.now() } = {}) {
@@ -37,16 +38,30 @@ export function startHeartbeatLoop({
   intervalMs = 30000,
   maxStaleMs = DEFAULT_MAX_STALE_MS,
   onStale = () => process.exit(1),
+  getPowerEvents = () => [],
   now = Date.now,
 } = {}) {
   touchHeartbeat(filePath, now());
   const timer = setInterval(() => {
-    const status = checkHeartbeat(filePath, { maxStaleMs, now: now() });
+    const curNow = now();
+    const status = checkHeartbeat(filePath, { maxStaleMs, now: curNow });
     if (!status.healthy && status.reason === 'stale_heartbeat') {
-      onStale(status);
-      return;
+      const episode = classifySilenceEpisode({
+        startedAt: curNow - status.ageMs,
+        now: curNow,
+        timeoutMs: maxStaleMs,
+        powerEvents: getPowerEvents(),
+      });
+      if (episode.action === 'ignore') {
+        touchHeartbeat(filePath, curNow);
+        return;
+      }
+      if (episode.action === 'restart') {
+        onStale({ ...status, episode });
+        return;
+      }
     }
-    touchHeartbeat(filePath, now());
+    touchHeartbeat(filePath, curNow);
   }, intervalMs);
   if (typeof timer.unref === 'function') timer.unref();
   return () => clearInterval(timer);

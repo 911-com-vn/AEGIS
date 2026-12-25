@@ -280,6 +280,18 @@ func (s *Service) svcTransition(ctx context.Context, wi *WorkItem, from, to, rea
 	if to == StateDone || to == StateCancelled || to == StateFailed {
 		t := wi.UpdatedAt
 		wi.TerminalAt = &t
+		if wi.ActiveStageRunID != "" {
+			DefaultOrchestrationTracker.Record(wi.ID, wi.ActiveStageRunID, to, t)
+		}
+		if repo, _ := wi.SourceRef["repo"].(string); repo != "" {
+			if branch, _ := wi.SourceRef["branch"].(string); branch != "" {
+				if wi.ActiveStageRunID != "" {
+					if sr, serr := s.cfg.Store.GetStageRun(ctx, wi.ActiveStageRunID); serr == nil {
+						DefaultBranchClaims.Release(repo, branch, sr.RunID)
+					}
+				}
+			}
+		}
 	}
 	if err := s.cfg.Store.Save(ctx, *wi); err != nil {
 		return err

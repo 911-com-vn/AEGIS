@@ -15,6 +15,13 @@ import (
 )
 
 var (
+	// DefaultBranchClaims guards against concurrent runs claiming the same repo branch (#86).
+	DefaultBranchClaims = NewBranchClaimRegistry()
+	// DefaultOrchestrationTracker tracks active stage workers per work item (#27).
+	DefaultOrchestrationTracker = NewOrchestrationTracker()
+)
+
+var (
 	reOutputFence   = regexp.MustCompile("(?s)```aegis-output\\s*\\n(.*?)\\n```")
 	reDecisionFence = regexp.MustCompile("(?s)```aegis-decision\\s*\\n(.*?)\\n```")
 )
@@ -142,6 +149,13 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 	if err != nil {
 		return nil, "dispatch_failed", err
 	}
+	if repo, _ := wi.SourceRef["repo"].(string); repo != "" {
+		if branch, _ := wi.SourceRef["branch"].(string); branch != "" {
+			if cerr := DefaultBranchClaims.Claim(repo, branch, runID); cerr != nil {
+				return nil, "dispatch_failed", cerr
+			}
+		}
+	}
 	prepared, prepErr := s.svcPrepare(ctx, *wi, snap, stageName, spec, attempt, srID, runID)
 	if prepErr != nil {
 		return nil, "dispatch_failed", prepErr
@@ -183,6 +197,7 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 	if err := s.cfg.Store.CreateStageRun(ctx, sr); err != nil {
 		return nil, "dispatch_failed", err
 	}
+	DefaultOrchestrationTracker.Record(wi.ID, sr.ID, "running", now)
 	wi.ActiveStageRunID = sr.ID
 	wi.CurrentStage = stageName
 	wi.State = StateRunning

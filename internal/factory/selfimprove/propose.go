@@ -12,6 +12,10 @@ import (
 	"github.com/aegis/aegis/internal/capability"
 )
 
+// SkillDraftHook is notified when a self-improvement proposal is accepted so
+// the gateway can propose a local skill candidate without auto-publishing (#73).
+var SkillDraftHook func(ctx context.Context, p Proposal)
+
 // ProcessResultInput carries the validated `aegis.improvement_result.v1` report
 // produced by the follow-up self_improve.mjs run.
 type ProcessResultInput struct {
@@ -382,6 +386,9 @@ func (e *Engine) decide(ctx context.Context, proposalID, status, decidedBy, reas
 	}
 	if err := e.Store.UpdateProposal(ctx, p); err != nil { // rejected releases failures, accepted keeps claim
 		return Proposal{}, err
+	}
+	if status == StatusAccepted && SkillDraftHook != nil {
+		SkillDraftHook(ctx, p)
 	}
 	e.appendAudit(ctx, p, action, "ok", decidedBy, approvalID)
 	return p, nil

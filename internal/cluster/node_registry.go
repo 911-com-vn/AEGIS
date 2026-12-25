@@ -4,6 +4,7 @@ package cluster
 import (
 	"context"
 	"errors"
+	"log"
 	"regexp"
 	"sort"
 	"strings"
@@ -13,6 +14,14 @@ import (
 
 // MaxRunnerLabels bounds a node's advertised label set (F17 §8.1 / W13).
 const MaxRunnerLabels = 64
+
+var (
+	defaultCapTracer  = NewCapabilityFallbackTracer()
+	defaultRouteCache = NewRouteCache()
+)
+
+// DefaultRouteCache returns the hot-path node->gateway route cache (#155).
+func DefaultRouteCache() *RouteCache { return defaultRouteCache }
 
 // MaxNodeModels bounds a node's advertised model list (F17-Δ3 ACP discovery).
 const MaxNodeModels = 128
@@ -361,6 +370,9 @@ func (d *Dispatcher) PickNodeFor(_ context.Context, labels []string) (string, er
 		}
 		activeSeen = true
 		if !hasAllLabels(SanitizeLabels(s.Labels), wanted) {
+			if len(wanted) > 0 && defaultCapTracer.ShouldLog(s.NodeID, strings.Join(wanted, ",")) {
+				log.Printf("cluster: node %s missing required capability labels %v", s.NodeID, wanted)
+			}
 			continue
 		}
 		if bestLoad < 0 || s.ActiveLoad < bestLoad {
@@ -374,6 +386,7 @@ func (d *Dispatcher) PickNodeFor(_ context.Context, labels []string) (string, er
 		}
 		return "", ErrNoMatchingNode
 	}
+	defaultRouteCache.Set(best, "gateway-primary")
 	return best, nil
 }
 

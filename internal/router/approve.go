@@ -105,3 +105,27 @@ func EmitTaskCancelled(ctx context.Context, workspaceID, taskID, cancelledBy str
 func EmitRunCancel(ctx context.Context, workspaceID, runID string) error {
 	return EmitRunCancelWith(ctx, natsCancelClient, workspaceID, runID)
 }
+
+// PublishPermissionReplyWith publishes an ACP onPermission decision reply onto
+// replySubject (F17-Δ3 / Δ4 #6 §4.3). No-op when c is nil.
+func PublishPermissionReplyWith(_ context.Context, c NatsCancelClient, replySubject, requestID, approvalID, decision, optionID, decidedBy string) error {
+	if c == nil || replySubject == "" {
+		return nil
+	}
+	payload, err := json.Marshal(map[string]any{
+		"request_id":  requestID,
+		"approval_id": approvalID,
+		"decision":    decision,
+		"option_id":   optionID,
+		"decided_by":  decidedBy,
+	})
+	if err != nil {
+		return err
+	}
+	return c.Publish(replySubject, payload)
+}
+
+// PublishPermissionReply publishes on the package NATS client wired by WireNATSCancel.
+func PublishPermissionReply(ctx context.Context, replySubject, requestID, approvalID, decision, optionID, decidedBy string) error {
+	return PublishPermissionReplyWith(ctx, natsCancelClient, replySubject, requestID, approvalID, decision, optionID, decidedBy)
+}

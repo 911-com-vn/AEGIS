@@ -1,9 +1,10 @@
 # F18 — Scorers + Benchmarks (LLM-as-a-judge & đo hiệu quả factory)
 
-> **Ngày:** 2026-12-21 · **Phase:** F18 · **Phụ thuộc:** F15 (definition), F16 (work item/stage run), F17 (worker dispatch)
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-22` · **Impl-Rev:** `2026-12-22 (v1)` · **Phase:** F18 · **Phụ thuộc:** F15 (definition), F16 (work item/stage run), F17 (worker dispatch)
+> **✅ Deltas đã implement (Pending Deltas: none):** v1 đã triển khai đầy đủ theo `0019_scorers_benchmarks.sql`.
 > **Contract anchor:** [spec index](./2026-12-21-aegis-software-factory-spec-index.md) (§3.1, §3.3, §3.7, §3.10)
 > **Migration:** `db/migrations/0019_scorers_benchmarks.sql` (up-only, 1 transaction — R7)
-> **Trạng thái:** Draft for review. Plan triển khai viết riêng (writing-plans) sau khi duyệt.
+> **Trạng thái:** ✅ Implemented (v1 — shipped `0019_scorers_benchmarks.sql`).
 > **Chuẩn tham chiếu:** Open Factory Spec v0.2.0 — `schemas/scorer.schema.json`, `schemas/benchmark-suite.schema.json`, `schemas/benchmark-task.schema.json`, `docs/scorers.md`, `docs/benchmarks.md`.
 
 ## 1. Mục tiêu & quyết định

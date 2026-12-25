@@ -164,3 +164,28 @@ func TestRegisterSignRedactAndExponentialRetry(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateWorkflowGraphRejectsCycle(t *testing.T) {
+	if err := ValidateWorkflowGraph(map[string][]string{"a": {"b"}, "b": {"c"}}); err != nil {
+		t.Fatalf("acyclic graph rejected: %v", err)
+	}
+	if err := ValidateWorkflowGraph(map[string][]string{"a": {"b"}, "b": {"a"}}); err == nil {
+		t.Fatal("cyclic graph must be rejected")
+	}
+	svc := &Service{
+		Store: NewMemoryStore(),
+		Guard: &Guard{Resolve: func(_ context.Context, _ string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("93.184.216.34")}, nil
+		}},
+	}
+	if _, err := svc.Register(context.Background(), principal("ws_a"), RegisterInput{
+		WorkspaceID:   "ws_a",
+		TargetURL:     "https://hooks.example.com/aegis",
+		EventTypes:    []string{"db.record.update"},
+		SecretRef:     "env:AEGIS_HOOK_SECRET",
+		CreatedBy:     "usr_alice",
+		WorkflowEdges: map[string][]string{"step1": {"step2"}, "step2": {"step1"}},
+	}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("expected ErrInvalidInput on cyclic workflow edges, got %v", err)
+	}
+}

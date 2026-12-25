@@ -3,6 +3,9 @@ import type { ListResponse, RunSummary } from './types';
 
 export const listRuns = () => apiFetch<ListResponse<RunSummary>>(api('/runs'));
 
+export const searchRuns = (q: string) =>
+  apiFetch<ListResponse<RunSummary>>(api(`/runs/search?q=${encodeURIComponent(q)}`));
+
 export const getRun = (id: string) => apiFetch<RunSummary>(api('/runs/' + id));
 
 export interface DispatchRunInput {

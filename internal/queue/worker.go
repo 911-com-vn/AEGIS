@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/hibiken/asynq"
@@ -78,14 +79,46 @@ func (p *NatsDispatchPublisher) Close() {
 // DispatchHandler processes dispatch:run Asynq tasks: it picks the
 // least-loaded online node and publishes the dispatch to it over NATS.
 type DispatchHandler struct {
-	disp      *cluster.Dispatcher
-	publisher DispatchPublisher
-	guard     PrincipalGuard
+	disp        *cluster.Dispatcher
+	publisher   DispatchPublisher
+	guard       PrincipalGuard
+	hostLimits  *HostLimits
+	prioritySem *PrioritySemaphore
+	turnSlots   *TurnSlots
+	slotMu      sync.Mutex
+	activeLanes map[string]int
 }
 
 // NewDispatchHandler constructs the handler.
 func NewDispatchHandler(disp *cluster.Dispatcher, publisher DispatchPublisher) *DispatchHandler {
-	return &DispatchHandler{disp: disp, publisher: publisher}
+	h := &DispatchHandler{
+		disp:        disp,
+		publisher:   publisher,
+		hostLimits:  NewHostLimits(64, 32),
+		prioritySem: NewPrioritySemaphore(32),
+		activeLanes: map[string]int{},
+	}
+	h.turnSlots = &TurnSlots{
+		Limit: 32,
+		IsRunning: func(lane string) bool {
+			h.slotMu.Lock()
+			defer h.slotMu.Unlock()
+			return h.activeLanes[lane] > 0
+		},
+		Lanes: func() []string { return []string{"slow", "ops", "fast"} },
+	}
+	return h
+}
+
+// WithTurnSlots overrides the default human-first TurnSlots & HostLimits.
+func (h *DispatchHandler) WithTurnSlots(slots *TurnSlots, limits *HostLimits) *DispatchHandler {
+	if slots != nil {
+		h.turnSlots = slots
+	}
+	if limits != nil {
+		h.hostLimits = limits
+	}
+	return h
 }
 
 // WithPrincipalGuard installs a pre-dispatch authorization/suspension check.
@@ -126,6 +159,42 @@ func (h *DispatchHandler) ProcessTask(ctx context.Context, t *asynq.Task) error 
 		if err := h.guard(ctx, task.PrincipalID); err != nil {
 			return fmt.Errorf("principal check: %w: %w", asynq.SkipRetry, err)
 		}
+	}
+	// F17-Δ18 #254 + Δ4 #5 + Δ7 #16: PrioritySemaphore, TurnSlots & HostLimits.
+	isHuman := strings.HasPrefix(task.PrincipalID, "usr_")
+	if task.Context != nil {
+		if okKind, _ := task.Context["origin_kind"].(string); strings.EqualFold(okKind, "human") {
+			isHuman = true
+		}
+	}
+	if h.prioritySem != nil {
+		if err := h.prioritySem.Acquire(ctx, isHuman); err != nil {
+			return fmt.Errorf("priority acquire: %w", err)
+		}
+		defer h.prioritySem.Release()
+	}
+	if h.hostLimits != nil {
+		if !h.hostLimits.TryAcquireTurn() {
+			return fmt.Errorf("host turn limit reached")
+		}
+		defer h.hostLimits.ReleaseTurn()
+	}
+	if h.turnSlots != nil && task.Lane != "" && !isHuman {
+		if !h.turnSlots.MayStart(task.Lane) {
+			return fmt.Errorf("turn slot busy for lane %s", task.Lane)
+		}
+	}
+	if h.activeLanes != nil && task.Lane != "" {
+		h.slotMu.Lock()
+		h.activeLanes[task.Lane]++
+		h.slotMu.Unlock()
+		defer func(lane string) {
+			h.slotMu.Lock()
+			if h.activeLanes[lane] > 0 {
+				h.activeLanes[lane]--
+			}
+			h.slotMu.Unlock()
+		}(task.Lane)
 	}
 	labels, err := runnerLabelsFor(task)
 	if err != nil {

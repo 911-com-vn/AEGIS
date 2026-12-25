@@ -1,7 +1,7 @@
 # F17 — Workers + Skills + Model Router (AEGIS Software Factory)
 
-> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-24.21` · **Impl-Rev:** `2026-12-24.21 (v1 + Δ1–Δ26 — 500/500 OpenBot+Orca)` · **Phase:** F17
-> **✅ Deltas đã implement:** `F17-Δ1–Δ10` + Wave 6 (`#1`–`#100`) · `F17-Δ11`–`F17-Δ15` (`#101`–`#200`, §23) · `F17-Δ16`–`F17-Δ20` (`#201`–`#300`, §24) · **`F17-Δ21`–`F17-Δ26` Waves K–P (`#301`–`#500`, §25).**
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-25.1` · **Impl-Rev:** `2026-12-25.1 (v1 + Δ1–Δ26 — 530/530 OpenBot+Orca + Δ3 ACP onPermission)` · **Phase:** F17
+> **✅ Deltas đã implement (Pending Deltas: none):** `F17-Δ1–Δ3` (kể cả P1/P2 cầu nối ACP `onPermission` NATS request-reply) · `F17-Δ4` (`10`) + `F17-Δ5` (`20`) · `F17-Δ6`–`Δ10` + Wave 6 (`#1`–`#100`) · `F17-Δ11`–`F17-Δ15` (`#101`–`#200`, §23) · `F17-Δ16`–`F17-Δ20` (`#201`–`#300`, §24) · **`F17-Δ21`–`F17-Δ26` Waves K–P (`#301`–`#500`, §25).** Xem kiểm toán 530 hạng mục tại `docs/upstream-reports/openbot-orca-wiring-audit.md`.
 > **Contract anchor:** [2026-12-21-aegis-software-factory-spec-index.md](2026-12-21-aegis-software-factory-spec-index.md) — D1–D7, §3.2, §3.6–3.10.
 > **Phụ thuộc:** F15 (definition + snapshot + validate), F16 (work item, blueprint, stage dispatch). **Migration:** `db/migrations/0018_worker_runtime.sql`.
 > **Chuẩn ngoài:** Open Factory Spec v0.2.0 (OFS) §2, §4, §5.2 + `schemas/worker.schema.json`; Agent Skills `SKILL.md`; Warp `routers/<name>.yaml`.

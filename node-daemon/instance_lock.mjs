@@ -1,8 +1,9 @@
 // node-daemon/instance_lock.mjs — F17-Δ13 #181:
 // Exclusive per-node-id lock file preventing two daemons from colliding on state.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { writeAtomicJson } from './atomic_json.mjs';
 
 function isPidAlive(pid) {
   try {
@@ -23,7 +24,7 @@ export function acquireInstanceLock(lockPath, { pid = process.pid, nodeId = 'def
       }
     } catch { /* stale/corrupt lock -> reclaim */ }
   }
-  writeFileSync(lockPath, JSON.stringify({ pid, nodeId, acquiredAt: new Date().toISOString() }), { encoding: 'utf8', mode: 0o600 });
+  writeAtomicJson(lockPath, { pid, nodeId, acquiredAt: new Date().toISOString() }, { mode: 0o600 });
   return {
     ok: true,
     release() {

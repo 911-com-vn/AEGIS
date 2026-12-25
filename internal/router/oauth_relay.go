@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -37,6 +38,7 @@ type OAuthRelayBroker struct {
 	mu       sync.Mutex
 	ttl      time.Duration
 	sessions map[string]OAuthRelaySession
+	opsDB    *OpsPGStore
 }
 
 func NewOAuthRelayBroker(ttl time.Duration) *OAuthRelayBroker {
@@ -47,6 +49,13 @@ func NewOAuthRelayBroker(ttl time.Duration) *OAuthRelayBroker {
 		ttl:      ttl,
 		sessions: map[string]OAuthRelaySession{},
 	}
+}
+
+// SetStore attaches Postgres 0024 oauth_relay_sessions persistence.
+func (b *OAuthRelayBroker) SetStore(opsDB *OpsPGStore) {
+	b.mu.Lock()
+	b.opsDB = opsDB
+	b.mu.Unlock()
 }
 
 func (b *OAuthRelayBroker) Create(nodeID, provider string, now time.Time) (OAuthRelaySession, error) {
@@ -67,7 +76,16 @@ func (b *OAuthRelayBroker) Create(nodeID, provider string, now time.Time) (OAuth
 	b.mu.Lock()
 	b.gcLocked(now)
 	b.sessions[s.State] = s
+	db := b.opsDB
 	b.mu.Unlock()
+	if db != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := db.CreateOAuthRelaySession(ctx, s)
+		cancel()
+		if err != nil {
+			return OAuthRelaySession{}, err
+		}
+	}
 	return s, nil
 }
 
@@ -76,22 +94,37 @@ func (b *OAuthRelayBroker) Complete(state, code, oauthErr string, now time.Time)
 		now = time.Now()
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	s, ok := b.sessions[state]
-	if !ok {
-		return OAuthRelaySession{}, ErrRelayNotFound
+	db := b.opsDB
+	if db == nil {
+		defer b.mu.Unlock()
+		s, ok := b.sessions[state]
+		if !ok {
+			return OAuthRelaySession{}, ErrRelayNotFound
+		}
+		if now.After(s.ExpiresAt) {
+			delete(b.sessions, state)
+			return OAuthRelaySession{}, ErrRelayExpired
+		}
+		if s.Completed {
+			return OAuthRelaySession{}, ErrRelayUsed
+		}
+		s.Completed = true
+		s.Code = code
+		s.Error = oauthErr
+		b.sessions[state] = s
+		return s, nil
 	}
-	if now.After(s.ExpiresAt) {
-		delete(b.sessions, state)
-		return OAuthRelaySession{}, ErrRelayExpired
+	b.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s, err := db.CompleteOAuthRelaySession(ctx, state, code, oauthErr, now)
+	if err != nil {
+		return OAuthRelaySession{}, err
 	}
-	if s.Completed {
-		return OAuthRelaySession{}, ErrRelayUsed
-	}
-	s.Completed = true
-	s.Code = code
-	s.Error = oauthErr
+	b.mu.Lock()
 	b.sessions[state] = s
+	b.mu.Unlock()
 	return s, nil
 }
 
@@ -101,17 +134,37 @@ func (b *OAuthRelayBroker) Consume(state string, now time.Time) (OAuthRelaySessi
 		now = time.Now()
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	s, ok := b.sessions[state]
-	if !ok {
-		return OAuthRelaySession{}, ErrRelayNotFound
+	db := b.opsDB
+	if db == nil {
+		defer b.mu.Unlock()
+		s, ok := b.sessions[state]
+		if !ok {
+			return OAuthRelaySession{}, ErrRelayNotFound
+		}
+		if now.After(s.ExpiresAt) {
+			delete(b.sessions, state)
+			return OAuthRelaySession{}, ErrRelayExpired
+		}
+		if s.Completed {
+			delete(b.sessions, state)
+		}
+		return s, nil
 	}
-	if now.After(s.ExpiresAt) {
+	b.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	s, err := db.ConsumeOAuthRelaySession(ctx, state, now)
+	if err != nil {
+		b.mu.Lock()
 		delete(b.sessions, state)
-		return OAuthRelaySession{}, ErrRelayExpired
+		b.mu.Unlock()
+		return OAuthRelaySession{}, err
 	}
 	if s.Completed {
+		b.mu.Lock()
 		delete(b.sessions, state)
+		b.mu.Unlock()
 	}
 	return s, nil
 }
@@ -167,7 +220,11 @@ func RegisterOAuthRelayRoutes(app *fiber.App, idp auth.IdentityProvider, broker 
 			return c.Status(fiber.StatusBadRequest).SendString("missing state")
 		}
 		if _, err := broker.Complete(state, code, oauthErr, time.Now()); err != nil {
-			return c.Status(fiber.StatusBadRequest).SendString(err.Error())
+			status := fiber.StatusBadRequest
+			if errors.Is(err, ErrRelayExpired) {
+				status = fiber.StatusGone
+			}
+			return c.Status(status).SendString(err.Error())
 		}
 		return c.SendString("Authorization received. You may close this tab.")
 	})

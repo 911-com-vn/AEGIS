@@ -10,10 +10,16 @@
 
 import fs from 'node:fs';
 import { handleStop } from './interceptors/hook.mjs';
+import { appendHookSpool, drainHookSpool } from './hook_spool.mjs';
+import { resolveStatusPrecedence } from './osc7501_precedence.mjs';
+import { isWindowsDeletedDirError } from './concurrency_wave_i.mjs';
+import { runToolHookFailOpen } from './interceptors/tool_hook_gate.mjs';
+
+export { appendHookSpool, drainHookSpool, resolveStatusPrecedence };
 
 //
 // Map one raw JSONL line {name, payload} to envelope emissions.
-// ctx: { emitTurn, engine, runId, taskId, workspaceId }
+// ctx: { emitTurn, engine, runId, taskId, workspaceId, spoolPath, statusTracker }
 // Returns true when the line was recognized and handled.
 //
 export function handleHookEventLine(line, ctx) {
@@ -21,17 +27,55 @@ export function handleHookEventLine(line, ctx) {
   try { rec = JSON.parse(line); } catch { return false; }
   if (!rec || typeof rec.name !== 'string') return false;
   if (rec.name === 'Stop') {
+    if (ctx.statusTracker) {
+      ctx.statusTracker.hookState = 'stopped';
+      ctx.statusTracker.hookTs = Date.now();
+    }
+    const emit = (ev) => {
+      try {
+        ctx.emitTurn(ev);
+      } catch {
+        if (ctx.spoolPath) appendHookSpool(ctx.spoolPath, { name: rec.name, event: ev, ts: Date.now() });
+      }
+    };
+    if (typeof ctx.onHookFilter === 'function') {
+      void runToolHookFailOpen(() => ctx.onHookFilter(rec));
+    }
     handleStop(rec.payload || {}, {
       engine: ctx.engine,
       runId: ctx.runId, taskId: ctx.taskId, workspaceId: ctx.workspaceId,
-      onEvent: (e) => { if (e.kind === 'turn_event') ctx.emitTurn(e.event); },
+      onEvent: (e) => { if (e.kind === 'turn_event') emit(e.event); },
     });
+    return true;
+  }
+  if (rec.name === 'OSC7501' && ctx.statusTracker) {
+    ctx.statusTracker.oscState = String(rec.payload?.state ?? 'unknown');
+    ctx.statusTracker.oscTs = Date.now();
     return true;
   }
   // UserPromptSubmit is recorded (context injection) but adds nothing to the
   // envelope here; it is already observable via the prompt. Unknown hook names
   // are acknowledged and skipped so one new hook cannot wedge the run.
   return false;
+}
+
+export function effectiveHookRunStatus(tracker, now = Date.now()) {
+  return resolveStatusPrecedence({
+    hookState: tracker?.hookState,
+    hookTs: tracker?.hookTs ?? 0,
+    oscState: tracker?.oscState,
+    oscTs: tracker?.oscTs ?? 0,
+    now,
+  });
+}
+
+export function flushHookSpool(spoolPath, emitFn) {
+  if (!spoolPath) return 0;
+  const events = drainHookSpool(spoolPath);
+  for (const ev of events) {
+    try { emitFn(ev); } catch { /* best effort */ }
+  }
+  return events.length;
 }
 
 //
@@ -50,7 +94,13 @@ export function startHookEventTail(path, { onLine, pollMs = 200, maxChunkBytes =
   const sweep = () => {
     if (stopped) return;
     let size;
-    try { size = fs.statSync(path).size; } catch { return; }
+    try { size = fs.statSync(path).size; } catch (err) {
+      if (isWindowsDeletedDirError(err)) {
+        offset = 0;
+        buffer = '';
+      }
+      return;
+    }
     if (size < offset) {
       offset = 0;
       buffer = '';
@@ -69,7 +119,12 @@ export function startHookEventTail(path, { onLine, pollMs = 200, maxChunkBytes =
         const line = buffer.slice(0, idx); buffer = buffer.slice(idx + 1);
         if (line.trim()) { try { onLine(line); } catch { /* skip a bad line */ } }
       }
-    } catch { /* file churn */ } finally { if (fd !== null) { try { fs.closeSync(fd); } catch {} } }
+    } catch (err) {
+      if (isWindowsDeletedDirError(err)) {
+        offset = 0;
+        buffer = '';
+      }
+    } finally { if (fd !== null) { try { fs.closeSync(fd); } catch {} } }
   };
   const timer = setInterval(sweep, pollMs);
   if (typeof timer.unref === 'function') timer.unref();

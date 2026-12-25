@@ -17,6 +17,7 @@ import (
 	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/integration"
+	"github.com/aegis/aegis/internal/redact"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -204,6 +205,10 @@ func f19ListIntegrations(c fiber.Ctx, deps FactoryIntegrationDeps) error {
 			declared[strings.ToLower(in.Type)] = true
 		}
 		for _, cf := range tree.Factory.CodeForges {
+			detected := integration.DetectForgeProvider(cf)
+			if detected != "unknown" {
+				declared[detected] = true
+			}
 			declared[strings.ToLower(cf)] = true
 		}
 	}
@@ -338,6 +343,7 @@ func f19ListDeliveries(c fiber.Ctx, deps FactoryIntegrationDeps) error {
 		if includePayload && len(r.Payload) > 0 {
 			clean, _, rerr := integration.ScrubOutbound(string(r.Payload))
 			if rerr == nil {
+				clean = redact.ScrubProviderSecrets(clean)
 				d["payload"] = json.RawMessage(clean)
 			}
 		}
