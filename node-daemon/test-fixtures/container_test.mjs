@@ -1,7 +1,7 @@
 // node-daemon/test-fixtures/container_test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDockerArgs, DEFAULT_FLAGS } from '../container.mjs';
+import { buildDockerArgs, DEFAULT_FLAGS, resolveDockerCommand } from '../container.mjs';
 
 test('buildDockerArgs includes all arch §11.2 flags', () => {
   const args = buildDockerArgs({
@@ -55,4 +55,16 @@ test('DEFAULT_FLAGS has exactly the §11.2 set', () => {
       `DEFAULT_FLAGS missing: ${flag}`,
     );
   }
+});
+
+test('resolveDockerCommand upgrades wsl -- docker to --exec to avoid bash -c quoting bugs', () => {
+  const res = resolveDockerCommand(['run', '--rm', '-e=AEGIS_PROMPT=```aegis-decision $(id)'], {
+    AEGIS_DOCKER_CMD: 'wsl -d Ubuntu-24.04 -- docker',
+  });
+  assert.equal(res.cmd, 'wsl');
+  assert.deepEqual(res.args, ['-d', 'Ubuntu-24.04', '--exec', 'docker', 'run', '--rm', '-e=AEGIS_PROMPT=```aegis-decision $(id)']);
+
+  const plain = resolveDockerCommand(['ps'], {});
+  assert.equal(plain.cmd, 'docker');
+  assert.deepEqual(plain.args, ['ps']);
 });
