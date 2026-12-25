@@ -139,7 +139,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Yêu cầu | Trạng thái | Ghi chú |
 |---|---|---|
 | F15: Định nghĩa factory có phiên bản, bất biến | ✅ | `imports` / `extends` chưa hỗ trợ |
-| F16: Work item đi qua các bước và cổng duyệt | 🟡 | Rẽ nhánh, cổng có `when`, nhóm bước lồng nhau và từ chối duyệt còn lỗi; xem [kế hoạch sửa](superpowers/plans/2026-12-25-aegis-factory-remediation.md) |
+| F16: Work item đi qua các bước và cổng duyệt | 🟡 | Rẽ nhánh, cổng có `when`, nhóm lồng nhau và từ chối duyệt đã sửa, đã chạy trọn vòng với agent giả. Cổng khai trên chính một nhóm bước vẫn bị bỏ qua; chưa thử với agent thật; xem [kế hoạch sửa](superpowers/plans/2026-12-25-aegis-factory-remediation.md) |
 | F17: Worker theo vai trò, chọn model theo bậc | 🟡 | Run mặc định đã tới được node; bậc `gvisor`/`microvm` cần node khai báo nhãn tương ứng. Chưa kiểm chứng việc chọn model theo bậc |
 | F18: Chấm điểm thủ công, LLM judge | 🟡 | Judge chạy khi được xếp hàng, nhưng run kết thúc không tự kích hoạt chấm điểm |
 | F18: Benchmark | 🔌 | Tạo được lượt chạy, nhưng không có gì khởi chạy các lần thử nên lượt đó nằm chờ |

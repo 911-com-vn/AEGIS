@@ -24,6 +24,7 @@ import (
 
 // wifStore is an in-memory Store.
 type wifStore struct {
+	claims    *BranchClaimRegistry
 	mu        sync.Mutex
 	factories map[string]definition.Factory
 	snapshots map[string]definition.Snapshot
@@ -205,6 +206,32 @@ func (s *wifStore) ClaimStageRunTerminal(_ context.Context, id, state, outputTex
 	s.runs[id] = sr
 	out := sr
 	return &out, nil
+}
+
+func (s *wifStore) ListStageRuns(_ context.Context, wiID string) ([]StageRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []StageRun
+	for _, id := range s.runOrder {
+		if r := s.runs[id]; r.WorkItemID == wiID {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (s *wifStore) ClaimBranch(_ context.Context, repo, branch, wiID string) error {
+	if s.claims == nil {
+		s.claims = NewBranchClaimRegistry()
+	}
+	return s.claims.Claim(repo, branch, wiID)
+}
+
+func (s *wifStore) ReleaseBranches(_ context.Context, wiID string) error {
+	if s.claims != nil {
+		s.claims.ReleaseAll(wiID)
+	}
+	return nil
 }
 
 func (s *wifStore) StageRunCount(_ context.Context, wiID string) (int, error) {

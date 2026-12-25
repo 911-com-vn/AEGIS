@@ -177,4 +177,35 @@ func TestPostgresWorkItemStoreIntegration(t *testing.T) {
 	if err != nil || len(cands) == 0 {
 		t.Fatalf("TickCandidates: err=%v len=%d", err, len(cands))
 	}
+
+	// ---- subject stage run and branch claims (migration 0028) ----
+	if _, err := tx.Exec(ctx, "SAVEPOINT claims"); err != nil {
+		t.Fatalf("savepoint: %v", err)
+	}
+	if err := store.ClaimBranch(txCtx, "Acme/App", "feature/x", wi.ID); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if err := store.ClaimBranch(txCtx, "acme/app", "feature/x", wi.ID); err != nil {
+		t.Fatalf("claiming your own branch again: %v", err)
+	}
+	other, _, err := store.CreateIdempotent(txCtx, WorkItem{
+		FactoryID: wi.FactoryID, WorkspaceID: wi.WorkspaceID, DefinitionSnapshotID: wi.DefinitionSnapshotID,
+		Source: "api", Title: "Other", Body: "Other", CreatedBy: "usr_test",
+	})
+	if err != nil {
+		t.Fatalf("second work item: %v", err)
+	}
+	if err := store.ClaimBranch(txCtx, "acme/app", "feature/x", other.ID); err == nil {
+		t.Fatal("another work item took a claimed branch")
+	}
+	if err := store.ReleaseBranches(txCtx, wi.ID); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if err := store.ClaimBranch(txCtx, "acme/app", "feature/x", other.ID); err != nil {
+		t.Fatalf("claim after release: %v", err)
+	}
+	runs, err := store.ListStageRuns(txCtx, wi.ID)
+	if err != nil {
+		t.Fatalf("ListStageRuns: %v (%d)", err, len(runs))
+	}
 }

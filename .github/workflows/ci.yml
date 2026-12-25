@@ -14,12 +14,13 @@ jobs:
     name: Lint + Go tests + Node unit
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    services:
-      nats:
-        image: nats:2.10-alpine
-        ports: ['4222:4222']
     steps:
       - uses: actions/checkout@v4
+
+      # A service container cannot be given arguments, and the node's stream
+      # needs JetStream (-js).
+      - name: Start NATS with JetStream
+        run: docker run -d --name nats -p 4222:4222 nats:2.10-alpine -js
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -156,6 +157,7 @@ jobs:
           go test -count=1 -race -v ./internal/budget/ \
             -run 'TestPostgresTaskBudget'
           go test -count=1 -v ./tests/integration/ -run 'TestAudit'
+          go test -count=1 -v ./internal/factory/workitem/ -run 'TestPostgres'
 
       # Nobody should be able to edit an applied migration unnoticed.
       - name: Reject an edited (already-applied) migration

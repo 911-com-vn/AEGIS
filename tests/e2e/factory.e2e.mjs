@@ -115,9 +115,11 @@ for (const a of args) {
 }
 process.exit(spawnSync(process.execPath, [${JSON.stringify(join(root, 'node-daemon/agent-run.mjs'))}], { env, stdio: 'inherit' }).status ?? 1);
 `);
-  script(join(bin, 'claude'), `#!/usr/bin/env node
+  for (const cli of ['claude', 'codex', 'agy']) {
+    script(join(bin, cli), `#!/usr/bin/env node
 require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
 `);
+  }
 
   const gatewayBin = join(work, 'gatewayd');
   execFileSync('go', ['build', '-o', gatewayBin, './cmd/gatewayd'], { cwd: root, stdio: 'inherit' });
@@ -141,6 +143,7 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
     NODE_EXTRA_CA_CERTS: join(tls, 'ca.pem'),
     AEGIS_AGENT_SESSIONS: join(work, 'sessions'),
     ANTHROPIC_API_KEY: 'e2e-not-a-real-key',
+    OPENAI_API_KEY: 'e2e-not-a-real-key',
   });
   await waitFor('the node to register', async () => (await api('GET', '/api/v1/nodes')).items?.some((n) => n.id === 'node_e2e'));
 }, { timeout: 180_000 });
@@ -155,7 +158,9 @@ after(() => {
 
 const workerFile = (role, text) => `---\nworkerRole: ${role}\n---\n\n${text}\n`;
 
-async function runWorkItem(blueprint) {
+async function runWorkItem(blueprint, { body = 'Please build it.', decisions = [], workers = {} } = {}) {
+  const pending = [...decisions];
+  const decided = new Set();
   const name = `e2e-${++factorySeq}`;
   const factory = await api('POST', '/api/v1/factories', {
     workspace_id: 'ws_default', name, alias: name, source: 'managed',
@@ -173,15 +178,30 @@ x-aegis:
 ${blueprint}` },
       { path: 'workers/foreman/worker.md', content: workerFile('foreman', 'You are the foreman.') },
       { path: 'workers/impl/worker.md', content: workerFile('custom', 'You are the implementer.') },
+      ...Object.entries(workers).map(([worker, engine]) => ({
+        path: `workers/${worker}/worker.md`,
+        content: `---\nworkerRole: custom\nx-aegis:\n  engine: ${engine}\n---\n\nYou are the ${worker}.\n`,
+      })),
     ] },
   });
   const factoryID = factory.id ?? factory.factory?.id;
-  const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Ship it', body: 'Please build it.', budget_usd: 5 });
+  const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Ship it', body, budget_usd: 5 });
   const id = created.id ?? created.work_item?.id;
   try {
     return await waitFor('the work item to settle', async () => {
       const got = await api('GET', `/api/v1/work-items/${id}`);
       const item = got.work_item ?? got;
+      if (item.state === 'awaiting_gate' && pending.length) {
+        const list = await api('GET', '/api/v1/approvals');
+        const open = (list.items ?? list.approvals ?? []).find((a) =>
+          a.State === 'pending' && a.Payload?.work_item_id === id && !decided.has(a.ID));
+        if (open) {
+          decided.add(open.ID);
+          const d = pending.shift();
+          await api('POST', `/api/v1/approvals/${open.ID}/decision`, d);
+        }
+        return null;
+      }
       if (!['done', 'failed', 'blocked', 'cancelled', 'awaiting_human'].includes(item.state)) return null;
       const events = await api('GET', `/api/v1/work-items/${id}/events`);
       return { item, events: events.items ?? events.events ?? [] };
@@ -211,4 +231,83 @@ test('a two-stage factory runs to done and records each stage result', { timeout
 `);
   assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
   assert.deepEqual(completedSummaries(events), ['did: Write the specification.', 'did: Implement the specification.']);
+});
+
+const spec = `blueprint:
+  worker: foreman
+  start:
+    to: spec
+  stages:
+    spec:
+      worker: foreman
+      prompt: Write the specification.
+`;
+
+test('a conditional edge goes where the foreman decided', { timeout: 120_000 }, async () => {
+  const { item, events } = await runWorkItem(spec + `      to:
+        - stage: implement
+          when: code is needed
+        - stage: review
+          when: it only needs a review
+    implement:
+      worker: impl
+      prompt: Implement the specification.
+      to: end
+    review:
+      worker: impl
+      prompt: Review the specification.
+      to: end
+`, { body: 'choose=review' });
+  assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
+  assert.deepEqual(completedSummaries(events), ['did: Write the specification.', 'did: Review the specification.']);
+});
+
+test('a rejected conditional gate reworks the stage, and approval moves on', { timeout: 120_000 }, async () => {
+  const { item, events } = await runWorkItem(spec + `      gates:
+        risk_gate:
+          when: the change is risky
+          prompt: Approve the specification?
+          outputs: approved, changes_requested
+      to: end
+`, { decisions: [{ decision: 'deny', reason: 'add the rollback plan' }, { decision: 'approve' }] });
+  assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
+  assert.equal(completedSummaries(events).length, 2);
+  assert.equal(events.filter((e) => e.type === 'gate.opened').length, 2);
+});
+
+test('every stage of a nested group runs', { timeout: 120_000 }, async () => {
+  const { item, events } = await runWorkItem(spec + `      to: build
+    build:
+      worker: impl
+      start:
+        to: code
+      stages:
+        code:
+          worker: impl
+          prompt: Code the change.
+          to: verify
+        verify:
+          worker: impl
+          prompt: Test the change.
+          to: end
+      to: end
+`);
+  assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
+  assert.deepEqual(completedSummaries(events), ['did: Write the specification.', 'did: Code the change.', 'did: Test the change.']);
+});
+
+test('codex in a container and agy on the node report their results too', { timeout: 120_000 }, async () => {
+  const { item, events } = await runWorkItem(spec + `      to: implement
+    implement:
+      worker: coder
+      prompt: Implement the specification.
+      to: review
+    review:
+      worker: reviewer
+      prompt: Review the specification.
+      to: end
+`, { workers: { coder: 'codex', reviewer: 'agy' } });
+  assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
+  assert.deepEqual(completedSummaries(events),
+    ['did: Write the specification.', 'codex did: Implement the specification.', 'agy did: Review the specification.']);
 });

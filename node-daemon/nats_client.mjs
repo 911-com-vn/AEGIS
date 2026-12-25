@@ -42,15 +42,7 @@ export function asBuffer(data) {
   return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
 }
 
-/**
- * Connect to NATS, ensure AEGIS_RUNS stream exists, return a client.
- * @param {{url?: string, name?: string}} opts
- * @returns {Promise<{ nc: object, js: object, publish: Function, close: Function }>}
- */
-export async function createNatsClient(opts = {}) {
-  const url = opts.url ?? process.env.AEGIS_NATS_URL ?? 'nats://localhost:4222';
-  const nc = await connect({ ...natsConnectOptions(url), name: opts.name ?? 'aegis-node' });
-
+async function ensureRunStream(nc) {
   const jsm = await jetstreamManager(nc);
   // Idempotent stream lookup: reuse AEGIS_RUNS or any existing stream that
   // already covers aegis.v1.*.run.> (such as gatewayd's AEGIS_RUN_EVENTS).
@@ -80,6 +72,24 @@ export async function createNatsClient(opts = {}) {
         throw err;
       }
     }
+  }
+}
+
+/**
+ * Connect to NATS, ensure AEGIS_RUNS stream exists, return a client.
+ * @param {{url?: string, name?: string}} opts
+ * @returns {Promise<{ nc: object, js: object, publish: Function, close: Function }>}
+ */
+export async function createNatsClient(opts = {}) {
+  const url = opts.url ?? process.env.AEGIS_NATS_URL ?? 'nats://localhost:4222';
+  const nc = await connect({ ...natsConnectOptions(url), name: opts.name ?? 'aegis-node' });
+
+  try {
+    await ensureRunStream(nc);
+  } catch (err) {
+    // An open connection keeps the process alive and nothing else will close it.
+    await nc.close().catch(() => {});
+    throw err;
   }
 
   const js = jetstream(nc);
