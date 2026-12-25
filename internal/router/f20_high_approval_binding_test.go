@@ -12,6 +12,7 @@ import (
 
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/factory/selfimprove"
 	"github.com/gofiber/fiber/v3"
@@ -278,5 +279,35 @@ func TestF20HighGenericApprovalCreateBlocked(t *testing.T) {
 				t.Fatalf("gate create status=%d body=%s, want 403 gate_create_forbidden", status, body)
 			}
 		})
+	}
+}
+
+// Production has no member directory: only a workspace admin may decide.
+func TestF20ApprovalGuardWithoutMemberDirectory(t *testing.T) {
+	ctx := context.Background()
+	store := selfimprove.NewMemoryStore()
+	if err := store.CreateProposal(ctx, f20HighProposal("imp_f20_1"), nil); err != nil {
+		t.Fatal(err)
+	}
+	deps := F20Deps{SelfImproveStore: store}
+	a := f20HighApprovalFor("imp_f20_1")
+
+	admin := f20HighHuman("usr_f20_admin", "a@example.com")
+	admin.Flags = []string{authz.AdminFlag}
+	if err := F20ApprovalGuard(ctx, deps, admin, a); err != nil {
+		t.Fatalf("workspace admin rejected: %v", err)
+	}
+	outsider := admin
+	outsider.Workspaces = []string{"ws_other"}
+	agent := admin
+	agent.Kind = auth.KindAgent
+	for name, p := range map[string]auth.Principal{
+		"not an admin":               f20HighHuman("usr_f20_dev", "dev@example.com"),
+		"admin of another workspace": outsider,
+		"agent":                      agent,
+	} {
+		if code, _ := f20HighCode(t, F20ApprovalGuard(ctx, deps, p, a)); code != http.StatusForbidden {
+			t.Errorf("%s: status=%d, want 403", name, code)
+		}
 	}
 }

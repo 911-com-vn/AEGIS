@@ -139,7 +139,7 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
     req.on('end', () => {
       const [system, user] = JSON.parse(body).messages.map((m) => m.content);
       judged.push({ system, user });
-      const classification = system.includes('- "pass"') ? 'pass' : 'clean';
+      const classification = system.includes('- "pass"') ? 'pass' : system.includes('Always refuse this.') ? 'block' : 'clean';
       res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ classification, reasoning: 'e2e' }) } }] }));
     });
   });
@@ -186,6 +186,8 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
     AEGIS_NODE_TOKEN: 'e2e-node-token',
     NODE_EXTRA_CA_CERTS: join(tls, 'ca.pem'),
     AEGIS_AGENT_SESSIONS: join(work, 'sessions'),
+    // Improvement runs get only the broker and a short lived token.
+    AEGIS_BROKER_URL: 'http://127.0.0.1:1',
     ANTHROPIC_API_KEY: 'e2e-not-a-real-key',
     OPENAI_API_KEY: 'e2e-not-a-real-key',
   });
@@ -204,7 +206,7 @@ after(() => {
 
 const workerFile = (role, text) => `---\nworkerRole: ${role}\n---\n\n${text}\n`;
 
-async function createFactory(blueprint, { workers = {}, files = [], repo = 'demo-app' } = {}) {
+async function createFactory(blueprint, { workers = {}, files = [], repo = 'demo-app', x = '' } = {}) {
   const name = `e2e-${++factorySeq}`;
   const factory = await api('POST', '/api/v1/factories', {
     workspace_id: 'ws_default', name, alias: name, source: 'managed',
@@ -219,7 +221,7 @@ workerDefaults:
 x-aegis:
   budget:
     maxUsdPerTask: 5.0
-${blueprint}` },
+${x}${blueprint}` },
       { path: 'workers/foreman/worker.md', content: workerFile('foreman', 'You are the foreman.') },
       { path: 'workers/impl/worker.md', content: workerFile('custom', 'You are the implementer.') },
       ...Object.entries(workers).map(([worker, engine]) => ({
@@ -539,4 +541,46 @@ test('a work item runs in its own checkout of the repository', { timeout: 100_00
     ['Write the specification.', 'Implement the specification.']);
   assert.equal(readFileSync(join(clone, 'setup.log'), 'utf8'), 'ran\n');
   assert.equal(git(source, 'status', '--porcelain'), '');
+});
+
+test('failing scores become a proposal that waits for a reviewer', { timeout: 100_000 }, async () => {
+  const name = `e2e-${factorySeq + 1}`;
+  const factoryID = await createFactory(evalBlueprint, { files: [
+    { path: 'scorers/strict/scorer.md', content: `---
+name: Strict
+description: Judge the implementation
+stages:
+  - implement
+output: classification
+labels:
+  - value: clean
+    score: 1.0
+  - value: block
+    score: 0.0
+passingScore: 0.8
+samplingRate: 100
+x-aegis:
+  selfImprovement: true
+---
+Always refuse this.
+` },
+  ], x: '  selfImprovement:\n    mode: console_proposal\n    budgetUSD: 2\n' });
+  const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Ship it', body: 'Build it.', budget_usd: 5 });
+  const id = created.id ?? created.work_item?.id;
+  await waitFor(`a failing score in ${name}`, async () => {
+    const got = await api('GET', `/api/v1/scorers/strict/results?factory_id=${factoryID}`);
+    return got.items?.find((r) => r.status === 'succeeded' && r.work_item_id === id);
+  }, 60_000);
+
+  const started = await api('POST', `/api/v1/factories/${factoryID}/improvements`, { trigger: 'manual' });
+  assert.equal(started.proposals?.length, 1, JSON.stringify(started));
+  const proposal = await waitFor('the proposal', async () => {
+    const got = await api('GET', `/api/v1/improvements/${started.proposals[0].id}`);
+    const p = got.proposal ?? got;
+    assert.notEqual(p.status, 'failed', p.failure_reason);
+    return p.status === 'proposed' ? p : null;
+  }, 60_000);
+  assert.match(JSON.stringify(proposal), /Check the tests first/);
+  const approvals = await api('GET', '/api/v1/approvals');
+  assert.ok(JSON.stringify(approvals).includes(proposal.approval_id), 'the proposal is in the approval queue');
 });

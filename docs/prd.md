@@ -149,7 +149,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | F20: Hạn mức chi tiêu theo thành viên | 🟡 | Chặn run của factory khi chạm trần. Chỉ tính run có báo chi phí; việc từ webhook/cron tính chung cho người dùng hệ thống |
 | F20: Số liệu factory | ✅ | |
 | F20: Lưu artifact | 🟡 | Chỉ lưu trên đĩa gateway, chưa có S3 |
-| F20: Tự cải tiến | 🟡 | Khởi chạy được run cải tiến, nhưng kết quả không được xử lý thành đề xuất |
+| F20: Tự cải tiến | 🟡 | Bấm Run now thì kết quả thành đề xuất chờ admin duyệt, đã chạy trọn vòng với agent giả. Chưa có tick tự động, regression gate, mở PR thật |
 
 ### 4.7. Ứng dụng workspace (F21)
 

@@ -114,6 +114,8 @@ E và F cùng chạm `workitem/dispatch.go`: **F merge trước**, E chỉ thêm
 
 **E đã làm một phần (2026-12-25).** Xem F16-Δ6: bản clone riêng cho mỗi work item (thay cho `git worktree`, vì `.git` của worktree trỏ ra ngoài container), `repositories` và `setupCommands` đã áp dụng. `networkPolicy` chưa làm.
 
+**G đã làm (2026-12-26).** Xem F20-Δ3. Tick tự động, regression gate và `definition_pr` chưa làm.
+
 ### Đợt 3: mở rộng
 
 | Tính năng | Phụ thuộc | Song song được |

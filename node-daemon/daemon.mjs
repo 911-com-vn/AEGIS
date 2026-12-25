@@ -589,7 +589,9 @@ const initPromise = (async () => {
         // F20 self-improvement runs: render the follow-up prompt from claimed
         // failures + guidance (data only, escaped). No apply/merge path exists.
         const contextKind = d.context?.kind || '';
-        const basePrompt = contextKind === 'self_improvement'
+        // The gateway sends the rendered prompt, evidence included; rebuild it
+        // only for a dispatch that carries the parts instead.
+        const basePrompt = contextKind === 'self_improvement' && !d.prompt
           ? buildSelfImprovePrompt({
               failures: d.context.failures || [],
               guidance: d.context.guidance || '',

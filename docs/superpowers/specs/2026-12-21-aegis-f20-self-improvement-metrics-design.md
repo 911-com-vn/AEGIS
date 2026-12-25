@@ -1,6 +1,9 @@
 # F20 — Self-improvement + Metrics + Artifacts/Preview (Design Spec)
 
-> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-25` · **Impl-Rev:** `2026-12-25 (v1 + Δ1, Δ2)` · **Phase:** F20
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-26` · **Impl-Rev:** `2026-12-26 (v1 + Δ1, Δ2, Δ3)` · **Phase:** F20
+> **✅ `F20-Δ3` (2026-12-26 · Nối vòng tự cải tiến):** kết quả run thành đề xuất chờ duyệt. Khác §4.3/§4.5: agent trả kết quả bằng một khối ` ```aegis-improvement ` trong đầu ra (chưa dùng artifact `report`); gateway tự tính `validation`; prompt kèm các file definition được phép sửa (tối đa 48 KiB); vì chưa có danh bạ thành viên, chỉ admin thuộc workspace được duyệt, bất kể `reviewerType`, và người bấm Run now không tự duyệt được.
+> Chưa làm: tick tự động theo ngưỡng/tuổi (§4.2, mới chỉ có Run now), `regressionGate` (bật lên thì đề xuất `failed: benchmark_runner_unavailable`), mở PR thật cho `definition_pr` (tự hạ xuống `console_proposal`); run kết thúc lúc gateway đang tắt thì đề xuất kẹt ở `running`.
+>
 > **✅ `F20-Δ2` (2026-12-25 · Áp dụng hạn mức khi gửi việc):** run của factory bị từ chối (`E_SPEND_LIMIT_EXCEEDED`) khi người tạo work item đã chạm trần; chi phí run báo về được cộng vào tổng kỳ, kể cả phần vượt trần.
 > Workspace chưa lưu chính sách nào thì không bị giới hạn. Đã lưu thì `default_limit_usd=0` khoá mọi thành viên không có ngoại lệ (đúng D11).
 > Giới hạn: work item từ webhook/cron tính cho `usr_webhook`/`usr_automation`; chỉ tính run có báo `cost_usd`; run đang chạy song song có thể vượt trần.

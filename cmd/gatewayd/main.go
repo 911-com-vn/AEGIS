@@ -874,6 +874,10 @@ func main() {
 				}
 			})
 		}
+		if f20Deps != nil && f20Deps.SelfImprove != nil {
+			f20Deps.SelfImprove.Approval = approvalStore
+			runHooks.add(improvementResultHook(f20Deps.SelfImprove))
+		}
 		gateway.SetRunEventListener(runHooks.dispatch)
 		log.Printf("gatewayd: F16 work item service -> postgres (tick every 10s; run-event tap requires trusted NATS bus)")
 	} else {

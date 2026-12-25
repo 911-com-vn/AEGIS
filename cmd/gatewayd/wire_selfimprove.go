@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
+	"log"
 	"os"
+	"strings"
+	"time"
 
+	gateway "github.com/aegis/aegis/cmd/gateway"
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/factory/artifact"
@@ -54,22 +57,21 @@ func wireSelfImprove(pool *pgxpool.Pool, defStore *definition.PostgresStore, wiS
 // the factory's active definition snapshot (F20 §2.1/D1/D2).
 func f20ConfigResolver(defs *definition.PostgresStore) selfimprove.ConfigResolver {
 	return func(ctx context.Context, factoryID string) (selfimprove.Config, []string, selfimprove.AgentGuidance, error) {
-		var cfg selfimprove.Config
 		fac, err := defs.GetFactory(ctx, factoryID)
 		if err != nil {
-			return cfg, nil, selfimprove.AgentGuidance{}, err
+			return selfimprove.Config{}, nil, selfimprove.AgentGuidance{}, err
 		}
 		snap, err := defs.Snapshot(ctx, fac.DefinitionID)
 		if err != nil {
-			return cfg, nil, selfimprove.AgentGuidance{}, err
+			return selfimprove.Config{}, nil, selfimprove.AgentGuidance{}, err
 		}
 		tree, _ := definition.Parse(snap.Files)
 		if tree == nil {
-			return cfg, nil, selfimprove.AgentGuidance{}, fmt.Errorf("active definition snapshot unparseable")
+			return selfimprove.Config{}, nil, selfimprove.AgentGuidance{}, fmt.Errorf("active definition snapshot unparseable")
 		}
-		if si, ok := tree.Factory.XAegis["selfImprovement"].(map[string]any); ok {
-			b, _ := json.Marshal(si)
-			_ = json.Unmarshal(b, &cfg)
+		cfg, errs := selfimprove.ParseConfig(snap.Files)
+		if len(errs) > 0 {
+			return selfimprove.Config{}, nil, selfimprove.AgentGuidance{}, fmt.Errorf("invalid selfImprovement config: %s", strings.Join(errs, ", "))
 		}
 		var optIn []string
 		for name, sc := range tree.Scorers {
@@ -83,5 +85,20 @@ func f20ConfigResolver(defs *definition.PostgresStore) selfimprove.ConfigResolve
 		g := selfimprove.ParseAgentGuidance(snap.Files)
 		g.Snapshot = snap
 		return cfg, optIn, g, nil
+	}
+}
+
+// improvementResultHook hands the end of an "imp:<proposal>" run to F20.
+func improvementResultHook(engine *selfimprove.Engine) func(gateway.RunEvent) {
+	return func(ev gateway.RunEvent) {
+		proposalID, ok := strings.CutPrefix(ev.TaskID, "imp:")
+		if !ok || !ev.Terminal {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if _, err := engine.HandleRunTerminal(ctx, proposalID, ev.RunID, ev.State, ev.OutputText, ev.ErrCode); err != nil {
+			log.Printf("gatewayd: F20 improvement result %s (%s): %v", proposalID, ev.RunID, err)
+		}
 	}
 }

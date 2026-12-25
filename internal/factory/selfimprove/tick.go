@@ -329,9 +329,8 @@ func (e *Engine) dispatch(ctx context.Context, p Proposal, cfg Config, optIn []s
 	if e.Enqueuer == nil {
 		return "", errors.New("dispatch_failed: enqueuer not configured")
 	}
-	if _, err := e.Enqueuer.Enqueue(ctx, task); err != nil {
-		return "", fmt.Errorf("dispatch_failed: %w", err)
-	}
+	// Recorded before the run can start, so a fast result is not dropped. The
+	// caller marks the proposal failed if the enqueue does not happen.
 	p.Status = StatusRunning
 	p.RunID = runID
 	now := e.now()
@@ -339,6 +338,9 @@ func (e *Engine) dispatch(ctx context.Context, p Proposal, cfg Config, optIn []s
 	p.UpdatedAt = now
 	if err := e.Store.UpdateProposal(ctx, p); err != nil {
 		return "", err
+	}
+	if _, err := e.Enqueuer.Enqueue(ctx, task); err != nil {
+		return "", fmt.Errorf("dispatch_failed: %w", err)
 	}
 	e.appendAudit(ctx, p, "self_improvement.run_dispatched", "ok", principalID, "")
 	return runID, nil
