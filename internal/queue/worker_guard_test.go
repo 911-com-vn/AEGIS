@@ -83,3 +83,23 @@ func TestDispatchHandlerSkipsRunCancelledWhileQueued(t *testing.T) {
 		}
 	}
 }
+
+// A factory task always names its isolation tier. A node with plain Docker
+// advertises no label, and must still receive the default tier.
+func TestDispatchHandlerDefaultIsolationNeedsNoNodeLabel(t *testing.T) {
+	for _, tc := range []struct {
+		isolation string
+		want      int
+	}{{"container", 1}, {"gvisor", 0}, {"microvm", 0}} {
+		reg := cluster.NewRegistry()
+		reg.Register("node_1", time.Now())
+		pub := &spyPublisher{}
+		h := NewDispatchHandler(cluster.NewDispatcher(reg), pub)
+		b, _ := json.Marshal(DispatchTask{WorkspaceID: "ws", RunID: "run_1", Prompt: "x",
+			Isolation: tc.isolation, RunnerLabels: []string{"isolation:" + tc.isolation}})
+		err := h.ProcessTask(context.Background(), asynq.NewTask("dispatch:run", b))
+		if pub.calls != tc.want || (tc.want == 0) != (err != nil) {
+			t.Fatalf("%s: published %d, err %v", tc.isolation, pub.calls, err)
+		}
+	}
+}

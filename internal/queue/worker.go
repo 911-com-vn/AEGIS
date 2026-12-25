@@ -142,7 +142,13 @@ func (h *DispatchHandler) WithCancelCheck(cancelled func(runID string) bool) *Di
 // node without the runtime is never picked (no silent downgrade).
 func runnerLabelsFor(task DispatchTask) ([]string, error) {
 	labels := make([]string, 0, len(task.RunnerLabels)+1)
-	labels = append(labels, task.RunnerLabels...)
+	for _, l := range task.RunnerLabels {
+		// Factory dispatches name their isolation tier even when it is the
+		// default. No node advertises it, because every node provides it.
+		if !strings.EqualFold(strings.TrimSpace(l), "isolation:container") {
+			labels = append(labels, l)
+		}
+	}
 	switch iso := strings.ToLower(strings.TrimSpace(task.Isolation)); iso {
 	case "", "container":
 	case "gvisor", "microvm":

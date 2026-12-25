@@ -381,7 +381,7 @@ func StartNatsConsumer(url string, hub *stream.Hub, runStore cluster.RunStore, o
 				trusted = true
 				log.Printf("nats_consumer: AEGIS_DEV_ALLOW_PLAINTEXT_TAP=1 — enabling F16 run-event tap on plaintext NATS (dev only; do NOT use in production)")
 			} else {
-				log.Printf("nats_consumer: F16 run-event tap DISABLED — NATS bus is untrusted (%s); require tls:// with credentials", reason)
+				log.Printf("nats_consumer: WARNING F16 run-event tap DISABLED — NATS bus is untrusted (%s). Factory stages will never be seen to finish and will block on timeout. Use tls://user:password@host (deploy/nats), or for local development set AEGIS_DEV_AUTH=1 and AEGIS_DEV_ALLOW_PLAINTEXT_TAP=1", reason)
 			}
 		} else {
 			log.Printf("nats_consumer: F16 run-event tap enabled (TLS + credentials present in NATS URL)")

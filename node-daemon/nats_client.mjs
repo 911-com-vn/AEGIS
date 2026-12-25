@@ -17,6 +17,7 @@
 // passing the encoded bytes is equivalent to passing the string directly.
 
 import { connect } from '@nats-io/transport-node';
+import { natsConnectOptions } from './nats_url.mjs';
 import { AckPolicy, DeliverPolicy, jetstreamManager, jetstream } from '@nats-io/jetstream';
 
 const textEncoder = new TextEncoder();
@@ -40,7 +41,7 @@ export function subjectFor({ workspaceId, domain, nodeId, runId, type }) {
  */
 export async function createNatsClient(opts = {}) {
   const url = opts.url ?? process.env.AEGIS_NATS_URL ?? 'nats://localhost:4222';
-  const nc = await connect({ servers: url, name: opts.name ?? 'aegis-node' });
+  const nc = await connect({ ...natsConnectOptions(url), name: opts.name ?? 'aegis-node' });
 
   const jsm = await jetstreamManager(nc);
   // Idempotent stream lookup: reuse AEGIS_RUNS or any existing stream that
