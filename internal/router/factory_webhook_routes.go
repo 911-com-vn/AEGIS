@@ -56,7 +56,7 @@ type f19Bucket struct {
 
 // RegisterFactoryWebhookRoutes mounts POST /api/v1/webhooks/:source and
 // POST /api/v1/webhooks/:source/:connection_id on app root.
-// Register AFTER RegisterRoutes (which registers F5 /webhooks/approvals).
+// Register BEFORE the bearer group. /webhooks/approvals is passed on to F5.
 func RegisterFactoryWebhookRoutes(app *fiber.App, deps WebhookDeps) {
 	if app == nil || deps.Store == nil || deps.Registry == nil {
 		return
@@ -73,6 +73,9 @@ func RegisterFactoryWebhookRoutes(app *fiber.App, deps WebhookDeps) {
 		deps.Now = time.Now
 	}
 	app.Post("/api/v1/webhooks/:source", func(c fiber.Ctx) error {
+		if c.Params("source") == "approvals" {
+			return c.Next()
+		}
 		return f19WebhookHandler(c, &deps, "")
 	})
 	app.Post("/api/v1/webhooks/:source/:connection_id", func(c fiber.Ctx) error {

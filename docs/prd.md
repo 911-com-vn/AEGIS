@@ -141,11 +141,12 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | F15: Định nghĩa factory có phiên bản, bất biến | ✅ | `imports` / `extends` chưa hỗ trợ |
 | F16: Work item đi qua các bước và cổng duyệt | 🟡 | Rẽ nhánh, cổng có `when`, nhóm lồng nhau và từ chối duyệt đã sửa, đã chạy trọn vòng với agent giả. Cổng khai trên chính một nhóm bước vẫn bị bỏ qua; chưa thử với agent thật; xem [kế hoạch sửa](superpowers/plans/2026-12-25-aegis-factory-remediation.md) |
 | F17: Worker theo vai trò, chọn model theo bậc | 🟡 | Run mặc định đã tới được node; bậc `gvisor`/`microvm` cần node khai báo nhãn tương ứng. Chưa kiểm chứng việc chọn model theo bậc |
-| F18: Chấm điểm thủ công, LLM judge | 🟡 | Judge chạy khi được xếp hàng, nhưng run kết thúc không tự kích hoạt chấm điểm |
-| F18: Benchmark | 🔌 | Tạo được lượt chạy, nhưng không có gì khởi chạy các lần thử nên lượt đó nằm chờ |
+| F18: Chấm điểm tự động và thủ công, LLM judge | ✅ | Run kết thúc thì tự chấm. Cần cấu hình `AEGIS_EVAL_JUDGE_ROUTES`; chưa thử judge thật |
+| F18: Benchmark | 🟡 | Mỗi lần thử là một work item, judge chấm theo `successCriteria`. Chưa checkout `startingRepoRefs`; chỉ đổi được model giữa các cấu hình |
 | F19: Nhận việc từ GitHub, Linear, Slack | ✅ | Có kiểm tra chữ ký |
 | F19: Chạy theo lịch cron | ✅ | Khóa Redis chống chạy trùng |
-| F19: Trả lời ngược về nơi gửi | 🔌 | `ReplySink` đang là `nil` |
+| F19: Trả lời ngược về nơi gửi | 🟡 | Trả lời khi nhận việc, xong bước, cần duyệt, cần hỏi và kết thúc. Cần token của GitHub/Linear/Slack; mới thử với GitHub giả |
+| F20: Hạn mức chi tiêu theo thành viên | 🟡 | Chặn run của factory khi chạm trần. Chỉ tính run có báo chi phí; việc từ webhook/cron tính chung cho người dùng hệ thống |
 | F20: Số liệu factory | ✅ | |
 | F20: Lưu artifact | 🟡 | Chỉ lưu trên đĩa gateway, chưa có S3 |
 | F20: Tự cải tiến | 🟡 | Khởi chạy được run cải tiến, nhưng kết quả không được xử lý thành đề xuất |
@@ -243,7 +244,7 @@ Thứ tự dưới đây là đề xuất dựa trên hiện trạng code, chưa
 
 1. **Giữ lời hứa kiểm soát:** trần chi phí chặn mọi run, lưu ngay khi khóa tài khoản, sửa lỗi mạo danh.
 2. **Đo được:** phát số đo SLO.
-3. **Khép vòng factory:** tự chấm điểm, chạy benchmark, xử lý kết quả tự cải tiến, trả lời ngược về nguồn.
+3. **Khép vòng factory:** xử lý kết quả tự cải tiến (chấm điểm, benchmark và trả lời về nguồn đã nối).
 4. **Hoàn thiện hoặc cắt bỏ** các phần 🔌 còn lại.
 5. **Mở rộng sang khối nghiệp vụ:** nguồn dữ liệu chỉ đọc và Ops Runner.
 

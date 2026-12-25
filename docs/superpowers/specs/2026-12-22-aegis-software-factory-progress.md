@@ -25,9 +25,9 @@
 | **F15** | Factory Definition as Code | [F15](./2026-12-21-aegis-f15-factory-definition-design.md) | `2026-12-21` | `2026-12-22` | ✅ | ✅ | `0016_factories.sql` | ~8 người-ngày (13 task) | — |
 | **F16** | Work Item + Blueprint runtime + Foreman + Gates | [F16](./2026-12-21-aegis-f16-work-item-blueprint-design.md) | `2026-12-25` | `2026-12-25` | ✅ `v1 + Δ1–Δ4` | ✅ | `0017`, `0028` | ~9.75 ngày (10 task) | F15 |
 | **F17** | Workers + Skills + Model Router | [F17](./2026-12-21-aegis-f17-workers-skills-router-design.md) | `2026-12-25.1` | `2026-12-25.1` | ✅ `v1 + Δ1–Δ26` | ✅ | `0018, 0022, 0024–0027` | Hoàn tất toàn bộ **530/530** mục OpenBot + Orca + `F17-Δ3` ACP `onPermission` | F15, F16 |
-| **F18** | Scorers + Benchmarks | [F18](./2026-12-21-aegis-f18-scorers-benchmarks-design.md) | `2026-12-22` | `2026-12-22` | ✅ | ✅ | `0019_scorers_benchmarks.sql` | ~12–13 ngày (9 task) | F16, F17 |
-| **F19** | Integrations + Event automations + Factory endpoints/MCP | [F19](./2026-12-21-aegis-f19-integrations-automations-design.md) | `2026-12-23.2` | `2026-12-23.2` | ✅ `v1 + Δ1/Δ2` | ✅ | `0020` *(shipped)* + `0022` | v1 xong + ~2.5d Δ | F16 |
-| **F20** | Self-improvement + Metrics + Artifacts | [F20](./2026-12-21-aegis-f20-self-improvement-metrics-design.md) | `2026-12-23.2` | `2026-12-23.2` | ✅ `v1 + Δ1` | ✅ | `0021` *(shipped)* + `0022` | v1 xong + ~2d Δ | F18, F19 |
+| **F18** | Scorers + Benchmarks | [F18](./2026-12-21-aegis-f18-scorers-benchmarks-design.md) | `2026-12-25` | `2026-12-25` | ✅ | ✅ | `0019_scorers_benchmarks.sql` | ~12–13 ngày (9 task) | F16, F17 |
+| **F19** | Integrations + Event automations + Factory endpoints/MCP | [F19](./2026-12-21-aegis-f19-integrations-automations-design.md) | `2026-12-25` | `2026-12-25` | ✅ `v1 + Δ1…Δ3` | ✅ | `0020` *(shipped)* + `0022` | v1 xong + ~2.5d Δ | F16 |
+| **F20** | Self-improvement + Metrics + Artifacts | [F20](./2026-12-21-aegis-f20-self-improvement-metrics-design.md) | `2026-12-25` | `2026-12-25` | ✅ `v1 + Δ1, Δ2` | ✅ | `0021` *(shipped)* + `0022` | v1 xong + ~2d Δ | F18, F19 |
 | **F21** | Workspace Business Systems, Workflow DX & Security Scan *(Zite-inspired)* | [F21](./2026-12-23-aegis-f21-workspace-apps-workflows-design.md) | `2026-12-23.2` | `2026-12-23.2` | ✅ | ✅ | `0023_workspace_apps_workflows.sql` | ~16–18 ngày (8 task) | F15–F20 + `0022` |
 
 ## 1.5. Spec Delta Queue (Post-v1 Addenda — Điểm vào cho AI Coding)
@@ -54,6 +54,8 @@
 | **F19-Δ1** | F19 | `2026-12-23.1` | ✅ | `0022` | **Automation DX (`D19.11`)**: `/fire` hỗ trợ `mode="test"`, `use_last_delivery`, `sample_payload`, `skip_waits`, `resume_from_stage`; ghi `skip_reason`; `paused_connection`; cron timezone; trigger kind `db_change` | F19 `D19.11`, §5.2, §6.4 |
 | **F19-Δ2** | F19 | `2026-12-23.2` | ✅ | `0022` | **Safe Import/Clone (`D19.12`)**: automation từ import/clone template mới mặc định `enabled=false` + `last_status='unpublished'` | F19 `D19.12` |
 | **F20-Δ1** | F20 | `2026-12-23.2` | ✅ | `0022` | **Per-Member Rolling Spend Ceiling (`F20-D11`)** (`principal_spend_limits`, `GET/PUT /api/v1/workspaces/{id}/spend-limits`, `limit=0` khóa ngay) + **Hard-delete artifact purge** (`POST /api/v1/artifacts/{id}/purge`) | F20 `F20-D11`, §6.2, §7 |
+| **F19-Δ3** | F19 | `2026-12-25` | ✅ | — | Sửa webhook bị 401; trả lời về GitHub/Linear/Slack; bỏ qua webhook do chính câu trả lời sinh ra | F19 `F19-Δ3` |
+| **F20-Δ2** | F20 | `2026-12-25` | ✅ | — | Áp dụng hạn mức chi tiêu theo thành viên khi gửi run của factory | F20 `F20-Δ2` |
 | **F21** | F21 | `2026-12-23.2` | ✅ | `0023` | Triển khai toàn bộ phase F21 (3-tier integrations, 4 agent modes, Dynamic DB + Formula/Lookup/Rollup/Auto-ID + AI Field `test-sample`, Named/Safety Backups, Safe Clone, Outbound Webhooks, Security Scan, Preview Proxy F20.1) | F21 §1–§9 |
 
 ## 2. Milestones
@@ -64,7 +66,7 @@
 | **M1 — F15 Definition as Code** | `aegis factory validate` trên definition OFS mẫu; `0016` apply; apply human-only; snapshot immutable | ✅ (chưa test Postgres thật) | 2026-12-22 |
 | **M2 — F16 Work Item + Blueprint runtime** | 1 work item chạy hết blueprint với gate qua approval broker; đủ audit + decision evidence | ✅ (chưa test Postgres/NATS thật) | 2026-12-22 |
 | **M3 — F17 Workers** | worker.md → engine/model/skills/router → DispatchTask; worker snapshot bất biến | ✅ (chưa test Postgres/Docker/broker thật) | 2026-12-22 |
-| **M4 — F18 Evaluation** | LLM judge scorers + benchmark suite trên task pin SHA | ✅ (chưa test Postgres/judge thật) | 2026-12-22 |
+| **M4 — F18 Evaluation** | LLM judge scorers + benchmark suite trên task pin SHA | ✅ (test trọn vòng với judge giả; chưa checkout SHA, chưa thử judge thật) | 2026-12-22 |
 | **M5 — F19 Integrations** | webhook → automation filter → work item; reply về nguồn; Factory MCP tool; endpoint `POST /factories/{id}/work-items` | ✅ (chưa test Postgres/webhook provider thật) | 2026-12-22 |
 | **M6 — F20 Improvement** | self-improvement 2 mode + metrics dashboard + artifacts | ✅ (Postgres + SPA embed + vitest 19/19 xanh) | 2026-12-22 |
 | **M7 — F17–F20 Deltas + F21** | `0022` Zite deltas + `0023` Workspace Business Systems, R33–R36 | ✅ (chưa test Redis/NATS/Docker thật) | 2026-12-23 |

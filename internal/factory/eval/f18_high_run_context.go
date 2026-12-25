@@ -27,7 +27,8 @@ func (r *PostgresRunContextResolver) ResolveRun(ctx context.Context, runID strin
 		return RunContext{}, ErrNotFound
 	}
 	const q = `SELECT sr.id, sr.run_id, wi.workspace_id, wi.factory_id, sr.work_item_id,
-		sr.stage, sr.worker, sr.state, COALESCE(sr.output_text, ''), sr.output_json
+		sr.stage, sr.worker, sr.state, COALESCE(sr.output_text, ''), sr.output_json,
+		sr.kind, wi.definition_snapshot_id, wi.state, wi.source
 		FROM stage_runs sr
 		JOIN work_items wi ON wi.id = sr.work_item_id
 		WHERE sr.run_id = $1`
@@ -39,6 +40,7 @@ func (r *PostgresRunContextResolver) ResolveRun(ctx context.Context, runID strin
 		&rc.StageRunID, &rc.RunID, &rc.WorkspaceID, &rc.FactoryID,
 		&rc.WorkItemID, &rc.Stage, &rc.WorkerSlug, &rc.State,
 		&rc.OutputText, &outRaw,
+		&rc.Kind, &rc.DefinitionSnapshotID, &rc.WorkItemState, &rc.Source,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return RunContext{}, ErrNotFound
@@ -50,4 +52,14 @@ func (r *PostgresRunContextResolver) ResolveRun(ctx context.Context, runID strin
 		_ = json.Unmarshal(outRaw, &rc.OutputJSON)
 	}
 	return rc, nil
+}
+
+// Transcript implements TranscriptSource, so a judge that runs after a restart
+// still has the run's output.
+func (r *PostgresRunContextResolver) Transcript(ctx context.Context, runID string) (string, map[string]any, error) {
+	rc, err := r.ResolveRun(ctx, runID)
+	if err != nil {
+		return "", nil, err
+	}
+	return rc.OutputText, rc.OutputJSON, nil
 }

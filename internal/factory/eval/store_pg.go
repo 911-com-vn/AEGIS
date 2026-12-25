@@ -166,17 +166,41 @@ const scorerSelectCols = `id, workspace_id, factory_id, definition_snapshot_id, 
 
 func scanScorer(row pgx.Row) (ScorerResult, error) {
 	var r ScorerResult
+	var (
+		name, worker, stage, stageRun, workItem, run, trial, class, reasoning *string
+		provider, model, route, budgetErr, errCode, errMsg, supersedes        *string
+		inTok, outTok                                                         *int
+		cost                                                                  *int64
+	)
 	err := row.Scan(
 		&r.ID, &r.WorkspaceID, &r.FactoryID, &r.DefinitionSnapshotID, &r.ScorerSlug,
-		&r.ScorerName, &r.ScorerSHA256, &r.TargetKind, &r.WorkerSlug, &r.Stage,
-		&r.StageRunID, &r.WorkItemID, &r.RunID, &r.TrialID, &r.SubjectKind, &r.SubjectID,
-		&r.Status, &r.Classification, &r.Score, &r.Passed, &r.Reasoning,
-		&r.JudgeProvider, &r.JudgeModel, &r.JudgeRoute, &r.InputTokens, &r.OutputTokens,
-		&r.CostTenths, &r.BudgetTaskID, &r.BudgetError, &r.Sampled, &r.Trigger,
-		&r.Attempt, &r.ErrorCode, &r.ErrorMessage, &r.DedupeKey, &r.IsCurrent,
-		&r.SupersedesID, &r.LeaseExpiresAt, &r.CreatedAt, &r.CompletedAt,
+		&name, &r.ScorerSHA256, &r.TargetKind, &worker, &stage,
+		&stageRun, &workItem, &run, &trial, &r.SubjectKind, &r.SubjectID,
+		&r.Status, &class, &r.Score, &r.Passed, &reasoning,
+		&provider, &model, &route, &inTok, &outTok,
+		&cost, &r.BudgetTaskID, &budgetErr, &r.Sampled, &r.Trigger,
+		&r.Attempt, &errCode, &errMsg, &r.DedupeKey, &r.IsCurrent,
+		&supersedes, &r.LeaseExpiresAt, &r.CreatedAt, &r.CompletedAt,
 	)
-	return r, mapPGError(err)
+	if err != nil {
+		return r, mapPGError(err)
+	}
+	r.ScorerName, r.WorkerSlug, r.Stage = strPtrFrom(name), strPtrFrom(worker), strPtrFrom(stage)
+	r.StageRunID, r.WorkItemID, r.RunID = strPtrFrom(stageRun), strPtrFrom(workItem), strPtrFrom(run)
+	r.TrialID, r.Classification, r.Reasoning = strPtrFrom(trial), strPtrFrom(class), strPtrFrom(reasoning)
+	r.JudgeProvider, r.JudgeModel, r.JudgeRoute = strPtrFrom(provider), strPtrFrom(model), strPtrFrom(route)
+	r.BudgetError, r.ErrorCode, r.ErrorMessage = strPtrFrom(budgetErr), strPtrFrom(errCode), strPtrFrom(errMsg)
+	r.SupersedesID = strPtrFrom(supersedes)
+	if inTok != nil {
+		r.InputTokens = *inTok
+	}
+	if outTok != nil {
+		r.OutputTokens = *outTok
+	}
+	if cost != nil {
+		r.CostTenths = *cost
+	}
+	return r, nil
 }
 
 func (s *PostgresStore) InsertScorerResult(ctx context.Context, r ScorerResult) (ScorerResult, bool, error) {
@@ -617,6 +641,39 @@ const trialSelectCols = `id, benchmark_run_id, suite_id, task_id, configuration_
 	status, run_id, work_item_id, task_budget_task_id, cost_tenths, judge_cost_tenths,
 	duration_ms, correctness_classification, correctness_passed, correctness_score,
 	error_code, created_at, started_at, completed_at`
+
+func (s *PostgresStore) ListActiveBenchmarkRuns(ctx context.Context, limit int) ([]BenchmarkRun, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id, workspace_id, factory_id, definition_snapshot_id,
+		suite_id, suite_slug, status, params, trials_total, budget_usd, judge_budget_usd,
+		run_cost_tenths, judge_cost_tenths, idempotency_key, created_by, created_at,
+		started_at, completed_at, error_code, error_message
+		FROM benchmark_runs WHERE status IN ('queued','running') ORDER BY created_at LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []BenchmarkRun{}
+	for rows.Next() {
+		var r BenchmarkRun
+		var params []byte
+		var idem, ec, em *string
+		if err := rows.Scan(&r.ID, &r.WorkspaceID, &r.FactoryID, &r.DefinitionSnapshotID,
+			&r.SuiteID, &r.SuiteSlug, &r.Status, &params, &r.TrialsTotal, &r.BudgetUSD,
+			&r.JudgeBudgetUSD, &r.RunCostTenths, &r.JudgeCostTenths, &idem, &r.CreatedBy,
+			&r.CreatedAt, &r.StartedAt, &r.CompletedAt, &ec, &em); err != nil {
+			return nil, err
+		}
+		r.IdempotencyKey, r.ErrorCode, r.ErrorMessage = strPtrFrom(idem), strPtrFrom(ec), strPtrFrom(em)
+		r.Params = mapFromJSON(params)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+
 
 func scanTrial(row pgx.Row) (BenchmarkTrial, error) {
 	var t BenchmarkTrial

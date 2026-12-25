@@ -37,6 +37,7 @@ func wireEval(pool *pgxpool.Pool, defStore *definition.PostgresStore, workerSvc 
 		RunEnqueuer:        wiEnq,
 		Enqueuer:           jobEnq,
 		RunContextResolver: runCtx,
+		Transcripts:        runCtx,
 		TrialPreparer:      trialPreparer,
 		Env:                os.Environ(),
 	})
@@ -66,15 +67,15 @@ func (e *f18JobEnqueuer) EnqueueEval(ctx context.Context, job eval.EnqueueJob) e
 		switch job.Type {
 		case "scorer:judge":
 			var payload struct {
-				ID string `json:"id"`
+				ID string `json:"scorer_result_id"`
 			}
 			if json.Unmarshal(job.Payload, &payload) == nil && payload.ID != "" {
-				_, err = e.svc.ClaimAndEvaluate(bg, payload.ID)
+				err = e.svc.RunJudge(bg, payload.ID)
 			}
 		case "eval:tick":
 			err = e.svc.Tick(bg)
 		default:
-			log.Printf("gatewayd: eval job %s deferred to benchmark launcher", job.Type)
+			// benchmark:launch is picked up by the benchmark sweep.
 		}
 		if err != nil {
 			log.Printf("gatewayd: eval job %s: %v", job.Type, err)

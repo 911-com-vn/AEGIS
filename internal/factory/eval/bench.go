@@ -163,6 +163,7 @@ type TrialDispatcher interface {
 
 // TrialDispatchRequest carries the pinned configuration to the F16 dispatch path.
 type TrialDispatchRequest struct {
+	CreatedBy string
 	WorkspaceID          string
 	FactoryID            string
 	DefinitionSnapshotID string
@@ -191,6 +192,7 @@ type TrialDispatchResult struct {
 	CorrectnessPassed  *bool
 	CorrectnessScore   *float64
 	ErrorCode          string
+	OutputText         string // evidence for the judge
 }
 
 // LaunchInput is the body of POST /api/v1/factories/{id}/benchmarks/{suite}/runs (§6.4).
@@ -500,7 +502,8 @@ func (s *Service) DispatchTrials(ctx context.Context, runID string, dispatcher T
 			continue
 		}
 		var preparedCtx map[string]any
-		if s.cfg.TrialPreparer != nil {
+		// A dispatcher goes through F16, which prepares the worker itself.
+		if s.cfg.TrialPreparer != nil && dispatcher == nil {
 			workerName := compiledSuite.TargetRef
 			if compiledSuite.TargetKind != TargetWorker || workerName == "" {
 				workerName = "foreman"
@@ -561,9 +564,13 @@ func (s *Service) DispatchTrials(ctx context.Context, runID string, dispatcher T
 				dctx["aegis_practice_db_url"] = practiceURL
 				dctx["AEGIS_PRACTICE_DB_URL"] = practiceURL
 			}
+			snapID := run.DefinitionSnapshotID
+			if cand, _ := run.Params["candidate_definition_snapshot_id"].(string); cand != "" && tr.ConfigurationName == "candidate" {
+				snapID = cand
+			}
 			res, derr = dispatcher.DispatchTrial(ctx, TrialDispatchRequest{
 				WorkspaceID: run.WorkspaceID, FactoryID: run.FactoryID,
-				DefinitionSnapshotID: run.DefinitionSnapshotID, BenchmarkRunID: runID,
+				DefinitionSnapshotID: snapID, BenchmarkRunID: runID, CreatedBy: run.CreatedBy,
 				TrialID: tr.ID, Configuration: tr.ConfigurationName,
 				Task: ct, Suite: *compiledSuite, Config: cfg,
 				BudgetTenths: budgetTenths, PracticeDBURL: practiceURL,
@@ -598,7 +605,11 @@ func (s *Service) DispatchTrials(ctx context.Context, runID string, dispatcher T
 		}
 		if derr != nil {
 			tr.Status = TrialFailed
-			tr.ErrorCode = "benchmark_dispatch_failed"
+			tr.ErrorCode = res.ErrorCode
+			if tr.ErrorCode == "" {
+				tr.ErrorCode = "benchmark_dispatch_failed"
+			}
+			s.logf("trial %s dispatch: %v", tr.ID, derr)
 			_ = s.dropPractice(ctx, tr.ID)
 		} else {
 			tr.Status = TrialRunning
@@ -616,8 +627,8 @@ func (s *Service) DispatchTrials(ctx context.Context, runID string, dispatcher T
 		}
 		if res.TerminalState != "" && derr == nil {
 			_ = s.recomputeRunCosts(ctx, runID)
-			_ = s.finalizeRunIfDone(ctx, runID)
 			_ = s.ScoreTrial(ctx, runID, tr.ID)
+			_ = s.finalizeRunIfDone(ctx, runID)
 		}
 		dispatched++
 	}
@@ -709,6 +720,9 @@ func (s *Service) FinalizeTrial(ctx context.Context, runID, trialID string, res 
 		return ErrNotFound
 	}
 	*tr = applyTerminalResult(*tr, res, s.cfg.Now().UTC())
+	if res.OutputText != "" {
+		s.trialOutput.Store(trialID, res.OutputText)
+	}
 	_ = s.dropPractice(ctx, trialID)
 	if err := s.cfg.Store.SaveTrial(ctx, *tr); err != nil {
 		return err
@@ -716,10 +730,13 @@ func (s *Service) FinalizeTrial(ctx context.Context, runID, trialID string, res 
 	if err := s.recomputeRunCosts(ctx, runID); err != nil {
 		return err
 	}
+	// Score before closing the run, so a completed report has every grade. A
+	// failed judge must not leave the run open.
+	scoreErr := s.ScoreTrial(ctx, runID, trialID)
 	if err := s.finalizeRunIfDone(ctx, runID); err != nil {
 		return err
 	}
-	return s.ScoreTrial(ctx, runID, trialID)
+	return scoreErr
 }
 
 func (s *Service) recomputeRunCosts(ctx context.Context, runID string) error {
@@ -840,6 +857,9 @@ func (s *Service) ScoreTrial(ctx context.Context, runID, trialID string) error {
 			continue
 		}
 		if inserted {
+			if out, ok := s.trialOutput.Load(tr.ID); ok {
+				s.storeTranscript(created.ID, out.(string), nil)
+			}
 			if slug == CorrectnessScorer && tr.CorrectnessPassed != nil {
 				// Built-in correctness scorer maps trial terminal outcome directly.
 				var taskInfo BenchmarkTaskRecord
@@ -906,6 +926,11 @@ func (s *Service) GetReport(ctx context.Context, runID string) (Report, error) {
 }
 
 // CancelRun marks the run cancelled and cancels queued trials (B4/§5.3.7).
+// SetCancelHook sets how a running trial is stopped. Call it before serving.
+func (s *Service) SetCancelHook(hook func(ctx context.Context, runOrWorkItemID string) error) {
+	s.cfg.CancelHook = hook
+}
+
 func (s *Service) CancelRun(ctx context.Context, runID string) (BenchmarkRun, error) {
 	ok, err := s.cfg.Store.CancelRun(ctx, runID, s.cfg.Now().UTC())
 	if err != nil {
@@ -917,8 +942,15 @@ func (s *Service) CancelRun(ctx context.Context, runID string) (BenchmarkRun, er
 	if s.cfg.CancelHook != nil {
 		trials, _, _ := s.cfg.Store.ListTrials(ctx, runID, "", 200)
 		for _, t := range trials {
-			if t.Status == TrialRunning && t.RunID != "" {
-				_ = s.cfg.CancelHook(ctx, t.RunID)
+			// A trial dispatched as a work item has no run ID until it ends.
+			id := t.RunID
+			if id == "" {
+				id = t.WorkItemID
+			}
+			if t.Status == TrialRunning && id != "" {
+				if err := s.cfg.CancelHook(ctx, id); err != nil {
+					s.logf("cancel trial %s: %v", t.ID, err)
+				}
 			}
 		}
 	}

@@ -255,6 +255,8 @@ type Store interface {
 	CreateBenchmarkRun(ctx context.Context, run BenchmarkRun, trials []BenchmarkTrial) (BenchmarkRun, []BenchmarkTrial, bool, error)
 	GetBenchmarkRun(ctx context.Context, id string) (BenchmarkRun, error)
 	ListBenchmarkRuns(ctx context.Context, factoryID string, limit int) ([]BenchmarkRun, error)
+	// ListActiveBenchmarkRuns returns queued and running runs, oldest first.
+	ListActiveBenchmarkRuns(ctx context.Context, limit int) ([]BenchmarkRun, error)
 	ListTrials(ctx context.Context, runID, cursor string, limit int) ([]BenchmarkTrial, string, error)
 	ClaimTrials(ctx context.Context, runID string, maxParallel int, now time.Time, limit int) ([]BenchmarkTrial, error)
 	SaveTrial(ctx context.Context, t BenchmarkTrial) error

@@ -348,6 +348,18 @@ func (s *MemoryStore) ListBenchmarkRuns(_ context.Context, factoryID string, lim
 	return out, nil
 }
 
+func (s *MemoryStore) ListActiveBenchmarkRuns(_ context.Context, limit int) ([]BenchmarkRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []BenchmarkRun{}
+	for _, id := range s.runOrder {
+		if r := s.runs[id]; (r.Status == RunQueued || r.Status == RunRunning) && len(out) < limit {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 func (s *MemoryStore) ListTrials(_ context.Context, runID, cursor string, limit int) ([]BenchmarkTrial, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
