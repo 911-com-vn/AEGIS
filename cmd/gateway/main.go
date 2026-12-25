@@ -93,10 +93,10 @@ type Config struct {
 	ApprovalRouting  *approval.RoutingConfig
 	// ApprovalStore is required when F5 deps are configured; nil falls back to F4.
 	ApprovalStore router.ApprovalStore
-	// ApprovalWebhook is the HMAC verifier for the F5 webhook receiver
-	// (POST /api/v1/webhooks/approvals). Optional; nil means the route
+	// ApprovalDeciders are the external systems allowed to decide approvals
+	// (POST /api/v1/webhooks/approvals/:decider_id). Empty means the route
 	// is not mounted.
-	ApprovalWebhook *approval.WebhookVerifier
+	ApprovalDeciders map[string]approval.ExternalDecider
 
 	// MCPPolicy is the declarative permission policy (arch 10.5) applied to
 	// the MCP tool surface (F-learnings Task 1). nil keeps the legacy
@@ -236,6 +236,12 @@ func NewApp(cfg Config) *App {
 			ledger = audit.NoopLedger{}
 		}
 
+		// F5-Δ1 decision webhook: also signature-authenticated, and ahead of
+		// F19, whose :source/:connection_id route would otherwise match it.
+		if cfg.ApprovalStore != nil && len(cfg.ApprovalDeciders) > 0 {
+			router.RegisterApprovalDecisionWebhook(app, cfg.ApprovalDeciders, cfg.ApprovalStore, ledger)
+		}
+
 		// F19 webhook ingress authenticates by signature, not bearer token, so
 		// it must be registered before the group below: Fiber runs the group's
 		// middleware for every /api/v1 route registered after it.
@@ -264,7 +270,6 @@ func NewApp(cfg Config) *App {
 				Idem:            cfg.ApprovalIdem,
 				Notifier:        cfg.ApprovalNotifier,
 				Routing:         cfg.ApprovalRouting,
-				WebhookVerifier: cfg.ApprovalWebhook,
 				RunStore:        runStore,
 			}
 		}

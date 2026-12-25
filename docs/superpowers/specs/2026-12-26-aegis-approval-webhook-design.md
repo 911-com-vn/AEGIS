@@ -1,6 +1,6 @@
 # Thiết kế: webhook quyết định phê duyệt từ bên ngoài (F5-Δ1)
 
-**Ngày:** 2026-12-26 · **Trạng thái:** chờ duyệt, chưa code · **Liên quan:** H7 trong
+**Ngày:** 2026-12-26 · **Trạng thái:** đã duyệt và cài đặt (2026-12-26) · **Liên quan:** H7 trong
 [kế hoạch đợt 3](../plans/2026-12-26-aegis-factory-wave3.md)
 
 ## 1. Hiện trạng
@@ -86,6 +86,10 @@ Không cần `Idempotency-Key` hay bảng nonce: approval chỉ đổi được 
 | `internal/router/approval.go` | Tách phần áp dụng quyết định thành một hàm dùng chung |
 | `cmd/gateway/main.go` | Đăng ký route **trước** nhóm bearer và trước route F19 |
 | `cmd/gatewayd/wire_approvals.go` (mới) | Gửi `approval.pending` khi factory mở cổng |
+
+Khi cài đặt: phần giao thức nằm ở `internal/approval/external.go`, route ở
+`internal/router/approval_webhook_routes.go`. Thông báo cổng factory không qua lọc mức thông báo
+(`muted`).
 
 Không cần migration. Cổng factory nhận quyết định qua vòng quét sẵn có (`svcPollPendingGates`).
 

@@ -1,6 +1,6 @@
 # Kế hoạch đợt 3: Software Factory
 
-**Ngày:** 2026-12-26 · **Đối chiếu:** `main` tại `4bb7cd0` · **Trạng thái:** đã duyệt; H1–H5 xong
+**Ngày:** 2026-12-26 · **Đối chiếu:** `main` tại `4bb7cd0` · **Trạng thái:** đã duyệt; H1–H5, H7 xong
 **Tiếp nối:** [kế hoạch sửa lỗi](2026-12-25-aegis-factory-remediation.md) (đợt 0–2 đã merge)
 
 ## 1. Mục tiêu
@@ -41,9 +41,8 @@ Xếp theo mức nguy hại. Làm trước các tính năng mới.
 
 **Đã làm (2026-12-26).** H1–H5. H4 giữ nguyên cấm tự duyệt, API và console nói rõ lý do.
 
-Còn lại: H6 (phía Local). H7 chờ quyết định: `WebhookDispatch` của webhook duyệt chưa từng được nối,
-nên chỉ hết 401 thì quyết định sẽ bị bỏ mà vẫn trả 202. Nối cho chạy là mở thêm một đường duyệt
-từ bên ngoài bằng khóa dùng chung.
+H7 đã làm (F5-Δ1): [webhook quyết định phê duyệt](../specs/2026-12-26-aegis-approval-webhook-design.md).
+Còn lại: H6 (phía Local).
 
 Chưa đưa vào đợt 3: `networkPolicy` (cần lớp chặn egress ngoài agent), `regressionGate`,
 `definition_pr`, tick tự cải tiến tự động (tự chạy là tự tiêu tiền), artifact trên S3.

@@ -215,7 +215,7 @@ func TestF19RouteRegistrationAndStatusMatrix(t *testing.T) {
 	enq := &f19rEnqueuer{}
 	app := fiber.New()
 	// F5 static approvals route first, then F19 param route.
-	approval.RegisterWebhookReceiver(app, approval.NewWebhookVerifier([]byte("f19r-approval-secret")), nil, nil, nil)
+	approval.RegisterDecisionWebhook(app, nil, nil, nil)
 	RegisterFactoryWebhookRoutes(app, WebhookDeps{
 		Store: store, Registry: integration.NewRegistry(nil, nil),
 		Secrets: integration.NewSecretResolver("", ""), Enqueuer: enq,

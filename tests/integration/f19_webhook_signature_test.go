@@ -272,7 +272,7 @@ func f19NewHarness(t *testing.T) *f19Harness {
 	idp := auth.NewMockProvider([]byte("f15-test-secret-key-32-bytes!!"), "test-issuer", "aegis-test")
 	app := fiber.New()
 	// F5 static route must stay registered before the F19 param route.
-	approval.RegisterWebhookReceiver(app, approval.NewWebhookVerifier([]byte("aegis-approval-secret")), nil, nil, nil)
+	approval.RegisterDecisionWebhook(app, nil, nil, nil)
 	router.RegisterFactoryWebhookRoutes(app, router.WebhookDeps{
 		Store: deliveries, Registry: registry,
 		Secrets: integration.NewSecretResolver("", ""),

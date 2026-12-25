@@ -503,22 +503,10 @@ func main() {
 	// F5: build the notifier (Email dev-mode no-op + Webhook HMAC).
 	emailNotifier := approval.NewEmailNotifier(os.Getenv("AEGIS_SMTP_URL"))
 	var webhookNotifier approval.Notifier
-	var webhookVerifier *approval.WebhookVerifier
 	if routingCfg != nil {
 		webhookNotifier = approval.NewWebhookNotifier(sharedSecret("AEGIS_WEBHOOK_SECRET"), routingCfg.WebhookURLs())
-		// The receiver uses the FIRST workspace's signing key for dev-mode
-		// (one shared secret); production uses per-workspace keys.
-		keys := routingCfg.SigningKeys()
-		var firstKey []byte
-		for _, k := range keys {
-			firstKey = k
-			break
-		}
-		if firstKey == nil {
-			firstKey = sharedSecret("AEGIS_WEBHOOK_SECRET")
-		}
-		webhookVerifier = approval.NewWebhookVerifier(firstKey)
 	}
+	deciders := loadApprovalDeciders(routingCfg)
 
 	// Audit ledger (F3 S6). The append-only hash-chained ledger IS the chain
 	// of trust, so it must never degrade silently.
@@ -754,7 +742,7 @@ func main() {
 			Factory:        defStore,
 			Enqueuer:       spend.gate(wiEnq),
 			Budget:         taskBudget,
-			Approvals:      approvalStore,
+			Approvals:      notifyGates(approvalStore, newFanOutNotifier(emailNotifier, webhookNotifier)),
 			Ledger:         auditLedger,
 			Resolver:       workerSvc,
 			ReplySink:      nil, // replies are relayed from the event log (wire_replies.go)
@@ -1105,7 +1093,7 @@ func main() {
 		TaskBudget:       taskBudget,
 		RunObserver:      runObserver,
 		RunStore:         runStore,
-		ApprovalWebhook:  webhookVerifier,
+		ApprovalDeciders: deciders,
 		MCPPolicy:        mcpPolicy,
 		// F13 v1: in-process automation store - schedules are LOST on
 		// restart until the Postgres store lands (spec 2026-09-15 sec 2).
