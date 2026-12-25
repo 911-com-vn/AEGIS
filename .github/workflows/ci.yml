@@ -171,6 +171,47 @@ jobs:
           git checkout -- db/migrations/0007_approvals.sql
           echo "drift correctly refused"
 
+  factory-e2e:
+    name: Factory end to end (gateway + NATS TLS + node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: aegis
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install psql, redis-server and nats-server
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client redis-server
+          go install github.com/nats-io/nats-server/v2@v2.14.6
+
+      - name: Factory workflow reaches done
+        env:
+          E2E_PG_ADMIN_DSN: postgres://postgres:aegis@localhost:5432/postgres?sslmode=disable
+        run: |
+          npm ci --no-audit --no-fund --prefix node-daemon
+          E2E_NATS_SERVER="$(go env GOPATH)/bin/nats-server" make e2e
+
   container-tests:
     name: Container isolation tests (docker:dind)
     runs-on: ubuntu-latest
