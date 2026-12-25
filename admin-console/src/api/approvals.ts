@@ -1,5 +1,12 @@
 import { api, apiFetch } from './client';
-import type { Approval, ApprovalState, ListResponse, RiskClass } from './types';
+import type {
+  Approval,
+  ApprovalCard,
+  ApprovalState,
+  CurrentPrincipal,
+  ListResponse,
+  RiskClass,
+} from './types';
 
 type RawApproval = Record<string, unknown>;
 
@@ -46,6 +53,8 @@ export function normalizeApproval(raw: RawApproval): Approval {
     risk_class: (pickString(raw, 'risk_class', 'RiskClass') || 'write.shared') as RiskClass,
     state: (pickString(raw, 'state', 'State') || 'pending') as ApprovalState,
     authority_chain: authorityChain,
+    command_hash: pickString(raw, 'command_hash', 'CommandHash') || undefined,
+    nonce: pickString(raw, 'nonce', 'Nonce') || undefined,
     payload,
     created_at: pickString(raw, 'created_at', 'CreatedAt'),
     expires_at: pickString(raw, 'expires_at', 'ExpiresAt'),
@@ -55,9 +64,16 @@ export function normalizeApproval(raw: RawApproval): Approval {
   };
 }
 
-export const listApprovals = async (state?: ApprovalState): Promise<ListResponse<Approval>> => {
+export const listApprovals = async (
+  state?: ApprovalState,
+  workspaceId?: string,
+): Promise<ListResponse<Approval>> => {
+  const qs = new URLSearchParams();
+  if (state) qs.set('state', state);
+  if (workspaceId) qs.set('workspace_id', workspaceId);
+  const query = qs.toString();
   const res = await apiFetch<{ items?: RawApproval[] | null }>(
-    api(`/approvals${state ? `?state=${encodeURIComponent(state)}` : ''}`),
+    api(`/approvals${query ? `?${query}` : ''}`),
   );
   const rawItems = Array.isArray(res?.items) ? res.items : [];
   return { items: rawItems.map(normalizeApproval) };
@@ -68,19 +84,63 @@ export const getApproval = async (id: string): Promise<Approval> => {
   return normalizeApproval(raw);
 };
 
+export interface DecideApprovalOptions {
+  optionId?: string;
+  commandHash?: string;
+  nonce?: string;
+  confirmText?: string;
+}
+
 export const decideApproval = async (
   id: string,
   decision: 'approve' | 'deny',
   reason: string,
-  optionId?: string,
+  optionIdOrOpts?: string | DecideApprovalOptions,
 ): Promise<Approval> => {
+  const opts: DecideApprovalOptions =
+    typeof optionIdOrOpts === 'string'
+      ? { optionId: optionIdOrOpts }
+      : optionIdOrOpts ?? {};
   const raw = await apiFetch<RawApproval>(api(`/approvals/${encodeURIComponent(id)}/decision`), {
     method: 'POST',
     body: JSON.stringify({
       decision,
       reason,
-      ...(optionId ? { option_id: optionId } : {}),
+      ...(opts.optionId ? { option_id: opts.optionId } : {}),
+      ...(opts.commandHash ? { command_hash: opts.commandHash } : {}),
+      ...(opts.nonce ? { nonce: opts.nonce } : {}),
+      ...(opts.confirmText ? { confirm_text: opts.confirmText } : {}),
     }),
   });
   return normalizeApproval(raw);
 };
+
+export const getCurrentPrincipal = async (): Promise<CurrentPrincipal> =>
+  apiFetch<CurrentPrincipal>(api('/me'));
+
+export const listApprovalCards = async (
+  runId?: string,
+): Promise<{ cards: ApprovalCard[]; storage?: string }> => {
+  const query = runId ? `?run_id=${encodeURIComponent(runId)}` : '';
+  const res = await apiFetch<{ cards?: ApprovalCard[] | null; storage?: string }>(
+    api(`/approvals/cards${query}`),
+  );
+  return {
+    cards: Array.isArray(res?.cards) ? res.cards : [],
+    storage: res?.storage,
+  };
+};
+
+export const getApprovalAutoPolicy = async (
+  agentId: string,
+): Promise<{ agent_id: string; auto_approve: boolean; storage?: string }> =>
+  apiFetch(api(`/approvals/automation/${encodeURIComponent(agentId)}`));
+
+export const setApprovalAutoPolicy = async (
+  agentId: string,
+  autoApprove: boolean,
+): Promise<{ agent_id: string; auto_approve: boolean; storage?: string }> =>
+  apiFetch(api(`/approvals/automation/${encodeURIComponent(agentId)}`), {
+    method: 'PUT',
+    body: JSON.stringify({ auto_approve: autoApprove }),
+  });

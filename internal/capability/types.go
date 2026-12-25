@@ -19,13 +19,14 @@ const (
     RiskRead        RiskClass = "read"
     RiskWriteLocal  RiskClass = "write.local"
     RiskWriteShared RiskClass = "write.shared"
+    RiskEgress      RiskClass = "egress"
     RiskDestructive RiskClass = "destructive"
 )
 
-// Valid reports whether the risk class is one of the four allowed values.
+// Valid reports whether the risk class is one of the allowed values.
 func (r RiskClass) Valid() bool {
     switch r {
-    case RiskRead, RiskWriteLocal, RiskWriteShared, RiskDestructive:
+    case RiskRead, RiskWriteLocal, RiskWriteShared, RiskEgress, RiskDestructive:
         return true
     }
     return false

@@ -5,6 +5,7 @@ import { AuthProvider } from '~/auth/AuthProvider';
 import { AppShell } from '~/components/AppShell';
 import { ErrorBoundary } from '~/components/ErrorBoundary';
 import Approvals from '~/screens/Approvals';
+import ApprovalDetail from '~/screens/ApprovalDetail';
 import Runs from '~/screens/Runs';
 import RunDetail from '~/screens/RunDetail';
 import Principals from '~/screens/Principals';
@@ -32,6 +33,7 @@ export const appRoutes: RouteObject[] = [
     children: [
       { index: true, element: <Approvals /> },
       { path: 'approvals', element: <Approvals /> },
+      { path: 'approvals/:id', element: <ApprovalDetail /> },
       { path: 'runs', element: <Runs /> },
       { path: 'runs/:id', element: <RunDetail /> },
       { path: 'principals', element: <Principals /> },

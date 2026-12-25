@@ -1,7 +1,13 @@
 // API types mirroring the AEGIS JSON Schemas (F0 schema lock + ADR-0001
 // deferred codegen — these are hand-written).
 
-export type RiskClass = 'read' | 'write.local' | 'write.isolated' | 'write.shared' | 'destructive';
+export type RiskClass =
+  | 'read'
+  | 'write.local'
+  | 'write.isolated'
+  | 'write.shared'
+  | 'egress'
+  | 'destructive';
 export type ApprovalState = 'pending' | 'approved' | 'denied' | 'expired';
 export type PrincipalKind = 'human' | 'agent';
 export type RunStatus =
@@ -25,12 +31,30 @@ export interface Approval {
   risk_class: RiskClass;
   state: ApprovalState;
   authority_chain: string[];
+  command_hash?: string;
+  nonce?: string;
   payload: Record<string, unknown>;
   created_at: string;
   expires_at: string;
   decision_by?: string;
   decision_at?: string;
   decision_reason?: string;
+}
+
+export interface ApprovalCard {
+  approval_id: string;
+  run_id?: string;
+  action: string;
+  summary: string;
+  state: string; // open | resolved | expired
+  updated_at: string;
+}
+
+export interface CurrentPrincipal {
+  id: string;
+  kind: PrincipalKind | string;
+  flags: string[];
+  workspaces: string[];
 }
 
 export interface RunSummary {

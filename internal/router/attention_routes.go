@@ -72,7 +72,7 @@ func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister
 						Title:       a.Action,
 						Summary:     string(a.RiskClass) + " approval pending",
 						WorkspaceID: a.WorkspaceID,
-						TargetHref:  "/admin/approvals",
+						TargetHref:  "/admin/approvals/" + a.ID,
 						OccurredAt:  a.CreatedAt,
 					})
 				}
