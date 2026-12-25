@@ -139,8 +139,8 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Yêu cầu | Trạng thái | Ghi chú |
 |---|---|---|
 | F15: Định nghĩa factory có phiên bản, bất biến | ✅ | `imports` / `extends` chưa hỗ trợ |
-| F16: Work item đi qua các bước và cổng duyệt | ✅ | Bộ điều phối kiểm tra mỗi 10 giây |
-| F17: Worker theo vai trò, chọn model theo bậc | ✅ | |
+| F16: Work item đi qua các bước và cổng duyệt | 🟡 | Rẽ nhánh, cổng có `when`, nhóm bước lồng nhau và từ chối duyệt còn lỗi; xem [kế hoạch sửa](superpowers/plans/2026-12-25-aegis-factory-remediation.md) |
+| F17: Worker theo vai trò, chọn model theo bậc | 🟡 | Run factory đòi nhãn `isolation:container` mà node mặc định không khai báo |
 | F18: Chấm điểm thủ công, LLM judge | 🟡 | Judge chạy khi được xếp hàng, nhưng run kết thúc không tự kích hoạt chấm điểm |
 | F18: Benchmark | 🔌 | Tạo được lượt chạy, nhưng không có gì khởi chạy các lần thử nên lượt đó nằm chờ |
 | F19: Nhận việc từ GitHub, Linear, Slack | ✅ | Có kiểm tra chữ ký |
