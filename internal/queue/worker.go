@@ -218,7 +218,7 @@ func (h *DispatchHandler) ProcessTask(ctx context.Context, t *asynq.Task) error 
 	if err != nil {
 		return fmt.Errorf("pick node: %w", err)
 	}
-	nodeID, err := h.disp.PickNodeFor(ctx, labels)
+	nodeID, err := h.disp.PickNodeForEngine(ctx, labels, task.Engine)
 	if err != nil {
 		return fmt.Errorf("pick node: %w", err)
 	}

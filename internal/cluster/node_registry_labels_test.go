@@ -109,3 +109,42 @@ func TestRegistrySetLabels(t *testing.T) {
 		t.Error("SetLabels must not create an unknown node")
 	}
 }
+
+func TestPickNodeForEngine_PreventsCrossEngineMismatch(t *testing.T) {
+	now := time.Now()
+	reg := NewRegistry()
+	reg.Upsert(NodeStatus{NodeID: "node_agy_01", Online: true, Active: true, LastHeartbeat: now, Labels: []string{"engine:agy", "acp", "windows", "host"}})
+	reg.Upsert(NodeStatus{NodeID: "node_claude_01", Online: true, Active: true, LastHeartbeat: now, Labels: []string{"engine:claude", "docker", "linux", "isolation:container"}})
+	reg.Upsert(NodeStatus{NodeID: "node_codex_01", Online: true, Active: true, LastHeartbeat: now, Labels: []string{"engine:codex", "docker", "linux"}})
+	reg.Upsert(NodeStatus{NodeID: "node_opencode_01", Online: true, Active: true, LastHeartbeat: now, Labels: []string{"engine:opencode", "acp", "windows", "host"}})
+	d := NewDispatcher(reg)
+
+	got, err := d.PickNodeForEngine(context.Background(), nil, "claude")
+	if err != nil || got != "node_claude_01" {
+		t.Fatalf("claude picked %q (err=%v), want node_claude_01", got, err)
+	}
+	got, err = d.PickNodeForEngine(context.Background(), nil, "codex")
+	if err != nil || got != "node_codex_01" {
+		t.Fatalf("codex picked %q (err=%v), want node_codex_01", got, err)
+	}
+	got, err = d.PickNodeForEngine(context.Background(), nil, "agy")
+	if err != nil || got != "node_agy_01" {
+		t.Fatalf("agy picked %q (err=%v), want node_agy_01", got, err)
+	}
+	got, err = d.PickNodeForEngine(context.Background(), nil, "acp")
+	if err != nil || got != "node_agy_01" {
+		t.Fatalf("acp picked %q (err=%v), want node_agy_01", got, err)
+	}
+	_, err = d.PickNodeForEngine(context.Background(), nil, "deepseek")
+	if !errors.Is(err, ErrNoMatchingNode) {
+		t.Fatalf("deepseek with no matching node: got err=%v, want ErrNoMatchingNode", err)
+	}
+
+	// Generic node without engine:* labels still matches any engine (single-node / E2E compat).
+	generic := NewRegistry()
+	generic.Upsert(NodeStatus{NodeID: "node_generic", Online: true, Active: true, LastHeartbeat: now})
+	got, err = NewDispatcher(generic).PickNodeForEngine(context.Background(), nil, "claude")
+	if err != nil || got != "node_generic" {
+		t.Fatalf("generic node picked %q (err=%v), want node_generic", got, err)
+	}
+}
