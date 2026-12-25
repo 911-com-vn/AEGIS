@@ -60,7 +60,37 @@ type wireRunEvent struct {
 	Line        string `json:"line"`
 	Text        string `json:"text"`
 	Delta       string `json:"delta"`
-	Content     string `json:"content"`
+	// Content and Messages stay raw: their shape varies by engine, and an
+	// unexpected one must not get the whole event rejected.
+	Content json.RawMessage `json:"content"`
+	// Messages is how turn events (wrappers, hooks, Claude's final-result
+	// fallback) carry the reply.
+	Messages json.RawMessage `json:"messages"`
+}
+
+func (e wireRunEvent) contentText() string {
+	var s string
+	_ = json.Unmarshal(e.Content, &s)
+	return s
+}
+
+// assistantText joins the agent's own words. Other roles are left out: a prompt
+// quotes the decision format and must never be read as a decision.
+func (e wireRunEvent) assistantText() string {
+	var msgs []struct {
+		Role    string `json:"role"`
+		Content any    `json:"content"`
+	}
+	if json.Unmarshal(e.Messages, &msgs) != nil {
+		return ""
+	}
+	var parts []string
+	for _, m := range msgs {
+		if s, ok := m.Content.(string); ok && m.Role == "assistant" && s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 // RunEvent is the normalized view of one run event consumed from NATS and
@@ -221,7 +251,10 @@ func (c *NatsConsumer) deliverTap(ev wireRunEvent, data []byte) {
 			chunk = ev.Delta
 		}
 		if chunk == "" {
-			chunk = ev.Content
+			chunk = ev.contentText()
+		}
+		if chunk == "" {
+			chunk = ev.assistantText()
 		}
 		if chunk != "" {
 			if !raw && !strings.HasSuffix(chunk, "\n") {
