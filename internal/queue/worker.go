@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 
@@ -82,6 +83,7 @@ type DispatchHandler struct {
 	disp        *cluster.Dispatcher
 	publisher   DispatchPublisher
 	guard       PrincipalGuard
+	cancelled   func(runID string) bool
 	hostLimits  *HostLimits
 	prioritySem *PrioritySemaphore
 	turnSlots   *TurnSlots
@@ -127,6 +129,12 @@ func (h *DispatchHandler) WithPrincipalGuard(guard PrincipalGuard) *DispatchHand
 	return h
 }
 
+// WithCancelCheck drops queued runs that were cancelled before they started.
+func (h *DispatchHandler) WithCancelCheck(cancelled func(runID string) bool) *DispatchHandler {
+	h.cancelled = cancelled
+	return h
+}
+
 // runnerLabelsFor builds the node selector for a dispatch: the task's
 // RunnerLabels plus the W13 isolation marker for non-container tiers. The
 // default "container" tier needs no label because every node runs the standard
@@ -152,6 +160,10 @@ func (h *DispatchHandler) ProcessTask(ctx context.Context, t *asynq.Task) error 
 	var task DispatchTask
 	if err := json.Unmarshal(t.Payload(), &task); err != nil {
 		return fmt.Errorf("unmarshal dispatch task: %w", err)
+	}
+	if h.cancelled != nil && h.cancelled(task.RunID) {
+		log.Printf("queue: run %s was cancelled while queued; not dispatching", task.RunID)
+		return nil
 	}
 	// F17-Δ4 #2: re-check principal suspension right before dispatch so a
 	// revoked/suspended caller cannot run already-queued work.

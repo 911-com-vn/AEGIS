@@ -454,8 +454,8 @@ func main() {
 
 	// F4 Task 11: wire the F7 NATS run.cancel subject. Per F4 design D4,
 	// when an approval is denied the gateway publishes a run.cancel event
-	// to aegis.v1.<workspace_id>.run.cancel so existing F7 interceptors
-	// stop the running agent. Failure is non-fatal — without NATS the
+	// to aegis.v1.<workspace_id>.run.cancel so the node holding the run
+	// stops the agent. Failure is non-fatal — without NATS the
 	// cancel hook degrades to a no-op (dev mode).
 	if cfg.NATSURL != "" {
 		if err := router.WireNATSCancel(cfg.NATSURL); err != nil {
@@ -1457,6 +1457,9 @@ func main() {
 					return queue.ErrPrincipalSuspended
 				}
 				return nil
+			}).WithCancelCheck(func(runID string) bool {
+				status, ok := runStore.Get(runID)
+				return ok && status == cluster.RunCancelled
 			})
 			depts := queue.ParseDeptRoster(os.Getenv("AEGIS_FAIRSHARE_DEPTS"))
 			weights := queue.ParseDeptWeights(os.Getenv("AEGIS_FAIRSHARE_WEIGHTS"))

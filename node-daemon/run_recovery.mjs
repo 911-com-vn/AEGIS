@@ -103,13 +103,17 @@ const defaultSleep = (ms) => new Promise((r) => setTimeout(r, ms));
  *
  * @param {{attempt: (info: {attempt: number}) => Promise<object>, policy?: object,
  *          sleep?: (ms: number) => Promise<void>, now?: () => number,
- *          onEvent?: (e: object) => void}} opts
+ *          onEvent?: (e: object) => void, isCancelled?: () => boolean}} opts
  */
-export async function runWithRecovery({ attempt, policy, sleep = defaultSleep, now = Date.now, onEvent = () => {} }) {
+export async function runWithRecovery({ attempt, policy, sleep = defaultSleep, now = Date.now, onEvent = () => {}, isCancelled = () => false }) {
   const pol = defaultRetryPolicy(policy);
   const startedAt = now();
   let attemptNo = 0;
+  let last = null;
   for (;;) {
+    // A stopped container exits exactly like an infrastructure fault (137/143),
+    // so without this check a cancelled run would be started again.
+    if (isCancelled()) return { ok: false, attempts: attemptNo, last, exhausted: false, reason: 'cancelled' };
     attemptNo += 1;
     let res;
     try {
@@ -118,7 +122,8 @@ export async function runWithRecovery({ attempt, policy, sleep = defaultSleep, n
       res = { code: null, signal: null, spawnError: err?.message ?? String(err), sawOutput: false };
     }
     const outcome = classifyExit(res);
-    const last = { ...res, outcome, attempt: attemptNo };
+    last = { ...res, outcome, attempt: attemptNo };
+    if (isCancelled()) continue;
 
     if (outcome === OUTCOMES.SUCCESS) return { ok: true, attempts: attemptNo, last };
     if (outcome === OUTCOMES.AGENT_FAILURE) return { ok: false, attempts: attemptNo, last, exhausted: false, reason: "agent_failure" };

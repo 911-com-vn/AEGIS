@@ -69,3 +69,21 @@ func TestNatsConsumerPermissionRequestAndClosedRunWriteFence(t *testing.T) {
 		t.Fatalf("expected write fence to preserve COMPLETED, got %q", st)
 	}
 }
+
+func TestCancelledEventClosesRunAndReachesTap(t *testing.T) {
+	rs := cluster.NewRunStateStore()
+	var got RunEvent
+	c := &NatsConsumer{
+		ctx: context.Background(), hub: stream.NewHub(), runStore: rs,
+		writeFence: cluster.NewClosedRunWriteFence(),
+		tap:        func(ev RunEvent) { got = ev }, tapTrusted: true,
+	}
+	c.publishToHub([]byte(`{"run_id":"run_x","workspace_id":"ws_1","type":"stdout","seq":1,"line":"working"}`))
+	c.publishToHub([]byte(`{"run_id":"run_x","workspace_id":"ws_1","type":"cancelled","seq":2,"status":"CANCELLED"}`))
+	if st, _ := rs.Get("run_x"); st != cluster.RunCancelled {
+		t.Fatalf("status = %q, want CANCELLED", st)
+	}
+	if !got.Terminal || got.State != "cancelled" || got.ErrCode != "run_cancelled" {
+		t.Fatalf("tap event = %+v", got)
+	}
+}

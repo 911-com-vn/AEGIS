@@ -63,3 +63,23 @@ func TestDispatchHandlerPrincipalGuardBlocksSuspended(t *testing.T) {
 		t.Fatalf("expected 1 dispatch for active principal, got %d", pub.calls)
 	}
 }
+
+func TestDispatchHandlerSkipsRunCancelledWhileQueued(t *testing.T) {
+	reg := cluster.NewRegistry()
+	reg.Register("node_1", time.Now())
+	pub := &spyPublisher{}
+	h := NewDispatchHandler(cluster.NewDispatcher(reg), pub).WithCancelCheck(func(runID string) bool {
+		return runID == "run_cancelled"
+	})
+	for runID, want := range map[string]int{"run_cancelled": 0, "run_live": 1} {
+		pub.calls = 0
+		b, _ := json.Marshal(DispatchTask{WorkspaceID: "ws_default", RunID: runID, Prompt: "hi"})
+		// nil, not an error: a cancelled run is finished work, not a failure to retry.
+		if err := h.ProcessTask(context.Background(), asynq.NewTask("dispatch:run", b)); err != nil {
+			t.Fatalf("%s: %v", runID, err)
+		}
+		if pub.calls != want {
+			t.Fatalf("%s: dispatched %d times, want %d", runID, pub.calls, want)
+		}
+	}
+}

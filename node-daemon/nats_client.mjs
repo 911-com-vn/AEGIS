@@ -104,6 +104,22 @@ export async function createNatsClient(opts = {}) {
     });
   }
 
+  // Run cancellation: aegis.v1.<ws>.run.cancel, payload = run id. The subject
+  // names no node, so every node hears it and the one holding the run acts.
+  const onCancel = opts.onCancel;
+  if (typeof onCancel === 'function') {
+    nc.subscribe('aegis.v1.*.run.cancel', {
+      callback: (err, msg) => {
+        if (err) return;
+        try {
+          onCancel(new TextDecoder().decode(msg.data).trim());
+        } catch (e) {
+          console.warn('aegis-node: cancel handler error:', e?.message ?? e);
+        }
+      },
+    });
+  }
+
   return {
     nc,
     js,

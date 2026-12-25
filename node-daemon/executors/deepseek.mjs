@@ -75,6 +75,7 @@ export async function runDeepSeek(prompt, onEvent, opts = {}) {
         'Authorization': 'Bearer ' + apiKey,
       },
       body: JSON.stringify({ model, messages, stream: true }),
+      signal: opts.signal,
     });
   } catch (e) {
     onEvent({ kind: 'error', error: 'deepseek fetch: ' + e.message });

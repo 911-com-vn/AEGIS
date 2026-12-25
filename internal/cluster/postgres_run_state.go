@@ -107,7 +107,8 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 		INSERT INTO run_state (run_id, task_id, workspace_id, status, lane, prompt_preview, created_at)
 		VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), NULLIF($6, ''), COALESCE($7, now()))
 		ON CONFLICT (run_id) DO UPDATE
-		   SET status = EXCLUDED.status,
+		   -- cancelled is final: late events from a stopping agent must not reopen it
+		   SET status = CASE WHEN run_state.status = 'CANCELLED' THEN run_state.status ELSE EXCLUDED.status END,
 		       task_id = COALESCE(EXCLUDED.task_id, run_state.task_id),
 		       workspace_id = COALESCE(EXCLUDED.workspace_id, run_state.workspace_id),
 		       lane = COALESCE(EXCLUDED.lane, run_state.lane),

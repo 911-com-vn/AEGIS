@@ -1,0 +1,273 @@
+# AEGIS: Tài liệu yêu cầu sản phẩm (PRD)
+
+| | |
+|---|---|
+| **Ngày đối chiếu code** | 2026-12-25 |
+| **Commit đối chiếu** | `72085d2` (nhánh `main`), cộng bản sửa hủy run trong cùng PR với tài liệu này |
+| **Trạng thái** | Bản nháp, chờ chủ sản phẩm duyệt |
+| **Chủ sản phẩm** | _Cần điền_ |
+
+Tài liệu này mô tả AEGIS cần làm gì và **hiện đã làm được đến đâu**. Phần mục tiêu
+lấy từ tài liệu kiến trúc và định hướng có sẵn. Phần trạng thái lấy từ việc đọc code,
+không lấy từ tài liệu tiến độ. Chỗ ghi _Cần điền_ là thông tin repo không có.
+
+**Cách đọc trạng thái**
+
+| Ký hiệu | Nghĩa |
+|---|---|
+| ✅ Đã nối | Gateway hoặc node gọi tới code này khi chạy bình thường. Không có nghĩa là đã kiểm chứng ở production. |
+| 🟡 Một phần | Dùng được nhưng thiếu một phần đáng kể, ghi rõ ở cột bên cạnh. |
+| 🔌 Chưa nối | Có code, thường có cả test, nhưng không chương trình nào gọi tới. Người dùng chưa dùng được. |
+| ⬜ Chưa có | Chưa có code. |
+
+---
+
+## 1. Tóm tắt
+
+AEGIS là hạ tầng dùng chung để doanh nghiệp giao việc cho AI agent, theo dõi chúng và
+giữ quyền kiểm soát khi chúng chạm vào thứ quan trọng. AEGIS không thay thế các agent
+có sẵn như Claude Code hay Codex, mà điều phối và quản trị chúng.
+
+**Đến nay:**
+
+- Vòng lõi đã nối: giao việc, xếp hàng, chạy trên node, xem trực tiếp, xin duyệt, ghi nhật ký.
+- Software Factory nhận yêu cầu và chạy theo quy trình được, nhưng vòng đánh giá và tự cải tiến còn đứt đoạn.
+- **Hai khoảng trống ảnh hưởng tới lời hứa "giữ quyền kiểm soát":**
+  1. Trần chi phí không chặn run thường, chỉ chặn work item.
+  2. Không có số đo SLO nào được phát ra, nên dashboard và cảnh báo hiện không có dữ liệu.
+
+## 2. Vấn đề và mục tiêu
+
+### Vấn đề
+
+Khi nhiều phòng ban cùng dùng AI agent, doanh nghiệp khó biết agent nào đang làm gì,
+do ai giao, tốn bao nhiêu, và khó chặn kịp trước một thao tác nguy hiểm.
+
+### Mục tiêu
+
+1. **Giao việc cho nhiều loại agent qua một cổng chung**, bằng giao diện web, API hoặc MCP.
+2. **Con người quyết định các thao tác rủi ro.** Agent không bao giờ được duyệt.
+3. **Mọi hành động truy ngược được về một người**, qua nhật ký phát hiện được nếu bị sửa.
+4. **Kiểm soát chi phí** theo task, phòng ban và thành viên.
+5. **Biến yêu cầu thành thay đổi phần mềm** theo quy trình khai báo sẵn, có cổng duyệt và đánh giá chất lượng (Software Factory), tương thích Open Factory Spec.
+
+### Quy mô mục tiêu
+
+10.000–50.000 nhân viên, 3–20 node. Triển khai ở mức L2: cài được cho một tổ chức khác.
+Chưa có kết quả đo nào trong repo chứng minh mức này.
+
+### Ngoài phạm vi v1
+
+- Tự phân rã công việc phức tạp thành nhiều agent
+- Fine-tune mô hình
+- Thay thế CI/CD hiện có
+- Chợ agent của bên thứ ba
+- Dịch vụ SaaS nhiều khách hàng (mức L3)
+
+## 3. Người dùng
+
+| Nhóm | Nhu cầu chính | Đáp ứng hiện tại |
+|---|---|---|
+| Lập trình viên, QA, tech lead | Giao việc code, xem tiến độ, nhận PR | 🟡 Chạy và hủy agent được; vòng đánh giá của factory còn đứt đoạn |
+| Kế toán, nhân sự, trưởng nhóm bán hàng, điều phối | Hỏi đáp và thao tác nhanh trên dữ liệu nội bộ | ⬜ `cmd/opsrunner` còn trống, chưa có nguồn dữ liệu nghiệp vụ |
+| Người duyệt | Thấy yêu cầu chờ duyệt và quyết định nhanh | 🟡 Duyệt trên console được; kênh thông báo còn hạn chế |
+| Quản trị viên | Quản lý node, quyền, nhật ký, sự cố | 🟡 Có đủ màn hình; một phần dữ liệu mất khi khởi động lại |
+| Agent điều phối | Giao việc cho agent khác qua MCP | 🟡 Công cụ factory chạy thật; 8 công cụ lõi còn là bản giả lập |
+
+## 4. Tính năng và trạng thái
+
+### 4.1. Giao việc và theo dõi run
+
+| Yêu cầu | Trạng thái | Ghi chú |
+|---|---|---|
+| Tạo run, chọn engine, model, session, nhãn node | ✅ | `POST /api/v1/runs` |
+| Danh sách, tìm kiếm, chi tiết run | ✅ | Giới hạn theo workspace |
+| Xem trực tiếp, nối lại khi mất mạng | ✅ | SSE, hỗ trợ `Last-Event-ID` |
+| Phân làn nhanh / nghiệp vụ / chậm | ✅ | Phân loại bằng từ khóa, không dùng LLM |
+| Chia hàng đợi công bằng giữa phòng ban | ✅ | `AEGIS_FAIRSHARE_DEPTS`, `AEGIS_FAIRSHARE_WEIGHTS` |
+| Gửi chỉ dẫn khi run đang chạy | 🟡 | Chỉ engine ACP có hỗ trợ steering |
+| Xếp hàng tin nhắn tiếp theo (follow-up) | ✅ | Xử lý mỗi 5 giây |
+| Hủy run, task hoặc work item | ✅ | Node dừng agent hoặc container; run còn trong hàng đợi không được gửi đi. Node mất kết nối NATS đúng lúc hủy sẽ không nhận được lệnh |
+| Chờ kết quả (`/await`), ngắt (`/interrupt`) | ⬜ | Trả 501 |
+
+### 4.2. Engine và cô lập
+
+| Yêu cầu | Trạng thái | Ghi chú |
+|---|---|---|
+| Claude Code, Codex | ✅ | Chạy trong container worker |
+| Antigravity (`agy`), QoderCLI | ✅ | Chạy thẳng trên máy node, không có container |
+| Các agent nói giao thức ACP, gồm OpenCode | ✅ | Xin quyền giữa chừng được, từ chối nếu không có phản hồi |
+| DeepSeek | ✅ | Gọi API trực tiếp |
+| Che secret trong log và sự kiện | ✅ | Áp dụng trước khi rời node |
+| Không tự hạ mức cô lập | ✅ | Node thiếu mức yêu cầu thì từ chối run |
+| Chặn hoặc sửa lệnh qua proxy | 🔌 | Proxy có code nhưng không được khởi động; các engine đó chạy ở chế độ chỉ quan sát |
+| Egress broker (agent không giữ khóa API thật) | 🟡 | Node hỗ trợ, nhưng broker là dịch vụ ngoài, không có trong repo |
+
+### 4.3. Duyệt và kiểm soát rủi ro
+
+| Yêu cầu | Trạng thái | Ghi chú |
+|---|---|---|
+| Duyệt, từ chối trên console và CLI | ✅ | Agent không được duyệt, không tự duyệt cho mình |
+| Leo thang 1h → 4h → 24h rồi tự từ chối | ✅ | Từ chối sẽ dừng run liên quan |
+| Tự động duyệt việc rủi ro thấp | ✅ | Chỉ dưới mức `write.shared`; agent không đặt được chính sách |
+| Chính sách quyền cho công cụ MCP | 🟡 | Chỉ bật khi đặt `AEGIS_PERMISSIONS_PATH`; không đặt thì cho phép hết |
+| Báo qua email | 🟡 | Cần `AEGIS_SMTP_URL`; người nhận đang cố định là `approver@aegis.local` |
+| Báo qua webhook | 🟡 | Chỉ bật khi có `aegis_routing.yaml` |
+| Nhận quyết định duyệt qua webhook | 🔌 | Bị lớp đăng nhập chặn (401) và chưa gắn bộ xử lý |
+| Capability token (quyền thu hẹp dần khi ủy quyền) | 🔌 | Có thư viện, chưa dùng trong luồng giao việc |
+
+### 4.4. Nhật ký và chi phí
+
+| Yêu cầu | Trạng thái | Ghi chú |
+|---|---|---|
+| Nhật ký nối chuỗi băm, kiểm tra được | ✅ | Cần Postgres; CLI có lệnh `audit verify` |
+| Ghi chi phí model và thời gian chạy theo task | ✅ | Ghi nhận khi run kết thúc |
+| Chặn khi vượt trần: work item | ✅ | Kiểm tra trước mỗi lần chạy |
+| Chặn khi vượt trần: run thường | 🔌 | Vượt trần chỉ ghi log, lần giao việc sau vẫn được nhận |
+| Hạn mức chi theo thành viên | 🔌 | Đặt và xem được qua API, nhưng không nơi nào kiểm tra khi chạy |
+
+### 4.5. Tri thức
+
+| Yêu cầu | Trạng thái | Ghi chú |
+|---|---|---|
+| Tra tri thức trước khi giao việc | 🟡 | Có gọi với hạn 150–400 ms, lỗi thì bỏ qua; dùng embedding dạng băm, không hiểu ngữ nghĩa |
+| Nạp tri thức | 🔌 | Không nơi nào gọi, nên kho trống trừ khi nạp thẳng vào cơ sở dữ liệu |
+| Tự tích lũy và giảm độ tin cậy theo thời gian | 🔌 | Chỉ là hàm thư viện |
+
+### 4.6. Software Factory (F15–F20)
+
+| Yêu cầu | Trạng thái | Ghi chú |
+|---|---|---|
+| F15: Định nghĩa factory có phiên bản, bất biến | ✅ | `imports` / `extends` chưa hỗ trợ |
+| F16: Work item đi qua các bước và cổng duyệt | 🟡 | Rẽ nhánh, cổng có `when`, nhóm bước lồng nhau và từ chối duyệt còn lỗi; xem [kế hoạch sửa](superpowers/plans/2026-12-25-aegis-factory-remediation.md) |
+| F17: Worker theo vai trò, chọn model theo bậc | 🟡 | Run factory đòi nhãn `isolation:container` mà node mặc định không khai báo |
+| F18: Chấm điểm thủ công, LLM judge | 🟡 | Judge chạy khi được xếp hàng, nhưng run kết thúc không tự kích hoạt chấm điểm |
+| F18: Benchmark | 🔌 | Tạo được lượt chạy, nhưng không có gì khởi chạy các lần thử nên lượt đó nằm chờ |
+| F19: Nhận việc từ GitHub, Linear, Slack | ✅ | Có kiểm tra chữ ký |
+| F19: Chạy theo lịch cron | ✅ | Khóa Redis chống chạy trùng |
+| F19: Trả lời ngược về nơi gửi | 🔌 | `ReplySink` đang là `nil` |
+| F20: Số liệu factory | ✅ | |
+| F20: Lưu artifact | 🟡 | Chỉ lưu trên đĩa gateway, chưa có S3 |
+| F20: Tự cải tiến | 🟡 | Khởi chạy được run cải tiến, nhưng kết quả không được xử lý thành đề xuất |
+
+### 4.7. Ứng dụng workspace (F21)
+
+| Yêu cầu | Trạng thái | Ghi chú |
+|---|---|---|
+| Kết nối, bảng dữ liệu động, nhập CSV, sao lưu | ✅ | Sao lưu lưu trên đĩa gateway |
+| Trường dữ liệu do AI điền | 🔌 | Chưa gắn bộ chạy AI |
+| Webhook gửi ra ngoài | 🔌 | Đăng ký được, nhưng không có tiến trình gửi |
+| Quét bảo mật | 🟡 | Khởi chạy được, nhưng không nơi nào ghi kết quả về |
+| Xem trước ứng dụng | 🟡 | Có proxy, chưa kiểm chứng đầu cuối |
+| Chế độ agent (lập kế hoạch, chỉ đọc...) | 🔌 | Chỉ là thư viện |
+
+### 4.8. Quản trị và tích hợp
+
+| Yêu cầu | Trạng thái | Ghi chú |
+|---|---|---|
+| Đăng nhập OIDC | ✅ | Bắt buộc, trừ khi bật `AEGIS_DEV_AUTH=1` |
+| Console tiếng Việt và tiếng Anh | 🟡 | Bản dịch chưa đủ |
+| Quản lý node | ✅ | Kết nối phải có `AEGIS_NODE_TOKEN` |
+| Quản lý người dùng, workspace | 🟡 | Lưu trong bộ nhớ, chỉ hiện người đã gọi API; khóa tài khoản chỉ được lưu khi gateway tắt bình thường, và chưa có chức năng mở khóa |
+| Công cụ MCP cho factory, work item, bảng dữ liệu | ✅ | Cần Postgres |
+| 8 công cụ MCP lõi (`aegis_dispatch`, `aegis_await`...) | 🔌 | Trả kết quả giữ chỗ, không thực hiện hành động |
+| Bộ cài cho tổ chức khác (L2) | 🟡 | Có playbook Ansible cho node; chưa có bộ cài gateway |
+
+## 5. Phân quyền
+
+| Đối tượng | Được làm | Không được làm |
+|---|---|---|
+| Người dùng | Xem và điều khiển run, task, approval trong workspace của mình | Thấy dữ liệu workspace khác (hệ thống trả lời như không tồn tại) |
+| Quản trị viên (cờ `agent.admin.console`) | Xem, điều khiển run ở mọi workspace; vận hành; quản lý MCP server | Duyệt approval ở workspace mình không phải thành viên |
+| Agent | Giao việc trong phạm vi được cấp | Duyệt approval, đặt chính sách tự động duyệt |
+| Node | Kết nối bằng token dùng chung | Kết nối khi thiếu hoặc sai token |
+
+Không ai được tự duyệt yêu cầu của chính mình hoặc tự bật tự động duyệt cho mình.
+Run không ghi workspace được tính là thuộc `ws_default`.
+
+## 6. Yêu cầu phi chức năng
+
+### Chỉ tiêu dịch vụ
+
+Đây là **mục tiêu**, chưa phải kết quả đo. Gateway chưa phát ra số đo `aegis_*` nào,
+nên `deploy/grafana/aegis-slo.json` và `deploy/prometheus/alerts.yaml` chưa có dữ liệu.
+
+| Chỉ tiêu | Mục tiêu |
+|---|---|
+| Làn nhanh, p95 | < 5 giây |
+| Làn nghiệp vụ, p95 | < 8 giây |
+| Làn chậm, p95 | < 20 phút |
+| Nhận việc, p95 | < 500 ms |
+| Token đầu tiên, p95 | < 2 giây |
+| Tra tri thức, p95 | < 150 ms |
+| Quyết định duyệt, p50 | < 5 phút |
+| Run mồ côi | < 1% |
+
+### Nguyên tắc bắt buộc
+
+- Phần phụ trợ hỏng thì hệ thống vẫn chạy; phần kiểm soát rủi ro hỏng thì từ chối.
+- Tri thức không bao giờ làm chậm hoặc chặn việc giao việc.
+- Lõi không chứa thông tin riêng của một công ty.
+- Không sửa migration đã phát hành.
+
+### Điều kiện triển khai
+
+| Thành phần | Khi thiếu |
+|---|---|
+| Postgres có pgvector | Mất nhật ký, chi phí và lưu trữ approval; Software Factory và F21 không bật |
+| Redis và NATS JetStream | Không giao được việc cho node |
+| OIDC | Gateway không khởi động (trừ chế độ dev) |
+| `AEGIS_NODE_TOKEN` | Mọi node bị từ chối (trừ node cùng máy ở chế độ dev) |
+| Chứng chỉ TLS | Gateway chạy HTTP thường |
+
+Khi nâng cấp, đặt `AEGIS_NODE_TOKEN` trên các node trước rồi mới tới gateway.
+Chi tiết ở [runbook](operations/runbook.md).
+
+## 7. Rủi ro và giới hạn đã biết
+
+| Vấn đề | Ảnh hưởng | Ưu tiên đề xuất |
+|---|---|---|
+| Lệnh hủy không được gửi lại nếu node đang mất kết nối NATS | Agent trên node đó chạy tiếp tới khi xong | P1 |
+| Gateway tin `principal_id` do client gửi khi tạo run | Có thể tạo run dưới tên người khác | P0 |
+| Khóa tài khoản mất nếu gateway dừng đột ngột; chưa có chức năng mở khóa | Người bị khóa dùng lại được, hoặc khóa nhầm thì không gỡ được | P1 |
+| Trần chi phí không chặn run thường | Vượt ngân sách | P1 |
+| Chính sách quyền MCP mặc định cho phép hết | Công cụ nguy hiểm không cần duyệt | P1 |
+| CORS cho phép mọi nguồn | Tăng rủi ro khi trình duyệt bị lợi dụng | P1 |
+| `AEGIS_WEBHOOK_SECRET` có giá trị mặc định trong mã nguồn | Có thể giả mạo chữ ký nếu quên đặt | P1 |
+| Token node dùng chung | Một node bị chiếm có thể giả làm node khác | P1 |
+| `/metrics` không cần đăng nhập | Lộ thông tin vận hành | P2 |
+| Quy trình CI chính (`ci.yml`) đang tắt | Test Go không tự chạy khi có thay đổi | P1 |
+
+## 8. Lộ trình đề xuất
+
+Thứ tự dưới đây là đề xuất dựa trên hiện trạng code, chưa được chủ sản phẩm duyệt.
+
+1. **Giữ lời hứa kiểm soát:** trần chi phí chặn mọi run, lưu ngay khi khóa tài khoản, sửa lỗi mạo danh.
+2. **Đo được:** phát số đo SLO, bật lại CI.
+3. **Khép vòng factory:** tự chấm điểm, chạy benchmark, xử lý kết quả tự cải tiến, trả lời ngược về nguồn.
+4. **Hoàn thiện hoặc cắt bỏ** các phần 🔌 còn lại.
+5. **Mở rộng sang khối nghiệp vụ:** nguồn dữ liệu chỉ đọc và Ops Runner.
+
+## 9. Cần chủ sản phẩm quyết định
+
+- [ ] Khách hàng hoặc phòng ban thí điểm đầu tiên là ai?
+- [ ] Chỉ số thành công của giai đoạn thí điểm là gì?
+- [ ] Mốc thời gian và ngân sách?
+- [ ] Khối nghiệp vụ có thuộc bản phát hành đầu không? Hiện chưa có code.
+- [ ] LLM mặc định là tự vận hành, kết hợp hay cloud? Code hiện chỉ đặt được một chế độ cho cả gateway (`AEGIS_WORKSPACE_MODE`), trong khi kiến trúc yêu cầu theo từng workspace.
+- [ ] Ngân sách tính theo USD hay token, và khi chạm trần thì dừng ngay hay xin duyệt thêm?
+- [ ] Quy định dữ liệu nào phải tuân thủ?
+- [ ] Đội nào vận hành sau khi triển khai?
+
+## 10. Giữ tài liệu này đúng
+
+- Khi một tính năng đổi trạng thái, sửa bảng ở mục 4 trong cùng PR.
+- Chỉ ghi ✅ khi `cmd/gatewayd` hoặc `node-daemon/daemon.mjs` thật sự gọi tới code đó. Có test riêng là chưa đủ.
+- Cập nhật ngày và commit ở đầu tài liệu sau mỗi lần đối chiếu toàn bộ.
+
+**Tài liệu liên quan:**
+[Kiến trúc nền tảng](architecture/AEGIS_PLATFORM_ARCHITECTURE.md) ·
+[Định hướng Software Factory](architecture/aegis-software-factory-direction.md) ·
+[Tiến độ F15–F21](superpowers/specs/2026-12-22-aegis-software-factory-progress.md) ·
+[Quy tắc chịu lực](architecture/load-bearing-rules.md) ·
+[Runbook](operations/runbook.md)

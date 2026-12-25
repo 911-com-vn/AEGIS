@@ -73,7 +73,7 @@ type RunEvent struct {
 	Type        string
 	Seq         int64
 	Terminal    bool
-	State       string // "completed" | "failed" when Terminal is true
+	State       string // "completed" | "failed" | "cancelled" when Terminal is true
 	OutputText  string
 	ErrCode     string
 	ErrMsg      string
@@ -237,6 +237,8 @@ func (c *NatsConsumer) deliverTap(ev wireRunEvent, data []byte) {
 		state = "completed"
 	case "failed", "orphaned":
 		state = "failed"
+	case "cancelled":
+		state = "cancelled"
 	default:
 		return
 	}
@@ -250,6 +252,9 @@ func (c *NatsConsumer) deliverTap(ev wireRunEvent, data []byte) {
 	code := ""
 	if state == "failed" {
 		code = "run_failed"
+	}
+	if state == "cancelled" {
+		code = "run_cancelled"
 	}
 	errMsg := ev.Error
 	if len(errMsg) > 2048 {
