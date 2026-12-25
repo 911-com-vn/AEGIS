@@ -37,7 +37,7 @@ func (s *Service) svcStageContext(ctx context.Context, wi WorkItem) (string, err
 		return "", err
 	}
 	for _, r := range runs {
-		if r.Kind != KindStage || r.State != "completed" {
+		if r.Kind != KindStage || r.State != "completed" || r.Purpose == purposeGroupReview {
 			continue
 		}
 		add(map[string]any{"stage": r.Stage, "attempt": r.Attempt, "summary": r.OutputJSON["summary"], "outputs": r.OutputJSON["outputs"]})
