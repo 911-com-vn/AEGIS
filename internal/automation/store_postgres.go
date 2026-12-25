@@ -2,6 +2,7 @@ package automation
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -34,17 +35,50 @@ func scanAutomation(row interface{ Scan(dest ...any) error }) (Automation, error
 	var a Automation
 	var tmpl []byte
 	var kind string
-	if err := row.Scan(&a.ID, &a.WorkspaceID, &a.Enabled, &kind, &a.Trigger.IntervalSeconds, &tmpl, &a.LastRunID, &a.LastOccurrence, &a.LastFiredAt, &a.CreatedAt); err != nil {
+	var intervalSeconds sql.NullInt64
+	var lastRunID, lastOccurrence sql.NullString
+	var lastFiredAt, createdAt sql.NullTime
+	if err := row.Scan(
+		&a.ID,
+		&a.WorkspaceID,
+		&a.Enabled,
+		&kind,
+		&intervalSeconds,
+		&tmpl,
+		&lastRunID,
+		&lastOccurrence,
+		&lastFiredAt,
+		&createdAt,
+	); err != nil {
 		return a, err
 	}
-	if err := json.Unmarshal(tmpl, &a.Template); err != nil {
-		return a, fmt.Errorf("automation/pg: unmarshal template: %w", err)
+	if intervalSeconds.Valid {
+		a.Trigger.IntervalSeconds = int(intervalSeconds.Int64)
+	}
+	if lastRunID.Valid {
+		a.LastRunID = lastRunID.String
+	}
+	if lastOccurrence.Valid {
+		a.LastOccurrence = lastOccurrence.String
+	}
+	if lastFiredAt.Valid {
+		a.LastFiredAt = lastFiredAt.Time
+	}
+	if createdAt.Valid {
+		a.CreatedAt = createdAt.Time
+	}
+	if len(tmpl) > 0 {
+		if err := json.Unmarshal(tmpl, &a.Template); err != nil {
+			return a, fmt.Errorf("automation/pg: unmarshal template: %w", err)
+		}
 	}
 	switch kind {
 	case "webhook":
 		a.Trigger.Kind = TriggerWebhook
 	case "event":
 		a.Trigger.Kind = TriggerEvent
+	case "cron", "schedule":
+		a.Trigger.Kind = TriggerCron
 	default:
 		a.Trigger.Kind = TriggerInterval
 	}

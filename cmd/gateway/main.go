@@ -272,7 +272,13 @@ func NewApp(cfg Config) *App {
 		}
 		// F15 v1: factory definition routes (auth + audit group attached before routes).
 		if cfg.FactoryStore != nil {
-			router.RegisterFactoryRoutes(api, ledger, cfg.FactoryStore, cfg.FactoryGit)
+			var materializer router.FactoryAutomationMaterializer
+			if cfg.IntegrationDeps != nil {
+				if ms, ok := cfg.IntegrationDeps.Automations.(automation.MaterializeStore); ok {
+					materializer = router.NewAutomationMaterializer(ms)
+				}
+			}
+			router.RegisterFactoryRoutesWithMaterializer(api, ledger, cfg.FactoryStore, cfg.FactoryGit, materializer)
 		}
 		// F16: work item routes + state driver.
 		if cfg.WorkItemService != nil {

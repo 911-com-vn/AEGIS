@@ -1173,6 +1173,7 @@ func main() {
 	var dispatchPub *queue.NatsDispatchPublisher
 	var lastQueueDepth atomic.Int64
 	var redisConnOpt asynq.RedisConnOpt
+	workerUtilityMounted := false
 	if cfg.RedisAddr != "" {
 		opt, rerr := queue.ParseRedisConnOpt(cfg.RedisAddr)
 		if rerr != nil {
@@ -1301,6 +1302,7 @@ func main() {
 				QueueDepthFn:      func() int { return int(lastQueueDepth.Load()) },
 				WebhookSecret:     string(sharedSecret("AEGIS_WEBHOOK_SECRET")),
 			})
+			workerUtilityMounted = true
 			applySnapshot := func(snap cluster.NonSecretStateSnapshot) {
 				for _, sid := range snap.RevokedSessions {
 					router.RevokeSessionID(sid)
@@ -1379,6 +1381,12 @@ func main() {
 				log.Printf("aegis-gateway: dispatch worker started (NATS=%s)", redactAddrURL(cfg.NATSURL))
 			}
 		}
+	} else {
+		router.RegisterWorkerUtilityRoutes(app.API, filepath.Join("data", "personas"))
+		workerUtilityMounted = true
+	}
+	if !workerUtilityMounted {
+		router.RegisterWorkerUtilityRoutes(app.API, filepath.Join("data", "personas"))
 	}
 	defer func() {
 		if dispatchSrv != nil {

@@ -267,6 +267,8 @@ func CreateInputForEvent(ev Event, a AutomationRow, deliveryRowID string) (worki
 	case "github", "linear", "slack":
 	case "webhook":
 		source = "webhook"
+	case "schedule", "cron":
+		source = "cron"
 	case "db_change":
 		// F16 source allowlist has no db_change; keep canonical provider in
 		// source_ref while using the automation source on the work item.

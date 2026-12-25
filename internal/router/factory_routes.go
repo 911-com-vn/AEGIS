@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"testing/fstest"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5"
@@ -51,21 +53,58 @@ type FactoryGitFetcher interface {
 	Sync(ctx context.Context, req definition.GitSyncRequest) definition.GitSyncResult
 }
 
+// FactoryAutomationMaterializer syncs F19 automations from an applied F15 snapshot.
+type FactoryAutomationMaterializer interface {
+	MaterializeSnapshot(ctx context.Context, snap definition.Snapshot) (int, error)
+}
+
+// FactoryAutomationMaterializerFunc adapts a function to FactoryAutomationMaterializer.
+type FactoryAutomationMaterializerFunc func(ctx context.Context, snap definition.Snapshot) (int, error)
+
+func (f FactoryAutomationMaterializerFunc) MaterializeSnapshot(ctx context.Context, snap definition.Snapshot) (int, error) {
+	return f(ctx, snap)
+}
+
+// NewAutomationMaterializer wraps an automation.MaterializeStore for F15->F19 sync.
+func NewAutomationMaterializer(store automation.MaterializeStore) FactoryAutomationMaterializer {
+	if store == nil {
+		return nil
+	}
+	return FactoryAutomationMaterializerFunc(func(ctx context.Context, snap definition.Snapshot) (int, error) {
+		return automation.MaterializeSnapshot(ctx, store, snap)
+	})
+}
+
 // RegisterFactoryRoutes mounts the 7 F15 endpoints on /api/v1.
 // Passing nil store/git leaves the routes unmounted so gateways without the
 // F15 backend keep their existing behavior.
 func RegisterFactoryRoutes(g fiber.Router, ledger audit.Ledger, store FactoryStore, git FactoryGitFetcher) {
+	RegisterFactoryRoutesWithMaterializer(g, ledger, store, git, nil)
+}
+
+// RegisterFactoryRoutesWithMaterializer mounts the 7 F15 endpoints on /api/v1
+// and materializes F19 automations after an active definition snapshot commits.
+func RegisterFactoryRoutesWithMaterializer(g fiber.Router, ledger audit.Ledger, store FactoryStore, git FactoryGitFetcher, materializer FactoryAutomationMaterializer) {
 	if g == nil || store == nil {
 		return
 	}
 
 	g.Get("/factories", factoryHandler(func(c fiber.Ctx) error { return factoryList(c, store) }))
-	g.Post("/factories", factoryHandler(func(c fiber.Ctx) error { return factoryCreate(c, ledger, store, git) }))
+	g.Post("/factories", factoryHandler(func(c fiber.Ctx) error { return factoryCreate(c, ledger, store, git, materializer) }))
 	g.Get("/factories/:id", factoryHandler(func(c fiber.Ctx) error { return factoryGet(c, store) }))
 	g.Get("/factories/:id/definitions", factoryHandler(func(c fiber.Ctx) error { return factoryDefinitions(c, store) }))
 	g.Post("/factories/:id/definitions/validate", factoryHandler(func(c fiber.Ctx) error { return factoryValidate(c, store, git) }))
-	g.Post("/factories/:id/definitions/apply", factoryHandler(func(c fiber.Ctx) error { return factoryApply(c, ledger, store, git) }))
-	g.Post("/factories/:id/definitions/sync", factoryHandler(func(c fiber.Ctx) error { return factorySync(c, ledger, store, git) }))
+	g.Post("/factories/:id/definitions/apply", factoryHandler(func(c fiber.Ctx) error { return factoryApply(c, ledger, store, git, materializer) }))
+	g.Post("/factories/:id/definitions/sync", factoryHandler(func(c fiber.Ctx) error { return factorySync(c, ledger, store, git, materializer) }))
+}
+
+func factoryMaterializeSnapshot(ctx context.Context, materializer FactoryAutomationMaterializer, snap definition.Snapshot) {
+	if materializer == nil || snap.ID == "" {
+		return
+	}
+	if _, err := materializer.MaterializeSnapshot(ctx, snap); err != nil {
+		log.Printf("factory_routes: materialize automations for %s (%s): %v", snap.FactoryID, snap.ID, err)
+	}
 }
 
 // factoryHTTPError carries the HTTP status + machine code from guards; the
@@ -462,7 +501,7 @@ func factoryDefinitions(c fiber.Ctx, store FactoryStore) error {
 	return c.JSON(resp)
 }
 
-func factoryCreate(c fiber.Ctx, ledger audit.Ledger, store FactoryStore, git FactoryGitFetcher) error {
+func factoryCreate(c fiber.Ctx, ledger audit.Ledger, store FactoryStore, git FactoryGitFetcher, materializer FactoryAutomationMaterializer) error {
 	p, err := factoryRequireHuman(c)
 	if err != nil {
 		return err
@@ -584,7 +623,20 @@ func factoryCreate(c fiber.Ctx, ledger audit.Ledger, store FactoryStore, git Fac
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
 		created.ValidatorVersion = definition.ValidatorVersion
+		if created.FactoryID == "" {
+			created.FactoryID = f.ID
+		}
+		if created.WorkspaceID == "" {
+			created.WorkspaceID = f.WorkspaceID
+		}
+		if created.AppliedBy == "" {
+			created.AppliedBy = p.ID
+		}
+		if len(created.Files) == 0 && len(canonical) > 0 {
+			created.Files = canonical
+		}
 		f.DefinitionID = created.ID
+		factoryMaterializeSnapshot(c.Context(), materializer, created)
 		factoryAppendAudit(ledger, c.Context(), p, f.WorkspaceID, f.ID, "factory.created", created.ID)
 		return c.Status(http.StatusCreated).JSON(fiber.Map{"factory": factoryDTO(f), "active": snapshotDTO(created, created.ID, true, false)})
 	}
@@ -599,6 +651,7 @@ func factoryCreate(c fiber.Ctx, ledger audit.Ledger, store FactoryStore, git Fac
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": applyErr.Error()})
 		}
 		f.DefinitionID = snap.ID
+		factoryMaterializeSnapshot(c.Context(), materializer, snap)
 	}
 	factoryAppendAudit(ledger, c.Context(), p, f.WorkspaceID, f.ID, "factory.created", f.DefinitionID)
 	return c.Status(http.StatusCreated).JSON(fiber.Map{"factory": factoryDTO(f)})
@@ -690,7 +743,7 @@ func factoryGitErrorResponse(c fiber.Ctx, err error) error {
 	return c.Status(http.StatusBadGateway).JSON(fiber.Map{"error": "git_upstream_error"})
 }
 
-func factoryApply(c fiber.Ctx, ledger audit.Ledger, store FactoryStore, git FactoryGitFetcher) error {
+func factoryApply(c fiber.Ctx, ledger audit.Ledger, store FactoryStore, git FactoryGitFetcher, materializer FactoryAutomationMaterializer) error {
 	p, err := factoryRequireHuman(c)
 	if err != nil {
 		return err
@@ -808,6 +861,7 @@ func factoryApply(c fiber.Ctx, ledger audit.Ledger, store FactoryStore, git Fact
 	if origin == "rollback" {
 		action = "factory.definition.rolled_back"
 	}
+	factoryMaterializeSnapshot(c.Context(), materializer, snap)
 	factoryAppendAudit(ledger, c.Context(), p, f.WorkspaceID, f.ID, action, snap.ID)
 	return c.Status(http.StatusCreated).JSON(fiber.Map{
 		"definition_id": snap.ID, "seq": snap.Seq, "sha256": snap.SHA256,
@@ -853,10 +907,22 @@ func factoryApplySnapshot(ctx context.Context, store FactoryStore, f definition.
 	}
 	created.ValidatorVersion = definition.ValidatorVersion
 	created.Message = message
+	if created.FactoryID == "" {
+		created.FactoryID = f.ID
+	}
+	if created.WorkspaceID == "" {
+		created.WorkspaceID = f.WorkspaceID
+	}
+	if created.AppliedBy == "" {
+		created.AppliedBy = appliedBy
+	}
+	if len(created.Files) == 0 && len(files) > 0 {
+		created.Files = files
+	}
 	return created, nil
 }
 
-func factorySync(c fiber.Ctx, ledger audit.Ledger, store FactoryStore, git FactoryGitFetcher) error {
+func factorySync(c fiber.Ctx, ledger audit.Ledger, store FactoryStore, git FactoryGitFetcher, materializer FactoryAutomationMaterializer) error {
 	p, err := factoryRequireHuman(c)
 	if err != nil {
 		return err
@@ -913,6 +979,7 @@ func factorySync(c fiber.Ctx, ledger audit.Ledger, store FactoryStore, git Facto
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": aerr.Error()})
 		}
 		_ = store.UpdateSyncState(c.Context(), f.ID, definition.SyncStateUpdate{LastSyncAt: time.Now().UTC(), LastSyncCommit: res.Commit})
+		factoryMaterializeSnapshot(c.Context(), materializer, snap)
 		factoryAppendAudit(ledger, c.Context(), p, f.WorkspaceID, f.ID, "factory.definition.applied", snap.ID)
 		return c.JSON(fiber.Map{"changed": true, "applied": true, "definition_id": snap.ID, "seq": snap.Seq, "sha256": snap.SHA256, "commit": res.Commit})
 	}

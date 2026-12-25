@@ -5,6 +5,7 @@ package pgsource
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -30,22 +31,29 @@ const automationCols = `a.id, a.workspace_id, COALESCE(a.factory_id,''), a.enabl
 	COALESCE(a.trigger_kind,''), COALESCE(a.trigger_spec,'{}'::jsonb),
 	COALESCE(a.target_worker,''), COALESCE(a.target_stage,''),
 	COALESCE(a.target_overrides,'{}'::jsonb), COALESCE(a.definition_snapshot_id,''),
-	a.task_template, COALESCE(a.display_name,''), COALESCE(a.trigger_index,0),
-	COALESCE(a.last_run_id,''), COALESCE(a.last_status,''), COALESCE(a.last_occurrence,''),
-	a.last_fired_at, a.created_at,
+	COALESCE(a.task_template,'{}'::jsonb), COALESCE(a.name,''), COALESCE(a.display_name,''),
+	COALESCE(a.trigger_index,0), COALESCE(a.last_run_id,''), COALESCE(a.last_status,''),
+	COALESCE(a.last_occurrence,''), a.last_fired_at, a.created_at,
 	COALESCE(a.skip_reason,''), COALESCE(a.is_test,FALSE), COALESCE(a.paused_connection,FALSE)`
 
 func scanFactoryAutomation(row interface{ Scan(...any) error }) (automation.FactoryAutomation, string, error) {
 	var a automation.FactoryAutomation
 	var kind string
 	var spec, overrides, template []byte
+	var lastFiredAt, createdAt sql.NullTime
 	err := row.Scan(&a.ID, &a.WorkspaceID, &a.FactoryID, &a.Enabled, &kind,
 		&spec, &a.TargetWorker, &a.TargetStage, &overrides, &a.DefinitionSnapshotID,
-		&template, &a.DisplayName, &a.TriggerIndex, &a.LastRunID, &a.LastStatus,
-		&a.LastOccurrence, &a.LastFiredAt, &a.CreatedAt,
+		&template, &a.Name, &a.DisplayName, &a.TriggerIndex, &a.LastRunID, &a.LastStatus,
+		&a.LastOccurrence, &lastFiredAt, &createdAt,
 		&a.SkipReason, &a.IsTest, &a.PausedConnection)
 	if err != nil {
 		return automation.FactoryAutomation{}, "", err
+	}
+	if lastFiredAt.Valid {
+		a.LastFiredAt = lastFiredAt.Time.UTC()
+	}
+	if createdAt.Valid {
+		a.CreatedAt = createdAt.Time.UTC()
 	}
 	a.TriggerSpec = map[string]any{}
 	_ = json.Unmarshal(spec, &a.TriggerSpec)
@@ -160,6 +168,130 @@ func (s *PostgresAutomationSource) MarkFiredIfAbsent(ctx context.Context, id, oc
 	return tag.RowsAffected() > 0, nil
 }
 
+func mapDBTriggerKind(spec map[string]any) string {
+	kindStr, _ := spec["trigger_kind"].(string)
+	if kindStr == "" {
+		kindStr = "event"
+	}
+	switch kindStr {
+	case "cron", "interval", "event", "webhook":
+		return kindStr
+	default:
+		return "event"
+	}
+}
+
+// UpsertAutomation implements automation.MaterializeStore by upserting one
+// materialized F19 automation row keyed on (factory_id, name, trigger_index).
+// The DB trigger_kind CHECK from 0020 has no db_change value (R7 forbids editing
+// shipped migrations), so db_change is persisted as trigger_kind='event' while
+// preserving trigger_spec.trigger_kind='db_change'.
+func (s *PostgresAutomationSource) UpsertAutomation(ctx context.Context, row automation.FactoryAutomation) error {
+	if s == nil || s.pool == nil {
+		return fmt.Errorf("automation source unavailable")
+	}
+	if strings.TrimSpace(row.ID) == "" || strings.TrimSpace(row.WorkspaceID) == "" {
+		return fmt.Errorf("materialize: id and workspace_id are required")
+	}
+	dbKind := mapDBTriggerKind(row.TriggerSpec)
+	triggerSpec := row.TriggerSpec
+	if triggerSpec == nil {
+		triggerSpec = map[string]any{}
+	}
+	spec, err := json.Marshal(triggerSpec)
+	if err != nil {
+		return err
+	}
+	targetOverrides := row.TargetOverrides
+	if targetOverrides == nil {
+		targetOverrides = map[string]any{}
+	}
+	overrides, err := json.Marshal(targetOverrides)
+	if err != nil {
+		return err
+	}
+	template, err := json.Marshal(map[string]any{"prompt": row.Prompt})
+	if err != nil {
+		return err
+	}
+	createdBy := strings.TrimSpace(row.CreatedBy)
+	if createdBy == "" {
+		createdBy = "system:factory"
+	}
+	_, err = s.pool.Exec(ctx, `
+		INSERT INTO automations
+		  (id, workspace_id, enabled, trigger_kind, task_template, factory_id,
+		   name, display_name, trigger_index, trigger_spec, target_worker, target_stage,
+		   target_overrides, definition_snapshot_id, last_status, created_by)
+		VALUES ($1,$2,$3,$4,$5::jsonb,NULLIF($6,''),NULLIF($7,''),NULLIF($8,''),$9,
+		        $10::jsonb,NULLIF($11,''),NULLIF($12,''),$13::jsonb,NULLIF($14,''),
+		        CASE WHEN $3 THEN 'published' ELSE 'disabled' END,$15)
+		ON CONFLICT (factory_id, name, trigger_index) WHERE factory_id IS NOT NULL
+		DO UPDATE SET
+		  workspace_id           = EXCLUDED.workspace_id,
+		  enabled                = EXCLUDED.enabled,
+		  trigger_kind           = EXCLUDED.trigger_kind,
+		  task_template          = EXCLUDED.task_template,
+		  display_name           = EXCLUDED.display_name,
+		  trigger_spec           = EXCLUDED.trigger_spec,
+		  target_worker          = EXCLUDED.target_worker,
+		  target_stage           = EXCLUDED.target_stage,
+		  target_overrides       = EXCLUDED.target_overrides,
+		  definition_snapshot_id = EXCLUDED.definition_snapshot_id,
+		  last_status            = CASE
+		    WHEN EXCLUDED.enabled THEN 'published'
+		    ELSE COALESCE(automations.last_status, 'disabled')
+		  END,
+		  updated_at             = NOW()`,
+		row.ID, row.WorkspaceID, row.Enabled, dbKind, template,
+		row.FactoryID, row.Name, row.DisplayName, row.TriggerIndex,
+		spec, row.TargetWorker, row.TargetStage, overrides,
+		row.DefinitionSnapshotID, createdBy)
+	return err
+}
+
+// DisableMissing implements automation.MaterializeStore by disabling any
+// previously materialized automation rows for factoryID that are absent from
+// keep (rows are never deleted, preserving run/audit history; D19.4).
+func (s *PostgresAutomationSource) DisableMissing(ctx context.Context, factoryID string, keep []automation.AutomationKey) (int, error) {
+	if s == nil || s.pool == nil {
+		return 0, fmt.Errorf("automation source unavailable")
+	}
+	if strings.TrimSpace(factoryID) == "" {
+		return 0, nil
+	}
+	if len(keep) == 0 {
+		tag, err := s.pool.Exec(ctx, `
+			UPDATE automations
+			SET enabled = FALSE, updated_at = NOW()
+			WHERE factory_id = $1 AND enabled = TRUE`, factoryID)
+		if err != nil {
+			return 0, err
+		}
+		return int(tag.RowsAffected()), nil
+	}
+	names := make([]string, len(keep))
+	indices := make([]int16, len(keep))
+	for i, k := range keep {
+		names[i] = k.Name
+		indices[i] = int16(k.TriggerIndex)
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE automations a
+		SET enabled = FALSE, updated_at = NOW()
+		WHERE a.factory_id = $1
+		  AND a.enabled = TRUE
+		  AND NOT EXISTS (
+		    SELECT 1
+		    FROM UNNEST($2::text[], $3::smallint[]) AS k(name, trigger_index)
+		    WHERE a.name = k.name AND a.trigger_index = k.trigger_index
+		  )`, factoryID, names, indices)
+	if err != nil {
+		return 0, err
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 // CreateUnpublished materializes import/clone template rows with enabled=false
 // and last_status='unpublished' (D19.12). The DB trigger_kind CHECK inherited
 // from 0020 has no db_change value (R7 forbids editing shipped migrations), so
@@ -173,17 +305,7 @@ func (s *PostgresAutomationSource) CreateUnpublished(ctx context.Context, rows [
 		if r.ID == "" || r.WorkspaceID == "" {
 			return fmt.Errorf("materialize: id and workspace_id are required")
 		}
-		kind := r.TriggerSpec["trigger_kind"]
-		kindStr, _ := kind.(string)
-		if kindStr == "" {
-			kindStr = "event"
-		}
-		dbKind := kindStr
-		switch dbKind {
-		case "cron", "interval", "event", "webhook":
-		default:
-			dbKind = "event"
-		}
+		dbKind := mapDBTriggerKind(r.TriggerSpec)
 		spec, err := json.Marshal(r.TriggerSpec)
 		if err != nil {
 			return err
@@ -251,4 +373,5 @@ var (
 	_ automation.CronStore                   = (*PostgresAutomationSource)(nil)
 	_ integration.AutomationSource           = (*PostgresAutomationSource)(nil)
 	_ automation.UnpublishedMaterializeStore = (*PostgresAutomationSource)(nil)
+	_ automation.MaterializeStore            = (*PostgresAutomationSource)(nil)
 )
