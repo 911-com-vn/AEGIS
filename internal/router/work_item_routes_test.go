@@ -196,6 +196,16 @@ func (s *wifStore) ActiveStageRun(_ context.Context, wiID string) (*workitem.Sta
 	return nil, nil
 }
 
+func (s *wifStore) MarkStageRunRunning(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sr, ok := s.runs[id]; ok && sr.State == "queued" {
+		sr.State = "running"
+		s.runs[id] = sr
+	}
+	return nil
+}
+
 func (s *wifStore) ClaimStageRunTerminal(_ context.Context, id, state, outputText string, outputJSON map[string]any, errCode, errMsg string) (*workitem.StageRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

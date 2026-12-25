@@ -110,6 +110,8 @@ Còn lại: thử với GitHub/Linear/Slack thật. Ngoài phạm vi: ngân sác
 
 E và F cùng chạm `workitem/dispatch.go`: **F merge trước**, E chỉ thêm trường mới.
 
+**F đã làm (2026-12-25).** Xem F16-Δ5. Không cần bảng outbox hay migration: stage run `queued` đã commit đóng vai trò outbox, nên token của worker không phải lưu xuống đĩa.
+
 ### Đợt 3: mở rộng
 
 | Tính năng | Phụ thuộc | Song song được |

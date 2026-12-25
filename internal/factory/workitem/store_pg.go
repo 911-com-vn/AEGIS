@@ -614,6 +614,15 @@ func (s *PostgresStore) ActiveStageRun(ctx context.Context, wiID string) (*Stage
 
 // ClaimStageRunTerminal atomically transitions a live stage run to a terminal state.
 // Returns (nil, nil) if the stage run was already terminal (no-op for duplicate hooks/ticks).
+func (s *PostgresStore) MarkStageRunRunning(ctx context.Context, id string) error {
+	q, err := s.runner(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = q.Exec(ctx, `UPDATE stage_runs SET state = 'running' WHERE id = $1 AND state = 'queued'`, id)
+	return err
+}
+
 func (s *PostgresStore) ClaimStageRunTerminal(ctx context.Context, id, state, outputText string, outputJSON map[string]any, errCode, errMsg string) (*StageRun, error) {
 	q, err := s.runner(ctx)
 	if err != nil {
