@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/factory/blueprint"
 	"github.com/aegis/aegis/internal/factory/definition"
@@ -18,56 +20,100 @@ const (
 	gateActionSkip = "gate_skip"
 )
 
+type txBeginner interface {
+	BeginTx(ctx context.Context) (pgx.Tx, error)
+}
+
+// withWorkItemTx runs fn inside a Postgres transaction when the backing store
+// supports transactions and ctx is not already inside one, making Store.Lock
+// (SELECT ... FOR NO KEY UPDATE) hold an actual cross-goroutine / cross-replica
+// row lock across read-decide-write transitions.
+func (s *Service) withWorkItemTx(ctx context.Context, fn func(context.Context) error) error {
+	if _, inTx := TxFromContext(ctx); inTx {
+		return fn(ctx)
+	}
+	b, ok := s.cfg.Store.(txBeginner)
+	if !ok {
+		return fn(ctx)
+	}
+	tx, err := b.BeginTx(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := fn(WithTx(ctx, tx)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Service) svcHasStageEvent(ctx context.Context, wiID, stageRunID, eventType string) bool {
+	if stageRunID == "" {
+		return false
+	}
+	events, _, err := s.cfg.Store.ListEvents(ctx, wiID, 0, 500, eventType)
+	if err != nil {
+		return false
+	}
+	for _, ev := range events {
+		if ev.StageRunID == stageRunID {
+			return true
+		}
+	}
+	return false
+}
+
 // advance is the single durable driver entry point (F16-D1): locks the work
-// item row, derives the next step from persisted state, and returns.
+// item row inside a transaction, derives the next step from persisted state,
+// and returns.
 func (s *Service) advance(ctx context.Context, id string) error {
-	wi, err := s.cfg.Store.Lock(ctx, id)
-	if err != nil {
-		return err
-	}
-	if wi.State == StateDone || wi.State == StateCancelled || wi.State == StateFailed {
-		return nil
-	}
-	compiled, snap, err := s.svcCompile(ctx, wi)
-	if err != nil {
-		return err
-	}
-	if wi.ActiveStageRunID != "" {
-		sr, err := s.cfg.Store.GetStageRun(ctx, wi.ActiveStageRunID)
+	return s.withWorkItemTx(ctx, func(ctx context.Context) error {
+		wi, err := s.cfg.Store.Lock(ctx, id)
 		if err != nil {
 			return err
 		}
-		if sr.State == "queued" || sr.State == "running" {
-			if sr.StartedAt != nil && s.cfg.Now().Sub(*sr.StartedAt) > s.cfg.StageTimeout {
-				return svcStageTimeoutBlock(ctx, s, &wi, sr, "stage_timeout", "system")
-			}
+		switch wi.State {
+		case StateDone, StateCancelled, StateFailed, StateBlocked, StateAwaitingHuman:
 			return nil
 		}
-		// Keep ActiveStageRunID pointing at the terminal run so gate evaluation
-		// after a decision can still find gate_decisions by stage_run_id (§5.4).
-		return s.svcHandleTerminalRun(ctx, &wi, sr, compiled, snap)
-	}
-	switch wi.State {
-	case StateQueued:
-		return s.svcEntry(ctx, &wi, compiled, snap, "system")
-	case StateRunning:
-		// Resume after a gate decision or transition: evaluate the current stage.
-		sr, err := s.cfg.Store.ActiveStageRun(ctx, wi.ID)
-		if err != nil || sr == nil {
-			last := &StageRun{WorkItemID: wi.ID, Stage: wi.CurrentStage, Kind: KindStage}
-			if wi.ActiveStageRunID != "" {
-				if prev, perr := s.cfg.Store.GetStageRun(ctx, wi.ActiveStageRunID); perr == nil {
-					last = &prev
-				}
-			}
-			return s.svcAfterStage(ctx, &wi, last, compiled, snap, "system")
+		compiled, snap, err := s.svcCompile(ctx, wi)
+		if err != nil {
+			return err
 		}
-		return nil
-	case StateAwaitingGate:
-		return s.svcPollPendingGates(ctx, &wi, compiled, snap)
-	default:
-		return nil
-	}
+		switch wi.State {
+		case StateQueued:
+			return s.svcEntry(ctx, &wi, compiled, snap, "system")
+		case StateAwaitingGate:
+			// Poll pending gate approvals without re-entering svcHandleTerminalRun
+			// on the already-completed stage run referenced by ActiveStageRunID.
+			return s.svcPollPendingGates(ctx, &wi, compiled, snap)
+		case StateRunning:
+			if wi.ActiveStageRunID != "" {
+				sr, err := s.cfg.Store.GetStageRun(ctx, wi.ActiveStageRunID)
+				if err != nil {
+					return err
+				}
+				if sr.State == "queued" || sr.State == "running" {
+					if sr.StartedAt != nil && s.cfg.Now().Sub(*sr.StartedAt) > s.cfg.StageTimeout {
+						return svcStageTimeoutBlock(ctx, s, &wi, sr, "stage_timeout", "system")
+					}
+					return nil
+				}
+				// Keep ActiveStageRunID pointing at the terminal run while evaluating
+				// gates/transitions (§5.4); svcHandleTerminalRun is idempotent so
+				// resuming after a gate decision never duplicates stage.completed.
+				return s.svcHandleTerminalRun(ctx, &wi, sr, compiled, snap)
+			}
+			sr, err := s.cfg.Store.ActiveStageRun(ctx, wi.ID)
+			if err != nil || sr == nil {
+				last := &StageRun{WorkItemID: wi.ID, Stage: wi.CurrentStage, Kind: KindStage}
+				return s.svcAfterStage(ctx, &wi, last, compiled, snap, "system")
+			}
+			return nil
+		default:
+			return nil
+		}
+	})
 }
 
 func (s *Service) svcEntry(ctx context.Context, wi *WorkItem, c *blueprint.Compiled, snap definition.Snapshot, actorID string) error {
@@ -155,11 +201,19 @@ func (s *Service) svcHandleTerminalRun(ctx context.Context, wi *WorkItem, sr Sta
 		return s.svcHandleForemanTerminal(ctx, wi, sr, c, snap)
 	}
 	if sr.State != "completed" {
-		_, _ = s.svcAppendEvent(ctx, wi.ID, "stage.failed", "foreman", "system:foreman", sr.ID, "", "", map[string]any{
-			"stage_run_id": sr.ID, "run_id": sr.RunID, "error_code": sr.ErrorCode, "error_message": sr.ErrorMessage,
-		})
-		s.svcAudit(ctx, *wi, "system:foreman", "stage.failed", sr.RunID, "failed", sr.ErrorCode)
+		wi.ActiveStageRunID = ""
+		if !s.svcHasStageEvent(ctx, wi.ID, sr.ID, "stage.failed") {
+			_, _ = s.svcAppendEvent(ctx, wi.ID, "stage.failed", "foreman", "system:foreman", sr.ID, "", "", map[string]any{
+				"stage_run_id": sr.ID, "run_id": sr.RunID, "error_code": sr.ErrorCode, "error_message": sr.ErrorMessage,
+			})
+			s.svcAudit(ctx, *wi, "system:foreman", "stage.failed", sr.RunID, "failed", sr.ErrorCode)
+		}
 		return s.svcTransition(ctx, wi, "", StateBlocked, "stage_failed", sr.Stage, "", "system", "system:foreman", map[string]any{"stage_run_id": sr.ID})
+	}
+	// If stage.completed was already recorded for this stage_run (e.g. resuming
+	// after a gate decision), proceed directly to gate/transition evaluation.
+	if s.svcHasStageEvent(ctx, wi.ID, sr.ID, "stage.completed") {
+		return s.svcAfterStage(ctx, wi, &sr, c, snap, "system:foreman")
 	}
 	out := sr.OutputJSON
 	if out == nil {
@@ -419,6 +473,7 @@ func svcForemanCandidates(sr StageRun, wi WorkItem, c *blueprint.Compiled) (stri
 
 func (s *Service) svcHandleForemanTerminal(ctx context.Context, wi *WorkItem, sr StageRun, c *blueprint.Compiled, snap definition.Snapshot) error {
 	if sr.State != "completed" {
+		wi.ActiveStageRunID = ""
 		return s.svcTransition(ctx, wi, "", StateBlocked, "foreman_failed", wi.CurrentStage, "", "system", "system:foreman", nil)
 	}
 	env, ok := ParseDecisionEnvelope(sr.OutputText)
@@ -432,6 +487,7 @@ func (s *Service) svcHandleForemanTerminal(ctx context.Context, wi *WorkItem, sr
 			// One retry with the same purpose and gate context (D11).
 			return s.svcDispatchForeman(ctx, wi, snap, stage, sr.Worker, sr.Purpose, candidates, gateName, "system:foreman", sr.Attempt+1)
 		}
+		wi.ActiveStageRunID = ""
 		return s.svcTransition(ctx, wi, "", StateFailed, "foreman_decision_invalid", stage, "", "system", "system:foreman", nil)
 	}
 	lastStageRunID := wi.ActiveStageRunID
@@ -473,9 +529,11 @@ func (s *Service) svcHandleForemanTerminal(ctx context.Context, wi *WorkItem, sr
 			if sr.Attempt < 2 {
 				return s.svcDispatchForeman(ctx, wi, snap, stage, sr.Worker, sr.Purpose, candidates, "", "system:foreman", sr.Attempt+1)
 			}
+			wi.ActiveStageRunID = ""
 			return s.svcTransition(ctx, wi, "", StateFailed, "foreman_decision_invalid", stage, "", "system", "system:foreman", nil)
 		}
 		if action == "ask_human" {
+			wi.ActiveStageRunID = ""
 			return s.svcAskHuman(ctx, wi, target, stage, "foreman")
 		}
 		ev, err := s.svcEvidence(ctx, wi, EvidenceTransition, MethodForeman, stage, candidates, map[string]any{"to": target, "rule_index": idx},

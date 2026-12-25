@@ -89,6 +89,70 @@ func (approvalStoreAdapter) PendingIDs(_ context.Context) ([]string, error) {
 	return nil, nil
 }
 
+// cardHookedApprovalStore ensures every approval persisted through
+// ApprovalStore.Create / Update (including F16 factory.gate and F20
+// factory.improvement, not only HTTP/policy-gate/ACP paths) updates
+// approval_cards via router.ApprovalCardHook.
+type cardHookedApprovalStore struct {
+	approvalStoreWithPending
+}
+
+func (s *cardHookedApprovalStore) Create(ctx context.Context, a capability.Approval) error {
+	if err := s.approvalStoreWithPending.Create(ctx, a); err != nil {
+		return err
+	}
+	if router.ApprovalCardHook != nil {
+		state := "open"
+		if a.State == capability.ApprovalExpired {
+			state = "expired"
+		} else if a.State.Terminal() {
+			state = "resolved"
+		}
+		router.ApprovalCardHook(ctx, a, state)
+	}
+	return nil
+}
+
+func (s *cardHookedApprovalStore) Update(ctx context.Context, a capability.Approval) error {
+	if err := s.approvalStoreWithPending.Update(ctx, a); err != nil {
+		return err
+	}
+	s.notifyTerminal(ctx, a)
+	return nil
+}
+
+func (s *cardHookedApprovalStore) UpdateWithHook(ctx context.Context, a capability.Approval, hook func(context.Context) error) error {
+	if uh, ok := s.approvalStoreWithPending.(interface {
+		UpdateWithHook(ctx context.Context, a capability.Approval, hook func(context.Context) error) error
+	}); ok {
+		if err := uh.UpdateWithHook(ctx, a, hook); err != nil {
+			return err
+		}
+		s.notifyTerminal(ctx, a)
+		return nil
+	}
+	if err := s.approvalStoreWithPending.Update(ctx, a); err != nil {
+		return err
+	}
+	if hook != nil {
+		if err := hook(ctx); err != nil {
+			return err
+		}
+	}
+	s.notifyTerminal(ctx, a)
+	return nil
+}
+
+func (s *cardHookedApprovalStore) notifyTerminal(ctx context.Context, a capability.Approval) {
+	if router.ApprovalCardHook != nil && a.State.Terminal() {
+		state := "resolved"
+		if a.State == capability.ApprovalExpired {
+			state = "expired"
+		}
+		router.ApprovalCardHook(ctx, a, state)
+	}
+}
+
 // gateHookedApprovalStore bridges F16's gate hook to the F5 approval broker.
 // router.ApprovalDeps does not expose a GateHook field yet, so the hook rides
 // the persistence call instead: every successful Update (the human decision
@@ -506,7 +570,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the approval store failed to open: %v", err)
 		}
-		approvalStore = st
+		approvalStore = &cardHookedApprovalStore{approvalStoreWithPending: st}
 		defer st.Close()
 		log.Printf("gatewayd: approval store -> postgres")
 	} else {
@@ -929,6 +993,16 @@ func main() {
 				State:      card.State,
 				UpdatedAt:  card.UpdatedAt,
 			})
+		}
+	}
+	// Reconcile any pre-existing pending approvals (including factory.gate)
+	// into approval_cards on boot so /api/v1/approvals/cards is never missing
+	// open items created before a restart or prior to hook wiring.
+	if approvalStore != nil && router.ApprovalCardHook != nil {
+		if pending, perr := approvalStore.List(context.Background(), capability.ApprovalPending, ""); perr == nil {
+			for _, ap := range pending {
+				router.ApprovalCardHook(context.Background(), ap, "open")
+			}
 		}
 	}
 	if webhookDeps != nil {

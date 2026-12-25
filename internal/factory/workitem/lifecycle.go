@@ -96,6 +96,10 @@ func (s *Service) svcReply(ctx context.Context, wi WorkItem, kind, body string, 
 }
 
 func (s *Service) svcComplete(ctx context.Context, wi *WorkItem, reason, actorID, decisionID string) error {
+	if wi.State == StateDone {
+		return nil
+	}
+	wi.ActiveStageRunID = ""
 	if err := s.svcTransition(ctx, wi, "", StateDone, reason, wi.CurrentStage, decisionID, "system", actorID, map[string]any{
 		"reason": reason, "pr_url": wi.Result["pr_url"], "merge_commit_sha": wi.Result["merge_commit_sha"],
 	}); err != nil {
@@ -346,18 +350,20 @@ func (s *Service) onGateApproval(ctx context.Context, a capability.Approval) err
 	if wiID == "" || stageRunID == "" || gateName == "" {
 		return nil
 	}
-	gd, err := s.cfg.Store.LatestGateDecision(ctx, stageRunID, gateName)
-	if err != nil || gd == nil || gd.ApprovalID != a.ID || gd.Decision != DecisionPending {
-		return nil
-	}
-	wi, err := s.cfg.Store.Lock(ctx, wiID)
-	if err != nil {
-		return err
-	}
-	if wi.State == StateCancelled || wi.State == StateDone || wi.State == StateFailed {
-		return nil
-	}
-	return s.svcApplyGateApproval(ctx, &wi, *gd, a)
+	return s.withWorkItemTx(ctx, func(ctx context.Context) error {
+		wi, err := s.cfg.Store.Lock(ctx, wiID)
+		if err != nil {
+			return err
+		}
+		if wi.State == StateCancelled || wi.State == StateDone || wi.State == StateFailed {
+			return nil
+		}
+		gd, err := s.cfg.Store.LatestGateDecision(ctx, stageRunID, gateName)
+		if err != nil || gd == nil || gd.ApprovalID != a.ID || gd.Decision != DecisionPending {
+			return nil
+		}
+		return s.svcApplyGateApproval(ctx, &wi, *gd, a)
+	})
 }
 
 func (s *Service) svcApplyGateApproval(ctx context.Context, wi *WorkItem, gd GateDecision, a capability.Approval) error {

@@ -99,6 +99,7 @@ func svcStageTimeoutBlock(ctx context.Context, s *Service, wi *WorkItem, sr Stag
 	if claimed == nil {
 		return nil
 	}
+	wi.ActiveStageRunID = ""
 	if err := s.svcTransition(ctx, wi, "", StateBlocked, reason, sr.Stage, "", "system", actorID, map[string]any{"stage_run_id": sr.ID}); err != nil {
 		return err
 	}

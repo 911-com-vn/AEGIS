@@ -313,7 +313,9 @@ func (s *OpsPGStore) ConsumeOAuthRelaySession(ctx context.Context, state string,
 }
 
 // SchemaVersionStatus queries Postgres schema_migrations for the current
-// migration version and checks pg_index for any invalid indexes (#169, #265, #270).
+// migration version, reconciles against marker tables from 0024-0027 if DDL
+// was applied outside schema_migrations, and checks pg_index for invalid indexes
+// (#169, #265, #270).
 func (s *OpsPGStore) SchemaVersionStatus(ctx context.Context) (currentVersion int, invalidIndexes []string, err error) {
 	if s == nil || s.pool == nil {
 		return 0, nil, nil
@@ -324,6 +326,31 @@ func (s *OpsPGStore) SchemaVersionStatus(ctx context.Context) (currentVersion in
 			return 0, nil, nil
 		}
 		return 0, nil, err
+	}
+	// If migrations 0024-0027 were applied directly via psql without inserting
+	// into schema_migrations, detect their presence from canonical marker tables
+	// so ops-status.schema_check reflects the live schema accurately.
+	if currentVersion < 27 {
+		markerChecks := []struct {
+			ver   int
+			table string
+		}{
+			{24, "public.approval_cards"},
+			{25, "public.retention_policies"},
+			{26, "public.oauth_relay_sessions"},
+			{27, "public.operator_presence_sessions"},
+		}
+		for _, mc := range markerChecks {
+			if mc.ver <= currentVersion {
+				continue
+			}
+			var reg *string
+			if qerr := s.pool.QueryRow(ctx, `SELECT to_regclass($1)::text`, mc.table).Scan(&reg); qerr == nil && reg != nil && *reg != "" {
+				currentVersion = mc.ver
+			} else {
+				break
+			}
+		}
 	}
 	rows, ierr := s.pool.Query(ctx, `SELECT indexrelid::regclass::text FROM pg_index WHERE NOT indisvalid`)
 	if ierr == nil {

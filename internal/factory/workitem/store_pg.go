@@ -348,7 +348,9 @@ func (s *PostgresStore) Get(ctx context.Context, id string) (WorkItem, error) {
 	return scanWorkItem(q.QueryRow(ctx, `SELECT `+workItemCols+` FROM work_items WHERE id = $1`, id))
 }
 
-// Lock acquires a row lock (SELECT ... FOR UPDATE) on a work item.
+// Lock acquires a row lock (SELECT ... FOR NO KEY UPDATE) on a work item.
+// FOR NO KEY UPDATE serializes concurrent work-item transitions while remaining
+// compatible with FK FOR KEY SHARE checks from worker_snapshots / worker_invocations.
 func (s *PostgresStore) Lock(ctx context.Context, id string) (WorkItem, error) {
 	q, err := s.runner(ctx)
 	if err != nil {
@@ -357,7 +359,7 @@ func (s *PostgresStore) Lock(ctx context.Context, id string) (WorkItem, error) {
 	if !wiIDRe.MatchString(id) {
 		return WorkItem{}, ErrNotFound
 	}
-	return scanWorkItem(q.QueryRow(ctx, `SELECT `+workItemCols+` FROM work_items WHERE id = $1 FOR UPDATE`, id))
+	return scanWorkItem(q.QueryRow(ctx, `SELECT `+workItemCols+` FROM work_items WHERE id = $1 FOR NO KEY UPDATE`, id))
 }
 
 // List returns work items for factoryID filtered by optional state/source, ordered by created_at DESC, id DESC.
@@ -1016,8 +1018,9 @@ func (s *PostgresStore) GetEvidence(ctx context.Context, id string) (Evidence, e
 	return e, nil
 }
 
-// TickCandidates selects active work items (queued/running/awaiting_gate/blocked)
-// using FOR UPDATE SKIP LOCKED in batches (default 50).
+// TickCandidates selects active work items (queued/running/awaiting_gate)
+// using FOR NO KEY UPDATE SKIP LOCKED in batches (default 50).
+// Blocked/awaiting_human items wait for external human input and need no tick.
 func (s *PostgresStore) TickCandidates(ctx context.Context, limit int) ([]WorkItem, error) {
 	q, err := s.runner(ctx)
 	if err != nil {
@@ -1029,10 +1032,10 @@ func (s *PostgresStore) TickCandidates(ctx context.Context, limit int) ([]WorkIt
 	rows, err := q.Query(ctx, `
 		SELECT `+workItemCols+`
 		FROM work_items
-		WHERE state IN ('queued','running','awaiting_gate','blocked')
+		WHERE state IN ('queued','running','awaiting_gate')
 		ORDER BY updated_at ASC, id ASC
 		LIMIT $1
-		FOR UPDATE SKIP LOCKED`, limit)
+		FOR NO KEY UPDATE SKIP LOCKED`, limit)
 	if err != nil {
 		return nil, err
 	}
