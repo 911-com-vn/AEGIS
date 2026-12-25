@@ -106,5 +106,22 @@ When implementing or reviewing Software Factory phases (F15–F21):
 
 1. **Always check the Spec Delta Queue first:** Read `docs/superpowers/specs/2026-12-22-aegis-software-factory-progress.md` (**§1** and **§1.5 Spec Delta Queue**) before assuming a phase is complete.
 2. **Compare `Spec-Rev` vs `Impl-Rev`:** Every updated spec declares `Spec-Rev` and `Impl-Rev` plus a `⚠️ Pending Deltas` block at the top of the file. Whenever `Spec-Rev > Impl-Rev`, implement all listed pending delta IDs (`F17-Δ*`, `F19-Δ*`, `F20-Δ*`, etc.) and their tests.
-3. **Never edit shipped migrations (R7):** Migrations `0005`–`0021` are shipped and checksum-verified in Postgres. Any DDL for post-v1 spec deltas MUST go into a new up-only migration (`0022_f17_f20_zite_deltas.sql` for F17–F20 deltas, `0023_workspace_apps_workflows.sql` for F21).
+3. **Never edit shipped migrations (R7):** Migrations `0005`–`0028` are shipped and checksum-verified in Postgres. Any DDL for new spec deltas MUST go into a new up-only migration (check `origin/main` and open branches first; never duplicate a 4-digit prefix).
 4. **Close the loop after coding:** After implementing and verifying a delta/phase (`go test ./...`, `make lint`), update `Impl-Rev` in the spec header, remove completed items from its `Pending Deltas` line, and mark the row `✅` in `docs/superpowers/specs/2026-12-22-aegis-software-factory-progress.md` (§1 & §1.5).
+
+## Cloud ↔ Local Coordination Protocol (Claude Cloud + Antigravity Local)
+
+When Claude (Cloud) and Antigravity (Local) both modify this repository:
+
+1. **PR-only `main`:** Never push directly to `main` from either side. Create one short-lived branch per task:
+   - Cloud: `claude/<topic>` (delete after merge; do not reuse a merged branch).
+   - Local: `local/<topic>` or `fix/<topic>` (use a sibling git worktree like `C:\AEGIS__<topic>` when keeping local daemons running on `C:\AEGIS`).
+   - Rebase onto `origin/main` before merging; wait for `.github/workflows/ci.yml` (`fast-checks`, `graph-gate`, `migrations`) to pass.
+2. **Ownership lanes to avoid conflicts:**
+   - Cloud favors: `internal/factory/*`, `cmd/gatewayd/wire_*.go`, `tests/e2e/`, backend CI/PRD updates.
+   - Local favors: `node-daemon/*`, `admin-console/*` (live browser checks), `internal/cluster/*`, Windows/WSL2/Docker runtime fixes, local Postgres migrations, GitNexus indexing.
+   - Follow the `cmd/gatewayd/wire_*.go` pattern: put new wiring in a dedicated file so `cmd/gatewayd/main.go` only changes by 1–3 lines.
+3. **Migrations (`db/migrations/`):** Before creating a SQL file, run `git fetch origin` and check `origin/main` plus any open `origin/claude/*` branch for the highest 4-digit prefix. Do not reuse prefixes (only legacy `0015` is exempt in CI).
+4. **Keep PR diffs clean:** Never commit `.claude/`, `data/`, or `.env`. Do not commit auto-generated GitNexus symbol-count churn in `AGENTS.md` / `CLAUDE.md` (`git restore AGENTS.md CLAUDE.md` if only that single stats line changed).
+5. **Post-merge local sync:** After merging a Cloud PR into `main`, run `powershell -File scripts/sync-main.ps1` (add `-ApplyMigrations` and/or `-Analyze` as needed) to pull `--ff-only`, verify migration prefixes, detect rebuilds (`admin-console/`, `cmd/`/`internal/`, `node-daemon/`), and refresh GitNexus.
+
