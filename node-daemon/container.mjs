@@ -392,6 +392,17 @@ export function resolveDockerCommand(dockerArgs, env = process.env) {
     } catch { /* fall back to whitespace split */ }
   }
   if (!parts) parts = raw.split(/\s+/).filter(Boolean);
+  // On Windows/WSL2, `wsl ... -- <cmd>` runs the command through `/bin/bash -c`,
+  // which breaks prompts containing backticks/quotes and exposes shell command
+  // substitution (`$(...)`). Replace `--` with `--exec` so WSL executes docker
+  // directly via execvp() with verbatim argv.
+  if (parts.length >= 2 && /^(?:wsl|wsl\.exe)$/i.test(parts[0].split(/[\\/]/).pop() || '')) {
+    const dashIdx = parts.indexOf('--');
+    if (dashIdx > 0) {
+      parts = [...parts];
+      parts[dashIdx] = '--exec';
+    }
+  }
   return { cmd: parts[0], args: [...parts.slice(1), ...dockerArgs] };
 }
 

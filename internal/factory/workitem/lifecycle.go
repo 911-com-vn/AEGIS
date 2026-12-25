@@ -181,7 +181,17 @@ func (s *Service) followup(ctx context.Context, id, body, replyToMessageID strin
 		if err != nil {
 			return Message{}, WorkItem{}, err
 		}
-		if err := s.svcResumeForeman(ctx, &wi, compiled, snap, PurposeFollowup, actorID); err != nil {
+		stageName := wi.CurrentStage
+		var candidates []blueprint.Edge
+		if st, ok := compiled.Stages[stageName]; ok {
+			candidates = st.To
+		} else {
+			candidates = compiled.Start
+			if stageName == "" {
+				stageName = "followup"
+			}
+		}
+		if err := s.svcDispatchForeman(ctx, &wi, snap, stageName, compiled.Worker, PurposeFollowup, candidates, "", actorID, 1); err != nil {
 			return Message{}, WorkItem{}, err
 		}
 		return msg, wi, nil

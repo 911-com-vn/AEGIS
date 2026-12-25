@@ -488,9 +488,14 @@ func svcForemanPrompt(wi WorkItem, purpose string, candidates []blueprint.Edge, 
 		b.WriteString(gateName)
 	}
 	b.WriteString("\nCandidates (ordered, first match):\n")
-	for _, e := range candidates {
-		fmt.Fprintf(&b, "%d. to=%s when=%s\n", e.Index, e.Target, e.When)
+	if len(candidates) == 0 {
+		b.WriteString("(none — do not invent targets; respond with ask_human or summarize status)\n")
+	} else {
+		for _, e := range candidates {
+			fmt.Fprintf(&b, "%d. to=%s when=%s\n", e.Index, e.Target, e.When)
+		}
 	}
+	b.WriteString("\nStay strictly focused on the work item above. Do NOT inspect or grep the repository to reverse-engineer AEGIS internals (aegis-decision, followup, gate_skip, etc.).")
 	b.WriteString("\nRespond with a fenced ```aegis-decision JSON block: {\"action\":\"advance\",\"to\":\"...\",\"rule_index\":0,\"why\":\"...\",\"confidence\":0.9} or {\"action\":\"ask_human\",\"question\":\"...\"} or {\"action\":\"gate_skip\"}/{\"action\":\"gate_open\"}.")
 	return b.String()
 }
