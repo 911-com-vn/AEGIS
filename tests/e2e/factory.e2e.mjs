@@ -119,7 +119,8 @@ before(async () => {
 const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
 if (args[0] !== 'run') process.exit(0);
-const env = { ...process.env, AEGIS_WORKDIR: ${JSON.stringify(join(work, 'workspace'))} };
+const mounted = args.find((a) => a.startsWith('-v=') && a.endsWith(':/app/workspaces'));
+const env = { ...process.env, AEGIS_WORKDIR: mounted.slice(3, -':/app/workspaces'.length) };
 for (const a of args) {
   if (a.startsWith('-e=')) { const kv = a.slice(3); const i = kv.indexOf('='); env[kv.slice(0, i)] = kv.slice(i + 1); }
 }
@@ -203,7 +204,7 @@ after(() => {
 
 const workerFile = (role, text) => `---\nworkerRole: ${role}\n---\n\n${text}\n`;
 
-async function createFactory(blueprint, { workers = {}, files = [] } = {}) {
+async function createFactory(blueprint, { workers = {}, files = [], repo = 'demo-app' } = {}) {
   const name = `e2e-${++factorySeq}`;
   const factory = await api('POST', '/api/v1/factories', {
     workspace_id: 'ws_default', name, alias: name, source: 'managed',
@@ -212,7 +213,7 @@ async function createFactory(blueprint, { workers = {}, files = [] } = {}) {
 name: ${name}
 repositories:
   - owner: acme
-    name: demo-app
+    name: ${repo}
 workerDefaults:
   model: demo-model
 x-aegis:
@@ -504,4 +505,38 @@ test('a GitHub issue is answered on the issue, and the spend ceiling stops the n
   });
   await openIssue(9);
   await waitFor('the refusal to be reported', async () => repliesTo(9).some((b) => /is (blocked|failed)/.test(b)), 60_000);
+});
+
+test('a work item runs in its own checkout of the repository', { timeout: 100_000 }, async () => {
+  const source = join(work, 'workspace', 'acme', 'widgets');
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, 'TRACE'), '');
+  const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args], { encoding: 'utf8' });
+  git(source, 'init', '-q');
+  git(source, 'add', 'TRACE');
+  git(source, 'commit', '-qm', 'init');
+
+  const factoryID = await createFactory(spec + `      to: implement
+    implement:
+      worker: coder
+      prompt: Implement the specification.
+      to: end
+`, { repo: 'widgets', files: [
+    { path: 'runners/dev.yaml', content: 'platform:\n  linux:\n    dockerImage: node:22\nsetupCommands:\n  - echo ran >> setup.log\n' },
+    { path: 'workers/coder/worker.md', content: '---\nworkerRole: custom\nrunner: dev\n---\n\nYou are the coder.\n' },
+  ] });
+  const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Ship it', body: 'Build it.', budget_usd: 5 });
+  const id = created.id ?? created.work_item?.id;
+  await waitFor('the work item to finish', async () => {
+    const got = await api('GET', `/api/v1/work-items/${id}`);
+    return (got.work_item ?? got).state === 'done';
+  }, 60_000);
+
+  const clone = join(work, '.aegis-workitems-workspace', id, 'widgets');
+  // Both stages worked in the one clone; setup ran once, for the worker whose
+  // runner asks for it.
+  assert.deepEqual(readFileSync(join(clone, 'stages.log'), 'utf8').trim().split('\n'),
+    ['Write the specification.', 'Implement the specification.']);
+  assert.equal(readFileSync(join(clone, 'setup.log'), 'utf8'), 'ran\n');
+  assert.equal(git(source, 'status', '--porcelain'), '');
 });

@@ -30,6 +30,10 @@ if (/^You are the foreman for work item/m.test(prompt)) {
   }
 } else {
   const stage = (prompt.match(/^(?:Write|Implement|Review|Code|Test) [^\n]*\.$/m) || [])[0] ?? 'unknown';
+  // A repository holding TRACE records which stages worked in it.
+  const fs = require('node:fs');
+  const dir = process.env.AEGIS_WORKDIR || '.';
+  if (fs.existsSync(`${dir}/TRACE`)) fs.appendFileSync(`${dir}/stages.log`, `${stage}\n`);
   reply = fence('aegis-output', { summary: `did: ${stage}`, outputs: {} });
 }
 

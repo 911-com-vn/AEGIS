@@ -3,7 +3,11 @@
 > **Ngày:** 2026-12-21 · **Phase:** F16 · **Phụ thuộc:** F15 · **Migration:** `0017_work_items.sql` · **Trạng thái:** Draft for review.
 > **Contract anchor:** [`2026-12-21-aegis-software-factory-spec-index.md`](./2026-12-21-aegis-software-factory-spec-index.md) §3.3–3.10 (normative). Direction: [`aegis-software-factory-direction.md`](../../architecture/aegis-software-factory-direction.md). Chuẩn: Open Factory Spec v0.2.0 (`SPEC.md` §5.3, `schemas/factory.schema.json#/$defs/blueprint*`), docs.warp.dev Factories/Blueprints/Gates/Factory MCP. Plan implement viết riêng sau khi duyệt.
 
-> **Spec-Rev:** 3 · **Impl-Rev:** 3 · **Pending Deltas:** không còn.
+> **Spec-Rev:** 4 · **Impl-Rev:** 4 · **Pending Deltas:** không còn.
+>
+> **F16-Δ6 (mã nguồn, 2026-12-25):** gateway gửi `context.workspace` (work item, repo, commit, `setupCommands` của runner). Repo là `source_ref.repo` nếu factory có khai, không thì repo đầu tiên; work item không chọn được repo ngoài danh sách. Node clone repo từ bản đã có dưới `--workspace-mount` (`<mount>/<owner>/<name>`, `<mount>/<name>`, hoặc chính mount nếu `origin` khớp) vào `.aegis-workitems-<mount>/<wi>/<name>` cạnh mount (đổi bằng `AEGIS_WORKITEM_DIR`); các run của cùng work item dùng chung. Không tìm thấy repo hoặc mount chỉ đọc thì dùng mount chung và ghi `run.note`. `setupCommands` chạy trong container, một lần cho mỗi bản clone, không nhận credential của run; engine chạy trên host thì bỏ qua và ghi `run.note`.
+>
+> **Chưa làm:** `networkPolicy` chưa được áp dụng (cần lớp chặn egress ngoài tiến trình agent); `dockerImage` của runner chưa được dùng; bản clone không tự dọn; node không tự tải repo chưa có sẵn.
 >
 > **F16-Δ5 (độ bền, 2026-12-25):** run của stage bị lỗi được chạy lại tối đa 2 lần cho mỗi chuỗi lỗi liên tiếp (sự kiện `stage.retry`); run bị huỷ hoặc không gửi được thì không chạy lại. Một stage nhận tối đa 10 run, quá thì work item `blocked (stage_entry_limit)`. Quá `AEGIS_STAGE_TIMEOUT` thì huỷ agent rồi chặn. Stage run được ghi (`queued`) và commit trước khi đưa vào hàng đợi; run đã commit mà quá 1 phút chưa đánh dấu gửi thì bị huỷ (`dispatch_lost`) và chạy lại. Run của foreman không theo quy tắc chạy lại này.
 >

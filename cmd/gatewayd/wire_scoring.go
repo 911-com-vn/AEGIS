@@ -136,10 +136,14 @@ func (f *factoryScoring) DispatchTrial(ctx context.Context, req eval.TrialDispat
 			return eval.TrialDispatchResult{ErrorCode: "benchmark_worker_no_stage"}, err
 		}
 	}
+	sourceRef := map[string]any{"benchmark_run_id": req.BenchmarkRunID, "trial_id": req.TrialID, "models": models}
+	if repo, ref := startingRepo(req.Task.StartingRepoRefs); repo != "" {
+		sourceRef["repo"], sourceRef["ref"] = repo, ref
+	}
 	wi, _, err := f.items.Create(ctx, workitem.CreateInput{
 		FactoryID: req.FactoryID, WorkspaceID: req.WorkspaceID,
 		DefinitionSnapshotID: req.DefinitionSnapshotID, Source: "benchmark",
-		SourceRef:      map[string]any{"benchmark_run_id": req.BenchmarkRunID, "trial_id": req.TrialID, "models": models},
+		SourceRef:      sourceRef,
 		IdempotencyKey: "trial:" + req.TrialID,
 		Title:          truncateTitle("Benchmark " + req.Task.Slug + " [" + req.Configuration + "]"),
 		Body:           req.Task.Prompt, StartStage: start,
@@ -251,4 +255,19 @@ func truncateTitle(s string) string {
 		return strings.ToValidUTF8(s[:200], "")
 	}
 	return s
+}
+
+// startingRepo reads the first startingRepoRefs entry,
+// "github.com:owner/name@commit". A run has one checkout.
+func startingRepo(refs []any) (repo, commit string) {
+	if len(refs) == 0 {
+		return "", ""
+	}
+	raw, _ := refs[0].(string)
+	_, rest, ok := strings.Cut(raw, ":")
+	if !ok {
+		return "", ""
+	}
+	repo, commit, _ = strings.Cut(rest, "@")
+	return repo, commit
 }
