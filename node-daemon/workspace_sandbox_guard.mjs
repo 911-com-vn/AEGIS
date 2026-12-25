@@ -1,11 +1,15 @@
 // node-daemon/workspace_sandbox_guard.mjs — F17-Δ13 #193:
 // Ensure host-mode reads/writes stay strictly inside the workspace root.
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { posix, win32 } from 'node:path';
 
 export function isPathInsideWorkspace(workspaceRoot, candidatePath) {
-  const norm = (p) => (process.platform === 'win32' ? p.toLowerCase() : p);
-  const root = norm(resolve(workspaceRoot));
-  const target = norm(resolve(root, candidatePath));
-  const rel = relative(root, target);
-  return rel === '' || (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel));
+  // A drive-letter root carries Windows semantics (backslash separators, case
+  // folding) even when the check runs on another platform.
+  const windows = process.platform === 'win32' || /^[a-zA-Z]:[\\/]/.test(workspaceRoot);
+  const path = windows ? win32 : posix;
+  const norm = (p) => (windows ? p.toLowerCase() : p);
+  const root = norm(path.resolve(workspaceRoot));
+  const target = norm(path.resolve(root, candidatePath));
+  const rel = path.relative(root, target);
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel));
 }

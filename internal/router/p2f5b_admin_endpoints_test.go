@@ -9,7 +9,9 @@
 package router
 
 import (
+	"github.com/aegis/aegis/internal/console"
 	"io"
+	"io/fs"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -30,6 +32,12 @@ func newP2F5BApp() *fiber.App {
 
 func TestAdminEndpointsExist(t *testing.T) {
 	app := newP2F5BApp()
+	// The SPA is only embedded after `pnpm --dir admin-console build:embed`.
+	// Without it the mounted route answers 404; either way it must not be 401.
+	spaStatus := fiber.StatusOK
+	if _, err := fs.Stat(console.DistFS(), "index.html"); err != nil {
+		spaStatus = fiber.StatusNotFound
+	}
 	cases := []struct {
 		method   string
 		path     string
@@ -41,7 +49,7 @@ func TestAdminEndpointsExist(t *testing.T) {
 		// (browsers send no Authorization) is served by console.Mount.
 		// Status 200 because the test stub index.html is just a
 		// placeholder — the test asserts NOT 401, which was the bug.
-		{"GET", "/admin/", "", fiber.StatusOK},
+		{"GET", "/admin/", "", spaStatus},
 		// API (gated; missing token → 401).
 		{"GET", "/admin/api/runs", "", fiber.StatusUnauthorized},
 		{"GET", "/admin/api/principals", "", fiber.StatusUnauthorized},

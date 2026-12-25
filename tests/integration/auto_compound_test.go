@@ -14,11 +14,11 @@ func TestAutoCompoundTruthTable(t *testing.T) {
 		f    knowledge.Fact
 		want bool
 	}{
-		{"all three met", knowledge.Fact{3, 0.9, 5}, true},
-		{"hits=2 only", knowledge.Fact{2, 0.9, 5}, false},
-		{"confidence=0.7 only", knowledge.Fact{3, 0.7, 5}, false},
-		{"age=8 only", knowledge.Fact{3, 0.9, 8}, false},
-		{"zero everything", knowledge.Fact{0, 0, 0}, false},
+		{"all three met", knowledge.Fact{WorkspaceHits: 3, Confidence: 0.9, AgeDays: 5}, true},
+		{"hits=2 only", knowledge.Fact{WorkspaceHits: 2, Confidence: 0.9, AgeDays: 5}, false},
+		{"confidence=0.7 only", knowledge.Fact{WorkspaceHits: 3, Confidence: 0.7, AgeDays: 5}, false},
+		{"age=8 only", knowledge.Fact{WorkspaceHits: 3, Confidence: 0.9, AgeDays: 8}, false},
+		{"zero everything", knowledge.Fact{WorkspaceHits: 0, Confidence: 0, AgeDays: 0}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
