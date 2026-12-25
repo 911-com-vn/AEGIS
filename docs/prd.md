@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Ngày đối chiếu code** | 2026-12-25 |
-| **Commit đối chiếu** | `72085d2` (nhánh `main`) |
+| **Commit đối chiếu** | `72085d2` (nhánh `main`), cộng bản sửa hủy run trong cùng PR với tài liệu này |
 | **Trạng thái** | Bản nháp, chờ chủ sản phẩm duyệt |
 | **Chủ sản phẩm** | _Cần điền_ |
 
@@ -32,10 +32,9 @@ có sẵn như Claude Code hay Codex, mà điều phối và quản trị chúng
 
 - Vòng lõi đã nối: giao việc, xếp hàng, chạy trên node, xem trực tiếp, xin duyệt, ghi nhật ký.
 - Software Factory nhận yêu cầu và chạy theo quy trình được, nhưng vòng đánh giá và tự cải tiến còn đứt đoạn.
-- **Ba khoảng trống ảnh hưởng tới lời hứa "giữ quyền kiểm soát":**
-  1. Hủy run chỉ đổi trạng thái ở gateway, agent trên node vẫn chạy tiếp.
-  2. Trần chi phí không chặn run thường, chỉ chặn work item.
-  3. Không có số đo SLO nào được phát ra, nên dashboard và cảnh báo hiện không có dữ liệu.
+- **Hai khoảng trống ảnh hưởng tới lời hứa "giữ quyền kiểm soát":**
+  1. Trần chi phí không chặn run thường, chỉ chặn work item.
+  2. Không có số đo SLO nào được phát ra, nên dashboard và cảnh báo hiện không có dữ liệu.
 
 ## 2. Vấn đề và mục tiêu
 
@@ -69,7 +68,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 
 | Nhóm | Nhu cầu chính | Đáp ứng hiện tại |
 |---|---|---|
-| Lập trình viên, QA, tech lead | Giao việc code, xem tiến độ, nhận PR | 🟡 Chạy agent và factory được; hủy chưa dừng agent |
+| Lập trình viên, QA, tech lead | Giao việc code, xem tiến độ, nhận PR | 🟡 Chạy và hủy agent được; vòng đánh giá của factory còn đứt đoạn |
 | Kế toán, nhân sự, trưởng nhóm bán hàng, điều phối | Hỏi đáp và thao tác nhanh trên dữ liệu nội bộ | ⬜ `cmd/opsrunner` còn trống, chưa có nguồn dữ liệu nghiệp vụ |
 | Người duyệt | Thấy yêu cầu chờ duyệt và quyết định nhanh | 🟡 Duyệt trên console được; kênh thông báo còn hạn chế |
 | Quản trị viên | Quản lý node, quyền, nhật ký, sự cố | 🟡 Có đủ màn hình; một phần dữ liệu mất khi khởi động lại |
@@ -88,7 +87,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Chia hàng đợi công bằng giữa phòng ban | ✅ | `AEGIS_FAIRSHARE_DEPTS`, `AEGIS_FAIRSHARE_WEIGHTS` |
 | Gửi chỉ dẫn khi run đang chạy | 🟡 | Chỉ engine ACP có hỗ trợ steering |
 | Xếp hàng tin nhắn tiếp theo (follow-up) | ✅ | Xử lý mỗi 5 giây |
-| **Hủy run hoặc cả task** | 🟡 | **Gateway ghi CANCELLED và phát sự kiện hủy, nhưng node không đăng ký nhận sự kiện này nên agent vẫn chạy** |
+| Hủy run, task hoặc work item | ✅ | Node dừng agent hoặc container; run còn trong hàng đợi không được gửi đi. Node mất kết nối NATS đúng lúc hủy sẽ không nhận được lệnh |
 | Chờ kết quả (`/await`), ngắt (`/interrupt`) | ⬜ | Trả 501 |
 
 ### 4.2. Engine và cô lập
@@ -109,7 +108,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Yêu cầu | Trạng thái | Ghi chú |
 |---|---|---|
 | Duyệt, từ chối trên console và CLI | ✅ | Agent không được duyệt, không tự duyệt cho mình |
-| Leo thang 1h → 4h → 24h rồi tự từ chối | ✅ | Từ chối có phát lệnh hủy, vướng cùng lỗi ở mục 4.1 |
+| Leo thang 1h → 4h → 24h rồi tự từ chối | ✅ | Từ chối sẽ dừng run liên quan |
 | Tự động duyệt việc rủi ro thấp | ✅ | Chỉ dưới mức `write.shared`; agent không đặt được chính sách |
 | Chính sách quyền cho công cụ MCP | 🟡 | Chỉ bật khi đặt `AEGIS_PERMISSIONS_PATH`; không đặt thì cho phép hết |
 | Báo qua email | 🟡 | Cần `AEGIS_SMTP_URL`; người nhận đang cố định là `approver@aegis.local` |
@@ -228,7 +227,7 @@ Chi tiết ở [runbook](operations/runbook.md).
 
 | Vấn đề | Ảnh hưởng | Ưu tiên đề xuất |
 |---|---|---|
-| Hủy run không dừng agent | Agent sai vẫn tiếp tục thao tác và tốn tiền | P0 |
+| Lệnh hủy không được gửi lại nếu node đang mất kết nối NATS | Agent trên node đó chạy tiếp tới khi xong | P1 |
 | Gateway tin `principal_id` do client gửi khi tạo run | Có thể tạo run dưới tên người khác | P0 |
 | Khóa tài khoản mất nếu gateway dừng đột ngột; chưa có chức năng mở khóa | Người bị khóa dùng lại được, hoặc khóa nhầm thì không gỡ được | P1 |
 | Trần chi phí không chặn run thường | Vượt ngân sách | P1 |
@@ -243,7 +242,7 @@ Chi tiết ở [runbook](operations/runbook.md).
 
 Thứ tự dưới đây là đề xuất dựa trên hiện trạng code, chưa được chủ sản phẩm duyệt.
 
-1. **Giữ lời hứa kiểm soát:** hủy run dừng được agent, trần chi phí chặn mọi run, lưu ngay khi khóa tài khoản, sửa lỗi mạo danh.
+1. **Giữ lời hứa kiểm soát:** trần chi phí chặn mọi run, lưu ngay khi khóa tài khoản, sửa lỗi mạo danh.
 2. **Đo được:** phát số đo SLO, bật lại CI.
 3. **Khép vòng factory:** tự chấm điểm, chạy benchmark, xử lý kết quả tự cải tiến, trả lời ngược về nguồn.
 4. **Hoàn thiện hoặc cắt bỏ** các phần 🔌 còn lại.

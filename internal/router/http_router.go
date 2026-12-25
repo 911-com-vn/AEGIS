@@ -517,7 +517,9 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 			})
 		}
 		if err := EmitRunCancel(c.Context(), rec.WorkspaceID, runID); err != nil {
+			// The agent was not told to stop, so do not claim that it was.
 			log.Printf("router: run.cancel for %s failed: %v", runID, err)
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "cancel_not_delivered", "run_id": runID})
 		}
 		store.SetRecord(cluster.RunRecord{
 			RunID:       runID,
@@ -672,13 +674,15 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		// Only live runs are cancelled and counted. A run that already
 		// completed is not "killed" by a later cancel, and re-publishing a
 		// cancel for it would be noise on the wire.
-		killed := 0
+		killed, undelivered := 0, 0
 		for _, r := range records {
 			if cluster.Terminal(r.Status) {
 				continue
 			}
 			if err := EmitRunCancel(c.Context(), ws, r.RunID); err != nil {
 				log.Printf("router: task %s run.cancel for %s failed: %v", taskID, r.RunID, err)
+				undelivered++
+				continue
 			}
 			runs.SetRecord(cluster.RunRecord{RunID: r.RunID, Status: cluster.RunCancelled})
 			killed++
@@ -686,8 +690,13 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		if err := EmitTaskCancelled(c.Context(), ws, taskID, principal.ID, killed); err != nil {
 			log.Printf("router: task %s cancelled event failed: %v", taskID, err)
 		}
-		return c.JSON(fiber.Map{
+		status := fiber.StatusOK
+		if undelivered > 0 {
+			status = fiber.StatusServiceUnavailable
+		}
+		return c.Status(status).JSON(fiber.Map{
 			"task_id":      taskID,
+			"runs_failed":  undelivered,
 			"cancelled_by": principal.ID,
 			"runs_killed":  killed,
 			"runs_total":   len(records),

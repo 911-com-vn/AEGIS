@@ -5,16 +5,18 @@ package router
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/gofiber/fiber/v3"
 )
 
-func RegisterWorkItemRoutes(g fiber.Router, svc *workitem.Service) {
+func RegisterWorkItemRoutes(g fiber.Router, svc *workitem.Service, runs cluster.RunStore) {
 	if g == nil || svc == nil {
 		return
 	}
@@ -26,7 +28,7 @@ func RegisterWorkItemRoutes(g fiber.Router, svc *workitem.Service) {
 	g.Get("/work-items/:id/events", h(func(c fiber.Ctx) error { return wiEvents(c, svc) }))
 	g.Get("/work-items/:id/messages", h(func(c fiber.Ctx) error { return wiMessages(c, svc) }))
 	g.Post("/work-items/:id/followups", h(func(c fiber.Ctx) error { return wiFollowup(c, svc) }))
-	g.Post("/work-items/:id/cancel", h(func(c fiber.Ctx) error { return wiCancel(c, svc) }))
+	g.Post("/work-items/:id/cancel", h(func(c fiber.Ctx) error { return wiCancel(c, svc, runs) }))
 }
 
 func wiError(err error) error {
@@ -291,7 +293,7 @@ func wiFollowup(c fiber.Ctx, svc *workitem.Service) error {
 	})
 }
 
-func wiCancel(c fiber.Ctx, svc *workitem.Service) error {
+func wiCancel(c fiber.Ctx, svc *workitem.Service, store cluster.RunStore) error {
 	p, err := wiPrincipal(c)
 	if err != nil {
 		return err
@@ -311,8 +313,21 @@ func wiCancel(c fiber.Ctx, svc *workitem.Service) error {
 	if err != nil {
 		return wiError(err)
 	}
+	// The work item is already cancelled, so a delivery failure is reported
+	// next to the result rather than undoing it.
+	undelivered := []string{}
+	for _, runID := range runs {
+		if store != nil {
+			store.SetRecord(cluster.RunRecord{RunID: runID, WorkspaceID: wi.WorkspaceID, Status: cluster.RunCancelled})
+		}
+		if err := EmitRunCancel(c.Context(), wi.WorkspaceID, runID); err != nil {
+			log.Printf("router: work item %s run.cancel for %s failed: %v", wi.ID, runID, err)
+			undelivered = append(undelivered, runID)
+		}
+	}
 	return c.JSON(fiber.Map{
 		"id": wi.ID, "state": wi.State, "cancelled_at": wi.TerminalAt,
 		"runs_cancelled": runs, "gates_cancelled": gates,
+		"runs_undelivered": undelivered,
 	})
 }

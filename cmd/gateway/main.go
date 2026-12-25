@@ -285,7 +285,7 @@ func NewApp(cfg Config) *App {
 			if cfg.WorkerService != nil {
 				cfg.WorkItemService.SetResolver(cfg.WorkerService)
 			}
-			router.RegisterWorkItemRoutes(api, cfg.WorkItemService)
+			router.RegisterWorkItemRoutes(api, cfg.WorkItemService, gatewayApp.RunStore)
 		}
 		// F17: read-only effective worker view.
 		if cfg.WorkerService != nil && cfg.FactoryStore != nil {

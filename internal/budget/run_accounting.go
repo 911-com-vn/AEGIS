@@ -94,7 +94,7 @@ func normalizeType(t string) string {
 
 func isTerminal(t string) bool {
 	switch normalizeType(t) {
-	case "completed", "finished", "failed", "orphaned":
+	case "completed", "finished", "failed", "orphaned", "cancelled":
 		return true
 	}
 	return false

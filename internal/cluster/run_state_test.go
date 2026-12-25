@@ -124,3 +124,16 @@ func TestTerminal(t *testing.T) {
 		}
 	}
 }
+
+// A stopping agent still has events in flight; none of them may reopen the run.
+func TestCancelledRunStaysCancelled(t *testing.T) {
+	s := NewRunStateStore()
+	s.SetRecord(RunRecord{RunID: "run_c", TaskID: "tsk_c", WorkspaceID: "ws", Status: RunRunning})
+	s.Set("run_c", RunCancelled)
+	for _, late := range []string{RunRunning, RunCompleted, RunFailed} {
+		s.Set("run_c", late)
+		if st, _ := s.Get("run_c"); st != RunCancelled {
+			t.Fatalf("late %s reopened the run: %s", late, st)
+		}
+	}
+}

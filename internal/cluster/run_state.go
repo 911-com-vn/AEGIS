@@ -115,6 +115,11 @@ func (s *RunStateStore) SetRecord(rec RunRecord) {
 	if rec.Status == "" {
 		rec.Status = prev.Status
 	}
+	// Cancelled is final: output still in flight from a stopping agent must not
+	// turn the run back into RUNNING or COMPLETED.
+	if prev.Status == RunCancelled {
+		rec.Status = RunCancelled
+	}
 	// Card fields follow the same "carry over" rule; created_at sticks with the
 	// first moment the run is seen, unchanged forever after.
 	if rec.Lane == "" {

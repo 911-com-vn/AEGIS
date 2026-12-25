@@ -1,7 +1,9 @@
 package router
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +14,7 @@ import (
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/aegis/aegis/internal/stream"
 )
 
@@ -104,5 +107,88 @@ func TestCancelRunRoute_LiveAndTerminalAndAuthz(t *testing.T) {
 	r4, _ := postCancel("run_does_not_exist")
 	if r4.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown run, got %d", r4.StatusCode)
+	}
+}
+
+type cancelRecorder struct {
+	subjects, payloads []string
+	err                error
+}
+
+func (r *cancelRecorder) Publish(subject string, payload []byte) error {
+	if r.err != nil {
+		return r.err
+	}
+	r.subjects = append(r.subjects, subject)
+	r.payloads = append(r.payloads, string(payload))
+	return nil
+}
+
+func withCancelClient(t *testing.T, c NatsCancelClient) {
+	t.Helper()
+	prev := natsCancelClient
+	natsCancelClient = c
+	t.Cleanup(func() { natsCancelClient = prev })
+}
+
+// The API must not claim an agent was stopped when the order never left.
+func TestCancelReportsUndeliveredOrder(t *testing.T) {
+	withCancelClient(t, &cancelRecorder{err: errors.New("nats: connection closed")})
+	app := fiber.New()
+	idp := auth.NewMockProvider([]byte("test-cancel-run-secret-32-bytes!"), "iss", "aud")
+	runs := cluster.NewRunStateStore()
+	runs.SetRecord(cluster.RunRecord{RunID: "run_u", TaskID: "tsk_u", WorkspaceID: "ws_default", Status: cluster.RunRunning})
+	RegisterRoutes(app, NewAPIGroup(app, idp, audit.NoopLedger{}), stream.NewHub(), nil, nil, idp, audit.NoopLedger{}, nil, nil, nil, nil, runs)
+	tok, err := idp.Issue(auth.Principal{ID: "usr_op", Kind: auth.KindHuman, Workspaces: []string{"ws_default"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/v1/runs/run_u/cancel", "/api/v1/tasks/tsk_u/cancel"} {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusServiceUnavailable {
+			t.Errorf("%s: status %d, want 503", path, resp.StatusCode)
+		}
+		if st, _ := runs.Get("run_u"); st != cluster.RunRunning {
+			t.Errorf("%s: run marked %s although the cancel was not delivered", path, st)
+		}
+	}
+}
+
+func TestWorkItemCancelStopsItsRun(t *testing.T) {
+	rec := &cancelRecorder{}
+	withCancelClient(t, rec)
+	svc, _ := wifRouterService(t, wifBlueprintFiles())
+	runs := cluster.NewRunStateStore()
+	app := fiber.New()
+	idp := auth.NewMockProvider([]byte("test-cancel-run-secret-32-bytes!"), "iss", "aud")
+	RegisterWorkItemRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), svc, runs)
+	wi, _, err := svc.Create(context.Background(), workitem.CreateInput{
+		FactoryID: wifFactoryID, Title: "Ship the demo", Body: "Please build it.", BudgetUSD: 5, CreatedBy: "usr_alice",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		_ = svc.Advance(context.Background(), wi.ID)
+	}
+	tok := wifToken(t, idp, auth.Principal{ID: "usr_alice", Kind: auth.KindHuman, Workspaces: []string{wifWorkspace}})
+	status, raw := wifRequest(t, app, http.MethodPost, "/api/v1/work-items/"+wi.ID+"/cancel", tok, map[string]any{"reason": "stop"})
+	var body struct {
+		Runs []string `json:"runs_cancelled"`
+	}
+	_ = json.Unmarshal(raw, &body)
+	if status != http.StatusOK || len(body.Runs) != 1 {
+		t.Fatalf("cancel: status=%d body=%s", status, raw)
+	}
+	if len(rec.payloads) != 1 || rec.payloads[0] != body.Runs[0] || rec.subjects[0] != "aegis.v1."+wifWorkspace+".run.cancel" {
+		t.Fatalf("published %v %v, want one cancel for %s", rec.subjects, rec.payloads, body.Runs[0])
+	}
+	if st, _ := runs.Get(body.Runs[0]); st != cluster.RunCancelled {
+		t.Fatalf("run status = %q, want CANCELLED", st)
 	}
 }

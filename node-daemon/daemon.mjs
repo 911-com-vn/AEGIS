@@ -70,9 +70,12 @@ import {
   resolveContainerEnv,
   parseRunnerLabels,
   spawnContainer,
+  stopContainer,
   warmPoolSize,
 } from './container.mjs';
 import { streamWrapperEvents, watchChild, parseClaudeStreamLine } from './interceptors/wrapper.mjs';
+import { createRunCancelRegistry } from './run_cancel.mjs';
+import { killProcessGroup } from './executors/acp_flavors.mjs';
 import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './run_recovery.mjs';
 import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
@@ -224,6 +227,7 @@ let tunnel;
 let nats;
 let active = true;
 const activeAcpRuns = new Map();
+const runCancels = createRunCancelRegistry({ log: (m) => console.warn(m) });
 const initPromise = (async () => {
   const removedTmp = sweepProviderTemp(defaultTempRoot());
   if (removedTmp.length > 0) {
@@ -554,6 +558,10 @@ const initPromise = (async () => {
         await child.steer(String(msg.text ?? ''));
         console.log(`aegis-node: steered active ACP run ${msg.run_id}`);
       },
+      onCancel: (runId) => {
+        const outcome = runCancels.cancel(runId);
+        if (outcome === 'stopping') console.log(`aegis-node: cancelling run ${runId}`);
+      },
       onMessage: async (subject, payload) => {
         // Subject MUST be aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch
         // (F1 D1 schema: aegis.v1.<ws>.<domain>.<node_id>.<run_id>.<type>).
@@ -570,6 +578,7 @@ const initPromise = (async () => {
         }
         const d = JSON.parse(payload.toString());
         const { workspace_id, run_id } = d;
+        const runCancel = runCancels.begin(run_id);
         if (d.context?.policy_flags && typeof d.context.policy_flags === 'object') {
           livePolicyFlags = mergeLivePolicyFlags(livePolicyFlags, d.context.policy_flags);
         }
@@ -650,7 +659,21 @@ const initPromise = (async () => {
         let seq = 0;
         const subagentTracker = createSubagentTracker(run_id);
         let compactionNotified = false;
-        const emitEnv = (type, extra = {}) => {
+        let ended = false;
+        const emitEnv = (rawType, extra = {}) => {
+          let type = rawType;
+          if (type === 'completed' || type === 'failed' || type === 'cancelled') {
+            // Engines report a stopped process as an exit or an error. This is
+            // the one place every engine passes through, so the outcome of a
+            // cancelled run is decided here and emitted once.
+            if (runCancel.cancelled) {
+              if (ended) return;
+              type = 'cancelled';
+              extra = { ...extra, status: 'CANCELLED' };
+            }
+            ended = true;
+            runCancel.end();
+          }
           seq += 1;
           let payload = type === 'stdout' ? scrubDeep(extra, scrub) : extra;
           if (type === 'failed' && payload?.error && !payload.diagnostic) {
@@ -768,10 +791,10 @@ const initPromise = (async () => {
               ...(e.usage ? { usage: e.usage } : {}),
               ...(rollup.inputTokens > 0 || rollup.outputTokens > 0 || Object.keys(rollup.bySubagent).length > 0 ? { subagent_rollup: rollup } : {}),
             });
-            console.log(`aegis-node: run ${run_id} completed (engine=${engine}, seq=${seq})`);
+            console.log(`aegis-node: run ${run_id} ${runCancel.cancelled ? 'cancelled' : 'completed'} (engine=${engine}, seq=${seq})`);
           } else if (kind === 'failed' || kind === 'error') {
             recordRunStep('failed', e.error || 'failed');
-            if (kind === 'error') runtimeBreaker.recordFailure();
+            if (kind === 'error' && !runCancel.cancelled) runtimeBreaker.recordFailure();
             lastRunEndedAt = Date.now();
             emitEnv('failed', { status: 'FAILED', error: e.error || '' });
           }
@@ -919,6 +942,12 @@ const initPromise = (async () => {
           console.warn(`aegis-node: ${msg} (run ${run_id})`);
           return;
         }
+        // Last point before anything is started for this run.
+        if (runCancel.cancelled) {
+          emitEnv('cancelled');
+          console.log(`aegis-node: run ${run_id} cancelled before start`);
+          return;
+        }
         // F-learnings Task 10: the mock engine is the keyless test path -
         // deterministic scripted events through the SAME onAgentEvent contract
         // the real engines use, so integration tests exercise the dispatch
@@ -991,6 +1020,12 @@ const initPromise = (async () => {
           });
           if (acpHandle?.pid) trackedChildPids.add(acpHandle.pid);
           activeAcpRuns.set(run_id, acpHandle);
+          runCancel.onStop(() => {
+            // Ask first (ACP session/cancel), then stop the process group: an
+            // agent that ignores the request must not keep running.
+            acpHandle?.cancel?.();
+            setTimeout(() => killProcessGroup(acpHandle, 1_000), 3_000);
+          });
           return;
         }
         // DeepSeek V4.1 Flash -> direct OpenAI-compatible chat-completions API.
@@ -999,6 +1034,10 @@ const initPromise = (async () => {
           activeRunsCount += 1;
           void runTransientWithRetry({
             fn: () => new Promise((resolve, reject) => {
+              if (runCancel.cancelled) {
+                reject(new Error('run cancelled'));
+                return;
+              }
               let emittedOutput = false;
               let settledDs = false;
               void runDeepSeek(prompt, (ev) => {
@@ -1026,7 +1065,7 @@ const initPromise = (async () => {
                     resolve();
                   }
                 }
-              }, { sessionId: d.session_id, model });
+              }, { sessionId: d.session_id, model, signal: runCancel.signal });
             }),
             onRetryUpdate: (u) => {
               emitEnv('run.note', { kind: 'retry', detail: `${u.tag} attempt ${u.attempt}/${u.max_attempts}`, ...u });
@@ -1066,6 +1105,7 @@ const initPromise = (async () => {
             },
           });
           if (hostChild?.pid) trackedChildPids.add(hostChild.pid);
+          runCancel.onStop(() => hostChild?.stop?.());
         } else {
           // W14: resolve the container credential env BEFORE staging/spawning.
           // With egressBroker=true this returns ONLY AEGIS_BROKER_URL +
@@ -1175,6 +1215,13 @@ const initPromise = (async () => {
               }
               console.log(`aegis-node: container attempt ${attempt}/${policy.maxAttempts} for ${run_id} engine=${engine} isolation=${isolation}${claimed ? ' sandbox=warm' : ''}`);
               const watched = watchChild(child);
+              const containerName = claimed ? claimed.name : `aegis-${run_id}-a${attempt}`;
+              runCancel.onStop(async () => {
+                const stopped = await stopContainer(containerName, {
+                  isAlive: () => child.exitCode === null && child.signalCode === null,
+                });
+                if (!stopped) console.error(`aegis-node: could NOT stop container ${containerName} of cancelled run ${run_id}`);
+              });
               streamWrapperEvents(child, onAgentStreamEvent);
               // Tail the hook-event feed the container is writing (one file per
               // attempt) and fold each recognized hook event into the envelope via
@@ -1210,6 +1257,7 @@ const initPromise = (async () => {
           const result = await runWithRecovery({
             attempt: runAttempt,
             policy,
+            isCancelled: () => runCancel.cancelled,
             onEvent: ({ type, ...rest }) => emitEnv(type, rest),
           });
           if (result.ok) {
@@ -1222,7 +1270,7 @@ const initPromise = (async () => {
               exit_code: result.last?.code ?? null,
               attempts: result.attempts,
             });
-            console.log(`aegis-node: run ${run_id} failed (engine=${engine}, reason=${result.reason}, attempts=${result.attempts})`);
+            console.log(`aegis-node: run ${run_id} ${runCancel.cancelled ? 'cancelled' : 'failed'} (engine=${engine}, reason=${result.reason}, attempts=${result.attempts})`);
           }
         }
       },

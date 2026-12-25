@@ -220,3 +220,18 @@ func TestPostgresRunStoreRejectsUnknownStatus(t *testing.T) {
 		t.Fatal("an undeclared status must not reach the table")
 	}
 }
+
+func TestPostgresCancelledRunStaysCancelled(t *testing.T) {
+	s, dsn := newTestPgStore(t)
+	cleanupRuns(t, dsn, "tsk_pgrs_cancel")
+	defer cleanupRuns(t, dsn, "tsk_pgrs_cancel")
+
+	s.SetRecord(RunRecord{RunID: "run_pgrs_cancel", TaskID: "tsk_pgrs_cancel", WorkspaceID: "ws_pgrs", Status: RunRunning})
+	s.Set("run_pgrs_cancel", RunCancelled)
+	for _, late := range []string{RunRunning, RunCompleted, RunFailed} {
+		s.Set("run_pgrs_cancel", late)
+		if st, _ := s.Get("run_pgrs_cancel"); st != RunCancelled {
+			t.Fatalf("late %s reopened the run: %s", late, st)
+		}
+	}
+}
