@@ -330,6 +330,7 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 		Profile: eff.Profile, SessionID: sessionID, RunnerLabels: labels,
 		Isolation: inv.Isolation, EgressBroker: eff.EgressBroker,
 		WorkloadToken: workloadToken, WorkerInvocationID: inv.ID, BudgetCapTenths: capTenths,
+		MCPServers: NormalizeMCPServerDefs(ResolveWorkerMCPDefs(snap, workerName)),
 	}
 	if rd != nil {
 		b, _ := json.Marshal(rd)

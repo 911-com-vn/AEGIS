@@ -78,6 +78,8 @@ import { createRunCancelRegistry } from './run_cancel.mjs';
 import { killProcessGroup } from './executors/acp_flavors.mjs';
 import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './run_recovery.mjs';
 import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
+import { syncCodexStaging } from './codex_staging.mjs';
+import { formatAcpMcpServers } from './mcp_adapter.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
 import { buildSafeChildEnv, pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
@@ -992,7 +994,12 @@ const initPromise = (async () => {
             principalId: d.principal_id || '',
             log: (m) => console.warn(m),
           });
-          console.log(`aegis-node: run ${run_id} engine=acp (JSON-RPC${acpPreset ? ' preset=' + acpPreset : ''}${acpFlavor ? ' flavor=' + acpFlavor : ''}${acpModel ? ' model=' + acpModel : ''})`);
+          const acpMcpServers = formatAcpMcpServers(d.context?.mcp_servers);
+          if (acpMcpServers.length > 0) {
+            const mcpNames = acpMcpServers.map((s) => s.name).filter(Boolean).sort();
+            emitEnv('run.note', { kind: 'mcp', detail: `injected ${mcpNames.length} MCP server(s): ${mcpNames.join(', ')}`, mcp_servers: mcpNames });
+          }
+          console.log(`aegis-node: run ${run_id} engine=acp (JSON-RPC${acpPreset ? ' preset=' + acpPreset : ''}${acpFlavor ? ' flavor=' + acpFlavor : ''}${acpModel ? ' model=' + acpModel : ''}${acpMcpServers.length ? ' mcp=' + acpMcpServers.length : ''})`);
           let acpHandle = null;
           acpHandle = runACPAgent(prompt, (e) => {
             onAgentEvent(e);
@@ -1011,6 +1018,7 @@ const initPromise = (async () => {
             preset: acpPreset || undefined,
             flavor: acpFlavor || undefined,
             model: acpModel || undefined,
+            mcpServers: acpMcpServers,
             env: acpEnv,
             skipOversized: true,
             onPermission,
@@ -1131,19 +1139,43 @@ const initPromise = (async () => {
           // there is no long-lived Claude Code to "restart" (arch §15.3).
           let claudeConfigMount = process.env.AEGIS_CLAUDE_CONFIG_MOUNT || '';
           try {
-            // Pass the PLAN, so staging installs the hooks only when the
-            // strategy that needs them is the one being run.
             const dispatchMcp = d.context?.mcp_servers && typeof d.context.mcp_servers === 'object' && Object.keys(d.context.mcp_servers).length > 0
               ? d.context.mcp_servers
               : null;
-            claudeConfigMount = syncClaudeStaging({
-              engine,
-              plan,
-              log: (m) => console.log(m),
-              ...(dispatchMcp ? { extraMcpServers: { ...containerOnlyMcpServers(process.env), ...dispatchMcp } } : {}),
-            }).mount;
+            if (engine === 'codex') {
+              const codexSync = syncCodexStaging({
+                log: (m) => console.log(m),
+                ...(dispatchMcp ? { extraMcpServers: dispatchMcp } : {}),
+              });
+              claudeConfigMount = codexSync.mount;
+              if (codexSync.mcpServers.length > 0 || codexSync.skillsMounted.length > 0) {
+                emitEnv('run.note', {
+                  kind: 'mcp',
+                  detail: `codex staged (${codexSync.mcpServers.length} MCP: ${codexSync.mcpServers.join(', ') || 'none'}; skills: ${codexSync.skillsMounted.join(', ') || 'none'})`,
+                  mcp_servers: codexSync.mcpServers,
+                  skills: codexSync.skillsMounted,
+                });
+              }
+            } else {
+              // Pass the PLAN, so staging installs the hooks only when the
+              // strategy that needs them is the one being run.
+              const claudeSync = syncClaudeStaging({
+                engine,
+                plan,
+                log: (m) => console.log(m),
+                ...(dispatchMcp ? { extraMcpServers: { ...containerOnlyMcpServers(process.env), ...dispatchMcp } } : {}),
+              });
+              claudeConfigMount = claudeSync.mount;
+              if (claudeSync.mcpServers.length > 0) {
+                emitEnv('run.note', {
+                  kind: 'mcp',
+                  detail: `claude staged (${claudeSync.mcpServers.length} MCP: ${claudeSync.mcpServers.join(', ')})`,
+                  mcp_servers: claudeSync.mcpServers,
+                });
+              }
+            }
           } catch (err) {
-            console.warn('aegis-node: claude staging sync failed:', err?.message ?? err);
+            console.warn(`aegis-node: ${engine} staging sync failed:`, err?.message ?? err);
           }
           // One attempt = one fresh container. The daemon does NOT reuse a
           // container across attempts, and it passes the SAME session id every

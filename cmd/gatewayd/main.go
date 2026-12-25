@@ -858,6 +858,19 @@ func main() {
 			webhookDeps.OpsDB = opsDB
 			webhookDeps.MsgIdem = cluster.NewIdempotencyStore()
 		}
+		if revs, rerr := opsDB.ListSkillRevisions(context.Background()); rerr == nil {
+			for _, rev := range revs {
+				skillLib.HydrateRevision(rev)
+			}
+			if len(revs) > 0 {
+				log.Printf("aegis-gateway: loaded %d local skill revision(s) from postgres", len(revs))
+			}
+		}
+		if insts, ierr := opsDB.ListSkillInstalls(context.Background()); ierr == nil {
+			for _, inst := range insts {
+				skillLib.HydrateInstall(inst)
+			}
+		}
 	}
 	selfimprove.SkillDraftHook = func(ctx context.Context, p selfimprove.Proposal) {
 		draft := worker.ProposeSkillDraft("si_"+p.ID, p.RunID, p.Title, time.Now().UTC())
@@ -1294,6 +1307,14 @@ func main() {
 						log.Printf("aegis-gateway: loaded %d MCP server(s) from postgres", len(specs))
 					}
 				}
+				if grants, gerr := opsDB.ListMCPAgentGrants(context.Background()); gerr == nil {
+					for _, g := range grants {
+						mcpAccess.Hydrate(g.AgentID, g.ServerName, g.Allowed)
+					}
+					if len(grants) > 0 {
+						log.Printf("aegis-gateway: loaded %d MCP agent grant(s) from postgres", len(grants))
+					}
+				}
 				mcpReg.SetPersistence(
 					func(sp router.MCPServerSpec) error {
 						pctx, pcancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -1307,6 +1328,27 @@ func main() {
 						return err
 					},
 				)
+				mcpAccess.SetPersistence(func(agentID, serverName string, allowed bool) error {
+					pctx, pcancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer pcancel()
+					return opsDB.SetMCPAgentGrant(pctx, agentID, serverName, allowed)
+				})
+			}
+			allowMCPForAgent := func(ctx context.Context, agentID, serverName string) bool {
+				if agentID == "" {
+					return true
+				}
+				if opsDB != nil {
+					if allowed, configured, err := opsDB.CheckMCPAgentGrant(ctx, agentID, serverName); err == nil && configured {
+						return allowed
+					}
+				}
+				if mcpAccess != nil {
+					if allowed, configured := mcpAccess.CheckExplicit(agentID, serverName); configured {
+						return allowed
+					}
+				}
+				return true
 			}
 			router.DispatchMCPServersHook = func(engine string) map[string]router.MCPServerSpec {
 				cfg := mcpReg.RenderEngineConfig(engine)
@@ -1314,6 +1356,44 @@ func main() {
 					return nil
 				}
 				return cfg.MCPServers
+			}
+			router.DispatchMCPServersForAgentHook = func(engine, agentID string) map[string]router.MCPServerSpec {
+				cfg := mcpReg.RenderEngineConfigWithCheck(engine, agentID, func(aID, serverName string) bool {
+					return allowMCPForAgent(context.Background(), aID, serverName)
+				})
+				if len(cfg.MCPServers) == 0 {
+					return nil
+				}
+				return cfg.MCPServers
+			}
+			if workItemSvc != nil {
+				workItemSvc.SetMCPResolver(func(ctx context.Context, engine, workerName string, factoryDefs map[string]any) map[string]any {
+					merged := map[string]any{}
+					cfg := mcpReg.RenderEngineConfigWithCheck(engine, workerName, func(aID, serverName string) bool {
+						return allowMCPForAgent(ctx, aID, serverName)
+					})
+					for name, spec := range cfg.MCPServers {
+						merged[name] = spec
+					}
+					// Factory definitions override Gateway SSOT on same name
+					// (worker.md > workerDefaults > factory.yaml > Gateway SSOT),
+					// still respecting per-agent ACL and Orca #41 tool-restriction guard.
+					for name, raw := range factoryDefs {
+						if !allowMCPForAgent(ctx, workerName, name) {
+							continue
+						}
+						if m, ok := raw.(map[string]any); ok {
+							if hasMCPToolRestriction(m) {
+								continue
+							}
+						}
+						merged[name] = raw
+					}
+					if len(merged) == 0 {
+						return nil
+					}
+					return merged
+				})
 			}
 			router.RegisterMCPRegistryRoutes(app.App, app.IDP, mcpReg)
 			oauthRelay := router.NewOAuthRelayBroker(5 * time.Minute)
@@ -1597,4 +1677,22 @@ func main() {
 	if err := app.Shutdown(); err != nil {
 		log.Printf("aegis-gateway: shutdown error: %v", err)
 	}
+}
+
+func hasMCPToolRestriction(m map[string]any) bool {
+	for _, key := range []string{"tool_allowlist", "tool_denylist", "toolAllowlist", "toolDenylist"} {
+		if raw, ok := m[key]; ok {
+			switch v := raw.(type) {
+			case []string:
+				if len(v) > 0 {
+					return true
+				}
+			case []any:
+				if len(v) > 0 {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

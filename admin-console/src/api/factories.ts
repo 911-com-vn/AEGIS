@@ -613,6 +613,13 @@ export interface WorkerSkillRef {
   sha256: string;
 }
 
+export interface SkillCompatibilityWarning {
+  engine: string;
+  skill_path: string;
+  read_dirs: string[];
+  message: string;
+}
+
 export interface EffectiveWorker {
   name: string;
   workerRole: string;
@@ -628,7 +635,8 @@ export interface EffectiveWorker {
   isolation?: string;
   budget?: { maxUsdPerTask: number } | null;
   skills: WorkerSkillRef[];
-  mcpServers?: Record<string, unknown>;
+  skillWarnings?: SkillCompatibilityWarning[];
+  mcpServers?: string[] | Record<string, unknown>;
   source: { path: string; sha256: string };
 }
 

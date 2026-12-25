@@ -85,6 +85,7 @@ const (
 	WarnExtensionGated        = "W0303_EXTENSION_GATED"
 	WarnSecretLikeContent     = "W0304_SECRET_LIKE_CONTENT"
 	WarnScorerBudgetDefaulted = "W0305_SCORER_BUDGET_DEFAULTED"
+	WarnSkillEngineMismatch   = "W0530_SKILL_ENGINE_MISMATCH"
 )
 
 // Diagnostic reports a single validation error or warning.

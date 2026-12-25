@@ -353,25 +353,111 @@ func sourceFileSHA256(tree *definition.Tree, path string) string {
 	return ""
 }
 
-func mcpServerNames(wd *definition.WorkerDefaults, w definition.Worker) []string {
-	names := map[string]struct{}{}
-	if wd != nil {
-		for k := range wd.MCPServers {
-			names[k] = struct{}{}
+func mcpServerDefs(factory map[string]definition.MCPServerEntry, wd *definition.WorkerDefaults, w definition.Worker) map[string]definition.MCPServerEntry {
+	out := map[string]definition.MCPServerEntry{}
+	copyInto := func(src map[string]definition.MCPServerEntry) {
+		for k, v := range src {
+			name := strings.TrimSpace(k)
+			if name == "" {
+				continue
+			}
+			out[name] = v
 		}
 	}
-	for k := range w.MCPServers {
-		names[k] = struct{}{}
+	copyInto(factory)
+	if wd != nil {
+		copyInto(wd.MCPServers)
 	}
-	if len(names) == 0 {
+	copyInto(w.MCPServers)
+	if len(out) == 0 {
 		return nil
 	}
-	out := make([]string, 0, len(names))
-	for k := range names {
+	return out
+}
+
+func mcpServerNames(defs map[string]definition.MCPServerEntry) []string {
+	if len(defs) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(defs))
+	for k := range defs {
 		out = append(out, k)
 	}
 	sort.Strings(out)
 	return out
+}
+
+// NormalizeMCPServerDefs converts factory MCPServerEntry definitions into the
+// JSON-ready map shape expected by node-daemon (mcp_adapter.mjs / claude_staging.mjs /
+// codex_staging.mjs). Entries with neither command nor url are dropped.
+func NormalizeMCPServerDefs(defs map[string]definition.MCPServerEntry) map[string]any {
+	if len(defs) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(defs))
+	for name, entry := range defs {
+		name = strings.TrimSpace(name)
+		cmd := strings.TrimSpace(entry.Command)
+		url := strings.TrimSpace(entry.URL)
+		if name == "" || (cmd == "" && url == "") {
+			continue
+		}
+		transport := "stdio"
+		if url != "" && cmd == "" {
+			transport = "http"
+		}
+		spec := map[string]any{
+			"name":      name,
+			"transport": transport,
+			"enabled":   true,
+		}
+		if cmd != "" {
+			spec["command"] = cmd
+			if len(entry.Args) > 0 {
+				spec["args"] = append([]string(nil), entry.Args...)
+			}
+			if len(entry.Env) > 0 {
+				envCopy := make(map[string]string, len(entry.Env))
+				for k, v := range entry.Env {
+					envCopy[k] = v
+				}
+				spec["env"] = envCopy
+			}
+		} else {
+			spec["url"] = url
+			if len(entry.Headers) > 0 {
+				hdrCopy := make(map[string]string, len(entry.Headers))
+				for k, v := range entry.Headers {
+					hdrCopy[k] = v
+				}
+				spec["headers"] = hdrCopy
+			}
+		}
+		out[name] = spec
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// ResolveWorkerMCPDefs derives the effective merged MCP server map for workerName
+// directly from the pinned F15 snapshot (worker.md > workerDefaults > factory.yaml).
+// Secrets are never stored in worker_snapshots JSON; callers derive them at dispatch time.
+func ResolveWorkerMCPDefs(snap definition.Snapshot, workerName string) map[string]definition.MCPServerEntry {
+	tree, err := parseSnapshotTree(snap)
+	if err != nil {
+		return nil
+	}
+	wd := tree.Factory.WorkerDefaults
+	if wd == nil {
+		wd = tree.Factory.AgentDefaults
+	}
+	w, ok := tree.Workers[workerName]
+	if !ok {
+		return mcpServerDefs(tree.Factory.MCPServers, wd, definition.Worker{})
+	}
+	return mcpServerDefs(tree.Factory.MCPServers, wd, w)
 }
 
 func resolveWorkerConfig(tree *definition.Tree, wd *definition.WorkerDefaults, w definition.Worker, merged configDecl) (ResolvedWorker, error) {
@@ -473,6 +559,7 @@ func resolveWorkerConfig(tree *definition.Tree, wd *definition.WorkerDefaults, w
 		budget = merged.BudgetMaxUsd
 	}
 
+	mergedMCP := mcpServerDefs(tree.Factory.MCPServers, wd, w)
 	eff := EffectiveConfig{
 		WorkerName:     name,
 		WorkerRole:     role,
@@ -488,7 +575,8 @@ func resolveWorkerConfig(tree *definition.Tree, wd *definition.WorkerDefaults, w
 		Complexity:     merged.Complexity,
 		BudgetMaxUsd:   budget,
 		Secrets:        secrets,
-		MCPServers:     mcpServerNames(wd, w),
+		MCPServers:     mcpServerNames(mergedMCP),
+		MCPServerDefs:  mergedMCP,
 		RequiredRepos:  repos,
 		Router:         routerSlug,
 		Instructions:   w.Body,

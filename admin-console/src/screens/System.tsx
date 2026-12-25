@@ -27,6 +27,7 @@ import { ErrorReference } from '~/components/ErrorReference';
 import { SetupGuidePanel } from '~/components/SetupGuidePanel';
 import { AgentUsagePanel } from '~/components/AgentUsagePanel';
 import { ServerVaultPanel } from '~/components/ServerVaultPanel';
+import { McpServersPanel } from '~/components/McpServersPanel';
 import { UiBlockCard } from '~/components/UiBlockCard';
 import { emitToast } from '~/components/ToastHost';
 import { formatUSD } from '~/lib/chart_format';
@@ -408,6 +409,8 @@ export default function System() {
         <SettingsRow label="Webhook call history" help="/api/v1/webhooks/history" control={<WiredBadge on={caps.webhook_hist_wired} />} />
         <SettingsRow label="Ops Postgres persistence" help="0025–0027 (notifications, bundles, auth journal, metrics, TTL prune)" control={<WiredBadge on={Boolean(caps.ops_pg_wired)} />} />
       </SettingsGroup>
+
+      <McpServersPanel />
 
       <SettingsGroup title="Drain & Busy Modes">
         <SettingsRow

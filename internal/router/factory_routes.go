@@ -22,6 +22,7 @@ import (
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/factory/definition"
+	"github.com/aegis/aegis/internal/factory/worker"
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5"
 )
@@ -863,10 +864,29 @@ func factoryApply(c fiber.Ctx, ledger audit.Ledger, store FactoryStore, git Fact
 	}
 	factoryMaterializeSnapshot(c.Context(), materializer, snap)
 	factoryAppendAudit(ledger, c.Context(), p, f.WorkspaceID, f.ID, action, snap.ID)
+	lostSkills := []string{}
+	if active.ID != "" {
+		lostSkills = worker.DetectLostSkills(collectSnapshotSkillPaths(active.Files), collectSnapshotSkillPaths(snap.Files))
+		if len(lostSkills) == 0 {
+			lostSkills = []string{}
+		}
+	}
 	return c.Status(http.StatusCreated).JSON(fiber.Map{
 		"definition_id": snap.ID, "seq": snap.Seq, "sha256": snap.SHA256,
 		"applied": true, "active": true, "warnings": factoryWarnings(res),
+		"lost_skills": lostSkills,
 	})
+}
+
+func collectSnapshotSkillPaths(files []definition.File) []string {
+	out := make([]string, 0)
+	for _, f := range files {
+		p := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(f.Path), "\\", "/"), "./")
+		if strings.HasSuffix(p, "/SKILL.md") || strings.Contains(p, "/skills/") || strings.HasPrefix(p, "skills/") {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func factoryWarnings(res *definition.Result) []definition.Diagnostic {

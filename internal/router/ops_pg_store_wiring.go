@@ -220,6 +220,32 @@ func (s *OpsPGStore) CheckMCPAgentGrant(ctx context.Context, agentID, serverName
 	return allowed, true, nil
 }
 
+// ListMCPAgentGrants returns all persisted per-agent MCP access grants from
+// Postgres 0024 mcp_agent_grants.
+func (s *OpsPGStore) ListMCPAgentGrants(ctx context.Context) ([]MCPAgentGrant, error) {
+	if s == nil || s.pool == nil {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT agent_id, server_name, allowed
+		 FROM mcp_agent_grants
+		 ORDER BY agent_id ASC, server_name ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []MCPAgentGrant{}
+	for rows.Next() {
+		var g MCPAgentGrant
+		if err := rows.Scan(&g.AgentID, &g.ServerName, &g.Allowed); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
 // --- 0024 oauth_relay_sessions ---
 
 func (s *OpsPGStore) CreateOAuthRelaySession(ctx context.Context, sess OAuthRelaySession) error {

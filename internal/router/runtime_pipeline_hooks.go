@@ -27,6 +27,10 @@ var (
 	// SSOT registry formatted for the target engine on POST /api/v1/runs.
 	DispatchMCPServersHook func(engine string) map[string]MCPServerSpec
 
+	// DispatchMCPServersForAgentHook returns enabled, unrestricted MCP servers
+	// filtered by per-agent mcp_agent_grants for engine and agentID.
+	DispatchMCPServersForAgentHook func(engine, agentID string) map[string]MCPServerSpec
+
 	// FollowupSteerHook attempts immediate mid-turn steering when a follow-up
 	// is posted with busy_mode="steer" against a live run.
 	FollowupSteerHook func(ctx context.Context, runID, text, principalID string) (bool, error)

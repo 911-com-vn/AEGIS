@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/aegis/aegis/internal/factory/blueprint"
@@ -168,6 +169,26 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 		Lane: "slow", SessionKey: fmt.Sprintf("%s|%s|%s", wi.ID, scopePath, worker),
 		PromptSHA256: prepared.PromptSHA256, CreatedAt: s.cfg.Now().UTC(),
 	}
+	taskCtx := map[string]any{
+		"work_item_id": wi.ID, "stage_run_id": srID, "stage": stageName, "kind": kind,
+		"model": prepared.Model, "profile": prepared.Profile,
+		"worker_invocation_id": prepared.WorkerInvocationID,
+	}
+	var resolvedMCP map[string]any
+	if s.cfg.MCPResolver != nil {
+		resolvedMCP = s.cfg.MCPResolver(ctx, prepared.Engine, worker, prepared.MCPServers)
+	} else if len(prepared.MCPServers) > 0 {
+		resolvedMCP = prepared.MCPServers
+	}
+	var mcpNames []string
+	if len(resolvedMCP) > 0 {
+		taskCtx["mcp_servers"] = resolvedMCP
+		mcpNames = make([]string, 0, len(resolvedMCP))
+		for k := range resolvedMCP {
+			mcpNames = append(mcpNames, k)
+		}
+		sort.Strings(mcpNames)
+	}
 	task := queue.DispatchTask{
 		WorkspaceID: wi.WorkspaceID, PrincipalID: wi.CreatedBy, TaskID: wi.BudgetTaskID,
 		TenantID: "tnt_default", RunID: runID, Lane: "slow", Prompt: prepared.Prompt, Engine: prepared.Engine,
@@ -175,11 +196,7 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 		Profile: prepared.Profile, RunnerLabels: prepared.RunnerLabels,
 		Isolation: prepared.Isolation, EgressBroker: prepared.EgressBroker,
 		WorkloadToken: prepared.WorkloadToken, WorkerInvocationID: prepared.WorkerInvocationID,
-		Context: map[string]any{
-			"work_item_id": wi.ID, "stage_run_id": srID, "stage": stageName, "kind": kind,
-			"model": prepared.Model, "profile": prepared.Profile,
-			"worker_invocation_id": prepared.WorkerInvocationID,
-		},
+		Context: taskCtx,
 	}
 	if _, err := s.cfg.Enqueuer.Enqueue(ctx, task); err != nil {
 		sr.State = "failed"
@@ -219,13 +236,21 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 		return nil, "dispatch_failed", err
 	}
 	if kind == KindStage {
-		if _, err := s.svcAppendEvent(ctx, wi.ID, "stage.started", "foreman", "system:foreman", sr.ID, "", "", map[string]any{
+		evPayload := map[string]any{
 			"stage_run_id": sr.ID, "stage": stageName, "worker": worker, "run_id": runID, "attempt": attempt,
-		}); err != nil {
+		}
+		if len(mcpNames) > 0 {
+			evPayload["mcp_server_names"] = mcpNames
+		}
+		if _, err := s.svcAppendEvent(ctx, wi.ID, "stage.started", "foreman", "system:foreman", sr.ID, "", "", evPayload); err != nil {
 			return nil, "dispatch_failed", err
 		}
 	}
-	s.svcAudit(ctx, *wi, actorID, "stage.started", runID, "ok", "kind="+kind)
+	auditDetail := "kind=" + kind
+	if len(mcpNames) > 0 {
+		auditDetail += ",mcp=" + strings.Join(mcpNames, "|")
+	}
+	s.svcAudit(ctx, *wi, actorID, "stage.started", runID, "ok", auditDetail)
 	return &sr, "", nil
 }
 

@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { cancelRun, getRun, runStreamURL, steerRun } from '~/api/runs';
+import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
@@ -45,6 +46,8 @@ export default function RunDetail() {
   const [taskSteps, setTaskSteps] = useState<TaskStep[]>([]);
   const [failedInfo, setFailedInfo] = useState<FailedInfo | null>(null);
   const [rollingCostUsd, setRollingCostUsd] = useState<number | null>(null);
+  const [injectedMcp, setInjectedMcp] = useState<string[]>([]);
+  const [injectedSkills, setInjectedSkills] = useState<string[]>([]);
   const [pendingQuestion, setPendingQuestion] = useState<PendingQuestion | null>(null);
   const [diffFile, setDiffFile] = useState('');
   const [diffLine, setDiffLine] = useState('1');
@@ -107,6 +110,14 @@ export default function RunDetail() {
         (typeof ev.category === 'string' ? ev.category : undefined);
       const errMsg = typeof ev.error === 'string' ? ev.error : undefined;
       setFailedInfo({ error: errMsg, exitCode, category });
+    }
+    if (ev.type === 'run.note' && ev.kind === 'mcp') {
+      if (Array.isArray(ev.mcp_servers)) {
+        setInjectedMcp(ev.mcp_servers.map(String).filter(Boolean));
+      }
+      if (Array.isArray(ev.skills)) {
+        setInjectedSkills(ev.skills.map(String).filter(Boolean));
+      }
     }
     if (ev.type === 'run.question.asked' && typeof ev.question === 'string') {
       const opts = Array.isArray(ev.options)
@@ -174,6 +185,17 @@ export default function RunDetail() {
           <div><span className="text-muted-foreground">Started:</span> {formatStarted(data.created_at)}</div>
           {rollingCostUsd !== null ? (
             <div><span className="text-muted-foreground">Cost:</span> {formatRollingPrice(rollingCostUsd)}</div>
+          ) : null}
+          {injectedMcp.length > 0 || injectedSkills.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-muted-foreground text-xs">Injected:</span>
+              {injectedMcp.map((m) => (
+                <Badge key={`mcp-${m}`} variant="secondary">mcp:{m}</Badge>
+              ))}
+              {injectedSkills.map((sk) => (
+                <Badge key={`sk-${sk}`} variant="outline">skill:{sk}</Badge>
+              ))}
+            </div>
           ) : null}
         </div>
       ) : null}

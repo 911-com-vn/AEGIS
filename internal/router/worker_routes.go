@@ -104,6 +104,12 @@ func RegisterWorkerRoutes(g fiber.Router, store workerFactoryStore) {
 			for _, sk := range visible {
 				skills = append(skills, fiber.Map{"name": sk.Name, "scope": sk.Scope, "sha256": sk.SHA256})
 			}
+			skillWarnings := make([]worker.SkillCompatibilityWarning, 0)
+			for _, f := range snap.Files {
+				if warn := worker.CheckSkillCompatibility(eff.Engine, f.Path); warn != nil {
+					skillWarnings = append(skillWarnings, *warn)
+				}
+			}
 			var budget any
 			if eff.BudgetMaxUsd > 0 {
 				budget = fiber.Map{"maxUsdPerTask": eff.BudgetMaxUsd}
@@ -114,7 +120,7 @@ func RegisterWorkerRoutes(g fiber.Router, store workerFactoryStore) {
 				"reasoningLevel": eff.ReasoningLevel, "profile": eff.Profile,
 				"taskClass": eff.TaskClass, "runner": eff.Runner, "runnerLabels": eff.RunnerLabels,
 				"isolation": orDef(eff.Isolation, worker.IsolationContainer),
-				"budget":    budget, "skills": skills, "mcpServers": eff.MCPServers,
+				"budget":    budget, "skills": skills, "skillWarnings": skillWarnings, "mcpServers": eff.MCPServers,
 				"source": fiber.Map{"path": "workers/" + name + "/worker.md", "sha256": rw.SourceSHA256},
 			})
 		}

@@ -1115,13 +1115,28 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 
 	// Per-agent MCP access store (F17-Δ7 #47) — Postgres 0024 when wired.
 	if d.MCPAccess != nil || d.OpsDB != nil {
+		api.Get("/mcp/access", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+			if d.OpsDB != nil {
+				if items, err := d.OpsDB.ListMCPAgentGrants(c.Context()); err == nil {
+					return c.JSON(fiber.Map{"items": items, "storage": "postgres"})
+				}
+			}
+			items := []MCPAgentGrant{}
+			if d.MCPAccess != nil {
+				items = d.MCPAccess.ListAll()
+			}
+			return c.JSON(fiber.Map{"items": items, "storage": "memory"})
+		})
 		api.Get("/mcp/access/:agentId/:server", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 			if d.OpsDB != nil {
 				if allowed, err := d.OpsDB.GetMCPAgentGrant(c.Context(), c.Params("agentId"), c.Params("server")); err == nil {
 					return c.JSON(fiber.Map{"allowed": allowed, "storage": "postgres"})
 				}
 			}
-			return c.JSON(fiber.Map{"allowed": d.MCPAccess.Allowed(c.Params("agentId"), c.Params("server")), "storage": "memory"})
+			if d.MCPAccess != nil {
+				return c.JSON(fiber.Map{"allowed": d.MCPAccess.Allowed(c.Params("agentId"), c.Params("server")), "storage": "memory"})
+			}
+			return c.JSON(fiber.Map{"allowed": false, "storage": "memory"})
 		})
 		api.Put("/mcp/access/:agentId/:server", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 			var body struct {
@@ -1130,13 +1145,21 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 			if err := c.Bind().Body(&body); err != nil {
 				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
 			}
+			agentID := c.Params("agentId")
+			server := c.Params("server")
+			if d.MCPAccess != nil {
+				d.MCPAccess.Hydrate(agentID, server, body.Allowed)
+			}
 			if d.OpsDB != nil {
-				if err := d.OpsDB.SetMCPAgentGrant(c.Context(), c.Params("agentId"), c.Params("server"), body.Allowed); err == nil {
+				if err := d.OpsDB.SetMCPAgentGrant(c.Context(), agentID, server, body.Allowed); err == nil {
 					return c.JSON(fiber.Map{"allowed": body.Allowed, "storage": "postgres"})
 				}
 			}
-			d.MCPAccess.Set(c.Params("agentId"), c.Params("server"), body.Allowed)
-			return c.JSON(fiber.Map{"allowed": d.MCPAccess.Allowed(c.Params("agentId"), c.Params("server")), "storage": "memory"})
+			if d.MCPAccess != nil {
+				d.MCPAccess.Set(agentID, server, body.Allowed)
+				return c.JSON(fiber.Map{"allowed": d.MCPAccess.Allowed(agentID, server), "storage": "memory"})
+			}
+			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": "mcp access store unavailable"})
 		})
 	}
 

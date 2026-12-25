@@ -25,6 +25,7 @@ import { dockerMountList } from './docker_path.mjs';
 import { worktreeEnvPaths } from './worktree.mjs';
 import { writeAtomicJson } from './atomic_json.mjs';
 import { windowsUserOnlyAclCommand } from './arch_p0_wave_k.mjs';
+import { hasToolRestriction, isNpxCommand, normalizeContainerCommand } from './mcp_adapter.mjs';
 
 /** Host Claude home (default ~/.claude); overridable for tests. */
 export function hostClaudeHome(env = process.env) {
@@ -50,16 +51,19 @@ export function stageDir(env = process.env) {
 }
 
 /**
- * Rewrite MCP commands so they resolve inside the container.`` Absolute host
- * paths (/opt/homebrew/...) do not exist in the worker image; the same MCP
- * servers are installed there on PATH.
+ * Rewrite MCP commands so they resolve inside the container. Absolute host
+ * paths (both POSIX `/opt/homebrew/...` and Windows `C:\...\foo.exe`) do not
+ * exist in the worker image; the same MCP servers are installed there on PATH.
+ * Disabled or tool-restricted servers are skipped (Orca #41).
  */
 export function containerizeMcpServers(mcpServers) {
   const out = {};
   for (const [name, cfg] of Object.entries(mcpServers || {})) {
+    if (!cfg || typeof cfg !== 'object') continue;
+    if (cfg.enabled === false || hasToolRestriction(cfg)) continue;
     const next = { ...cfg };
-    if (typeof next.command === 'string' && next.command.startsWith('/')) {
-      next.command = next.command.split('/').pop();
+    if (typeof next.command === 'string') {
+      next.command = normalizeContainerCommand(next.command);
     }
     out[name] = next;
   }
@@ -104,7 +108,7 @@ export function containerOnlyMcpServers(env = process.env) {
  * @returns the full mcpServers map for the container.
  */
 export function mergedMcpServers(hostMcpServers, extra = {}) {
-  return { ...containerizeMcpServers(hostMcpServers), ...extra };
+  return { ...containerizeMcpServers(hostMcpServers), ...containerizeMcpServers(extra) };
 }
 
 /**
@@ -181,7 +185,14 @@ export function syncClaudeStaging(opts = {}) {
     `${stage}/settings.json:/home/agent/.claude/settings.json:ro`,
   ].join('|'), { platform: env.AEGIS_DOCKER_PLATFORM || process.platform });
 
-  const mcpServers = Object.keys(mergedMcpServers(mcpSource, extra));
+  const stagedMcp = mergedMcpServers(mcpSource, extra);
+  const npxWarnings = Object.entries(stagedMcp)
+    .filter(([, cfg]) => isNpxCommand(cfg))
+    .map(([name]) => name);
+  if (npxWarnings.length > 0) {
+    log(`aegis-node: WARNING claude MCP server(s) use npx under --read-only rootfs and may stall: ${npxWarnings.join(', ')}`);
+  }
+  const mcpServers = Object.keys(stagedMcp);
   log(`aegis-node: claude staging synced (${mcpServers.length} MCP servers: ${mcpServers.join(', ')}; strategy=${plan.strategy}${hooksStaged ? `, ${AEGIS_HOOK_EVENTS.length} hooks` : ''})`);
   return { mount, mcpServers, hooks: hooksStaged, strategy: plan.strategy, synced: true };
 }

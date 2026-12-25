@@ -319,14 +319,22 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 				task.Context["structured_title"] = title
 			}
 		}
-		if DispatchMCPServersHook != nil {
-			if mcpServers := DispatchMCPServersHook(body.Engine); len(mcpServers) > 0 {
-				if task.Context == nil {
-					task.Context = map[string]any{}
-				}
-				if _, exists := task.Context["mcp_servers"]; !exists {
-					task.Context["mcp_servers"] = mcpServers
-				}
+		mcpAgentID := body.PrincipalID
+		if p, ok := auth.PrincipalFrom(c); ok && p.ID != "" {
+			mcpAgentID = p.ID
+		}
+		var injectedMCP map[string]MCPServerSpec
+		if DispatchMCPServersForAgentHook != nil {
+			injectedMCP = DispatchMCPServersForAgentHook(body.Engine, mcpAgentID)
+		} else if DispatchMCPServersHook != nil {
+			injectedMCP = DispatchMCPServersHook(body.Engine)
+		}
+		if len(injectedMCP) > 0 {
+			if task.Context == nil {
+				task.Context = map[string]any{}
+			}
+			if _, exists := task.Context["mcp_servers"]; !exists {
+				task.Context["mcp_servers"] = injectedMCP
 			}
 		}
 		if sched == nil {

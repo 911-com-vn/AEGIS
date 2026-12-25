@@ -138,6 +138,27 @@ func (r *MCPServerRegistry) List(canManage bool) []MCPServerSpec {
 // RenderEngineConfig returns only enabled servers formatted for dynamic
 // injection into the target engine ("claude", "codex", "opencode", "agy").
 func (r *MCPServerRegistry) RenderEngineConfig(engine string) EngineMCPConfig {
+	return r.RenderEngineConfigForAgent(engine, "", nil)
+}
+
+// RenderEngineConfigForAgent returns enabled, unrestricted MCP servers filtered
+// by per-agent explicit access grants. Unconfigured agents retain access by
+// default; an explicit allowed=false entry blocks injection.
+func (r *MCPServerRegistry) RenderEngineConfigForAgent(engine, agentID string, access *MCPAccessStore) EngineMCPConfig {
+	return r.RenderEngineConfigWithCheck(engine, agentID, func(aID, serverName string) bool {
+		if access == nil || aID == "" {
+			return true
+		}
+		if allowed, configured := access.CheckExplicit(aID, serverName); configured {
+			return allowed
+		}
+		return true
+	})
+}
+
+// RenderEngineConfigWithCheck filters enabled, unrestricted MCP servers using a
+// custom allow predicate (e.g. Postgres-backed mcp_agent_grants lookup).
+func (r *MCPServerRegistry) RenderEngineConfigWithCheck(engine, agentID string, allowFn func(agentID, serverName string) bool) EngineMCPConfig {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	cfg := EngineMCPConfig{
@@ -146,6 +167,9 @@ func (r *MCPServerRegistry) RenderEngineConfig(engine string) EngineMCPConfig {
 	}
 	for name, s := range r.servers {
 		if !s.Enabled || s.HasToolRestriction() {
+			continue
+		}
+		if allowFn != nil && agentID != "" && !allowFn(agentID, name) {
 			continue
 		}
 		cfg.MCPServers[name] = copyMCPServer(s, true)

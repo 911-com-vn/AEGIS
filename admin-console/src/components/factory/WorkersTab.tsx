@@ -235,7 +235,10 @@ export function WorkersTab({ factory }: { factory: FactoryDetail }) {
                 </thead>
                 <tbody className="divide-y divide-border">
                   {workers.map((w) => {
-                    const mcpKeys = Object.keys(w.mcpServers ?? {});
+                    const mcpKeys = Array.isArray(w.mcpServers)
+                      ? w.mcpServers
+                      : Object.keys(w.mcpServers ?? {});
+                    const skillWarns = w.skillWarnings ?? [];
                     return (
                       <tr key={w.name}>
                         <td className="px-3 py-2.5 align-top">
@@ -291,6 +294,19 @@ export function WorkersTab({ factory }: { factory: FactoryDetail }) {
                           ) : (
                             <span className="text-muted-foreground">Không có skills</span>
                           )}
+                          {skillWarns.length > 0 ? (
+                            <div className="flex flex-wrap gap-1">
+                              {skillWarns.map((sw) => (
+                                <Badge
+                                  key={`${sw.engine}-${sw.skill_path}`}
+                                  variant="warning"
+                                  title={sw.message}
+                                >
+                                  W0530: {sw.skill_path}
+                                </Badge>
+                              ))}
+                            </div>
+                          ) : null}
                           {mcpKeys.length > 0 ? (
                             <div className="text-muted-foreground">
                               MCP: {mcpKeys.join(', ')}

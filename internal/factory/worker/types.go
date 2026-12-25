@@ -6,6 +6,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/workitem"
 )
 
@@ -74,9 +75,10 @@ type EffectiveConfig struct {
 	TaskClass      string   `json:"task_class,omitempty"`
 	Complexity     string   `json:"complexity,omitempty"`
 	BudgetMaxUsd   float64  `json:"budget_max_usd,omitempty"`
-	Secrets        []string `json:"secrets,omitempty"`
-	MCPServers     []string `json:"mcp_servers,omitempty"`
-	RequiredRepos  []any    `json:"required_repos,omitempty"`
+	Secrets        []string                             `json:"secrets,omitempty"`
+	MCPServers     []string                             `json:"mcp_servers,omitempty"`
+	MCPServerDefs  map[string]definition.MCPServerEntry `json:"-"`
+	RequiredRepos  []any                                `json:"required_repos,omitempty"`
 	Router         string   `json:"router,omitempty"`
 	Instructions   string   `json:"-"`
 }
