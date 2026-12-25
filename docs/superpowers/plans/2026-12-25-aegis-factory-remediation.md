@@ -13,13 +13,13 @@ có rẽ nhánh, cổng duyệt và nhóm bước lồng nhau. Sau đó mới m�
 
 | ID | Lỗi | Nguyên nhân | Kiểm chứng | Nhánh |
 |---|---|---|---|---|
-| B1 | Node mặc định không nhận việc factory | `worker.Prepare` thêm `isolation:container`; node không khai báo nhãn này | Test | B |
+| B1 | Node mặc định không nhận việc factory | `worker.Prepare` thêm `isolation:container`; node không khai báo nhãn này | Test | 0 |
 | B2 | Quyết định rẽ nhánh hợp lệ bị coi là sai | Lượt foreman ghi đè `CurrentStage` bằng `transition`, `gate_when`... | Test | A |
 | B3 | Cổng duyệt có `when` làm work item kẹt | Cùng nguyên nhân B2 | Test | A |
 | B4 | Nhóm bước lồng nhau kẹt sau bước con đầu | Bộ điều phối tra bước ở phạm vi gốc, bỏ qua `CurrentScope` | Test | A |
 | B5 | Từ chối duyệt mà work item vẫn đi tiếp | Đường tắt "một hướng đi" chạy trước khi xét quyết định của cổng | Test | A |
 | B6 | Branch bị chính work item đó khóa | Khóa theo run, chỉ nhả khi work item kết thúc; chỉ lưu trong bộ nhớ | Test | A |
-| B7 | Gateway không biết bước đã xong | Nghe sự kiện bị tắt khi NATS không có TLS và mật khẩu | Đọc code | B |
+| B7 | Gateway không biết bước đã xong | Nghe sự kiện bị tắt khi NATS không có TLS và mật khẩu | Đọc code | 0 |
 | B8 | Câu trả lời dự phòng của `claude` không tới được gateway | Node gửi trong `messages[]`, gateway không đọc trường này | Đọc code | B |
 
 ## 3. Quy tắc chạy song song
@@ -34,7 +34,7 @@ có rẽ nhánh, cổng duyệt và nhóm bước lồng nhau. Sau đó mới m�
 
 | Nhánh | Được sửa |
 |---|---|
-| 0 | `.github/`, `tests/`, `cmd/gatewayd/main.go`, `cmd/gatewayd/factory_wiring.go` |
+| 0 (làm một mình) | `.github/`, `tests/`, `cmd/gatewayd/`, `internal/queue/`, `cmd/gateway/nats_consumer.go`, `deploy/`, `docker-compose.dev.yml`, và file của test đang fail |
 | A | `internal/factory/workitem/`, `internal/factory/blueprint/` |
 | B | `internal/queue/`, `internal/cluster/`, `cmd/gateway/nats_consumer.go`, `node-daemon/`, `deploy/`, `docker-compose.dev.yml` |
 | C | `internal/factory/eval/`, `cmd/gatewayd/wire_eval.go`, `internal/router/factory_eval_routes.go` |
@@ -51,7 +51,8 @@ có rẽ nhánh, cổng duyệt và nhóm bước lồng nhau. Sau đó mới m�
 4. Tách phần nối dây factory: mỗi miền một file `wire_*.go`; cho phép nhiều bộ nghe sự kiện kết thúc run.
 
 **Xong khi:** CI xanh trên `main`; bộ test trọn vòng chạy được quy trình thẳng hai bước.
-Trường hợp mặc định này cần B1 và B7, nên hai lỗi đó được sửa luôn ở đợt 0.
+Trường hợp mặc định này cần B1 và B7, nên đợt 0 sửa luôn: bỏ qua nhãn `isolation:container` khi chọn node;
+cấu hình mẫu NATS có TLS và mật khẩu, gateway báo lỗi rõ khi factory bật mà không nghe được sự kiện.
 
 ### Đợt 1: bốn nhánh song song
 
@@ -68,8 +69,7 @@ Trường hợp mặc định này cần B1 và B7, nên hai lỗi đó được
 **B. Đường thực thi**
 1. B8 và các trường hợp đầu ra còn lại theo hợp đồng ở đợt 0, thử cả `claude`, `codex`, `agy`.
 2. Đầu ra dài: giữ được khối `aegis-output` / `aegis-decision` khi bị cắt.
-3. Cấu hình mẫu NATS có TLS và mật khẩu; gateway báo lỗi rõ khi factory bật mà không nghe được sự kiện.
-4. Nhãn node: kiểm tra `gvisor`/`microvm` vẫn không bị hạ cấp.
+3. Kiểm tra node chỉ có Docker thường vẫn không nhận run `gvisor`/`microvm`.
 
 **C. Đánh giá**
 1. Run kết thúc thì tự xếp hàng chấm điểm.
