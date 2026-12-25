@@ -34,6 +34,7 @@ import (
 // core capability.
 type SystemWiringDeps struct {
 	Followups         *queue.FollowupQueue
+	Runs              cluster.RunStore // resolves a follow-up's workspace; nil = admins only
 	ApprovalCards     *approval.CardStateStore
 	AutoPolicy        *approval.AutomationPolicyStore
 	MCPAccess         *MCPAccessStore
@@ -981,7 +982,13 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 
 	// FIFO Follow-up Queue + BusyMessageMode (F17-Δ5 #7, F17-Δ6 #21) — Postgres 0024 when wired.
 	if d.Followups != nil || d.OpsDB != nil {
-		api.Get("/runs/:id/followups", func(c fiber.Ctx) error {
+		requireRunAccess := func(c fiber.Ctx) error {
+			if !canAccessRun(c, d.Runs, c.Params("id")) {
+				return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "run_not_found"})
+			}
+			return c.Next()
+		}
+		api.Get("/runs/:id/followups", requireRunAccess, func(c fiber.Ctx) error {
 			if d.OpsDB != nil {
 				if items, err := d.OpsDB.ListRunFollowups(c.Context(), c.Params("id")); err == nil {
 					return c.JSON(fiber.Map{"items": items, "storage": "postgres"})
@@ -989,7 +996,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 			}
 			return c.JSON(fiber.Map{"items": d.Followups.List(c.Params("id")), "storage": "file"})
 		})
-		api.Post("/runs/:id/followups", func(c fiber.Ctx) error {
+		api.Post("/runs/:id/followups", requireRunAccess, func(c fiber.Ctx) error {
 			var body struct {
 				Text     string `json:"text"`
 				BusyMode string `json:"busy_mode"`
@@ -1023,7 +1030,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 			}
 			return c.Status(http.StatusCreated).JSON(fiber.Map{"item": item, "busy_mode": mode, "storage": "file"})
 		})
-		api.Post("/runs/:id/followups/pause", func(c fiber.Ctx) error {
+		api.Post("/runs/:id/followups/pause", requireRunAccess, func(c fiber.Ctx) error {
 			var body struct {
 				Paused bool `json:"paused"`
 			}
@@ -1038,7 +1045,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 			}
 			return c.JSON(fiber.Map{"paused": body.Paused, "storage": "file"})
 		})
-		api.Delete("/runs/:id/followups/:itemId", func(c fiber.Ctx) error {
+		api.Delete("/runs/:id/followups/:itemId", requireRunAccess, func(c fiber.Ctx) error {
 			if d.OpsDB != nil {
 				if ok, err := d.OpsDB.DeleteRunFollowup(c.Context(), c.Params("id"), c.Params("itemId")); err == nil {
 					if !ok {

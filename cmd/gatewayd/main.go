@@ -1302,6 +1302,7 @@ func main() {
 			}
 			router.RegisterSystemWiringRoutes(app.API, router.SystemWiringDeps{
 				Followups:         followups,
+				Runs:              runStore,
 				ApprovalCards:     cardStore,
 				AutoPolicy:        autoPolicy,
 				MCPAccess:         mcpAccess,

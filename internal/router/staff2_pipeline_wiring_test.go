@@ -113,7 +113,7 @@ func TestFollowupSteerAndDrainCompletedRun(t *testing.T) {
 	app := fiber.New()
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "iss", "aud")
 	api := NewAPIGroup(app, idp, audit.NoopLedger{})
-	RegisterSystemWiringRoutes(api, SystemWiringDeps{Followups: fq})
+	RegisterSystemWiringRoutes(api, SystemWiringDeps{Followups: fq, Runs: runs})
 
 	tok, _ := idp.Issue(auth.Principal{ID: "usr_1", Workspaces: []string{"ws_1"}})
 
