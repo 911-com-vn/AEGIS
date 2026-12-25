@@ -50,7 +50,8 @@ type AttentionItem struct {
 	OccurredAt  time.Time `json:"occurred_at"`
 }
 
-// RegisterAttentionRoutes mounts GET /api/v1/attention (authenticated).
+// RegisterAttentionRoutes mounts GET /api/v1/attention: the items of the
+// workspaces the caller can access.
 func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister, runs cluster.RunStore) {
 	if api == nil {
 		return
@@ -63,7 +64,7 @@ func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister
 
 		if approvals != nil {
 			if list, err := approvals.List(c.Context(), capability.ApprovalPending, ""); err == nil {
-				for _, a := range list {
+				for _, a := range accessibleApprovals(c, list) {
 					approvalCount++
 					items = append(items, AttentionItem{
 						ID:          "approval:" + a.ID,
@@ -80,7 +81,7 @@ func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister
 
 		if runs != nil {
 			if list, err := runs.ListAll(); err == nil {
-				for _, r := range list {
+				for _, r := range accessibleRuns(c, list) {
 					if r.Status != cluster.RunFailed && r.Status != cluster.RunOrphaned {
 						continue
 					}
@@ -104,6 +105,9 @@ func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister
 
 		bgWaitMu.RLock()
 		for _, bw := range bgWaits {
+			if !canAccessRun(c, runs, bw.RunID) {
+				continue
+			}
 			items = append(items, AttentionItem{
 				ID:         "bgwait:" + bw.RunID,
 				Kind:       "background_wait",

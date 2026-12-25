@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
@@ -60,6 +63,23 @@ func DrainActiveTunnelsWave(perSecond int) (waveSize, waves int) {
 	return waveSize, waves
 }
 
+// NodeTokenEnv names the shared secret node daemons present on the tunnel.
+const NodeTokenEnv = "AEGIS_NODE_TOKEN"
+
+// tunnelCallerAllowed authenticates a node BEFORE the WebSocket upgrade. An
+// online node receives dispatched runs, so an anonymous one could swallow them.
+//
+// Fail-closed: without a configured token every node is refused, except under
+// AEGIS_DEV_AUTH=1 where the dev sign-in rule applies (loopback clients only,
+// unless AEGIS_DEV_AUTH_ALLOW_REMOTE=1).
+func tunnelCallerAllowed(c fiber.Ctx, nodeToken string) bool {
+	if nodeToken == "" {
+		return os.Getenv("AEGIS_DEV_AUTH") == "1" && devAuthCallerAllowed(c)
+	}
+	presented, ok := strings.CutPrefix(c.Get("Authorization"), "Bearer ")
+	return ok && auth.SameSecret(presented, nodeToken)
+}
+
 // RegisterTunnelRoute mounts the node tunnel WSS endpoint at
 // /aegis/v1/tunnel (F1 Task 3 + F2 Task 7). Node daemons connect
 // OUTBOUND over WSS and send:
@@ -70,14 +90,18 @@ func DrainActiveTunnelsWave(perSecond int) (waveSize, waves int) {
 // refreshes LastHeartbeat on each message. On disconnect the node is
 // marked offline; SweepOffline (F2-T3) later emits run.orphaned for any
 // in-flight runs.
-func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry) {
-	upgrader := websocket.Upgrader{
-		// Dev: allow any origin. Production must restrict to node origins
-		// (or rely on mTLS client certs per F3).
-		CheckOrigin: func(r *http.Request) bool { return true },
-	}
+//
+// nodeToken is the shared secret nodes send as "Authorization: Bearer"; see
+// tunnelCallerAllowed for what an empty value means.
+func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string) {
+	// The default CheckOrigin refuses cross-origin browser pages and accepts
+	// node daemons, which send no Origin header.
+	upgrader := websocket.Upgrader{}
 
 	app.Get("/aegis/v1/tunnel", func(c fiber.Ctx) error {
+		if !tunnelCallerAllowed(c, nodeToken) {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "node authentication required"})
+		}
 		return adaptor.HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			conn, err := upgrader.Upgrade(w, r, nil)
 			if err != nil {
@@ -112,6 +136,11 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry) {
 				}
 				switch msg.Kind {
 				case "identity":
+					// Nodes re-send identity to refresh models; the ID itself is
+					// fixed for the life of the connection.
+					if msg.NodeID == "" || (nodeID != "" && msg.NodeID != nodeID) {
+						continue
+					}
 					nodeID = msg.NodeID
 					tunnelConnsMu.Lock()
 					tunnelConns[conn] = nodeID

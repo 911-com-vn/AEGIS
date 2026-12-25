@@ -195,7 +195,7 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		return c.JSON(fiber.Map{"items": items})
+		return c.JSON(fiber.Map{"items": accessibleApprovals(c, items)})
 	})
 }
 
@@ -568,7 +568,7 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		return c.JSON(fiber.Map{"items": items})
+		return c.JSON(fiber.Map{"items": accessibleApprovals(c, items)})
 	})
 }
 

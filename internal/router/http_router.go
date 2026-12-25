@@ -155,6 +155,21 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(fiber.StatusBadRequest).SendString(`{"error":"invalid body"}`)
 		}
+		// Before the idempotency lookup, which would otherwise return a run ID
+		// from the other workspace.
+		if !canAccessWorkspace(c, body.WorkspaceID) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "workspace_access_denied"})
+		}
+		if body.TaskID != "" && runs != nil {
+			recs, err := runs.ListByTask(body.TaskID)
+			if err != nil {
+				log.Printf("router: task %s lookup failed: %v", body.TaskID, err)
+				return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "run store unavailable"})
+			}
+			if !canAccessRuns(c, recs) {
+				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + body.TaskID})
+			}
+		}
 		// F17-Δ4 #2 + Δ7 #38: reject suspended callers and revoked sessions at intake.
 		if p, ok := auth.PrincipalFrom(c); ok && IsPrincipalSuspended(p.ID) {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "principal_suspended"})
@@ -337,7 +352,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		offsetRaw := strings.TrimSpace(c.Query("offset"))
 		cursorRaw := strings.TrimSpace(c.Query("cursor"))
 		if limitRaw == "" && offsetRaw == "" && cursorRaw == "" {
-			return c.JSON(fiber.Map{"items": listRunSummaries(runs, approvalDeps)})
+			return c.JSON(fiber.Map{"items": listRunSummaries(c, runs, approvalDeps)})
 		}
 		store := runs
 		if approvalDeps != nil && approvalDeps.RunStore != nil {
@@ -346,6 +361,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		var all []cluster.RunRecord
 		if store != nil {
 			all, _ = store.ListAll()
+			all = accessibleRuns(c, all)
 		}
 		offset := 0
 		if offsetRaw != "" {
@@ -387,6 +403,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		var all []cluster.RunRecord
 		if store != nil {
 			all, _ = store.ListAll()
+			all = accessibleRuns(c, all)
 		}
 		docs := make([]knowledge.SessionDoc, 0, len(all))
 		byID := make(map[string]cluster.RunRecord, len(all))
@@ -432,6 +449,9 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		}
 		if store != nil {
 			if rec, ok := store.Record(runID); ok {
+				if !canAccessWorkspace(c, rec.WorkspaceID) {
+					return c.JSON(resp) // same answer as an unknown run
+				}
 				resp["status"] = rec.Status
 				if rec.WorkspaceID != "" {
 					resp["workspace_id"] = rec.WorkspaceID
@@ -484,7 +504,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown run " + runID})
 		}
 		principal, _ := auth.PrincipalFrom(c)
-		if rec.WorkspaceID != "" && !principal.HasWorkspaceAccess(rec.WorkspaceID) {
+		if !canAccessWorkspace(c, rec.WorkspaceID) {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown run " + runID})
 		}
 		if cluster.Terminal(rec.Status) {
@@ -528,6 +548,13 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 	// GET /api/v1/runs/:id/events — SSE stream
 	api.Get("/runs/:id/events", func(c fiber.Ctx) error {
 		runID := c.Params("id")
+		store := runs
+		if approvalDeps != nil && approvalDeps.RunStore != nil {
+			store = approvalDeps.RunStore
+		}
+		if !canAccessRun(c, store, runID) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown run " + runID})
+		}
 		lastEventID := c.Get("Last-Event-ID")
 		h := stream.NewHandler(hub)
 		// Bridge fiber.Ctx to net/http via adaptor.HTTPHandler so we can
@@ -566,20 +593,18 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + taskID})
 		}
 
-		// Every run of a task shares a workspace, so authorisation is a single
-		// check. A caller who cannot see that workspace must not learn the task
-		// exists, so this is a 404 rather than a 403.
+		// A caller who cannot see the task's workspace must not learn the task
+		// exists, so this is a 404 rather than a 403. A task with a ceiling but
+		// no runs has no known workspace: admins only.
+		principal, _ := auth.PrincipalFrom(c)
+		if !canAccessRuns(c, records) || (len(records) == 0 && !authz.HasAdminFlag(principal)) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + taskID})
+		}
 		ws := ""
 		for _, r := range records {
 			if r.WorkspaceID != "" {
 				ws = r.WorkspaceID
 				break
-			}
-		}
-		if ws != "" {
-			principal, _ := auth.PrincipalFrom(c)
-			if !principal.HasWorkspaceAccess(ws) {
-				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + taskID})
 			}
 		}
 
@@ -640,7 +665,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 			}
 		}
 		principal, _ := auth.PrincipalFrom(c)
-		if ws != "" && !principal.HasWorkspaceAccess(ws) {
+		if !canAccessRuns(c, records) {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + taskID})
 		}
 
@@ -691,7 +716,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 	// or SSO gateway per the existing F4 design D3.
 	apiV1 := app.Group("/admin/api", auth.RequireBearerHandler(idp), authz.RequireAdminFlag)
 	apiV1.Get("/runs", func(c fiber.Ctx) error {
-		return c.JSON(fiber.Map{"items": listRunSummaries(runs, approvalDeps)})
+		return c.JSON(fiber.Map{"items": listRunSummaries(c, runs, approvalDeps)})
 	})
 	apiV1.Get("/principals", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": []any{}}) })
 	apiV1.Post("/principals/:id/suspend", func(c fiber.Ctx) error { return c.Status(fiber.StatusNoContent).SendString("") })
@@ -719,7 +744,7 @@ func runSummaryMap(rec cluster.RunRecord) fiber.Map {
 	}
 }
 
-func listRunSummaries(runs cluster.RunStore, approvalDeps *ApprovalDeps) []fiber.Map {
+func listRunSummaries(c fiber.Ctx, runs cluster.RunStore, approvalDeps *ApprovalDeps) []fiber.Map {
 	items := []fiber.Map{}
 	store := runs
 	if approvalDeps != nil && approvalDeps.RunStore != nil {
@@ -729,7 +754,7 @@ func listRunSummaries(runs cluster.RunStore, approvalDeps *ApprovalDeps) []fiber
 		return items
 	}
 	if recs, err := store.ListAll(); err == nil {
-		for _, rec := range recs {
+		for _, rec := range accessibleRuns(c, recs) {
 			items = append(items, runSummaryMap(rec))
 		}
 	}

@@ -93,10 +93,11 @@ func TestCancelRunRoute_LiveAndTerminalAndAuthz(t *testing.T) {
 		t.Fatalf("terminal run must stay COMPLETED, got %+v", rec)
 	}
 
-	// 3. Cross-workspace run -> 404.
-	r3, _ := postCancel("run_other_ws")
-	if r3.StatusCode != http.StatusNotFound {
-		t.Fatalf("expected 404 for cross-workspace cancel, got %d", r3.StatusCode)
+	// 3. Admins control runs in every workspace; TestForeignRunLooksUnknown
+	// covers the 404 for callers without the admin flag.
+	r3, b3 := postCancel("run_other_ws")
+	if r3.StatusCode != http.StatusOK || b3["cancelled"] != true {
+		t.Fatalf("admin cross-workspace cancel: status=%d body=%v", r3.StatusCode, b3)
 	}
 
 	// 4. Unknown run -> 404.

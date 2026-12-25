@@ -561,7 +561,7 @@ func TestRegisterWorkerUtilityRoutesFallbackAndPersonaCRUD(t *testing.T) {
 		ID:         "usr_alice",
 		Kind:       auth.KindHuman,
 		Workspaces: []string{"ws_m0"},
-		Flags:      []string{"admin"},
+		Flags:      []string{"agent.admin.console"},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -18,7 +18,7 @@
 // CLI flags: --node-id, --gateway-url, --workspace-mount, --nats-url.
 
 import minimist from 'minimist';
-import { createTunnel } from './tunnel.mjs';
+import { createTunnel, takeNodeToken } from './tunnel.mjs';
 import { createNatsClient } from './nats_client.mjs';
 import { createEventBuffer } from './event_buffer.mjs';
 import { runCodingAgent } from './executors/coding_agent.mjs';
@@ -121,6 +121,9 @@ function makeUlid() {
 // sharing the prefix. env_allowlist.mjs now takes the exact names from each
 // engine's authEnv in engine_matrix.mjs, so the credential set is declared once
 // and auditable (arch §11.2.2).
+
+// Taken at startup, before anything can spawn a child process.
+const nodeToken = takeNodeToken();
 
 const argv = minimist(process.argv.slice(2), {
   string: ['gateway-url', 'node-id', 'workspace-mount', 'nats-url'],
@@ -414,6 +417,7 @@ const initPromise = (async () => {
   tunnel = createTunnel({
     url: argv['gateway-url'],
     nodeId: argv['node-id'],
+    nodeToken,
     labels: runnerLabels,
     models: initialModels,
     defaultModel: initialDefaultModel,

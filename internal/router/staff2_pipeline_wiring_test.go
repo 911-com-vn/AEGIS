@@ -113,7 +113,7 @@ func TestFollowupSteerAndDrainCompletedRun(t *testing.T) {
 	app := fiber.New()
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "iss", "aud")
 	api := NewAPIGroup(app, idp, audit.NoopLedger{})
-	RegisterSystemWiringRoutes(api, SystemWiringDeps{Followups: fq})
+	RegisterSystemWiringRoutes(api, SystemWiringDeps{Followups: fq, Runs: runs})
 
 	tok, _ := idp.Issue(auth.Principal{ID: "usr_1", Workspaces: []string{"ws_1"}})
 
@@ -327,7 +327,7 @@ func TestTunnelHooksReceiveIdentityFenceAndMetrics(t *testing.T) {
 
 	app := fiber.New()
 	reg := cluster.NewRegistry()
-	RegisterTunnelRoute(app, reg)
+	RegisterTunnelRoute(app, reg, "node-secret")
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -337,7 +337,7 @@ func TestTunnelHooksReceiveIdentityFenceAndMetrics(t *testing.T) {
 	defer func() { _ = app.Shutdown() }()
 
 	wsURL := "ws://" + ln.Addr().String() + "/aegis/v1/tunnel"
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	conn, _, err := websocket.DefaultDialer.Dial(wsURL, http.Header{"Authorization": {"Bearer node-secret"}})
 	if err != nil {
 		t.Fatalf("dial tunnel: %v", err)
 	}

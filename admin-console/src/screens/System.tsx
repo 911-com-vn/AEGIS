@@ -121,7 +121,6 @@ export default function System() {
     setPresenceState(nextState);
     try {
       await updatePresence({
-        operator_id: 'operator_admin',
         state: nextState,
         client_kind: 'admin-console',
       });

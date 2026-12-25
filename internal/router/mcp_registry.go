@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -190,17 +191,12 @@ func RegisterMCPRegistryRoutes(app *fiber.App, idp auth.IdentityProvider, reg *M
 	})
 }
 
+// callerCanManageMCP reports whether the caller may edit MCP servers and read
+// their unmasked secrets. Registered servers are injected into every agent run,
+// so this is an admin permission; no verified principal means no.
 func callerCanManageMCP(c fiber.Ctx) bool {
-	role, _ := c.Locals("principal_role").(string)
-	if role == "" {
-		return true // dev-auth / tests without explicit restricted role
-	}
-	switch strings.ToLower(role) {
-	case "admin", "owner", "operator":
-		return true
-	default:
-		return false
-	}
+	p, ok := auth.PrincipalFrom(c)
+	return ok && authz.HasAdminFlag(p)
 }
 
 func copyMCPServer(s MCPServerSpec, revealSecrets bool) MCPServerSpec {
