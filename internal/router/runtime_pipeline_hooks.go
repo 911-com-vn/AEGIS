@@ -35,6 +35,11 @@ var (
 	// is posted with busy_mode="steer" against a live run.
 	FollowupSteerHook func(ctx context.Context, runID, text, principalID string) (bool, error)
 
+	// RunCancelledHook notifies F16 work items when a run is cancelled via HTTP
+	// so stage_runs/work_items transition even if a node dropped the dispatch
+	// before emitting run.cancelled on NATS.
+	RunCancelledHook func(ctx context.Context, runID, cancelledBy string)
+
 	// TunnelOpsHooks wires tunnel registration fences and node machine metrics.
 	TunnelOpsHooks *TunnelLifecycleHooks
 )

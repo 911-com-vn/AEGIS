@@ -797,6 +797,17 @@ func main() {
 			hook:                     workItemSvc.OnGateApproval,
 		}
 
+		router.RunCancelledHook = func(ctx context.Context, runID, cancelledBy string) {
+			if workItemSvc == nil || !strings.HasPrefix(runID, "run_") {
+				return
+			}
+			hctx, hcancel := context.WithTimeout(ctx, 15*time.Second)
+			defer hcancel()
+			if err := workItemSvc.OnRunTerminal(hctx, runID, "CANCELLED", "", nil, "run_cancelled", "cancelled by "+cancelledBy); err != nil && !errors.Is(err, workitem.ErrNotFound) {
+				log.Printf("gatewayd: F16 run cancel hook %s: %v", runID, err)
+			}
+		}
+
 		// F16-F5: the NATS tap drives OnRunTerminal only for terminal run
 		// events. nats_consumer delivers the tap exclusively when the bus URL
 		// has TLS + credentials; a plaintext bus disables the tap loudly and

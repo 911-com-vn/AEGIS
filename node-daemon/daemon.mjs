@@ -1183,9 +1183,12 @@ const initPromise = (async () => {
             } else {
               // Pass the PLAN, so staging installs the hooks only when the
               // strategy that needs them is the one being run.
+              const wsMountSpec = String(argv['workspace-mount'] || '');
+              const workspaceReadOnly = wsMountSpec.endsWith(':ro');
               const claudeSync = syncClaudeStaging({
                 engine,
                 plan,
+                workspaceReadOnly,
                 log: (m) => console.log(m),
                 ...(dispatchMcp ? { extraMcpServers: { ...containerOnlyMcpServers(process.env), ...dispatchMcp } } : {}),
               });

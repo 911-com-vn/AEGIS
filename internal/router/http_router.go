@@ -535,6 +535,9 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 			WorkspaceID: rec.WorkspaceID,
 			Status:      cluster.RunCancelled,
 		})
+		if RunCancelledHook != nil {
+			RunCancelledHook(c.Context(), runID, principal.ID)
+		}
 		if ledger != nil {
 			_, _ = ledger.Append(c.Context(), audit.Event{
 				OccurredAt:  time.Now().UTC(),

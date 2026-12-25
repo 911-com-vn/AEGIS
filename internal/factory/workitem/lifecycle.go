@@ -184,14 +184,24 @@ func (s *Service) followup(ctx context.Context, id, body, replyToMessageID strin
 		stageName := wi.CurrentStage
 		var candidates []blueprint.Edge
 		if st, ok := compiled.Stages[stageName]; ok {
-			candidates = st.To
+			// Offer the current stage first (to re-run it after a block/answer),
+			// followed by its outgoing blueprint edges.
+			candidates = make([]blueprint.Edge, 0, len(st.To)+1)
+			candidates = append(candidates, blueprint.Edge{Index: 0, Target: stageName, When: "re-run " + stageName})
+			for _, e := range st.To {
+				if e.Target == stageName {
+					continue
+				}
+				e.Index = len(candidates)
+				candidates = append(candidates, e)
+			}
 		} else {
 			candidates = compiled.Start
 			if stageName == "" {
 				stageName = "followup"
 			}
 		}
-		if err := s.svcDispatchForeman(ctx, &wi, snap, stageName, compiled.Worker, PurposeFollowup, candidates, "", actorID, 1); err != nil {
+		if err := s.svcDispatchForeman(ctx, &wi, snap, stageName, compiled.Worker, PurposeFollowup, candidates, "", wi.ActiveStageRunID, actorID, 1); err != nil {
 			return Message{}, WorkItem{}, err
 		}
 		return msg, wi, nil

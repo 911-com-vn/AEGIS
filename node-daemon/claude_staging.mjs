@@ -141,13 +141,28 @@ export function syncClaudeStaging(opts = {}) {
 
   // Deployment-supplied container-only servers (never hard-coded in core code).
   const extra = opts.extraMcpServers ?? containerOnlyMcpServers(env);
+  const workspaceReadOnly = Boolean(opts.workspaceReadOnly);
+  const allowCodegraphRw = env.AEGIS_CODEGRAPH_RO_MOUNT === 'rw';
+  const filterReadOnly = (src) => {
+    if (!workspaceReadOnly || allowCodegraphRw || !src || typeof src !== 'object') return src || {};
+    const out = {};
+    for (const [k, v] of Object.entries(src)) {
+      const cmd = String(v?.command ?? '').toLowerCase();
+      if (k.toLowerCase() === 'codegraph' || cmd.endsWith('codegraph') || cmd.endsWith('codegraph.cmd')) {
+        log('aegis-node: skipping codegraph MCP in :ro workspace (avoids EROFS on .codegraph/writer.pid; set AEGIS_CODEGRAPH_RO_MOUNT=rw to opt in)');
+        continue;
+      }
+      out[k] = v;
+    }
+    return out;
+  };
 
   // 1. .claude.json — copy host doc, then containerize its MCP command paths.
   let mcpSource = {};
   if (existsSync(claudeJsonPath)) {
     const doc = JSON.parse(readFileSync(claudeJsonPath, 'utf8'));
     mcpSource = doc.mcpServers || {};
-    doc.mcpServers = mergedMcpServers(mcpSource, extra);
+    doc.mcpServers = filterReadOnly(mergedMcpServers(mcpSource, extra));
     writeAtomicJson(join(stage, 'claude.json'), doc, { mode: 0o644 });
   }
 
@@ -163,13 +178,14 @@ export function syncClaudeStaging(opts = {}) {
     ? JSON.parse(readFileSync(settingsPath, 'utf8'))
     : {};
   const hasOwnAttribution = 'attribution' in hostSettings || 'includeCoAuthoredBy' in hostSettings;
+  const stagedMcp = filterReadOnly(mergedMcpServers(mcpSource, extra));
   let staged = {
     // OpenBot-inspired headless defaults (never override explicit user settings).
     disableRemoteControl: true,
     switchModelsOnFlag: false,
     ...(hasOwnAttribution ? {} : { attribution: { commit: '', pr: '' } }),
     ...hostSettings,
-    mcpServers: mergedMcpServers(mcpSource, extra),
+    mcpServers: stagedMcp,
   };
   // The hook strategy is delivered through this file and nowhere else: without
   // the merge below, "strategy: hook" is a declaration the runtime ignores.
@@ -185,7 +201,6 @@ export function syncClaudeStaging(opts = {}) {
     `${stage}/settings.json:/home/agent/.claude/settings.json:ro`,
   ].join('|'), { platform: env.AEGIS_DOCKER_PLATFORM || process.platform });
 
-  const stagedMcp = mergedMcpServers(mcpSource, extra);
   const npxWarnings = Object.entries(stagedMcp)
     .filter(([, cfg]) => isNpxCommand(cfg))
     .map(([name]) => name);
