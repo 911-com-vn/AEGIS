@@ -808,10 +808,11 @@ const initPromise = (async () => {
         // as the host/API paths do, would report a killed container as success.
         let sawStopTurn = false;
         let sawDelta = false;
+        const runProfile = d.profile || process.env.AEGIS_PROFILE || '';
         const maxToolCallsRaw = Number(process.env.AEGIS_MAX_TOOL_CALLS);
         const maxToolCalls = Number.isFinite(maxToolCallsRaw) && maxToolCallsRaw > 0
           ? maxToolCallsRaw
-          : (toolProfile === 'readonly' ? 40 : 0);
+          : (runProfile === 'readonly' ? 40 : 0);
         const containerLoopGuard = createLoopGuard({ maxToolFailures: 5, maxRepeatedSteps: 8, cycleLen: 3 });
         let containerToolCalls = 0;
         let loopGuardTripped = false;
