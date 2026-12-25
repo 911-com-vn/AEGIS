@@ -76,7 +76,7 @@ import {
 } from './container.mjs';
 import { streamWrapperEvents, watchChild, parseClaudeStreamLine } from './interceptors/wrapper.mjs';
 import { createRunCancelRegistry } from './run_cancel.mjs';
-import { killProcessGroup } from './executors/acp_flavors.mjs';
+import { createLoopGuard, killProcessGroup } from './executors/acp_flavors.mjs';
 import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './run_recovery.mjs';
 import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { syncCodexStaging } from './codex_staging.mjs';
@@ -808,13 +808,35 @@ const initPromise = (async () => {
         // as the host/API paths do, would report a killed container as success.
         let sawStopTurn = false;
         let sawDelta = false;
+        const maxToolCallsRaw = Number(process.env.AEGIS_MAX_TOOL_CALLS);
+        const maxToolCalls = Number.isFinite(maxToolCallsRaw) && maxToolCallsRaw > 0
+          ? maxToolCallsRaw
+          : (toolProfile === 'readonly' ? 40 : 0);
+        const containerLoopGuard = createLoopGuard({ maxToolFailures: 5, maxRepeatedSteps: 8, cycleLen: 3 });
+        let containerToolCalls = 0;
+        let loopGuardTripped = false;
         const onAgentStreamEvent = (e) => {
           if (e.kind === 'raw_stdout' && engine === 'claude' && typeof e.line === 'string') {
             const parsed = parseClaudeStreamLine(e.line);
             if (parsed !== null) {
               for (const item of parsed) {
                 if (item.kind === 'tool_use') {
+                  containerToolCalls += 1;
+                  const inputStr = String(item.input ?? '');
                   emitEnv('run.tool.invoked', { engine, tool: item.tool, input: item.input });
+                  if (!loopGuardTripped) {
+                    const lg = containerLoopGuard.recordTool({ key: `${item.tool}:${inputStr.slice(0, 160)}` });
+                    const overBudget = maxToolCalls > 0 && containerToolCalls > maxToolCalls;
+                    if (lg.tripped || overBudget) {
+                      loopGuardTripped = true;
+                      const reason = lg.tripped
+                        ? lg.reason
+                        : `tool call budget exceeded (${containerToolCalls} > ${maxToolCalls})`;
+                      console.warn(`aegis-node: loop guard tripped for ${run_id}: ${reason}`);
+                      emitEnv('run.note', { kind: 'loop_guard', engine, detail: reason, tool_calls: containerToolCalls });
+                      runCancels.cancel(run_id);
+                    }
+                  }
                 } else if (item.kind === 'delta') {
                   sawDelta = true;
                   emitEnv('run.output.delta', { engine, text: item.text });
