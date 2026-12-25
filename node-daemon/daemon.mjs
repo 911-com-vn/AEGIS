@@ -1116,10 +1116,18 @@ const initPromise = (async () => {
             const effectiveToolArgs = engine === 'claude'
               ? ['--output-format', 'stream-json', '--verbose', ...toolPlan.args]
               : toolPlan.args;
+            // Claude CLI `--resume` requires an RFC 4122 UUID of an existing
+            // Claude session; synthetic AEGIS session keys (`sess_*` from F17
+            // WorkItem dispatch) fail immediately on turn 0 if passed to --resume.
+            const isClaudeUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const containerSessionId =
+              engine === 'claude' && d.session_id && !isClaudeUuid.test(String(d.session_id))
+                ? ''
+                : (d.session_id || '');
             const baseEnv = {
               AEGIS_ENGINE: engine,
               AEGIS_PROMPT: prompt,
-              AEGIS_SESSION_ID: d.session_id || '',
+              AEGIS_SESSION_ID: containerSessionId,
               ...(effectiveToolArgs.length ? { AEGIS_TOOL_ARGS: JSON.stringify(effectiveToolArgs) } : {}),
               // F17 §8.1: per-run selectors; empty means engine default.
               ...(model ? { AEGIS_MODEL: model } : {}),

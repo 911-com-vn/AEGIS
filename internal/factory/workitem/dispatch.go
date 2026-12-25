@@ -197,6 +197,18 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 	if err := s.cfg.Store.CreateStageRun(ctx, sr); err != nil {
 		return nil, "dispatch_failed", err
 	}
+	if s.cfg.RunRecorder != nil {
+		preview := strings.TrimSpace(fmt.Sprintf("[%s] %s", stageName, wi.Title))
+		if len(preview) > 140 {
+			preview = preview[:140]
+		}
+		s.cfg.RunRecorder(sr.RunID, wi.BudgetTaskID, wi.WorkspaceID, sr.Lane, preview)
+	}
+	if linker, ok := s.cfg.Resolver.(interface {
+		LinkStageRun(ctx context.Context, runID, stageRunID string) error
+	}); ok {
+		_ = linker.LinkStageRun(ctx, sr.RunID, sr.ID)
+	}
 	DefaultOrchestrationTracker.Record(wi.ID, sr.ID, "running", now)
 	wi.ActiveStageRunID = sr.ID
 	wi.CurrentStage = stageName

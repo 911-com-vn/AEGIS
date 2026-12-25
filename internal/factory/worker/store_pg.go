@@ -294,7 +294,7 @@ func (s *PostgresStore) CreateInvocation(ctx context.Context, inv WorkerInvocati
 			run_id, task_id, state, engine, model, reasoning_level, profile, isolation,
 			workload_jti, router, router_decision, prompt_sha256, prompt_tokens_est,
 			skill_names, budget_cap_tenths, error_code, error, started_at, finished_at
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
+		) VALUES ($1,$2,(SELECT id FROM stage_runs WHERE id = $3::text),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)
 		RETURNING `+invocationCols,
 		inv.ID, inv.WorkItemID, nullableStr(inv.StageRunID), inv.WorkerSnapshotID, inv.WorkerName,
 		nullableStr(inv.Stage), inv.Attempt, inv.RunID, inv.TaskID, inv.State, inv.Engine,
@@ -304,6 +304,22 @@ func (s *PostgresStore) CreateInvocation(ctx context.Context, inv WorkerInvocati
 		nullableStr(inv.ErrorCode), nullableStr(inv.Error), inv.StartedAt, inv.FinishedAt,
 	)
 	return scanInvocation(row)
+}
+
+// LinkInvocationStageRun attaches stage_run_id to a worker_invocations row
+// once the corresponding stage_runs row has been inserted (CreateInvocation
+// runs during Prepare before CreateStageRun persists stage_runs).
+func (s *PostgresStore) LinkInvocationStageRun(ctx context.Context, runID, stageRunID string) error {
+	if s.pool == nil || strings.TrimSpace(runID) == "" || strings.TrimSpace(stageRunID) == "" {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE worker_invocations
+		SET stage_run_id = $2
+		WHERE run_id = $1 AND stage_run_id IS NULL`,
+		runID, stageRunID,
+	)
+	return err
 }
 
 // GetInvocation loads a worker invocation by its unique run_id.

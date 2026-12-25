@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -297,7 +298,7 @@ func (c *NatsConsumer) recordAndFoldStatus(runID, typ string) string {
 	switch typ {
 	case "queued":
 		evName = "queued"
-	case "started", "stdout", "turn":
+	case "started", "stdout", "turn", "auth_probe", "tool.invoked", "note", "turn_event", "output.delta", "output.chunk":
 		evName = "started"
 	case "completed", "finished":
 		evName = "completed"
@@ -371,7 +372,12 @@ func StartNatsConsumer(url string, hub *stream.Hub, runStore cluster.RunStore, o
 		var reason string
 		trusted, reason = IsTrustedNatsBus(url)
 		if !trusted {
-			log.Printf("nats_consumer: F16 run-event tap DISABLED — NATS bus is untrusted (%s); require tls:// with credentials", reason)
+			if os.Getenv("AEGIS_DEV_AUTH") == "1" && os.Getenv("AEGIS_DEV_ALLOW_PLAINTEXT_TAP") == "1" {
+				trusted = true
+				log.Printf("nats_consumer: AEGIS_DEV_ALLOW_PLAINTEXT_TAP=1 — enabling F16 run-event tap on plaintext NATS (dev only; do NOT use in production)")
+			} else {
+				log.Printf("nats_consumer: F16 run-event tap DISABLED — NATS bus is untrusted (%s); require tls:// with credentials", reason)
+			}
 		} else {
 			log.Printf("nats_consumer: F16 run-event tap enabled (TLS + credentials present in NATS URL)")
 		}

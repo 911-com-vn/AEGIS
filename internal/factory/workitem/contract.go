@@ -89,6 +89,7 @@ type Config struct {
 	Ledger         AuditAppender
 	Resolver       WorkerResolver
 	ReplySink      ReplySink
+	RunRecorder    func(runID, taskID, workspaceID, lane, promptPreview string)
 	GateTTLSeconds int64         // default 86400 (AEGIS_GATE_TTL_SECONDS)
 	StageTimeout   time.Duration // default 2h (AEGIS_STAGE_TIMEOUT)
 	Now            func() time.Time

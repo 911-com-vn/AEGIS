@@ -690,6 +690,22 @@ func main() {
 			Ledger:         auditLedger,
 			Resolver:       workerSvc,
 			ReplySink:      nil, // F19 reply sink seam
+			RunRecorder: func(runID, taskID, workspaceID, lane, promptPreview string) {
+				if runStore == nil || runID == "" {
+					return
+				}
+				now := time.Now().UTC()
+				runStore.SetRecord(cluster.RunRecord{
+					RunID:         runID,
+					TaskID:        taskID,
+					WorkspaceID:   workspaceID,
+					Status:        cluster.RunQueued,
+					Lane:          lane,
+					PromptPreview: promptPreview,
+					CreatedAt:     now,
+					UpdatedAt:     now,
+				})
+			},
 			GateTTLSeconds: gateTTL,
 			StageTimeout:   stageTimeout,
 		})

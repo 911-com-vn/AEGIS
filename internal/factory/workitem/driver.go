@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -127,7 +128,8 @@ func (s *Service) svcEnterTarget(ctx context.Context, wi *WorkItem, c *blueprint
 	_, failReason, err := s.svcDispatch(ctx, wi, snap, st.Name, st, KindStage, "", st.Worker, actorID, 1)
 	if err != nil {
 		if failReason == "dispatch_failed" {
-			return s.svcTransition(ctx, wi, "", StateBlocked, "dispatch_failed", st.Name, decisionID, "system", actorID, nil)
+			log.Printf("workitem: dispatch_failed wi=%s stage=%s worker=%s: %v", wi.ID, st.Name, st.Worker, err)
+			return s.svcTransition(ctx, wi, "", StateBlocked, "dispatch_failed", st.Name, decisionID, "system", actorID, map[string]any{"error": err.Error()})
 		}
 		return err
 	}
@@ -262,6 +264,7 @@ func (s *Service) svcOpenGate(ctx context.Context, wi *WorkItem, sr *StageRun, g
 		a := capability.Approval{
 			ID: aprID, TaskID: "wi:" + wi.ID, RunID: "", PrincipalID: "system:foreman",
 			WorkspaceID: wi.WorkspaceID, Action: "factory.gate", RiskClass: capability.RiskWriteShared,
+			State: capability.ApprovalPending,
 			ExpiresAt: s.cfg.Now().Add(time.Duration(ttl) * time.Second), CreatedAt: s.cfg.Now(),
 			Payload: map[string]any{
 				"work_item_id": wi.ID, "stage": sr.Stage, "gate_id": gateID,
@@ -270,7 +273,8 @@ func (s *Service) svcOpenGate(ctx context.Context, wi *WorkItem, sr *StageRun, g
 			},
 		}
 		if err := s.cfg.Approvals.Create(ctx, a); err != nil {
-			return s.svcTransition(ctx, wi, "", StateBlocked, "gate_open_failed", sr.Stage, evidenceID, "system", actorID, nil)
+			log.Printf("workitem: gate_open_failed wi=%s stage=%s gate=%s: %v", wi.ID, sr.Stage, g.Name, err)
+			return s.svcTransition(ctx, wi, "", StateBlocked, "gate_open_failed", sr.Stage, evidenceID, "system", actorID, map[string]any{"error": err.Error()})
 		}
 		approvalID = aprID
 	}
@@ -371,7 +375,8 @@ func (s *Service) svcDispatchForeman(ctx context.Context, wi *WorkItem, snap def
 	_, reason, err := s.svcDispatch(ctx, wi, snap, stageName, spec, KindForemanTurn, storedPurpose, foreman, actorID, attempt)
 	if err != nil {
 		if reason == "dispatch_failed" {
-			return s.svcTransition(ctx, wi, "", StateBlocked, "dispatch_failed", stageName, "", "system", actorID, nil)
+			log.Printf("workitem: dispatch_failed foreman wi=%s stage=%s worker=%s: %v", wi.ID, stageName, foreman, err)
+			return s.svcTransition(ctx, wi, "", StateBlocked, "dispatch_failed", stageName, "", "system", actorID, map[string]any{"error": err.Error()})
 		}
 		return err
 	}

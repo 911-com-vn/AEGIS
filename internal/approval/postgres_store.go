@@ -85,12 +85,16 @@ func (s *PostgresApprovalStore) Create(ctx context.Context, a capability.Approva
 	if createdAt.IsZero() {
 		createdAt = time.Now()
 	}
+	state := a.State
+	if state == "" {
+		state = capability.ApprovalPending
+	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO approvals (approval_id, task_id, run_id, principal_id, workspace_id,
 		                       action, risk_class, payload, state, expires_at, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 		a.ID, nullIfEmpty(a.TaskID), nullIfEmpty(a.RunID), a.PrincipalID, a.WorkspaceID,
-		a.Action, string(a.RiskClass), payload, string(a.State), expiresAt, createdAt)
+		a.Action, string(a.RiskClass), payload, string(state), expiresAt, createdAt)
 	if err != nil {
 		return fmt.Errorf("approval/pg: create %s: %w", a.ID, err)
 	}
