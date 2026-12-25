@@ -23,11 +23,11 @@
 | Phase | Tên | Spec | Spec-Rev | Impl-Rev | Impl | Test | Migration | Ước lượng | Phụ thuộc |
 |---|---|---|---|---|---|---|---|---|---|
 | **F15** | Factory Definition as Code | [F15](./2026-12-21-aegis-f15-factory-definition-design.md) | `2026-12-21` | `2026-12-22` | ✅ | ✅ | `0016_factories.sql` | ~8 người-ngày (13 task) | — |
-| **F16** | Work Item + Blueprint runtime + Foreman + Gates | [F16](./2026-12-21-aegis-f16-work-item-blueprint-design.md) | `2026-12-25.1` | `2026-12-25.1` | ✅ `v1 + Δ1–Δ5` | ✅ | `0017`, `0028` | ~9.75 ngày (10 task) | F15 |
+| **F16** | Work Item + Blueprint runtime + Foreman + Gates | [F16](./2026-12-21-aegis-f16-work-item-blueprint-design.md) | `2026-12-25.2` | `2026-12-25.2` | ✅ `v1 + Δ1–Δ6` | ✅ | `0017`, `0028` | ~9.75 ngày (10 task) | F15 |
 | **F17** | Workers + Skills + Model Router | [F17](./2026-12-21-aegis-f17-workers-skills-router-design.md) | `2026-12-25.1` | `2026-12-25.1` | ✅ `v1 + Δ1–Δ26` | ✅ | `0018, 0022, 0024–0027` | Hoàn tất toàn bộ **530/530** mục OpenBot + Orca + `F17-Δ3` ACP `onPermission` | F15, F16 |
 | **F18** | Scorers + Benchmarks | [F18](./2026-12-21-aegis-f18-scorers-benchmarks-design.md) | `2026-12-25` | `2026-12-25` | ✅ | ✅ | `0019_scorers_benchmarks.sql` | ~12–13 ngày (9 task) | F16, F17 |
 | **F19** | Integrations + Event automations + Factory endpoints/MCP | [F19](./2026-12-21-aegis-f19-integrations-automations-design.md) | `2026-12-25` | `2026-12-25` | ✅ `v1 + Δ1…Δ3` | ✅ | `0020` *(shipped)* + `0022` | v1 xong + ~2.5d Δ | F16 |
-| **F20** | Self-improvement + Metrics + Artifacts | [F20](./2026-12-21-aegis-f20-self-improvement-metrics-design.md) | `2026-12-25` | `2026-12-25` | ✅ `v1 + Δ1, Δ2` | ✅ | `0021` *(shipped)* + `0022` | v1 xong + ~2d Δ | F18, F19 |
+| **F20** | Self-improvement + Metrics + Artifacts | [F20](./2026-12-21-aegis-f20-self-improvement-metrics-design.md) | `2026-12-26` | `2026-12-26` | ✅ `v1 + Δ1–Δ3` | ✅ | `0021` *(shipped)* + `0022` | v1 xong + ~2d Δ | F18, F19 |
 | **F21** | Workspace Business Systems, Workflow DX & Security Scan *(Zite-inspired)* | [F21](./2026-12-23-aegis-f21-workspace-apps-workflows-design.md) | `2026-12-23.2` | `2026-12-23.2` | ✅ | ✅ | `0023_workspace_apps_workflows.sql` | ~16–18 ngày (8 task) | F15–F20 + `0022` |
 
 ## 1.5. Spec Delta Queue (Post-v1 Addenda — Điểm vào cho AI Coding)

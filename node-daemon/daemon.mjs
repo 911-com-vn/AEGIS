@@ -81,6 +81,7 @@ import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './ru
 import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { syncCodexStaging } from './codex_staging.mjs';
 import { formatAcpMcpServers } from './mcp_adapter.mjs';
+import { prepareWorkspace } from './executors/workitem_workspace.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
 import { buildSafeChildEnv, pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
@@ -588,7 +589,9 @@ const initPromise = (async () => {
         // F20 self-improvement runs: render the follow-up prompt from claimed
         // failures + guidance (data only, escaped). No apply/merge path exists.
         const contextKind = d.context?.kind || '';
-        const basePrompt = contextKind === 'self_improvement'
+        // The gateway sends the rendered prompt, evidence included; rebuild it
+        // only for a dispatch that carries the parts instead.
+        const basePrompt = contextKind === 'self_improvement' && !d.prompt
           ? buildSelfImprovePrompt({
               failures: d.context.failures || [],
               guidance: d.context.guidance || '',
@@ -968,6 +971,24 @@ const initPromise = (async () => {
           console.warn(`aegis-node: ${msg} (run ${run_id})`);
           return;
         }
+        // A factory run works in its own checkout of the repository.
+        const workspaceSpec = d.context?.workspace;
+        const checkout = engine === 'mock' ? null : await prepareWorkspace({
+          mount: argv['workspace-mount'],
+          spec: workspaceSpec,
+          baseDir: process.env.AEGIS_WORKITEM_DIR,
+        });
+        if (checkout?.error) {
+          emitEnv('failed', { status: 'FAILED', error: checkout.error });
+          console.warn(`aegis-node: ${checkout.error} (run ${run_id})`);
+          return;
+        }
+        if (checkout?.note) emitEnv('run.note', { kind: 'workspace', detail: checkout.note });
+        const setupCommands = checkout?.dir ? (workspaceSpec.setup_commands ?? []) : [];
+        if (setupCommands.length && !runsInContainer(engine)) {
+          emitEnv('run.note', { kind: 'workspace', detail: `setupCommands skipped: engine ${engine} runs on the host` });
+        }
+        const runCwd = checkout?.dir && !d.context?.cwd ? checkout.dir : requestedCwd;
         // Last point before anything is started for this run.
         if (runCancel.cancelled) {
           emitEnv('cancelled');
@@ -1037,7 +1058,7 @@ const initPromise = (async () => {
               runTmp.cleanup();
             }
           }, {
-            cwd: requestedCwd,
+            cwd: runCwd,
             sessionId: d.session_id || undefined,
             preset: acpPreset || undefined,
             flavor: acpFlavor || undefined,
@@ -1126,7 +1147,7 @@ const initPromise = (async () => {
               runTmp.cleanup();
             }
           }, {
-            cwd: requestedCwd,
+            cwd: runCwd,
             sessionId: d.session_id,
             toolArgs: toolPlan.args,
             model, reasoningLevel,
@@ -1236,6 +1257,9 @@ const initPromise = (async () => {
               ...(model ? { AEGIS_MODEL: model } : {}),
               ...(reasoningLevel ? { AEGIS_REASONING_LEVEL: reasoningLevel } : {}),
               ...(practiceDBURL ? { AEGIS_PRACTICE_DB_URL: practiceDBURL } : {}),
+              // The clone belongs to the node's user, not the container's.
+              ...(checkout?.dir ? { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*' } : {}),
+              ...(setupCommands.length ? { AEGIS_SETUP_COMMANDS: JSON.stringify(setupCommands) } : {}),
               // Hook-originated events (hook strategy) are written to a
               // per-attempt JSONL feed inside the sessions volume, which the
               // daemon tails on the host side (see runAttempt below).
@@ -1252,7 +1276,7 @@ const initPromise = (async () => {
             let claimed = null;
             let hookTail = null;
             try {
-              claimed = isolation === 'container' && warmPool ? await warmPool.claim() : null;
+              claimed = isolation === 'container' && warmPool && !checkout?.dir ? await warmPool.claim() : null;
               let child;
               if (claimed) {
                 child = await spawnContainer(buildSandboxExecArgs({ name: claimed.name, env: agentEnv }));
@@ -1263,7 +1287,7 @@ const initPromise = (async () => {
                 const agentArgs = buildAgentRunArgs({
                   name: `aegis-${run_id}-a${attempt}`,
                   image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0',
-                  workspaceMount: argv['workspace-mount'],
+                  workspaceMount: checkout?.mount ?? argv['workspace-mount'],
                   agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
                   claudeConfigMount,
                   network: 'bridge',

@@ -139,7 +139,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Yêu cầu | Trạng thái | Ghi chú |
 |---|---|---|
 | F15: Định nghĩa factory có phiên bản, bất biến | ✅ | `imports` / `extends` chưa hỗ trợ |
-| F16: Work item đi qua các bước và cổng duyệt | 🟡 | Rẽ nhánh, cổng có `when`, nhóm lồng nhau và từ chối duyệt đã sửa, đã chạy trọn vòng với agent giả. Bước lỗi được chạy lại tối đa 2 lần, quá giờ thì agent bị dừng. Cổng khai trên chính một nhóm bước vẫn bị bỏ qua; chưa thử với agent thật; xem [kế hoạch sửa](superpowers/plans/2026-12-25-aegis-factory-remediation.md) |
+| F16: Work item đi qua các bước và cổng duyệt | 🟡 | Rẽ nhánh, cổng có `when`, nhóm lồng nhau và từ chối duyệt đã sửa, đã chạy trọn vòng với agent giả. Bước lỗi được chạy lại tối đa 2 lần, quá giờ thì agent bị dừng. Mỗi work item làm trên bản clone riêng của repo đã có trên node; `networkPolicy` chưa được áp dụng. Cổng khai trên chính một nhóm bước vẫn bị bỏ qua; chưa thử với agent thật; xem [kế hoạch sửa](superpowers/plans/2026-12-25-aegis-factory-remediation.md) |
 | F17: Worker theo vai trò, chọn model theo bậc | 🟡 | Run mặc định đã tới được node; bậc `gvisor`/`microvm` cần node khai báo nhãn tương ứng. Chưa kiểm chứng việc chọn model theo bậc |
 | F18: Chấm điểm tự động và thủ công, LLM judge | ✅ | Run kết thúc thì tự chấm. Cần cấu hình `AEGIS_EVAL_JUDGE_ROUTES`; chưa thử judge thật |
 | F18: Benchmark | 🟡 | Mỗi lần thử là một work item, judge chấm theo `successCriteria`. Chưa checkout `startingRepoRefs`; chỉ đổi được model giữa các cấu hình |
@@ -149,7 +149,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | F20: Hạn mức chi tiêu theo thành viên | 🟡 | Chặn run của factory khi chạm trần. Chỉ tính run có báo chi phí; việc từ webhook/cron tính chung cho người dùng hệ thống |
 | F20: Số liệu factory | ✅ | |
 | F20: Lưu artifact | 🟡 | Chỉ lưu trên đĩa gateway, chưa có S3 |
-| F20: Tự cải tiến | 🟡 | Khởi chạy được run cải tiến, nhưng kết quả không được xử lý thành đề xuất |
+| F20: Tự cải tiến | 🟡 | Bấm Run now thì kết quả thành đề xuất chờ admin duyệt, đã chạy trọn vòng với agent giả. Chưa có tick tự động, regression gate, mở PR thật |
 
 ### 4.7. Ứng dụng workspace (F21)
 

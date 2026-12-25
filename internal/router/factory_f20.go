@@ -17,6 +17,7 @@ import (
 
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/factory/artifact"
 	"github.com/aegis/aegis/internal/factory/definition"
@@ -893,10 +894,15 @@ func F20ApprovalGuard(ctx context.Context, deps F20Deps, p auth.Principal, a cap
 		return f20ApprovalConflict("approval_binding_invalid", "proposal is not awaiting review")
 	}
 	if deps.Reviewers == nil {
+		// No member directory to build a pool from: whatever the reviewer type,
+		// only an admin who belongs to the workspace may decide.
+		if authz.HasAdminFlag(p) && p.HasWorkspaceAccess(pv.WorkspaceID) {
+			return nil
+		}
 		return &DecisionAuthError{
 			StatusCode: http.StatusForbidden,
 			Code:       "reviewer_not_eligible",
-			Message:    "reviewer directory unavailable",
+			Message:    "only a workspace admin may review this proposal",
 		}
 	}
 	members, err := deps.Reviewers.ReviewerPool(ctx, pv.WorkspaceID, pv.ReviewerType, nil)

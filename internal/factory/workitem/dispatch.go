@@ -179,6 +179,10 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 		"model": prepared.Model, "profile": prepared.Profile,
 		"worker_invocation_id": prepared.WorkerInvocationID,
 	}
+	tree, _ := definition.Parse(snap.Files)
+	if workspace := svcWorkspace(*wi, tree, worker); workspace != nil {
+		taskCtx["workspace"] = workspace
+	}
 	var resolvedMCP map[string]any
 	if s.cfg.MCPResolver != nil {
 		resolvedMCP = s.cfg.MCPResolver(ctx, prepared.Engine, worker, prepared.MCPServers)

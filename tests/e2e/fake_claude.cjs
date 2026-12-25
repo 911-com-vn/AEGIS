@@ -17,7 +17,15 @@ if (/^Implement the flaky part\.$/m.test(prompt)) {
 }
 
 let reply;
-if (/^You are the foreman for work item/m.test(prompt)) {
+if (/^# Self-improvement task/.test(prompt)) {
+  // Only answers usefully when it was shown the evidence and the worker file.
+  const seen = prompt.includes('scorer `strict`') && prompt.includes('--- workers/impl/worker.md');
+  reply = seen ? fence('aegis-improvement', {
+    title: 'Check the tests first', summary_md: 'Tell the worker to run them.',
+    files_changed: ['workers/impl/worker.md'], harness_components_changed: ['prompt'],
+    diff_patch: '--- a/workers/impl/worker.md\n+++ b/workers/impl/worker.md\n@@\n+Run the tests.\n',
+  }) : 'I was not shown the failures.';
+} else if (/^You are the foreman for work item/m.test(prompt)) {
   if (/^Purpose: gate_when/m.test(prompt)) {
     reply = fence('aegis-decision', { action: 'gate_open' });
   } else {
@@ -30,6 +38,10 @@ if (/^You are the foreman for work item/m.test(prompt)) {
   }
 } else {
   const stage = (prompt.match(/^(?:Write|Implement|Review|Code|Test) [^\n]*\.$/m) || [])[0] ?? 'unknown';
+  // A repository holding TRACE records which stages worked in it.
+  const fs = require('node:fs');
+  const dir = process.env.AEGIS_WORKDIR || '.';
+  if (fs.existsSync(`${dir}/TRACE`)) fs.appendFileSync(`${dir}/stages.log`, `${stage}\n`);
   reply = fence('aegis-output', { summary: `did: ${stage}`, outputs: {} });
 }
 
