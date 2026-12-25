@@ -720,13 +720,6 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		RegisterApprovalRoutesWithDeps(api, approvalDeps.Store, approvalDeps.Idem, approvalDeps.Notifier, approvalDeps.Routing, ledger)
 	}
 
-	// F5: webhook receiver (POST /api/v1/webhooks/approvals) for external
-	// deciders — HMAC verify + Idempotency-Key cache + dispatch to the
-	// approval state machine. Nil-tolerant.
-	if approvalDeps != nil && approvalDeps.WebhookVerifier != nil {
-		approval.RegisterWebhookReceiver(app, approvalDeps.WebhookVerifier, approvalDeps.Idem, ledger, approvalDeps.WebhookDispatch)
-	}
-
 	// F5b: Admin Console SPA. The P0-C2 fix changed the auth gate
 	// to require a verified principal (HMAC + agent.admin.console
 	// claim). The P2-F5b fix splits the gate so the SPA entry point
@@ -881,8 +874,6 @@ type ApprovalDeps struct {
 	// Webhook receiver: when configured, also mounts
 	// POST /api/v1/webhooks/approvals. Verifier required; Dispatch/Idem
 	// optional.
-	WebhookVerifier *approval.WebhookVerifier
-	WebhookDispatch func(ctx context.Context, body []byte) error
 
 	// Codegraph (F12 D2): optional codebase-graph provider. When set, the
 	// Step-0 grounding block appends a "Sources:" section with precise

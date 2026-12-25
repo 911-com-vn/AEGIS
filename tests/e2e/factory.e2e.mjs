@@ -78,6 +78,10 @@ async function api(method, path, body) {
 }
 
 const judged = [];
+const DECIDER_KEY = 'e2e-decider-key-not-a-real-secret';
+const notices = [];
+let external;
+
 // Stand-in for api.github.com: records the comments the gateway posts.
 const comments = [];
 let github;
@@ -157,7 +161,25 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
 
   const gatewayBin = join(work, 'gatewayd');
   execFileSync('go', ['build', '-o', gatewayBin, './cmd/gatewayd'], { cwd: root, stdio: 'inherit' });
+  // F5-Δ1: a system outside AEGIS that is told about gates and decides them.
+  external = createHttpServer((req, res) => {
+    let data = '';
+    req.on('data', (c) => { data += c; });
+    req.on('end', () => { notices.push(JSON.parse(data)); res.writeHead(200).end('{}'); });
+  });
+  await new Promise((r) => external.listen(0, '127.0.0.1', r));
+  writeFileSync(join(work, 'routing.yaml'), `routes:
+  - workspace_id: ws_default
+    webhook_url: http://127.0.0.1:${external.address().port}/
+    external_deciders:
+      - id: e2e
+        secret_env: AEGIS_E2E_DECIDER_KEY
+        actions: [factory.gate]
+        decisions: [approve, deny]
+`);
   start('gateway', gatewayBin, [], {
+    AEGIS_ROUTING_CONFIG: join(work, 'routing.yaml'),
+    AEGIS_E2E_DECIDER_KEY: DECIDER_KEY,
     AEGIS_DEV_AUTH: '1',
     AEGIS_PG_DSN: dsn.href,
     AEGIS_REDIS_ADDR: `127.0.0.1:${redisPort}`,
@@ -197,6 +219,7 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
 after(() => {
   judge?.close();
   github?.close();
+  external?.close();
   for (const c of children.reverse()) {
     try { process.kill(-c.pid, 'SIGKILL'); } catch { /* already gone */ }
   }
@@ -583,4 +606,37 @@ Always refuse this.
   assert.match(JSON.stringify(proposal), /Check the tests first/);
   const approvals = await api('GET', '/api/v1/approvals');
   assert.ok(JSON.stringify(approvals).includes(proposal.approval_id), 'the proposal is in the approval queue');
+});
+
+async function decideFromOutside(approvalID, decision, reason) {
+  const body = JSON.stringify({ approval_id: approvalID, decision, reason });
+  const ts = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac('sha256', DECIDER_KEY).update(`in.v1\ne2e\n${ts}\n${body}`).digest('hex');
+  const res = await fetch(`${GATEWAY}/api/v1/webhooks/approvals/e2e`, {
+    method: 'POST', headers: { 'X-AEGIS-Timestamp': ts, 'X-AEGIS-Signature': `v1=${signature}` }, body,
+  });
+  return res.status;
+}
+
+test('a gate is announced outside and decided by a signed webhook', { timeout: 120_000 }, async () => {
+  const factoryID = await createFactory(spec + `      gates:
+        sign_off:
+          prompt: Approve the specification?
+          outputs: approved, changes_requested
+      to: end
+`);
+  const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Ship it', body: 'Build it.', budget_usd: 5 });
+  const id = created.id ?? created.work_item?.id;
+  const gates = () => notices.filter((n) => n.event === 'approval.pending' && n.work_item_id === id);
+
+  const first = (await waitFor('the gate notice', async () => gates()[0])).approval_id;
+  assert.equal(await decideFromOutside(first, 'deny', 'add the rollback plan'), 200);
+  const second = (await waitFor('the gate after the rework', async () => gates()[1])).approval_id;
+  assert.notEqual(second, first);
+  assert.equal(await decideFromOutside(second, 'approve', 'fine'), 200);
+  await waitFor('the work item to finish', async () => {
+    const got = await api('GET', `/api/v1/work-items/${id}`);
+    return (got.work_item ?? got).state === 'done';
+  }, 60_000);
+  assert.equal(await decideFromOutside(second, 'deny', 'too late'), 409);
 });

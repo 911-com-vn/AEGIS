@@ -6,3 +6,11 @@ routes:
   - workspace_id: ws_default
     approvers: [usr_default_approver]
     on_call: usr_oncall
+    # External systems allowed to decide approvals over the signed webhook
+    # POST /api/v1/webhooks/approvals/<id>. None by default. See
+    # docs/superpowers/specs/2026-12-26-aegis-approval-webhook-design.md.
+    # external_deciders:
+    #   - id: pagerduty
+    #     secret_env: AEGIS_DECIDER_PAGERDUTY   # at least 32 bytes
+    #     actions: [factory.gate]
+    #     decisions: [deny]                     # default; add approve if wanted

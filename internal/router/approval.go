@@ -154,36 +154,8 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 		default:
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "decision must be approve|deny"})
 		}
-		// Audit BEFORE persisting, and fail closed — same contract as the F5
-		// variant below. See that block for the full rationale and the residual
-		// window. In short: migration 0008 removed the approvals triggers, so the
-		// ledger is the only record of the decision, and a decision it cannot
-		// record must not be reported as successful.
-		if ledger != nil {
-			if _, err := ledger.Append(c.Context(), auditEventFor(a, action, decidedBy)); err != nil {
-				return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
-					"error": "audit ledger unavailable; decision not recorded",
-					"code":  "audit.unavailable",
-				})
-			}
-		}
-		// P1-C4: persist the state transition. Without this the decision existed
-		// only in the local copy `a` and was discarded at function return.
-		if err := applyApprovalUpdate(c, store, a, before, F20ApprovalDeps); err != nil {
-			return approvalUpdateErr(c, err)
-		}
-		if ApprovalCardHook != nil {
-			ApprovalCardHook(c.Context(), a, "resolved")
-		}
-		if PermissionReplyHook != nil && strings.HasPrefix(a.Action, "acp.permission:") {
-			if perr := PermissionReplyHook(c.Context(), a, req.Decision, req.OptionID, decidedBy); perr != nil {
-				log.Printf("router: permission reply %s: %v", a.ID, perr)
-			}
-		}
-		// F4 design D4: rejection propagates as run.cancel via F7 NATS subject
-		// (except acp.permission:* where the daemon handles option outcome).
-		if action == "approval.deny" && a.RunID != "" && !strings.HasPrefix(a.Action, "acp.permission:") {
-			_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
+		if ok, err := commitDecision(c, store, ledger, a, before, action, decidedBy, req.OptionID); !ok {
+			return err
 		}
 		return c.JSON(a)
 	})
@@ -197,6 +169,54 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 		}
 		return c.JSON(fiber.Map{"items": accessibleApprovals(c, items)})
 	})
+}
+
+// commitDecision records a decision that is already authorized and applied to
+// a. The console and the decision webhook both end here. ok=false means the
+// error response has been written.
+//
+// The audit entry comes BEFORE persisting, and fails closed. Migration
+// db/migrations/0008_drop_immutable_triggers.sql dropped the BEFORE
+// UPDATE/DELETE triggers on approvals, so the tamper-evident ledger is the only
+// record of who decided what. A decision the ledger cannot record must neither
+// be reported as successful nor persisted.
+//
+// Residual window (deliberate, and the safer direction): if the append succeeds
+// but the persist fails, the ledger holds an intent record for a decision that
+// did not land, and the caller still receives an error. A nil ledger (dev
+// wiring) skips the append; production injects PostgresLedger.
+func commitDecision(c fiber.Ctx, store ApprovalStore, ledger audit.Ledger, a, before capability.Approval, action, decidedBy, optionID string) (bool, error) {
+	if ledger != nil {
+		if _, err := ledger.Append(c.Context(), auditEventFor(a, action, decidedBy)); err != nil {
+			return false, c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+				"error": "audit ledger unavailable; decision not recorded",
+				"code":  "audit.unavailable",
+			})
+		}
+	}
+	// P1-C4: persist the state transition.
+	if err := applyApprovalUpdate(c, store, a, before, F20ApprovalDeps); err != nil {
+		return false, approvalUpdateErr(c, err)
+	}
+	if ApprovalCardHook != nil {
+		ApprovalCardHook(c.Context(), a, "resolved")
+	}
+	acp := strings.HasPrefix(a.Action, "acp.permission:")
+	if PermissionReplyHook != nil && acp {
+		decision := "approve"
+		if action == "approval.deny" {
+			decision = "deny"
+		}
+		if perr := PermissionReplyHook(c.Context(), a, decision, optionID, decidedBy); perr != nil {
+			log.Printf("router: permission reply %s: %v", a.ID, perr)
+		}
+	}
+	// F4 design D4: rejection propagates as run.cancel via F7 NATS subject
+	// (except acp.permission:* where the daemon handles option outcome).
+	if action == "approval.deny" && a.RunID != "" && !acp {
+		_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
+	}
+	return true, nil
 }
 
 // approvalUpdateWithHook is implemented by stores that can run the F20
@@ -518,44 +538,8 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 		default:
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "decision must be approve|deny"})
 		}
-		// Audit BEFORE persisting, and fail closed.
-		//
-		// Migration db/migrations/0008_drop_immutable_triggers.sql dropped the
-		// BEFORE UPDATE/DELETE triggers on approvals, so the tamper-evident ledger
-		// is the only record of who decided what. A decision the ledger cannot
-		// record must not be reported as successful — and must not be persisted
-		// either. Appending first gives exactly that: an append failure leaves the
-		// approval untouched.
-		//
-		// Residual window (deliberate, and the safer direction): if the append
-		// succeeds but the persist below fails, the ledger holds an intent record
-		// for a decision that did not land, and the caller still receives 500.
-		// Over-recording beats an un-audited approval; closing it fully needs
-		// ApprovalStore.Update and audit.Ledger to share one transaction.
-		//
-		// A nil ledger (dev wiring) skips the append; production injects
-		// PostgresLedger.
-		if ledger != nil {
-			if _, err := ledger.Append(c.Context(), auditEventFor(a, action, decidedBy)); err != nil {
-				return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
-					"error": "audit ledger unavailable; decision not recorded",
-					"code":  "audit.unavailable",
-				})
-			}
-		}
-		if err := applyApprovalUpdate(c, store, a, before, F20ApprovalDeps); err != nil {
-			return approvalUpdateErr(c, err)
-		}
-		if ApprovalCardHook != nil {
-			ApprovalCardHook(c.Context(), a, "resolved")
-		}
-		if PermissionReplyHook != nil && strings.HasPrefix(a.Action, "acp.permission:") {
-			if perr := PermissionReplyHook(c.Context(), a, req.Decision, req.OptionID, decidedBy); perr != nil {
-				log.Printf("router: permission reply %s: %v", a.ID, perr)
-			}
-		}
-		if action == "approval.deny" && a.RunID != "" && !strings.HasPrefix(a.Action, "acp.permission:") {
-			_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
+		if ok, err := commitDecision(c, store, ledger, a, before, action, decidedBy, req.OptionID); !ok {
+			return err
 		}
 		return c.JSON(a)
 	})

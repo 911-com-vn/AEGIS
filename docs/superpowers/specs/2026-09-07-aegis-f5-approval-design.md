@@ -3,6 +3,7 @@
 **Date:** 2026-09-07
 **Phase:** F5 (Approval HITL workflow, 2 weeks)
 **Status:** Approved (brainstorming session 2026-09-07)
+**Delta:** `F5-Δ1` (2026-12-26, đã cài đặt) thay mục webhook receiver: [thiết kế](2026-12-26-aegis-approval-webhook-design.md)
 **Companion:** [`AEGIS_PLATFORM_ARCHITECTURE.md`](../../architecture/AEGIS_PLATFORM_ARCHITECTURE.md) §5 (Approval), §9.4 (Approval flow)
 **Main spec:** [`AEGIS_IMPLEMENTATION_SPEC.md`](2026-09-06-aegis-implementation-spec.md) §F5
 **Related:** §F3 (audit), §F4 (capability), §F2 (Gateway routes), §F7 (NATS cancel)
