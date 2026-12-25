@@ -92,6 +92,8 @@ type Config struct {
 	MCPResolver    func(ctx context.Context, engine, workerName string, factoryDefs map[string]any) map[string]any
 	ReplySink      ReplySink
 	RunRecorder    func(runID, taskID, workspaceID, lane, promptPreview string)
+	// OnTerminal, when set, is told about each item that reached a final state.
+	OnTerminal func(wi WorkItem)
 	GateTTLSeconds int64         // default 86400 (AEGIS_GATE_TTL_SECONDS)
 	StageTimeout   time.Duration // default 2h (AEGIS_STAGE_TIMEOUT)
 	Now            func() time.Time

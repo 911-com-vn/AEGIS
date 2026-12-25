@@ -141,8 +141,8 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | F15: Định nghĩa factory có phiên bản, bất biến | ✅ | `imports` / `extends` chưa hỗ trợ |
 | F16: Work item đi qua các bước và cổng duyệt | 🟡 | Rẽ nhánh, cổng có `when`, nhóm lồng nhau và từ chối duyệt đã sửa, đã chạy trọn vòng với agent giả. Cổng khai trên chính một nhóm bước vẫn bị bỏ qua; chưa thử với agent thật; xem [kế hoạch sửa](superpowers/plans/2026-12-25-aegis-factory-remediation.md) |
 | F17: Worker theo vai trò, chọn model theo bậc | 🟡 | Run mặc định đã tới được node; bậc `gvisor`/`microvm` cần node khai báo nhãn tương ứng. Chưa kiểm chứng việc chọn model theo bậc |
-| F18: Chấm điểm thủ công, LLM judge | 🟡 | Judge chạy khi được xếp hàng, nhưng run kết thúc không tự kích hoạt chấm điểm |
-| F18: Benchmark | 🔌 | Tạo được lượt chạy, nhưng không có gì khởi chạy các lần thử nên lượt đó nằm chờ |
+| F18: Chấm điểm tự động và thủ công, LLM judge | ✅ | Run kết thúc thì tự chấm. Cần cấu hình `AEGIS_EVAL_JUDGE_ROUTES`; chưa thử judge thật |
+| F18: Benchmark | 🟡 | Mỗi lần thử là một work item, judge chấm theo `successCriteria`. Chưa checkout `startingRepoRefs`; chỉ đổi được model giữa các cấu hình |
 | F19: Nhận việc từ GitHub, Linear, Slack | ✅ | Có kiểm tra chữ ký |
 | F19: Chạy theo lịch cron | ✅ | Khóa Redis chống chạy trùng |
 | F19: Trả lời ngược về nơi gửi | 🔌 | `ReplySink` đang là `nil` |

@@ -90,6 +90,9 @@ Chưa thử: `deepseek` trọn vòng và agent thật.
 1. Run kết thúc thì tự xếp hàng chấm điểm.
 2. Benchmark khởi chạy được các lần thử và nhận kết quả về.
 
+**Đã làm (2026-12-25).** Xem F18-Δ1…Δ3. Sửa thêm ba lỗi khiến chấm điểm chưa từng chạy với Postgres: đọc cột NULL của `scorer_results`, sai tên trường
+trong job judge, và trial không có `TaskSlug`. Còn lại: checkout `startingRepoRefs` (đợt 2, nhánh E); thử judge thật.
+
 **D. Tích hợp và chi phí**
 1. Nối `ReplySink`: trả lời về GitHub, Linear, Slack.
 2. Áp dụng hạn mức chi tiêu theo thành viên lúc gửi việc (cần một điểm móc do A cung cấp).

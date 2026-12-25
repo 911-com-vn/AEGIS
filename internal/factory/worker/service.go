@@ -162,6 +162,11 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 	}
 	sovereign := strings.EqualFold(strings.TrimSpace(s.WorkspaceMode), "sovereign")
 
+	// A caller's explicit model replaces the worker's own model and router.
+	if req.ModelHint != "" {
+		eff.Model, eff.Router = req.ModelHint, ""
+	}
+
 	// Router resolution (§7): model expression router:<slug>.
 	var rd *RouterDecision
 	if strings.HasPrefix(eff.Model, "router:") || eff.Router != "" {

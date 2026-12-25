@@ -734,6 +734,8 @@ func main() {
 			}
 		}
 
+		var scoring *factoryScoring
+
 		// F17: worker runtime resolver (config/skills/router/prompt + snapshots).
 		workerSvc = &worker.Service{
 			Store:                worker.NewPostgresStore(pool),
@@ -770,6 +772,11 @@ func main() {
 					UpdatedAt:     now,
 				})
 			},
+			OnTerminal: func(wi workitem.WorkItem) {
+				if scoring != nil {
+					go scoring.scoreItem(wi.ID)
+				}
+			},
 			GateTTLSeconds: gateTTL,
 			StageTimeout:   stageTimeout,
 		})
@@ -787,6 +794,11 @@ func main() {
 		}
 		if f20Deps != nil {
 			log.Printf("gatewayd: F20 improvement/metrics/artifacts routes + 2 MCP tools wired -> postgres")
+		}
+
+		if evalDeps != nil && evalDeps.Service != nil {
+			scoring = newScoring(pool, evalDeps.Service, wiStore, workItemSvc, taskBudget)
+			go scoring.run(context.Background())
 		}
 
 		// Hook the approval broker's persisted decisions to the gate driver.
@@ -851,6 +863,14 @@ func main() {
 				log.Printf("gatewayd: F16 run terminal hook %s: %v", ev.RunID, err)
 			}
 		})
+		// Registered after F16 so the run's output is already stored.
+		if scoring != nil {
+			runHooks.add(func(ev gateway.RunEvent) {
+				if ev.Terminal && strings.HasPrefix(ev.RunID, "run_") {
+					go scoring.scoreRun(ev.RunID)
+				}
+			})
+		}
 		gateway.SetRunEventListener(runHooks.dispatch)
 		log.Printf("gatewayd: F16 work item service -> postgres (tick every 10s; run-event tap requires trusted NATS bus)")
 	} else {

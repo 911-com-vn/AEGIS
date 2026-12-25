@@ -269,7 +269,7 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 			WorkItem: wi, Snapshot: snap, StageName: stageName, StageSpec: spec,
 			Attempt: attempt, TaskClass: spec.TaskClass,
 			Context:    map[string]any{"work_item_id": wi.ID, "stage": stageName, "stage_run_id": stageRunID, "run_id": runID},
-			StageRunID: stageRunID, RunID: runID,
+			StageRunID: stageRunID, RunID: runID, ModelHint: svcBenchmarkModel(wi, spec.Worker),
 		})
 		if err != nil {
 			return PreparedInvocation{}, err // fail-closed: never enqueue on resolver error
@@ -311,4 +311,15 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 	prompt := b.String()
 	sum := sha256.Sum256([]byte(prompt))
 	return PreparedInvocation{Prompt: prompt, PromptSHA256: hex.EncodeToString(sum[:])}, nil
+}
+
+// svcBenchmarkModel is the model a benchmark configuration pins for a worker.
+// Only the gateway creates source=benchmark items.
+func svcBenchmarkModel(wi WorkItem, worker string) string {
+	if wi.Source != "benchmark" {
+		return ""
+	}
+	models, _ := wi.SourceRef["models"].(map[string]any)
+	model, _ := models[worker].(string)
+	return model
 }
