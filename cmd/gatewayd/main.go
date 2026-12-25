@@ -735,6 +735,8 @@ func main() {
 		}
 
 		var scoring *factoryScoring
+		spend := newFactorySpend(pool, taskBudget)
+		runObserver = spend.observe(runObserver)
 
 		// F17: worker runtime resolver (config/skills/router/prompt + snapshots).
 		workerSvc = &worker.Service{
@@ -750,12 +752,12 @@ func main() {
 		workItemSvc = workitem.NewService(workitem.Config{
 			Store:          workitem.NewPostgresStore(pool),
 			Factory:        defStore,
-			Enqueuer:       wiEnq,
+			Enqueuer:       spend.gate(wiEnq),
 			Budget:         taskBudget,
 			Approvals:      approvalStore,
 			Ledger:         auditLedger,
 			Resolver:       workerSvc,
-			ReplySink:      nil, // F19 reply sink seam
+			ReplySink:      nil, // replies are relayed from the event log (wire_replies.go)
 			RunRecorder: func(runID, taskID, workspaceID, lane, promptPreview string) {
 				if runStore == nil || runID == "" {
 					return

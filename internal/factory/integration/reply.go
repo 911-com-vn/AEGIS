@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -233,6 +234,9 @@ func (s *PostgresReplyStore) Enqueue(ctx context.Context, r ReplyRow) (ReplyRow,
 	if r.State == "" {
 		r.State = ReplyPending
 	}
+	if r.ID == "" {
+		r.ID = newReplyID()
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return ReplyRow{}, false, err
@@ -281,7 +285,9 @@ func (s *PostgresReplyStore) ListPending(ctx context.Context, limit int) ([]Repl
 	}
 	rows, err := c.Query(ctx, `SELECT id, work_item_id, source, kind, dedupe_key, target_ref, body,
 		state, attempts, COALESCE(external_ref,''), COALESCE(last_error,''), created_at, sent_at
-		FROM integration_replies WHERE state='pending' ORDER BY created_at LIMIT $1`, limit)
+		FROM integration_replies WHERE state='pending'
+		  AND created_at + (attempts * attempts) * INTERVAL '15 seconds' <= NOW()
+		ORDER BY created_at LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -307,6 +313,21 @@ func (s *PostgresReplyStore) Update(ctx context.Context, id, state, externalRef,
 		WHERE id=$1`, id, state, externalRef, lastError, attempts)
 	return err
 }
+
+// maxReplyAttempts bounds retries of a transient send error. With the
+// quadratic delay in PostgresReplyStore.ListPending this spans over an hour.
+const maxReplyAttempts = 10
+
+// newReplyID returns a time-ordered row id, so sorting by id keeps send order.
+func newReplyID() string {
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return fmt.Sprintf("rpl_%016x%x", time.Now().UnixNano(), b)
+}
+
+// ReplyMarker is hidden in GitHub and Linear replies so that the webhook they
+// cause is recognised as our own and never starts another work item.
+const ReplyMarker = "<!-- aegis:reply -->"
 
 // ---- dispatcher (D19.6, D19.9) -------------------------------------------
 
@@ -400,13 +421,16 @@ func (f *ReplyFanout) Dispatch(ctx context.Context, row ReplyRow) error {
 		HeaderAuthorityChainHash: AuthorityChainHash(row.AuthorityChain),
 	}
 	attempts := row.Attempts + 1
+	if row.Source == "github" || row.Source == "linear" {
+		body += "\n\n" + ReplyMarker
+	}
 	extRef, sendErr := adapter.Reply(ctx, target, OutboundMessage{Body: body, Kind: row.Kind, Headers: headers})
 	if sendErr == nil {
 		_ = f.Store.Update(ctx, row.ID, ReplySent, extRef, "", attempts)
 		return nil
 	}
 	state := ReplyPending
-	if isPermanentReplyError(sendErr) {
+	if isPermanentReplyError(sendErr) || attempts >= maxReplyAttempts {
 		state = ReplyFailed
 	}
 	safeErr, _, scrubErr := scrubWithRedactor(sendErr.Error(), f.Redactor, f.KnownSecrets...)

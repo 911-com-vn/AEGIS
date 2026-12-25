@@ -12,6 +12,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, openSync, rmSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -77,6 +78,9 @@ async function api(method, path, body) {
 }
 
 const judged = [];
+// Stand-in for api.github.com: records the comments the gateway posts.
+const comments = [];
+let github;
 let dbURL;
 let judge;
 
@@ -140,6 +144,16 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
   });
   await new Promise((r) => judge.listen(0, '127.0.0.1', r));
 
+  github = createHttpServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      comments.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(body).body });
+      res.writeHead(201).end(JSON.stringify({ id: comments.length, html_url: `https://github.test/c/${comments.length}` }));
+    });
+  });
+  await new Promise((r) => github.listen(0, '127.0.0.1', r));
+
   const gatewayBin = join(work, 'gatewayd');
   execFileSync('go', ['build', '-o', gatewayBin, './cmd/gatewayd'], { cwd: root, stdio: 'inherit' });
   start('gateway', gatewayBin, [], {
@@ -156,6 +170,9 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
       base_url: `http://127.0.0.1:${judge.address().port}/v1/chat/completions`,
     } }),
     AEGIS_E2E_JUDGE_KEY: 'e2e-not-a-real-key',
+    AEGIS_INTEGRATION_API_BASE_URL: `http://127.0.0.1:${github.address().port}`,
+    AEGIS_GITHUB_WEBHOOK_SECRET: 'e2e-webhook-secret',
+    AEGIS_GITHUB_TOKEN: 'e2e-not-a-real-token',
   });
   await waitFor('the gateway', async () => (await fetch(`${GATEWAY}/healthz`)).ok);
   token = (await (await fetch(`${GATEWAY}/api/dev-auth/token`, { method: 'POST' })).json()).token;
@@ -176,6 +193,7 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
 
 after(() => {
   judge?.close();
+  github?.close();
   for (const c of children.reverse()) {
     try { process.kill(-c.pid, 'SIGKILL'); } catch { /* already gone */ }
   }
@@ -416,4 +434,62 @@ test('a finished stage is scored, and a benchmark runs its trials and grades the
     `SELECT i.model FROM worker_invocations i JOIN work_items w ON w.id = i.work_item_id
      WHERE w.source = 'benchmark' ORDER BY 1`], { encoding: 'utf8' }).trim().split('\n');
   assert.deepEqual(models, ['model-a', 'model-b']);
+});
+
+const automation = `---
+displayName: Triage issues
+worker: foreman
+triggers:
+  - provider: github
+    event: issue_created
+---
+
+Triage the issue.
+`;
+
+async function openIssue(number) {
+  const body = JSON.stringify({
+    action: 'opened', issue: { number, title: 'It breaks' },
+    repository: { full_name: 'acme/demo-app' }, sender: { login: 'someone', type: 'User' },
+  });
+  const res = await fetch(`${GATEWAY}/api/v1/webhooks/github`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', 'X-GitHub-Event': 'issues', 'X-GitHub-Delivery': `e2e-issue-${number}`,
+      'X-Hub-Signature-256': 'sha256=' + createHmac('sha256', 'e2e-webhook-secret').update(body).digest('hex'),
+    },
+    body,
+  });
+  assert.ok(res.ok, `webhook -> ${res.status} ${await res.text()}`);
+}
+
+const repliesTo = (number) => comments.filter((c) => c.path.endsWith(`/issues/${number}/comments`)).map((c) => c.body);
+
+test('a GitHub issue is answered on the issue, and the spend ceiling stops the next one', { timeout: 150_000 }, async () => {
+  await createFactory(evalBlueprint, { files: [{ path: 'automations/triage/automation.md', content: automation }] });
+
+  await openIssue(7);
+  await waitFor('the result comment', async () => repliesTo(7).some((b) => b.includes('is done')), 90_000);
+  const replies = repliesTo(7);
+  assert.equal(replies.filter((b) => b.includes('picked this up')).length, 1, replies.join('\n'));
+  assert.deepEqual(replies.filter((b) => b.startsWith('Stage')).map((b) => b.split('\n')[0]),
+    ['Stage `spec` finished.', 'Stage `implement` finished.']);
+  assert.ok(replies.every((b) => b.endsWith('<!-- aegis:reply -->') && !b.includes('did:')), replies.join('\n'));
+  assert.ok(comments.every((c) => c.auth === 'Bearer e2e-not-a-real-token'));
+
+  // What the runs cost was added to the creator's total, so a ceiling below it
+  // refuses the next dispatch.
+  await api('PUT', '/api/v1/workspaces/ws_default/spend-limits', { default_limit_usd: 100 });
+  await openIssue(8);
+  await waitFor('the second result comment', async () => repliesTo(8).some((b) => b.includes('is done')), 90_000);
+  const spent = () => Number(execFileSync('psql', [dbURL, '-Atc',
+    `SELECT COALESCE(SUM(spent_cents),0) FROM task_budget WHERE task_id LIKE 'spendlimit:ws_default:usr_webhook:%'`],
+    { encoding: 'utf8' }).trim());
+  await waitFor('the spend to be recorded', async () => spent() > 0, 20_000);
+
+  await api('PUT', '/api/v1/workspaces/ws_default/spend-limits', {
+    default_limit_usd: 100, overrides: { usr_webhook: { mode: 'custom_limit', limit_usd: 0 } },
+  });
+  await openIssue(9);
+  await waitFor('the refusal to be reported', async () => repliesTo(9).some((b) => /is (blocked|failed)/.test(b)), 60_000);
 });

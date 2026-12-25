@@ -145,7 +145,8 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | F18: Benchmark | 🟡 | Mỗi lần thử là một work item, judge chấm theo `successCriteria`. Chưa checkout `startingRepoRefs`; chỉ đổi được model giữa các cấu hình |
 | F19: Nhận việc từ GitHub, Linear, Slack | ✅ | Có kiểm tra chữ ký |
 | F19: Chạy theo lịch cron | ✅ | Khóa Redis chống chạy trùng |
-| F19: Trả lời ngược về nơi gửi | 🔌 | `ReplySink` đang là `nil` |
+| F19: Trả lời ngược về nơi gửi | 🟡 | Trả lời khi nhận việc, xong bước, cần duyệt, cần hỏi và kết thúc. Cần token của GitHub/Linear/Slack; mới thử với GitHub giả |
+| F20: Hạn mức chi tiêu theo thành viên | 🟡 | Chặn run của factory khi chạm trần. Chỉ tính run có báo chi phí; việc từ webhook/cron tính chung cho người dùng hệ thống |
 | F20: Số liệu factory | ✅ | |
 | F20: Lưu artifact | 🟡 | Chỉ lưu trên đĩa gateway, chưa có S3 |
 | F20: Tự cải tiến | 🟡 | Khởi chạy được run cải tiến, nhưng kết quả không được xử lý thành đề xuất |
@@ -243,7 +244,7 @@ Thứ tự dưới đây là đề xuất dựa trên hiện trạng code, chưa
 
 1. **Giữ lời hứa kiểm soát:** trần chi phí chặn mọi run, lưu ngay khi khóa tài khoản, sửa lỗi mạo danh.
 2. **Đo được:** phát số đo SLO.
-3. **Khép vòng factory:** tự chấm điểm, chạy benchmark, xử lý kết quả tự cải tiến, trả lời ngược về nguồn.
+3. **Khép vòng factory:** xử lý kết quả tự cải tiến (chấm điểm, benchmark và trả lời về nguồn đã nối).
 4. **Hoàn thiện hoặc cắt bỏ** các phần 🔌 còn lại.
 5. **Mở rộng sang khối nghiệp vụ:** nguồn dữ liệu chỉ đọc và Ops Runner.
 

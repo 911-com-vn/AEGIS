@@ -120,6 +120,13 @@ func (p *Processor) Process(ctx context.Context, rowID string) (Delivery, error)
 		return p.Store.Update(ctx, row.ID, DeliveryPatch{ProcessStatus: strPtr(StatusIgnored), Processed: &done})
 	}
 
+	if isOwnReply(row.Payload) {
+		done := true
+		return p.Store.Update(ctx, row.ID, DeliveryPatch{
+			ProcessStatus: strPtr(StatusIgnored), Processed: &done, SkipReason: strPtr(SkipReasonOwnReply),
+		})
+	}
+
 	// Merge notification path (D7, D19.7): only merged=true transitions done.
 	if ev.Provider == "github" && (ev.EventName() == "pull_request_merged" || ev.EventName() == "pull_request_closed") {
 		in := ParseMergeInput(ev)
@@ -254,6 +261,28 @@ func (p *Processor) fail(ctx context.Context, row Delivery, err error) (Delivery
 		ProcessStatus: strPtr(StatusFailed), Processed: &done, Error: strPtr(err.Error()),
 	})
 	return row, err
+}
+
+// SkipReasonOwnReply marks the webhook caused by one of our own replies.
+const SkipReasonOwnReply = "own_reply"
+
+// isOwnReply reports whether the event is a comment that carries ReplyMarker
+// (GitHub: comment.body, Linear: data.body).
+func isOwnReply(payload []byte) bool {
+	var doc struct {
+		Comment struct {
+			Body string `json:"body"`
+		} `json:"comment"`
+		Data struct {
+			Body string `json:"body"`
+		} `json:"data"`
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(payload, &doc) != nil {
+		return false
+	}
+	return strings.HasSuffix(strings.TrimSpace(doc.Comment.Body), ReplyMarker) ||
+		(doc.Type == "Comment" && strings.HasSuffix(strings.TrimSpace(doc.Data.Body), ReplyMarker))
 }
 
 // CreateInputForEvent builds the F16 CreateInput for one matched automation

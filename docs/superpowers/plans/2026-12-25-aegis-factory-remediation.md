@@ -97,6 +97,9 @@ trong job judge, và trial không có `TaskSlug`. Còn lại: checkout `starting
 1. Nối `ReplySink`: trả lời về GitHub, Linear, Slack.
 2. Áp dụng hạn mức chi tiêu theo thành viên lúc gửi việc (cần một điểm móc do A cung cấp).
 
+**Đã làm (2026-12-25).** Xem F19-Δ3 và F20-Δ2; không cần migration 0031. Sửa thêm: mọi webhook F19 trả 401, và outbox Postgres ghi `id` rỗng.
+Còn lại: thử với GitHub/Linear/Slack thật. Ngoài phạm vi: ngân sách theo task chưa bao giờ bị trừ chi phí model của `claude` (chi phí đến trên sự kiện giữa run).
+
 ### Đợt 2: độ bền và môi trường làm việc (sau khi A và B đã merge)
 
 | Nhánh | Nội dung |

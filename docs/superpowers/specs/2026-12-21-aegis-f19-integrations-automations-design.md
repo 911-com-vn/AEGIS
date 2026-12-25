@@ -1,6 +1,12 @@
 # F19 — Integrations + Automations (event-driven) + Factory endpoints/MCP
 
-> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-23.2` · **Impl-Rev:** `2026-12-23.2 (v1 + Δ1/Δ2)` · **Phase:** F19
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-25` · **Impl-Rev:** `2026-12-25 (v1 + Δ1…Δ3)` · **Phase:** F19
+> **✅ `F19-Δ3` (2026-12-25 · Trả lời về nguồn và sửa webhook):**
+> (a) `POST /api/v1/webhooks/:source[/:connection_id]` đăng ký **trước** nhóm bearer (trước đó mọi webhook trả 401); `source=approvals` chuyển tiếp cho F5.
+> (b) Trả lời được suy ra từ `work_item_events` (không móc vào state machine): nhận việc, xong stage, cổng duyệt, câu hỏi, hoàn tất, hỏng/bị chặn/bị huỷ. Không kèm đầu ra của agent. Chỉ quét sự kiện 24 giờ gần nhất.
+> (c) Gửi lại lỗi tạm thời tối đa 10 lần, giãn theo bình phương. Trả lời GitHub/Linear mang dấu `<!-- aegis:reply -->`; webhook do chính nó sinh ra bị bỏ qua (`own_reply`). Slack chưa có dấu này.
+> (d) `AEGIS_INTEGRATION_API_BASE_URL` chỉ nhận địa chỉ loopback (dùng cho test). Giới hạn: chạy nhiều gateway có thể gửi trùng.
+>
 > **✅ Deltas đã implement (2026-12-23 · Pending Deltas: none):** `F19-Δ1` (Automation DX `D19.11`) · `F19-Δ2` (Safe Import/Clone Unpublished `D19.12`) — migration additive `0022_f17_f20_zite_deltas.sql`, không sửa `0020` đã ship (R7). Xem `docs/runbooks/F17-F20-deltas-handoff.md`.
 > **Contract anchor:** [spec index](./2026-12-21-aegis-software-factory-spec-index.md) — D1–D7, §3; direction: [aegis-software-factory-direction.md](../../architecture/aegis-software-factory-direction.md)
 > **Phụ thuộc:** F15 (`0016`), F16 (`0017`), F17 (`0018`), F13 (`0015`); F20 dùng lại PR event của F19

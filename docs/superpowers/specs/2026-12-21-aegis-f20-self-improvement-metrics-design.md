@@ -1,6 +1,10 @@
 # F20 — Self-improvement + Metrics + Artifacts/Preview (Design Spec)
 
-> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-23.2` · **Impl-Rev:** `2026-12-23.2 (v1 + Δ1)` · **Phase:** F20
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-25` · **Impl-Rev:** `2026-12-25 (v1 + Δ1, Δ2)` · **Phase:** F20
+> **✅ `F20-Δ2` (2026-12-25 · Áp dụng hạn mức khi gửi việc):** run của factory bị từ chối (`E_SPEND_LIMIT_EXCEEDED`) khi người tạo work item đã chạm trần; chi phí run báo về được cộng vào tổng kỳ, kể cả phần vượt trần.
+> Workspace chưa lưu chính sách nào thì không bị giới hạn. Đã lưu thì `default_limit_usd=0` khoá mọi thành viên không có ngoại lệ (đúng D11).
+> Giới hạn: work item từ webhook/cron tính cho `usr_webhook`/`usr_automation`; chỉ tính run có báo `cost_usd`; run đang chạy song song có thể vượt trần.
+>
 > **✅ Delta đã implement (2026-12-23 · Pending Deltas: none):** `F20-Δ1` (Per-Member Rolling Spend Ceiling `F20-D11` + `/api/v1/workspaces/{id}/spend-limits` + hard-delete artifact `/purge`) — migration additive `0022_f17_f20_zite_deltas.sql`, không sửa `0021` đã ship (R7). Xem `docs/runbooks/F17-F20-deltas-handoff.md`.
 > **Contract anchor:** `docs/superpowers/specs/2026-12-21-aegis-software-factory-spec-index.md` (D5, D7, §3.2, §3.3, §3.6, §3.7, §3.10). **Direction:** `docs/architecture/aegis-software-factory-direction.md` §2.2 (#10–#12), §5.
 > **Phụ thuộc:** F15/F16/F17 (definition, `work_items`/`stage_runs`, worker), F18 (`scorer_results`), F19 (GitHub adapter, normalized events, `integration_deliveries`).

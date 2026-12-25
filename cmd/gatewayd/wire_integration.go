@@ -25,7 +25,9 @@ func wireIntegration(pool *pgxpool.Pool, defStore *definition.PostgresStore, wor
 	deliveryStore := integration.NewPostgresDeliveryStore(pool)
 	secrets := integration.NewSecretResolver(os.Getenv("AEGIS_INTEGRATION_SECRETS_FILE"), "")
 	admission := integration.NewAdmissionFromEnv()
-	registry := integration.NewRegistry(&integration.OutboundHTTP{Timeout: 10 * time.Second}, nil)
+	registry := integration.NewRegistry(&integration.OutboundHTTP{
+		Timeout: 10 * time.Second, BaseURL: loopbackAPIBase(os.Getenv("AEGIS_INTEGRATION_API_BASE_URL")),
+	}, nil)
 	processor := &integration.Processor{
 		Store:       deliveryStore,
 		Registry:    registry,
@@ -34,6 +36,7 @@ func wireIntegration(pool *pgxpool.Pool, defStore *definition.PostgresStore, wor
 		Merge:       &integration.MergeHandler{Notifier: workItemSvc},
 		Admission:   admission,
 	}
+	go newReplyRelay(pool, registry, deliveryStore, admission).run(context.Background())
 	webhookDeps := &router.WebhookDeps{
 		Store: deliveryStore, Registry: registry, Secrets: secrets,
 		Bindings:  integration.NewPostgresWebhookBindingStore(pool),

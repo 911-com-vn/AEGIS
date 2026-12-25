@@ -236,6 +236,13 @@ func NewApp(cfg Config) *App {
 			ledger = audit.NoopLedger{}
 		}
 
+		// F19 webhook ingress authenticates by signature, not bearer token, so
+		// it must be registered before the group below: Fiber runs the group's
+		// middleware for every /api/v1 route registered after it.
+		if cfg.IntegrationWebhookDeps != nil {
+			router.RegisterFactoryWebhookRoutes(app, *cfg.IntegrationWebhookDeps)
+		}
+
 		// The single /api/v1 group (R1): created once here and handed to every
 		// Register*Routes call below, so auth + audit run exactly once per
 		// request instead of once per feature group.
@@ -295,13 +302,9 @@ func NewApp(cfg Config) *App {
 		if cfg.EvalDeps != nil {
 			router.RegisterEvalRoutes(api, ledger, *cfg.EvalDeps)
 		}
-		// F19: factory automations/integrations + webhook ingress. Register the
-		// webhook route AFTER RegisterRoutes so F5 /webhooks/approvals wins.
+		// F19: factory automations/integrations.
 		if cfg.IntegrationDeps != nil {
 			router.RegisterFactoryIntegrationRoutes(api, ledger, *cfg.IntegrationDeps)
-		}
-		if cfg.IntegrationWebhookDeps != nil {
-			router.RegisterFactoryWebhookRoutes(app, *cfg.IntegrationWebhookDeps)
 		}
 		// F20: self-improvement, metrics and artifacts + approval decision hooks.
 		if cfg.F20Deps != nil {
