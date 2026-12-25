@@ -311,3 +311,26 @@ func TestF20ApprovalGuardWithoutMemberDirectory(t *testing.T) {
 		}
 	}
 }
+
+func TestF20DecisionBlockedExplainsWhyTheCallerCannotDecide(t *testing.T) {
+	ctx := context.Background()
+	deps := F20Deps{}
+	pv := f20HighProposal("imp_blocked")
+	author := f20HighHuman("usr_f20_author", "author@example.com")
+	other := f20HighHuman("usr_f20_other", "other@example.com")
+	other.Flags = []string{authz.AdminFlag}
+	outsider := f20HighHuman("usr_f20_dev", "dev@example.com")
+	outsider.Groups = nil
+	for _, c := range []struct {
+		who  auth.Principal
+		want string
+	}{{author, "self_approval"}, {other, ""}, {outsider, "reviewer_not_eligible"}} {
+		if got := f20DecisionBlocked(ctx, deps, c.who, pv); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.who.ID, got, c.want)
+		}
+	}
+	pv.Status = selfimprove.StatusFailed
+	if got := f20DecisionBlocked(ctx, deps, author, pv); got != "" {
+		t.Errorf("closed proposal: got %q", got)
+	}
+}

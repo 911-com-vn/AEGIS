@@ -187,3 +187,19 @@ func TestRunAccountantIsRaceFreeUnderConcurrentRuns(t *testing.T) {
 		t.Fatalf("tracked = %d, want 0", a.TrackedRuns())
 	}
 }
+
+func TestRunAccountantChargesCostReportedMidRun(t *testing.T) {
+	b := NewInMemoryTaskBudget()
+	b.SetLimit("tsk_mid", 100000)
+	a := NewRunAccountant(b, RuntimeRate{TenthsPerHour: 0})
+	a.Observe(RunEvent{RunID: "run_mid", TaskID: "tsk_mid", Type: "started"})
+	// claude reports the cost on a note; the terminal event carries none. The
+	// note can be redelivered and must be charged once.
+	for i := 0; i < 2; i++ {
+		a.Observe(RunEvent{RunID: "run_mid", TaskID: "tsk_mid", Type: "note", CostUSD: 1.25})
+	}
+	a.Observe(RunEvent{RunID: "run_mid", TaskID: "tsk_mid", Type: "completed"})
+	if got, want := b.Spent("tsk_mid"), TenthsFromUSD(1.25); got != want {
+		t.Fatalf("spent %d, want %d", got, want)
+	}
+}
