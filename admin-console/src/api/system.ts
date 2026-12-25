@@ -138,8 +138,8 @@ export const runRetentionPrune = () =>
 export const getPresence = () =>
   apiFetch<{ items: OperatorPresence[] }>(api('/system/presence'));
 
+// The gateway records presence for the signed-in principal.
 export const updatePresence = (payload: {
-  operator_id: string;
   state: PresenceState;
   client_kind?: string;
   active_run_id?: string;

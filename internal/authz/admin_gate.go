@@ -22,6 +22,16 @@ import (
 // Console (per F5b design D2 + arch §F5b).
 const AdminFlag = "agent.admin.console"
 
+// HasAdminFlag reports whether a verified principal carries AdminFlag.
+func HasAdminFlag(p auth.Principal) bool {
+	for _, f := range p.Flags {
+		if f == AdminFlag {
+			return true
+		}
+	}
+	return false
+}
+
 // RequireAdminFlag is a Fiber handler that requires the verified
 // principal on ctx to carry the AdminFlag. Returns 401 if no verified
 // principal is present (which means auth.RequireBearerHandler did not
@@ -34,10 +44,8 @@ func RequireAdminFlag(c fiber.Ctx) error {
 		return c.Status(fiber.StatusUnauthorized).
 			JSON(fiber.Map{"error": "missing verified principal (auth middleware must run before this gate)"})
 	}
-	for _, f := range p.Flags {
-		if f == AdminFlag {
-			return c.Next()
-		}
+	if HasAdminFlag(p) {
+		return c.Next()
 	}
 	return c.Status(fiber.StatusForbidden).
 		JSON(fiber.Map{"error": "missing " + AdminFlag + " flag"})

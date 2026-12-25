@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/worker"
@@ -198,7 +199,7 @@ func RegisterWorkerUtilityRoutes(g fiber.Router, personaBaseDir string) {
 		})
 	})
 
-	g.Put("/workers/:id/persona", func(c fiber.Ctx) error {
+	g.Put("/workers/:id/persona", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		id, ok := validPersonaWorkerID(c.Params("id"))
 		if !ok {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid worker id"})

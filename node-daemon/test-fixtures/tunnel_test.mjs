@@ -1,7 +1,7 @@
 // node-daemon/test-fixtures/tunnel_test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { computeBackoff, createTunnel } from '../tunnel.mjs';
+import { computeBackoff, createTunnel, takeNodeToken } from '../tunnel.mjs';
 
 test('computeBackoff grows exponentially and saturates at cap', () => {
   const delays = [];
@@ -64,4 +64,39 @@ test('createTunnel includes machine_metrics in identity when getMachineMetrics i
     for (const c of wss.clients) c.terminate();
     await new Promise((resolve) => wss.close(resolve));
   }
+});
+
+test('createTunnel authenticates the upgrade request with the node token', async () => {
+  const { WebSocketServer } = await import('ws');
+  const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await new Promise((resolve, reject) => {
+    wss.once('listening', resolve);
+    wss.once('error', reject);
+  });
+  const header = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout waiting for connection')), 3000);
+    wss.on('connection', (_sock, req) => {
+      clearTimeout(timer);
+      resolve(req.headers.authorization);
+    });
+  });
+  const tunnel = createTunnel({
+    url: `ws://127.0.0.1:${wss.address().port}`,
+    nodeId: 'node_auth_test',
+    nodeToken: 'node-secret',
+    onEvent: () => {},
+  });
+  try {
+    assert.equal(await header, 'Bearer node-secret');
+  } finally {
+    await tunnel.close();
+    await new Promise((resolve) => wss.close(resolve));
+  }
+});
+
+test('takeNodeToken removes the secret so spawned agents cannot inherit it', () => {
+  const env = { AEGIS_NODE_TOKEN: ' node-secret ', PATH: '/bin' };
+  assert.equal(takeNodeToken(env), 'node-secret');
+  assert.deepEqual(env, { PATH: '/bin' });
+  assert.equal(takeNodeToken(env), '');
 });

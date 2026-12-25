@@ -16,6 +16,7 @@ import (
 	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/cluster"
@@ -57,6 +58,28 @@ type SystemWiringDeps struct {
 	WorkflowEdges     map[string][]string
 }
 
+// requireAutoPolicyEditor guards the auto-approve policy on top of the admin
+// flag: a policy pre-approves its subject's requests, so the approval decision
+// rules apply to it too (S7: agents cannot approve, N4: no self-approval).
+func requireAutoPolicyEditor(c fiber.Ctx) error {
+	p, ok := auth.PrincipalFrom(c)
+	if !ok || p.ID == "" {
+		return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": CodeNoPrincipal})
+	}
+	if p.Kind == auth.KindAgent {
+		return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": CodeAgentDecider})
+	}
+	if p.ID == c.Params("agentId") {
+		return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": CodeSelfApproval})
+	}
+	return c.Next()
+}
+
+// RegisterSystemWiringRoutes mounts the operations surface on the shared
+// /api/v1 group. The group only proves WHO is calling; every route that changes
+// gateway-wide state or reads secrets / cross-workspace data must also carry
+// authz.RequireAdminFlag. The routes left open are static catalogs, pure
+// validators, and per-run follow-ups.
 func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 	if api == nil {
 		return
@@ -115,12 +138,12 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 	RegisterWorkerUtilityRoutes(api, d.PersonaDir)
 
 	// F17-Δ18 #286: Redacted, byte-bounded diagnostic support bundle.
-	api.Get("/system/support-bundle", func(c fiber.Ctx) error {
+	api.Get("/system/support-bundle", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		return handleSupportBundle(c, d)
 	})
 
 	// F17-Δ13 #151: Atomic monotonic relay fence token in Postgres 0025.
-	api.Post("/system/fences/:nodeId", func(c fiber.Ctx) error {
+	api.Post("/system/fences/:nodeId", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		if d.OpsDB == nil {
 			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": "postgres unavailable"})
 		}
@@ -142,7 +165,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 	})
 
 	// Live ops status aggregating Postgres 0024–0027 counts + slow RPC ring + core invariants.
-	api.Get("/system/ops-status", func(c fiber.Ctx) error {
+	api.Get("/system/ops-status", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		var counts map[string]int64
 		if d.OpsDB != nil {
 			counts = d.OpsDB.CountOpsTables(c.Context())
@@ -285,7 +308,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 	api.Get("/system/drain-status", func(c fiber.Ctx) error {
 		return c.JSON(drainCtrl.Snapshot(ActiveTunnelCount()))
 	})
-	api.Post("/system/drain", func(c fiber.Ctx) error {
+	api.Post("/system/drain", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		var body struct {
 			Draining *bool  `json:"draining,omitempty"`
 			Reason   string `json:"reason,omitempty"`
@@ -315,7 +338,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 	})
 
 	// F17-Δ23 #374: Operator presence sessions (0027 operator_presence_sessions).
-	api.Get("/system/presence", func(c fiber.Ctx) error {
+	api.Get("/system/presence", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		presenceMu.RLock()
 		metaSnap := make(map[string]PGOperatorPresence, len(presenceMeta))
 		for k, v := range presenceMeta {
@@ -345,7 +368,6 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 	})
 	api.Put("/system/presence", func(c fiber.Ctx) error {
 		var body struct {
-			OperatorID  string `json:"operator_id"`
 			State       string `json:"state"`
 			ClientKind  string `json:"client_kind"`
 			ActiveRunID string `json:"active_run_id"`
@@ -357,14 +379,14 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 		if !ok {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": ErrInvalidPresenceState.Error()})
 		}
-		opID := strings.TrimSpace(body.OperatorID)
-		if opID == "" {
-			if p, hasP := auth.PrincipalFrom(c); hasP && p.ID != "" {
-				opID = p.ID
-			} else {
-				opID = "operator"
-			}
+		// Presence decides whether approval notifications are delivered, so it is
+		// always recorded for the verified caller; a client-supplied operator_id
+		// would let anyone mark somebody else as present.
+		p, hasP := auth.PrincipalFrom(c)
+		if !hasP || p.ID == "" {
+			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "missing verified principal"})
 		}
+		opID := p.ID
 		now := time.Now().UTC()
 		rec := PGOperatorPresence{
 			OperatorID:  opID,
@@ -399,7 +421,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 		}
 		return c.JSON(fiber.Map{"agent_id": id, "level": notifLevels.Get(id), "storage": "memory"})
 	})
-	api.Put("/agents/:agentId/notifications", func(c fiber.Ctx) error {
+	api.Put("/agents/:agentId/notifications", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		id := c.Params("agentId")
 		var body struct {
 			Level string `json:"level"`
@@ -426,7 +448,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 	})
 
 	// F17-Δ21 #366: Auth event journal endpoint (reads Postgres 0027 when wired).
-	api.Get("/system/auth-journal", func(c fiber.Ctx) error {
+	api.Get("/system/auth-journal", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		limit, _ := strconv.Atoi(c.Query("limit", "50"))
 		if d.OpsDB != nil {
 			if items, err := d.OpsDB.ListAuthEvents(c.Context(), limit); err == nil {
@@ -440,7 +462,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 	})
 
 	// F17-Δ13 #188: Node machine metrics persisted in Postgres 0025.
-	api.Get("/system/node-metrics", func(c fiber.Ctx) error {
+	api.Get("/system/node-metrics", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		limit, _ := strconv.Atoi(c.Query("limit", "50"))
 		if d.OpsDB == nil {
 			return c.JSON(fiber.Map{"items": []NodeMetricRecord{}, "storage": "none"})
@@ -451,7 +473,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 		}
 		return c.JSON(fiber.Map{"items": items, "storage": "postgres"})
 	})
-	api.Post("/system/node-metrics", func(c fiber.Ctx) error {
+	api.Post("/system/node-metrics", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		if d.OpsDB == nil {
 			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": "postgres unavailable"})
 		}
@@ -466,7 +488,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 	})
 
 	// F17-Δ13 #164: Retention policies CRUD (0025 retention_policies) + live TTL prune trigger.
-	api.Get("/system/retention/policies", func(c fiber.Ctx) error {
+	api.Get("/system/retention/policies", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		byTable := map[string]PGRetentionPolicy{}
 		for _, r := range cluster.DefaultRetentionRules {
 			if IsAllowedRetentionTable(r.Table) {
@@ -508,7 +530,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 		sort.Slice(items, func(i, j int) bool { return items[i].TableName < items[j].TableName })
 		return c.JSON(fiber.Map{"items": items, "storage": storage})
 	})
-	api.Put("/system/retention/policies", func(c fiber.Ctx) error {
+	api.Put("/system/retention/policies", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		var body struct {
 			TableName string `json:"table_name"`
 			TTLHours  int    `json:"ttl_hours"`
@@ -541,7 +563,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 		retentionMu.Unlock()
 		return c.JSON(fiber.Map{"item": pol, "storage": "memory"})
 	})
-	api.Post("/system/retention/run", func(c fiber.Ctx) error {
+	api.Post("/system/retention/run", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		if d.OpsDB == nil {
 			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": "postgres unavailable"})
 		}
@@ -553,7 +575,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 	})
 
 	// F17-Δ10 #76: Instance transfer export & free-space validation.
-	api.Get("/system/transfer/export", func(c fiber.Ctx) error {
+	api.Get("/system/transfer/export", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		sessions, principals := SnapshotRevokedIDs()
 		snap := cluster.NonSecretStateSnapshot{
 			WrittenAt:         time.Now().UTC(),
@@ -579,7 +601,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 			"skills_count":   len(revisions),
 		})
 	})
-	api.Post("/system/transfer/validate", func(c fiber.Ctx) error {
+	api.Post("/system/transfer/validate", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		var body struct {
 			Manifest  TransferManifest `json:"manifest"`
 			FreeBytes int64            `json:"free_bytes"`
@@ -609,7 +631,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 		}
 		return c.JSON(fiber.Map{"items": []worker.SkillRevision{}, "installs": []worker.InstalledSkill{}, "storage": "memory"})
 	})
-	api.Post("/skills/library", func(c fiber.Ctx) error {
+	api.Post("/skills/library", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		var body struct {
 			SkillID      string `json:"skill_id"`
 			Content      string `json:"content"`
@@ -650,7 +672,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 		}
 		return c.Status(http.StatusCreated).JSON(fiber.Map{"item": rev, "storage": storage})
 	})
-	api.Post("/skills/library/:id/install", func(c fiber.Ctx) error {
+	api.Post("/skills/library/:id/install", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		skillID := strings.TrimSpace(c.Params("id"))
 		var body struct {
 			AgentID     string `json:"agent_id"`
@@ -777,7 +799,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 		branchClaimsMu.Unlock()
 		return c.Status(http.StatusCreated).JSON(fiber.Map{"item": rec, "storage": "memory"})
 	})
-	api.Delete("/branch-claims/:id", func(c fiber.Ctx) error {
+	api.Delete("/branch-claims/:id", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		id := c.Params("id")
 		if d.OpsDB != nil {
 			deleted, err := d.OpsDB.DeleteBranchClaim(c.Context(), id)
@@ -851,7 +873,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 
 	// F17-Δ7 #50: Centralized OAuth proxy token store endpoints.
 	if d.OAuthProxy != nil {
-		api.Get("/oauth/proxy/tokens/:provider", func(c fiber.Ctx) error {
+		api.Get("/oauth/proxy/tokens/:provider", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 			provider := strings.TrimSpace(c.Params("provider"))
 			accountID := strings.TrimSpace(c.Query("account_id", "default"))
 			tok, ok := d.OAuthProxy.GetFresh(provider, accountID, 30*time.Second, time.Now().UTC())
@@ -860,7 +882,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 			}
 			return c.JSON(tok)
 		})
-		api.Post("/oauth/proxy/tokens/:provider", func(c fiber.Ctx) error {
+		api.Post("/oauth/proxy/tokens/:provider", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 			provider := strings.TrimSpace(c.Params("provider"))
 			var body struct {
 				AccountID        string `json:"account_id"`
@@ -1038,7 +1060,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 
 	// Persistent open approval cards (F17-Δ5 #7) — Postgres 0024 when wired.
 	if d.ApprovalCards != nil || d.OpsDB != nil {
-		api.Get("/approvals/cards", func(c fiber.Ctx) error {
+		api.Get("/approvals/cards", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 			if d.OpsDB != nil {
 				if cards, err := d.OpsDB.ListOpenApprovalCards(c.Context(), c.Query("run_id")); err == nil {
 					return c.JSON(fiber.Map{"cards": cards, "storage": "postgres"})
@@ -1050,7 +1072,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 
 	// Approval automation policy per agent (F17-Δ6 #22) — Postgres 0024 when wired.
 	if d.AutoPolicy != nil || d.OpsDB != nil {
-		api.Get("/approvals/automation/:agentId", func(c fiber.Ctx) error {
+		api.Get("/approvals/automation/:agentId", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 			id := c.Params("agentId")
 			if d.OpsDB != nil {
 				if allow, err := d.OpsDB.GetApprovalAutoPolicy(c.Context(), id); err == nil {
@@ -1062,7 +1084,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 			}
 			return c.JSON(fiber.Map{"agent_id": id, "auto_approve": d.AutoPolicy.AutoApproves(id), "storage": "file"})
 		})
-		api.Put("/approvals/automation/:agentId", func(c fiber.Ctx) error {
+		api.Put("/approvals/automation/:agentId", authz.RequireAdminFlag, requireAutoPolicyEditor, func(c fiber.Ctx) error {
 			id := c.Params("agentId")
 			var body struct {
 				AutoApprove bool `json:"auto_approve"`
@@ -1086,7 +1108,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 
 	// Per-agent MCP access store (F17-Δ7 #47) — Postgres 0024 when wired.
 	if d.MCPAccess != nil || d.OpsDB != nil {
-		api.Get("/mcp/access/:agentId/:server", func(c fiber.Ctx) error {
+		api.Get("/mcp/access/:agentId/:server", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 			if d.OpsDB != nil {
 				if allowed, err := d.OpsDB.GetMCPAgentGrant(c.Context(), c.Params("agentId"), c.Params("server")); err == nil {
 					return c.JSON(fiber.Map{"allowed": allowed, "storage": "postgres"})
@@ -1094,7 +1116,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 			}
 			return c.JSON(fiber.Map{"allowed": d.MCPAccess.Allowed(c.Params("agentId"), c.Params("server")), "storage": "memory"})
 		})
-		api.Put("/mcp/access/:agentId/:server", func(c fiber.Ctx) error {
+		api.Put("/mcp/access/:agentId/:server", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 			var body struct {
 				Allowed bool `json:"allowed"`
 			}
@@ -1113,7 +1135,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 
 	// Webhook call inspection history (F17-Δ8 #62) — Postgres 0024 when wired.
 	if d.WebhookHistory != nil || d.OpsDB != nil {
-		api.Get("/webhooks/history", func(c fiber.Ctx) error {
+		api.Get("/webhooks/history", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 			if d.OpsDB != nil {
 				if items, err := d.OpsDB.ListWebhookCalls(c.Context(), c.Query("rule_id"), 50); err == nil {
 					return c.JSON(fiber.Map{"items": items, "storage": "postgres"})
@@ -1152,7 +1174,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 		api.Get("/plugins/consent/:id/:version", func(c fiber.Ctx) error {
 			return c.JSON(fiber.Map{"allowed": d.PluginConsent.CanActivate(c.Params("id"), c.Params("version"))})
 		})
-		api.Post("/plugins/consent/:id/:version", func(c fiber.Ctx) error {
+		api.Post("/plugins/consent/:id/:version", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 			d.PluginConsent.Grant(c.Params("id"), c.Params("version"))
 			return c.JSON(fiber.Map{"allowed": true})
 		})

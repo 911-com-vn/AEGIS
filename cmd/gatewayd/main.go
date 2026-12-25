@@ -999,7 +999,11 @@ func main() {
 
 	// F1 Task 3 / F2 Task 7: node registry shared by the tunnel endpoint (node
 	// registration + heartbeat) and the dispatch worker (PickNode).
-	router.RegisterTunnelRoute(app.App, reg)
+	nodeToken := strings.TrimSpace(os.Getenv(router.NodeTokenEnv))
+	if nodeToken == "" {
+		log.Printf("gatewayd: WARNING %s is unset - node tunnels are REFUSED (only loopback nodes are accepted, and only with AEGIS_DEV_AUTH=1)", router.NodeTokenEnv)
+	}
+	router.RegisterTunnelRoute(app.App, reg, nodeToken)
 
 	// F17-Δ4 #7 & #10: unified Attention Queue + compact MCP tool discovery.
 	router.RegisterAttentionRoutes(app.API, approvalStore, runStore)

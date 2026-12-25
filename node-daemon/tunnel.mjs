@@ -15,6 +15,19 @@ import { abortAwareDelay } from './concurrency_wave_i.mjs';
 // is testable without the ws package and mirrors Go's cluster.SanitizeLabels.
 
 /**
+ * Read the tunnel secret and remove it from the environment. Host-mode
+ * executors spawn agents with a copy of process.env, and an agent holding this
+ * token could register as a node.
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {string} the token, or '' when unset
+ */
+export function takeNodeToken(env = process.env) {
+  const token = (env.AEGIS_NODE_TOKEN ?? '').trim();
+  delete env.AEGIS_NODE_TOKEN;
+  return token;
+}
+
+/**
  * Compute reconnect delay with exponential backoff + jitter.
  * @param {number} attempt — zero-based retry counter
  * @param {{base?: number, cap?: number, jitter?: number}} opts
@@ -31,7 +44,7 @@ export function computeBackoff(attempt, opts = {}) {
 
 /**
  * Create a tunnel. Connects, sends heartbeats, reconnects on failure.
- * @param {{url: string, nodeId: string, labels?: string[], onEvent: Function, heartbeatMs?: number}} opts
+ * @param {{url: string, nodeId: string, nodeToken?: string, labels?: string[], onEvent: Function, heartbeatMs?: number}} opts
  */
 export function createTunnel(opts) {
   const heartbeatMs = opts.heartbeatMs ?? 10_000;
@@ -76,7 +89,10 @@ export function createTunnel(opts) {
 
   function connect() {
     if (closed || closeCtrl.signal.aborted) return;
-    ws = new WebSocket(opts.url);
+    // The gateway authenticates nodes on the upgrade request (AEGIS_NODE_TOKEN).
+    ws = new WebSocket(opts.url, opts.nodeToken
+      ? { headers: { Authorization: `Bearer ${opts.nodeToken}` } }
+      : {});
     if (connectTimeoutMs > 0) {
       connectTimer = setTimeout(() => {
         if (ws && ws.readyState === WebSocket.CONNECTING) {

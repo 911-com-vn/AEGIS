@@ -277,12 +277,10 @@ function AuthenticatedShell({ token }: { token: string }) {
   // F17-Δ23 #374: Operator presence heartbeat (online/away).
   useEffect(() => {
     if (!token) return;
-    const operatorId = email || 'operator_admin';
     const sendPresence = (state: 'online' | 'away') => {
       try {
         void Promise.resolve(
           updatePresence({
-            operator_id: operatorId,
             state,
             client_kind: 'admin-console',
           }),
@@ -301,7 +299,7 @@ function AuthenticatedShell({ token }: { token: string }) {
       document.removeEventListener('visibilitychange', onVis);
       window.clearInterval(timer);
     };
-  }, [token, email]);
+  }, [token]);
 
   // F17-Δ22 #497: Responsive narrow-window collapse (< 960px).
   useEffect(() => {
