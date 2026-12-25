@@ -214,3 +214,42 @@ func TestWorkItemKeepsItsBranchAcrossStages(t *testing.T) {
 	first.finish("")
 	first.expect(StateRunning, "implement")
 }
+
+// A gate declared on a group holds the work item after the group's last stage,
+// and a rejection runs the group again.
+func TestGateOnAGroupIsOpened(t *testing.T) {
+	f := newFlow(t, flowFiles(`    spec:
+      worker: foreman
+      prompt: Write the specification.
+      to: build
+    build:
+      worker: impl
+      start:
+        to: code
+      stages:
+        code:
+          prompt: Write the code.
+          to: end
+      gates:
+        release_gate:
+          prompt: Approve the whole build?
+      to: ship
+    ship:
+      worker: impl
+      prompt: Ship it.
+      to: end
+`))
+	f.finish("")
+	f.expect(StateRunning, "code")
+	f.finish("")
+	f.expect(StateAwaitingGate, "build")
+	f.decide(capability.ApprovalDenied, "no changelog")
+	f.expect(StateRunning, "code")
+	if !strings.Contains(f.lastPrompt(), "no changelog") {
+		t.Fatalf("rework prompt lacks the reason:\n%s", f.lastPrompt())
+	}
+	f.finish("")
+	f.expect(StateAwaitingGate, "build")
+	f.decide(capability.ApprovalApproved, "")
+	f.expect(StateRunning, "ship")
+}

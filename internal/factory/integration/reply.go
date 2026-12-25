@@ -285,9 +285,13 @@ func (s *PostgresReplyStore) ListPending(ctx context.Context, limit int) ([]Repl
 	}
 	rows, err := c.Query(ctx, `SELECT id, work_item_id, source, kind, dedupe_key, target_ref, body,
 		state, attempts, COALESCE(external_ref,''), COALESCE(last_error,''), created_at, sent_at
-		FROM integration_replies WHERE state='pending'
+		FROM integration_replies r WHERE state='pending'
 		  AND created_at + (attempts * attempts) * INTERVAL '15 seconds' <= NOW()
-		ORDER BY created_at LIMIT $1`, limit)
+		  -- not while an earlier reply of the work item is waiting to be retried
+		  AND NOT EXISTS (SELECT 1 FROM integration_replies e
+		    WHERE e.work_item_id = r.work_item_id AND e.state = 'pending' AND e.id < r.id
+		      AND e.created_at + (e.attempts * e.attempts) * INTERVAL '15 seconds' > NOW())
+		ORDER BY id LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -452,7 +456,9 @@ func isPermanentReplyError(err error) bool {
 	return false
 }
 
-// DispatchPending drains pending rows in deterministic creation order.
+// DispatchPending drains pending rows in creation order. A row that stays
+// pending holds back the later rows of its work item, so a retried comment is
+// not overtaken by one that happened after it.
 func (f *ReplyFanout) DispatchPending(ctx context.Context, limit int) (int, error) {
 	if f == nil || f.Store == nil {
 		return 0, nil
@@ -463,12 +469,18 @@ func (f *ReplyFanout) DispatchPending(ctx context.Context, limit int) (int, erro
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
 	sent := 0
+	held := map[string]bool{}
 	for _, row := range rows {
+		if held[row.WorkItemID] {
+			continue
+		}
 		if err := f.Dispatch(ctx, row); err != nil {
 			return sent, err
 		}
 		updated, gerr := f.Store.Get(ctx, row.DedupeKey)
-		if gerr == nil && updated.State == ReplySent {
+		if gerr != nil || updated.State == ReplyPending {
+			held[row.WorkItemID] = true
+		} else if updated.State == ReplySent {
 			sent++
 		}
 	}

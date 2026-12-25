@@ -2,8 +2,10 @@ package selfimprove
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aegis/aegis/internal/factory/definition"
 )
@@ -71,5 +73,37 @@ func TestHandleRunTerminal(t *testing.T) {
 		if err != nil || got.Status != tc.want {
 			t.Errorf("%s: status %q (%s) err %v, want %q", name, got.Status, got.FailureReason, err, tc.want)
 		}
+	}
+}
+
+func TestFailStaleClosesOnlyRunsThatNeverReported(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemoryStore()
+	old, fresh := time.Now().Add(-3*time.Hour), time.Now()
+	for _, p := range []Proposal{
+		{ID: "imp_stale", WorkerSlug: "a", Status: StatusRunning, RunID: "run_stale", UpdatedAt: old},
+		{ID: "imp_fresh", WorkerSlug: "b", Status: StatusRunning, RunID: "run_fresh", UpdatedAt: fresh},
+		{ID: "imp_waiting", WorkerSlug: "c", Status: StatusProposed, UpdatedAt: old},
+	} {
+		p.FactoryID, p.WorkspaceID = "fac_1", "ws_1"
+		if err := store.CreateProposal(ctx, p, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.UpdateProposal(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, _ := siEngine(store, Config{}, nil, &siEnqueuer{})
+	var cancelled []string
+	n, err := e.FailStale(ctx, 2*time.Hour, func(_ context.Context, _, runID string) error {
+		cancelled = append(cancelled, runID)
+		return errors.New("node unreachable")
+	})
+	if err != nil || n != 1 || len(cancelled) != 1 || cancelled[0] != "run_stale" {
+		t.Fatalf("n=%d cancelled=%v err=%v", n, cancelled, err)
+	}
+	got, _ := store.GetProposal(ctx, "imp_stale")
+	if got.Status != StatusFailed || got.FailureReason != "run_timeout" {
+		t.Fatalf("got %s %s", got.Status, got.FailureReason)
 	}
 }

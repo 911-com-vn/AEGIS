@@ -244,7 +244,30 @@ func f20ImprovementGet(c fiber.Ctx, deps F20Deps) error {
 		"regression_section": proposal.RegressionSection,
 		"approval_id":        proposal.ApprovalID,
 		"diff_patch":         proposal.DiffPatch,
+		"decision_blocked":   f20DecisionBlocked(c.Context(), deps, p, proposal),
 	})
+}
+
+// f20DecisionBlocked says why the caller cannot decide an open proposal, so the
+// console can tell them who has to. Empty means they can, or nothing is open.
+func f20DecisionBlocked(ctx context.Context, deps F20Deps, p auth.Principal, pv selfimprove.Proposal) string {
+	if pv.Status != selfimprove.StatusProposed {
+		return ""
+	}
+	if p.ID == pv.CreatedBy {
+		return "self_approval"
+	}
+	if deps.Reviewers == nil {
+		if authz.HasAdminFlag(p) && p.HasWorkspaceAccess(pv.WorkspaceID) {
+			return ""
+		}
+		return "reviewer_not_eligible"
+	}
+	members, err := deps.Reviewers.ReviewerPool(ctx, pv.WorkspaceID, pv.ReviewerType, nil)
+	if err != nil || !selfimprove.IsEligibleDecider(p, pv.ReviewerType, nil, members) {
+		return "reviewer_not_eligible"
+	}
+	return ""
 }
 
 func f20ImprovementRunNow(c fiber.Ctx, deps F20Deps) error {

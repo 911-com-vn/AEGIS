@@ -102,3 +102,21 @@ func improvementResultHook(engine *selfimprove.Engine) func(gateway.RunEvent) {
 		}
 	}
 }
+
+// sweepImprovements fails improvement runs that never reported back.
+func sweepImprovements(engine *selfimprove.Engine, maxAge time.Duration) {
+	if maxAge <= 0 {
+		maxAge = 2 * time.Hour
+	}
+	go func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for range ticker.C {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if _, err := engine.FailStale(ctx, maxAge, router.EmitRunCancel); err != nil {
+				log.Printf("gatewayd: F20 stale improvement runs: %v", err)
+			}
+			cancel()
+		}
+	}()
+}

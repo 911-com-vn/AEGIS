@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var reResultFence = regexp.MustCompile("(?s)```aegis-improvement\\s*\\n(.*?)\\n```")
@@ -62,4 +63,27 @@ func (e *Engine) HandleRunTerminal(ctx context.Context, proposalID, runID, state
 	return e.ProcessResult(ctx, ProcessResultInput{
 		ProposalID: p.ID, Config: cfg, Result: ParseResult(output), PrincipalID: p.CreatedBy,
 	})
+}
+
+// FailStale closes proposals whose run has not reported within maxAge, for
+// instance because the gateway was down when it ended, and releases their
+// failures for a later attempt. cancelRun stops an agent that may still work.
+func (e *Engine) FailStale(ctx context.Context, maxAge time.Duration,
+	cancelRun func(ctx context.Context, workspaceID, runID string) error) (int, error) {
+	stale, err := e.Store.ListUnfinished(ctx, e.now().Add(-maxAge))
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, p := range stale {
+		if p.RunID != "" && cancelRun != nil {
+			// A node that cannot be reached must not keep the proposal open.
+			_ = cancelRun(ctx, p.WorkspaceID, p.RunID)
+		}
+		if _, err := e.failProposal(ctx, p, p.CreatedBy, "run_timeout"); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }

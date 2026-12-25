@@ -219,7 +219,7 @@ func (s *Service) svcRunStage(ctx context.Context, wi *WorkItem, st blueprint.St
 func (s *Service) svcPopScope(ctx context.Context, wi *WorkItem, c *blueprint.Compiled, snap definition.Snapshot, decisionID, actorID string) error {
 	frame := wi.CurrentScope[len(wi.CurrentScope)-1]
 	wi.CurrentScope = wi.CurrentScope[:len(wi.CurrentScope)-1]
-	_, ok := svcScope(c, *wi).Stages[frame.Group]
+	group, ok := svcScope(c, *wi).Stages[frame.Group]
 	if !ok {
 		return fmt.Errorf("%w: scope group %q", ErrBlueprintInvalid, frame.Group)
 	}
@@ -227,7 +227,57 @@ func (s *Service) svcPopScope(ctx context.Context, wi *WorkItem, c *blueprint.Co
 	if err := s.cfg.Store.Save(ctx, *wi); err != nil {
 		return err
 	}
+	if len(group.Gates) > 0 {
+		sr, err := s.svcRecordGroupRun(ctx, wi, frame)
+		if err != nil {
+			return err
+		}
+		return s.svcHandleTerminalRun(ctx, wi, sr, c, snap)
+	}
 	return s.svcAfterStage(ctx, wi, &StageRun{Stage: frame.Group, Kind: KindStage, Worker: frame.Worker}, c, snap, actorID)
+}
+
+// purposeGroupReview marks the record a finished group's gates are decided on.
+// No agent runs for it.
+const purposeGroupReview = "group_review"
+
+// svcRecordGroupRun stores a finished group as a completed stage run carrying
+// the output of its last stage, so its gates open and resume like any other.
+func (s *Service) svcRecordGroupRun(ctx context.Context, wi *WorkItem, frame ScopeFrame) (StageRun, error) {
+	runs, err := s.cfg.Store.ListStageRuns(ctx, wi.ID)
+	if err != nil {
+		return StageRun{}, err
+	}
+	now := s.cfg.Now().UTC()
+	sr := StageRun{
+		WorkItemID: wi.ID, Stage: frame.Group, Kind: KindStage, Purpose: purposeGroupReview,
+		Worker: frame.Worker, Attempt: 1, TaskID: wi.BudgetTaskID, State: "completed",
+		StartedAt: &now, EndedAt: &now, CreatedAt: now,
+	}
+	if sr.Worker == "" {
+		sr.Worker = "foreman"
+	}
+	for _, r := range runs {
+		if r.Kind != KindStage {
+			continue
+		}
+		if r.Stage == frame.Group && r.Purpose == purposeGroupReview {
+			sr.Attempt = r.Attempt + 1
+		} else if r.State == "completed" {
+			sr.OutputJSON = r.OutputJSON
+		}
+	}
+	if sr.ID, err = NewStageRunID(); err != nil {
+		return StageRun{}, err
+	}
+	if sr.RunID, err = NewRunID(); err != nil {
+		return StageRun{}, err
+	}
+	if err := s.cfg.Store.CreateStageRun(ctx, sr); err != nil {
+		return StageRun{}, err
+	}
+	wi.ActiveStageRunID = sr.ID
+	return sr, s.cfg.Store.Save(ctx, *wi)
 }
 
 func (s *Service) svcHandleTerminalRun(ctx context.Context, wi *WorkItem, sr StageRun, c *blueprint.Compiled, snap definition.Snapshot) error {
@@ -422,7 +472,7 @@ func (s *Service) svcTransitionEval(ctx context.Context, wi *WorkItem, sr *Stage
 		return s.svcEnterTarget(ctx, wi, c, snap, override, ev.ID, actorID)
 	}
 	if rejected != nil {
-		return s.svcRework(ctx, wi, sr, st, snap, *rejected, actorID)
+		return s.svcRework(ctx, wi, sr, c, st, snap, *rejected, actorID)
 	}
 	if len(candidates) == 0 {
 		// No outgoing edge: ask the human rather than guessing.
@@ -461,7 +511,7 @@ func (s *Service) svcGateVerdict(ctx context.Context, stageRunID string, st blue
 	return nil, target
 }
 
-func (s *Service) svcRework(ctx context.Context, wi *WorkItem, sr *StageRun, st blueprint.StageSpec, snap definition.Snapshot, gd GateDecision, actorID string) error {
+func (s *Service) svcRework(ctx context.Context, wi *WorkItem, sr *StageRun, c *blueprint.Compiled, st blueprint.StageSpec, snap definition.Snapshot, gd GateDecision, actorID string) error {
 	if sr.Attempt > maxReworks {
 		return s.svcAskHuman(ctx, wi, fmt.Sprintf("Stage %q was rejected at gate %q %d times. Last reason: %s. How should it proceed?",
 			st.Name, gd.Gate, sr.Attempt, gd.Reason), st.Name, actorID)
@@ -470,6 +520,9 @@ func (s *Service) svcRework(ctx context.Context, wi *WorkItem, sr *StageRun, st 
 		map[string]any{"to": st.Name, "rework": true}, "gate rejected: run the stage again", nil, "", "", "")
 	if err != nil {
 		return err
+	}
+	if st.IsGroup {
+		return s.svcEnterTarget(ctx, wi, c, snap, st.Name, ev.ID, actorID)
 	}
 	return s.svcRunStage(ctx, wi, st, snap, ev.ID, actorID, sr.Attempt+1)
 }

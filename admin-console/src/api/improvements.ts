@@ -54,6 +54,7 @@ export interface ImprovementDetailResponse {
   regression_section?: string;
   approval_id?: string;
   diff_patch?: string;
+  decision_blocked?: '' | 'self_approval' | 'reviewer_not_eligible';
 }
 
 export function listImprovements(factoryId: string, status = '') {

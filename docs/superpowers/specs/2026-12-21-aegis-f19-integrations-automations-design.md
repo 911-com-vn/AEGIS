@@ -1,6 +1,8 @@
 # F19 — Integrations + Automations (event-driven) + Factory endpoints/MCP
 
-> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-25` · **Impl-Rev:** `2026-12-25 (v1 + Δ1…Δ3)` · **Phase:** F19
+> **Ngày:** 2026-12-21 · **Spec-Rev:** `2026-12-26` · **Impl-Rev:** `2026-12-26 (v1 + Δ1…Δ4)` · **Phase:** F19
+> **✅ `F19-Δ4` (2026-12-26 · Thứ tự trả lời):** một trả lời đang chờ gửi lại sẽ giữ chân các trả lời sau của cùng work item. Trả lời đã `failed` hẳn thì không chặn nữa.
+>
 > **✅ `F19-Δ3` (2026-12-25 · Trả lời về nguồn và sửa webhook):**
 > (a) `POST /api/v1/webhooks/:source[/:connection_id]` đăng ký **trước** nhóm bearer (trước đó mọi webhook trả 401); `source=approvals` chuyển tiếp cho F5.
 > (b) Trả lời được suy ra từ `work_item_events` (không móc vào state machine): nhận việc, xong stage, cổng duyệt, câu hỏi, hoàn tất, hỏng/bị chặn/bị huỷ. Không kèm đầu ra của agent. Chỉ quét sự kiện 24 giờ gần nhất.

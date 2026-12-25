@@ -139,6 +139,13 @@ export default function FactoryImprovements({
               )}
             </div>
           </div>
+          {detail.data.decision_blocked && (
+            <p role="status" className="rounded border border-border bg-muted/40 px-2 py-1 text-xs">
+              {detail.data.decision_blocked === 'self_approval'
+                ? 'Bạn là người chạy đề xuất này nên không tự duyệt được. Cần một quản trị viên khác của workspace.'
+                : 'Bạn không nằm trong nhóm được duyệt đề xuất này. Cần một quản trị viên của workspace.'}
+            </p>
+          )}
           {proposal?.summary_md && (
             <p className="text-xs text-muted-foreground whitespace-pre-wrap">{proposal.summary_md}</p>
           )}
