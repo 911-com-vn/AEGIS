@@ -1,6 +1,8 @@
-// Stand-in for the Claude CLI: answers in stream-json, the way the real one
-// does under the daemon. The prompt decides the reply.
-const prompt = process.env.AEGIS_PROMPT || '';
+// Stand-in for the agent CLIs. The prompt decides the reply. `claude` answers in
+// stream-json the way the real one does under the daemon; `codex` and `agy` print
+// plain lines.
+const cli = require('node:path').basename(process.argv[1]);
+const prompt = process.env.AEGIS_PROMPT || [...process.argv.slice(2)].sort((a, b) => b.length - a.length)[0] || '';
 const fence = (kind, v) => 'Working.\n```' + kind + '\n' + JSON.stringify(v) + '\n```';
 
 let reply;
@@ -21,6 +23,10 @@ if (/^You are the foreman for work item/m.test(prompt)) {
 }
 
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+if (cli !== 'claude') {
+  process.stdout.write(reply.replace('did: ', `${cli} did: `) + '\n');
+  process.exit(0);
+}
 out({ type: 'system', subtype: 'init', model: 'fake', tools: [] });
 out({ type: 'assistant', message: { content: [{ type: 'text', text: reply }] } });
 out({ type: 'result', subtype: 'success', result: reply, num_turns: 1, duration_ms: 5, total_cost_usd: 0.001 });

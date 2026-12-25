@@ -291,7 +291,7 @@ func (c *NatsConsumer) deliverTap(ev wireRunEvent, data []byte) {
 	}
 	errMsg := ev.Error
 	if len(errMsg) > 2048 {
-		errMsg = errMsg[:2048]
+		errMsg = strings.ToValidUTF8(errMsg[:2048], "")
 	}
 	c.tap(RunEvent{
 		RunID: ev.RunID, TaskID: ev.TaskID, WorkspaceID: ev.WorkspaceID,

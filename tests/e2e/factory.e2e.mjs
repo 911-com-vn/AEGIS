@@ -115,9 +115,11 @@ for (const a of args) {
 }
 process.exit(spawnSync(process.execPath, [${JSON.stringify(join(root, 'node-daemon/agent-run.mjs'))}], { env, stdio: 'inherit' }).status ?? 1);
 `);
-  script(join(bin, 'claude'), `#!/usr/bin/env node
+  for (const cli of ['claude', 'codex', 'agy']) {
+    script(join(bin, cli), `#!/usr/bin/env node
 require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
 `);
+  }
 
   const gatewayBin = join(work, 'gatewayd');
   execFileSync('go', ['build', '-o', gatewayBin, './cmd/gatewayd'], { cwd: root, stdio: 'inherit' });
@@ -141,6 +143,7 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
     NODE_EXTRA_CA_CERTS: join(tls, 'ca.pem'),
     AEGIS_AGENT_SESSIONS: join(work, 'sessions'),
     ANTHROPIC_API_KEY: 'e2e-not-a-real-key',
+    OPENAI_API_KEY: 'e2e-not-a-real-key',
   });
   await waitFor('the node to register', async () => (await api('GET', '/api/v1/nodes')).items?.some((n) => n.id === 'node_e2e'));
 }, { timeout: 180_000 });
@@ -155,7 +158,7 @@ after(() => {
 
 const workerFile = (role, text) => `---\nworkerRole: ${role}\n---\n\n${text}\n`;
 
-async function runWorkItem(blueprint, { body = 'Please build it.', decisions = [] } = {}) {
+async function runWorkItem(blueprint, { body = 'Please build it.', decisions = [], workers = {} } = {}) {
   const pending = [...decisions];
   const decided = new Set();
   const name = `e2e-${++factorySeq}`;
@@ -175,6 +178,10 @@ x-aegis:
 ${blueprint}` },
       { path: 'workers/foreman/worker.md', content: workerFile('foreman', 'You are the foreman.') },
       { path: 'workers/impl/worker.md', content: workerFile('custom', 'You are the implementer.') },
+      ...Object.entries(workers).map(([worker, engine]) => ({
+        path: `workers/${worker}/worker.md`,
+        content: `---\nworkerRole: custom\nx-aegis:\n  engine: ${engine}\n---\n\nYou are the ${worker}.\n`,
+      })),
     ] },
   });
   const factoryID = factory.id ?? factory.factory?.id;
@@ -287,4 +294,20 @@ test('every stage of a nested group runs', { timeout: 120_000 }, async () => {
 `);
   assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
   assert.deepEqual(completedSummaries(events), ['did: Write the specification.', 'did: Code the change.', 'did: Test the change.']);
+});
+
+test('codex in a container and agy on the node report their results too', { timeout: 120_000 }, async () => {
+  const { item, events } = await runWorkItem(spec + `      to: implement
+    implement:
+      worker: coder
+      prompt: Implement the specification.
+      to: review
+    review:
+      worker: reviewer
+      prompt: Review the specification.
+      to: end
+`, { workers: { coder: 'codex', reviewer: 'agy' } });
+  assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
+  assert.deepEqual(completedSummaries(events),
+    ['did: Write the specification.', 'codex did: Implement the specification.', 'agy did: Review the specification.']);
 });

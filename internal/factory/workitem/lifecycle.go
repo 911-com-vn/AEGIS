@@ -334,6 +334,10 @@ func (s *Service) onRunTerminal(ctx context.Context, runID, state, outputText st
 	if len(outputText) > 65536 {
 		outputText = outputText[len(outputText)-65536:]
 	}
+	// Cutting by bytes can split a rune, and Postgres refuses invalid UTF-8:
+	// the run would never be recorded as finished.
+	outputText = strings.ToValidUTF8(outputText, "")
+	errMsg = strings.ToValidUTF8(errMsg, "")
 	claimed, err := s.cfg.Store.ClaimStageRunTerminal(ctx, sr.ID, terminal, outputText, outputJSON, errCode, errMsg)
 	if err != nil || claimed == nil {
 		return err

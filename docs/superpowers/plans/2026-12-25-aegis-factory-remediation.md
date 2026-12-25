@@ -82,6 +82,10 @@ vì API không cho gắn `repo` từ nguồn `api`. Chưa làm: cổng khai trê
 2. Đầu ra dài: giữ được khối `aegis-output` / `aegis-decision` khi bị cắt.
 3. Kiểm tra node chỉ có Docker thường vẫn không nhận run `gvisor`/`microvm`.
 
+**Đã làm (2026-12-25).** B8 (đã sửa từ đợt 0); test trọn vòng cho `claude`, `codex`, `agy`. Sửa thêm: token của `deepseek` bị gửi thành từng dòng
+nên khối kết quả bị vỡ; đầu ra dài bị cắt giữa ký tự UTF-8 khiến Postgres từ chối và work item đứng yên. Bậc `gvisor`/`microvm` có test ở `internal/queue`.
+Chưa thử: `deepseek` trọn vòng và agent thật.
+
 **C. Đánh giá**
 1. Run kết thúc thì tự xếp hàng chấm điểm.
 2. Benchmark khởi chạy được các lần thử và nhận kết quả về.
