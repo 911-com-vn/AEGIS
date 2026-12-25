@@ -28,11 +28,14 @@ function Test-DuplicateMigrations {
 
 function Test-OnlyGitNexusStatsDiff {
     param([string]$FilePath)
-    $diff = (& git diff -U0 -- $FilePath 2>$null) -join "`n"
+    $diff = (cmd /c "git diff -U0 -- ""$FilePath"" 2>nul") -join "`n"
     if (-not $diff) { return $false }
     $changedLines = $diff -split "`n" | Where-Object { $_ -match '^(\+|-)(?!(\+\+|--))' }
     if ($changedLines.Count -eq 0) { return $false }
-    $nonStats = $changedLines | Where-Object { $_ -notmatch 'This project is indexed by GitNexus as \*\*AEGIS\*\*' }
+    $nonStats = $changedLines | Where-Object {
+        $_ -notmatch 'This project is indexed by GitNexus as \*\*AEGIS\*\*' -and
+        $_ -notmatch '^(\+|-)\s*$'
+    }
     return ($nonStats.Count -eq 0)
 }
 
@@ -79,7 +82,7 @@ if ($claudeBranches) {
     Write-Host 'Remote Claude branches:' -ForegroundColor Cyan
     foreach ($cb in $claudeBranches) {
         $name = $cb.Trim()
-        & git merge-base --is-ancestor $name origin/main 2>$null
+        cmd /c "git merge-base --is-ancestor $name origin/main >nul 2>&1"
         if ($LASTEXITCODE -eq 0) {
             Write-Host "  [MERGED] $name (safe to delete on GitHub)" -ForegroundColor DarkGray
         } else {
