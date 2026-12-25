@@ -9,6 +9,8 @@ type Edge struct {
 	Target string `json:"target"`
 	When   string `json:"when,omitempty"`
 	Index  int    `json:"index"`
+	// If is the edge's x-aegis.if; nil leaves the choice to the foreman.
+	If *Condition `json:"if,omitempty"`
 }
 
 // GateSpec is one stage gate in declaration order.
@@ -35,6 +37,8 @@ type StageSpec struct {
 	TaskClass  string            `json:"task_class,omitempty"`
 	Complexity string            `json:"complexity,omitempty"`
 	ScopePath  []string          `json:"scope_path,omitempty"`
+	// MaxEntries is x-aegis.maxEntries; 0 means the service default.
+	MaxEntries int `json:"max_entries,omitempty"`
 }
 
 // Compiled is the runtime view of one blueprint scope.

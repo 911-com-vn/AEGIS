@@ -285,8 +285,9 @@ type BlueprintStart struct {
 
 // BlueprintEdge represents one conditional transition edge.
 type BlueprintEdge struct {
-	Stage string `yaml:"stage" json:"stage"`
-	When  string `yaml:"when" json:"when"`
+	Stage  string         `yaml:"stage" json:"stage"`
+	When   string         `yaml:"when" json:"when"`
+	XAegis map[string]any `yaml:"x-aegis" json:"x-aegis,omitempty"`
 }
 
 // BlueprintEdges holds either a single unconditional target or ordered conditional edges.

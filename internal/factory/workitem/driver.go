@@ -202,7 +202,11 @@ func (s *Service) svcRunStage(ctx context.Context, wi *WorkItem, st blueprint.St
 	if err != nil {
 		return err
 	}
-	if entries >= maxStageEntries {
+	limit := maxStageEntries
+	if st.MaxEntries > 0 && st.MaxEntries < limit {
+		limit = st.MaxEntries
+	}
+	if entries >= limit {
 		return s.svcTransition(ctx, wi, "", StateBlocked, "stage_entry_limit", st.Name, decisionID, "system", actorID, nil)
 	}
 	_, failReason, err := s.svcDispatch(ctx, wi, snap, st.Name, st, KindStage, "", st.Worker, "", actorID, attempt)
@@ -486,7 +490,19 @@ func (s *Service) svcTransitionEval(ctx context.Context, wi *WorkItem, sr *Stage
 		}
 		return s.svcEnterTarget(ctx, wi, c, snap, candidates[0].Target, ev.ID, actorID)
 	}
-	return s.svcDispatchForeman(ctx, wi, snap, sr.Stage, sc.Worker, PurposeTransition, candidates, "", sr.ID, actorID, 1)
+	chosen, open := blueprint.RouteByData(candidates, blueprint.ParseOutput(sr.OutputText).Outputs)
+	if chosen != nil {
+		ev, err := s.svcEvidence(ctx, wi, EvidenceTransition, MethodData, sr.Stage, candidates,
+			map[string]any{"to": chosen.Target, "rule_index": chosen.Index}, "x-aegis.if on output "+chosen.If.Output, nil, "", "", "")
+		if err != nil {
+			return err
+		}
+		return s.svcEnterTarget(ctx, wi, c, snap, chosen.Target, ev.ID, actorID)
+	}
+	if len(open) == 0 {
+		return s.svcAskHuman(ctx, wi, "The stage outputs rule out every transition; please advise.", sr.Stage, actorID)
+	}
+	return s.svcDispatchForeman(ctx, wi, snap, sr.Stage, sc.Worker, PurposeTransition, open, "", sr.ID, actorID, 1)
 }
 
 // maxReworks bounds how often a rejected stage without onChangesRequested is
@@ -617,6 +633,14 @@ func (s *Service) svcHandleForemanTerminal(ctx context.Context, wi *WorkItem, sr
 	env, ok := ParseDecisionEnvelope(sr.OutputText)
 	sc := svcScope(c, *wi)
 	stage, candidates := svcForemanCandidates(sr, *wi, sc)
+	// A foreman must not take an edge the stage outputs already ruled out.
+	if sr.Purpose == PurposeTransition && sr.SubjectStageRunID != "" {
+		subject, err := s.cfg.Store.GetStageRun(ctx, sr.SubjectStageRunID)
+		if err != nil {
+			return fmt.Errorf("transition subject %q: %w", sr.SubjectStageRunID, err)
+		}
+		_, candidates = blueprint.RouteByData(candidates, blueprint.ParseOutput(subject.OutputText).Outputs)
+	}
 	gateName := ""
 	if strings.HasPrefix(sr.Purpose, PurposeGateWhen+":") {
 		gateName = strings.TrimPrefix(sr.Purpose, PurposeGateWhen+":")

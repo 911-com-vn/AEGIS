@@ -109,6 +109,9 @@ func compileScope(src SnapshotSource, order map[string][]string, worker string, 
 			TaskClass:  xaegisString(st.XAegis, "taskClass"),
 			Complexity: xaegisString(st.XAegis, "complexity"),
 		}
+		if n, ok := number(st.XAegis["maxEntries"]); ok {
+			spec.MaxEntries = int(n)
+		}
 
 		if st.Prompt != nil {
 			if st.Prompt.File != "" {
@@ -201,7 +204,7 @@ func edgesOf(e definition.BlueprintEdges) []Edge {
 	}
 	out := make([]Edge, 0, len(e.Conditional))
 	for i, c := range e.Conditional {
-		out = append(out, Edge{Target: c.Stage, When: c.When, Index: i})
+		out = append(out, Edge{Target: c.Stage, When: c.When, Index: i, If: conditionOf(c.XAegis)})
 	}
 	return out
 }
