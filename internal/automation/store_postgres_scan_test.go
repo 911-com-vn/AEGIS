@@ -59,6 +59,7 @@ func TestScanAutomation_HandlesNullColumnsAndCronKind(t *testing.T) {
 			nil,  // last_occurrence NULL
 			nil,  // last_fired_at NULL
 			now,  // created_at
+			nil,  // trigger_spec
 		},
 	})
 	if err != nil {
@@ -89,6 +90,7 @@ func TestScanAutomation_PopulatedIntervalRow(t *testing.T) {
 			"occ_1",
 			now,
 			now,
+			[]byte(`{}`),
 		},
 	})
 	if err != nil {
