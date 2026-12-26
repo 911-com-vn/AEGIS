@@ -268,11 +268,23 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 				fmt.Sprintf("\nAlways report outputs.%s (%s).", e.If.Output, conditionType(*e.If))
 		}
 	}
+	stageCtx := map[string]any{"work_item_id": wi.ID, "stage": stageName, "stage_run_id": stageRunID, "run_id": runID}
+	grounding := ""
+	if s.cfg.Grounding != nil {
+		q := strings.TrimSpace(wi.Title + "\n" + spec.Prompt)
+		if len(q) > 2000 {
+			q = q[:2000]
+		}
+		if g := strings.TrimSpace(s.cfg.Grounding(ctx, wi.WorkspaceID, q)); g != "" {
+			grounding = g
+			stageCtx["grounding"] = g
+		}
+	}
 	if s.cfg.Resolver != nil {
 		prep, err := s.cfg.Resolver.Prepare(ctx, StageRequest{
 			WorkItem: wi, Snapshot: snap, StageName: stageName, StageSpec: spec,
 			Attempt: attempt, TaskClass: spec.TaskClass,
-			Context:    map[string]any{"work_item_id": wi.ID, "stage": stageName, "stage_run_id": stageRunID, "run_id": runID},
+			Context:    stageCtx,
 			StageRunID: stageRunID, RunID: runID, ModelHint: svcBenchmarkModel(wi, spec.Worker),
 		})
 		if err != nil {
@@ -310,6 +322,11 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 	if len(spec.Outputs) > 0 {
 		b.WriteString("\nExpected outputs: ")
 		b.WriteString(strings.Join(spec.Outputs, ", "))
+	}
+	if grounding != "" {
+		b.WriteString("\n\n<aegis-context trust=\"knowledge\">\n")
+		b.WriteString(grounding)
+		b.WriteString("\n</aegis-context>")
 	}
 	b.WriteString("\n\nRespond with a fenced ```aegis-output JSON block: {\"summary\":\"...\",\"outputs\":{},\"pr_url\":\"?\",\"branch\":\"?\"}")
 	prompt := b.String()

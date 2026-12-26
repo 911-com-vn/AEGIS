@@ -96,6 +96,9 @@ type Config struct {
 	CancelRun func(ctx context.Context, workspaceID, runID string) error
 	// OnTerminal, when set, is told about each item that reached a final state.
 	OnTerminal func(wi WorkItem)
+	// Grounding, when set, retrieves workspace knowledge snippets for stage prompts (L12).
+	// Must fail-open and return "" when unconfigured or timed out.
+	Grounding func(ctx context.Context, workspaceID, query string) string
 	GateTTLSeconds int64         // default 86400 (AEGIS_GATE_TTL_SECONDS)
 	StageTimeout   time.Duration // default 2h (AEGIS_STAGE_TIMEOUT)
 	Now            func() time.Time

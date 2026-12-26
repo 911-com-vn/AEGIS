@@ -527,7 +527,14 @@ export function EvalTab({ factory }: EvalTabProps) {
                       <div className="font-medium">{suite.name}</div>
                       <div className="text-xs font-mono text-muted-foreground">{suite.slug}</div>
                     </div>
-                    <Badge variant="outline">{suite.task_count} task</Badge>
+                    <div className="flex items-center gap-1">
+                      {suite.practice_clone?.enabled ? (
+                        <Badge variant="secondary" title={`templateDb: ${suite.practice_clone.templateDb || '—'}`}>
+                          practice_clone: {suite.practice_clone.templateDb || 'on'}
+                        </Badge>
+                      ) : null}
+                      <Badge variant="outline">{suite.task_count} task</Badge>
+                    </div>
                   </div>
                   <div className="text-xs text-muted-foreground">
                     Cấu hình: {suite.configurations.join(', ') || '—'}
