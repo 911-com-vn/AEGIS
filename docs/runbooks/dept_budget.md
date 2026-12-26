@@ -2,10 +2,9 @@
 
 ## What it means
 
-A dept has consumed > 90% of its monthly budget (spec §22.1 metric
-#15) and is on track to hit 100% within a few hours. At 100% new
-dispatches are blocked (`AEGISDeptBudgetExceeded` → `aegis.budget.exceeded`
-from F6 §F6.8).
+A workspace has consumed > 90% of its shared spend pool (`spend_pools`, per
+month or week; spec §22.1 metric #15). Only factory runs are counted. At 100% new
+factory runs in that workspace are refused (`E_SPEND_LIMIT_EXCEEDED`).
 
 ## First 3 things to check
 

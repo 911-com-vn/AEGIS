@@ -10,7 +10,7 @@ import (
 func TestTunnelRouteRegistered(t *testing.T) {
 	reg := cluster.NewRegistry()
 	app := fiber.New()
-	RegisterTunnelRoute(app, reg, "", false)
+	RegisterTunnelRoute(app, reg, "", false, nil)
 
 	found := false
 	for _, routes := range app.Stack() {

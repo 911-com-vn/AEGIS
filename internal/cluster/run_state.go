@@ -88,6 +88,10 @@ func Terminal(status string) bool {
 	return false
 }
 
+// Stoppable reports whether a cancel still makes sense. An orphaned run may be
+// alive on a node the gateway cannot see.
+func Stoppable(status string) bool { return status == RunOrphaned || !Terminal(status) }
+
 func NewRunStateStore() *RunStateStore {
 	return &RunStateStore{
 		runs:   map[string]RunRecord{},

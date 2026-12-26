@@ -119,6 +119,25 @@ func (h *Hub) Publish(ev Event) {
 	}
 }
 
+// PublishLocal publishes an event the gateway made itself. It takes the seq of
+// the run's newest event, so a client that resumes from it misses nothing.
+func (h *Hub) PublishLocal(runID, typ string, data []byte) {
+	b := h.getOrCreate(runID)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return
+	}
+	ev := Event{RunID: runID, Type: typ, Data: data}
+	if n := len(b.buf); n > 0 {
+		ev.Seq = b.buf[(b.head+n-1)%n].Seq
+	}
+	b.record(ev)
+	for _, s := range b.subs {
+		s.enqueue(ev)
+	}
+}
+
 // record appends ev to the ring, evicting the oldest event when full.
 // Caller must hold b.mu.
 func (b *runBus) record(ev Event) {

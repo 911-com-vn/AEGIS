@@ -54,7 +54,9 @@ test('parseClaudeStreamLine extracts init, tool_use, text delta, and result', ()
   assert.deepEqual(asst[0], { kind: 'tool_use', tool: 'Read', input: '/app/workspaces/cmd/gatewayd/main.go' });
   assert.deepEqual(asst[1], { kind: 'delta', text: 'Inspecting gatewayd routes...' });
 
-  const res = parseClaudeStreamLine(JSON.stringify({ type: 'result', num_turns: 3, duration_ms: 12400, total_cost_usd: 0.0421, result: 'Done!' }));
+  const res = parseClaudeStreamLine(JSON.stringify({ type: 'result', num_turns: 3, duration_ms: 12400, total_cost_usd: 0.0421, result: 'Done!',
+    usage: { input_tokens: 4, cache_read_input_tokens: 90, cache_creation_input_tokens: 'x' } }));
+  assert.deepEqual(res[0].prompt_tokens, { uncached: 4, cache_read: 90, cache_write: 0 });
   assert.equal(res[0].kind, 'note');
   assert.match(res[0].detail, /turns=3/);
   assert.equal(res[1].kind, 'result_text');

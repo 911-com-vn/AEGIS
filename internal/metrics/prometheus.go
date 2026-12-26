@@ -1,7 +1,7 @@
 // Package metrics holds the AEGIS metrics of spec §22 that have a production
 // emitter. A metric nothing emits is not declared: it would export a constant
-// zero, which reads as "healthy". Still missing: orphan rate (no orphan sweep
-// runs), prompt cache hit rate, first-token latency, fair-share wait.
+// zero, which reads as "healthy". Still missing: first-token latency and
+// fair-share wait.
 package metrics
 
 import (
@@ -13,6 +13,7 @@ import (
 // Registry holds all AEGIS Gateway metrics.
 type Registry struct {
 	Reg *prometheus.Registry
+	Ops
 
 	DispatchTotal    prometheus.Counter
 	DispatchLatency  prometheus.Histogram
@@ -39,6 +40,7 @@ func NewRegistry() *Registry {
 	r := prometheus.NewRegistry()
 	reg := &Registry{
 		Reg: r,
+		Ops: newOps(),
 		DispatchTotal: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "aegis_dispatch_total",
 			Help: "Total dispatches accepted by the Gateway",
@@ -81,6 +83,7 @@ func NewRegistry() *Registry {
 		reg.Interventions,
 		reg.KnowledgeRetrieval,
 	)
+	r.MustRegister(reg.Ops.collectors()...)
 	return reg
 }
 

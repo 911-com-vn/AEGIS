@@ -2,7 +2,9 @@
 
 ## What it means
 
-`aegis_run_orphan_rate` (spec §22.1 #12) is above 5% for 10 minutes.
+`aegis_run_orphan_rate` (spec §22.1 #12), the share of runs that ended
+orphaned in the last 30 minutes, is above 5% for 10 minutes. With few runs one
+orphan is enough to cross it.
 An orphan run is one whose node-daemon lost the heartbeat (3 missed)
 before the run completed. High orphan rate means nodes are dying
 faster than runs finish.
