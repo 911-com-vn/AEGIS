@@ -35,6 +35,7 @@ const (
 	ErrPromptTooLarge            = "E_PROMPT_TOO_LARGE"
 	ErrBudgetExhausted           = "E_BUDGET_EXHAUSTED"
 	ErrProfileUnsupported        = "E_PROFILE_UNSUPPORTED"
+	ErrEngineNoTools             = "E_ENGINE_NO_TOOLS"
 	ErrNoMatchingNode            = "E_NO_MATCHING_NODE"
 	ErrSovereignCloudRouteDenied = "E_SOVEREIGN_CLOUD_ROUTE_DENIED"
 	ErrBrokerPolicyDenied        = "E_BROKER_POLICY_DENIED"
@@ -59,28 +60,28 @@ func (e *RuntimeError) Error() string { return e.Code + ": " + e.Message }
 // EffectiveConfig is the resolved x-aegis + OFS worker configuration.
 // It never contains secret values.
 type EffectiveConfig struct {
-	WorkerName     string   `json:"worker_name"`
-	WorkerRole     string   `json:"worker_role,omitempty"`
-	Description    string   `json:"description,omitempty"`
-	Engine         string   `json:"engine"`
-	Model          string   `json:"model,omitempty"`
-	ModelTier      string   `json:"model_tier,omitempty"`      // W16 effective tier slug
-	ModelTierKind  string   `json:"model_tier_kind,omitempty"` // W16 "local" | "cloud"
-	ReasoningLevel string   `json:"reasoning_level,omitempty"`
-	Profile        string   `json:"profile,omitempty"`
-	Isolation      string   `json:"isolation,omitempty"`
-	EgressBroker   bool     `json:"egress_broker"`
-	Runner         string   `json:"runner,omitempty"`
-	RunnerLabels   []string `json:"runner_labels,omitempty"`
-	TaskClass      string   `json:"task_class,omitempty"`
-	Complexity     string   `json:"complexity,omitempty"`
-	BudgetMaxUsd   float64  `json:"budget_max_usd,omitempty"`
+	WorkerName     string                               `json:"worker_name"`
+	WorkerRole     string                               `json:"worker_role,omitempty"`
+	Description    string                               `json:"description,omitempty"`
+	Engine         string                               `json:"engine"`
+	Model          string                               `json:"model,omitempty"`
+	ModelTier      string                               `json:"model_tier,omitempty"`      // W16 effective tier slug
+	ModelTierKind  string                               `json:"model_tier_kind,omitempty"` // W16 "local" | "cloud"
+	ReasoningLevel string                               `json:"reasoning_level,omitempty"`
+	Profile        string                               `json:"profile,omitempty"`
+	Isolation      string                               `json:"isolation,omitempty"`
+	EgressBroker   bool                                 `json:"egress_broker"`
+	Runner         string                               `json:"runner,omitempty"`
+	RunnerLabels   []string                             `json:"runner_labels,omitempty"`
+	TaskClass      string                               `json:"task_class,omitempty"`
+	Complexity     string                               `json:"complexity,omitempty"`
+	BudgetMaxUsd   float64                              `json:"budget_max_usd,omitempty"`
 	Secrets        []string                             `json:"secrets,omitempty"`
 	MCPServers     []string                             `json:"mcp_servers,omitempty"`
 	MCPServerDefs  map[string]definition.MCPServerEntry `json:"-"`
 	RequiredRepos  []any                                `json:"required_repos,omitempty"`
-	Router         string   `json:"router,omitempty"`
-	Instructions   string   `json:"-"`
+	Router         string                               `json:"router,omitempty"`
+	Instructions   string                               `json:"-"`
 }
 
 // Skill is one discovered SKILL.md.

@@ -111,6 +111,7 @@ func (d *FollowupDispatcher) DrainCompletedRun(ctx context.Context, runID string
 		Status:        cluster.RunQueued,
 		Lane:          lane,
 		PromptPreview: promptPreview(itemText),
+		StartedBy:     itemAuthor,
 		CreatedAt:     time.Now(),
 	})
 

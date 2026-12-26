@@ -61,6 +61,9 @@ type RunRecord struct {
 	// admin console Runs screen can render lane + prompt preview + created_at.
 	Lane          string    `json:"lane,omitempty"`
 	PromptPreview string    `json:"prompt_preview,omitempty"`
+	// StartedBy is the verified principal that started the run. The first value
+	// recorded stays.
+	StartedBy     string    `json:"started_by,omitempty"`
 	CreatedAt     time.Time `json:"created_at,omitempty"`
 	UpdatedAt     time.Time `json:"updated_at"`
 }
@@ -127,6 +130,9 @@ func (s *RunStateStore) SetRecord(rec RunRecord) {
 	}
 	if rec.PromptPreview == "" {
 		rec.PromptPreview = prev.PromptPreview
+	}
+	if prev.StartedBy != "" {
+		rec.StartedBy = prev.StartedBy
 	}
 	if rec.CreatedAt.IsZero() {
 		rec.CreatedAt = prev.CreatedAt

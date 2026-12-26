@@ -16,6 +16,7 @@ import (
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/capability"
+	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/factory/selfimprove"
 	"github.com/aegis/aegis/internal/metrics"
 	"github.com/gofiber/fiber/v3"
@@ -263,7 +264,9 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 // wiring) skips the append; production injects PostgresLedger.
 func commitDecision(c fiber.Ctx, store ApprovalStore, ledger audit.Ledger, a, before capability.Approval, action, decidedBy, optionID string) (bool, error) {
 	if ledger != nil {
-		if _, err := ledger.Append(c.Context(), auditEventFor(a, action, decidedBy)); err != nil {
+		ev := auditEventFor(a, action, decidedBy)
+		ev.RunStartedBy = runStarter(a)
+		if _, err := ledger.Append(c.Context(), ev); err != nil {
 			return false, c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
 				"error": "audit ledger unavailable; decision not recorded",
 				"code":  "audit.unavailable",
@@ -377,7 +380,26 @@ func auditEventFor(a capability.Approval, action, principalID string) audit.Even
 		Action:      action,
 		Outcome:     "ok",
 		ApprovalID:  a.ID,
+		TaskID:      a.TaskID,
+		RunID:       a.RunID,
 	}
+}
+
+// runStarters is the run store decisions look the starter up in. RegisterRoutes
+// sets it.
+var runStarters cluster.RunStore
+
+// runStarter returns who started the run a belongs to, or "" when unknown.
+// Deciding on your own run is allowed; the ledger only records that it happened.
+func runStarter(a capability.Approval) string {
+	if runStarters == nil || a.RunID == "" {
+		return ""
+	}
+	rec, ok := runStarters.Record(a.RunID)
+	if !ok || rec.WorkspaceID != a.WorkspaceID {
+		return "" // the requester names the run, so it may not be theirs
+	}
+	return rec.StartedBy
 }
 
 // RiskRank returns an ordinal severity rank for RiskClass, failing closed (99)

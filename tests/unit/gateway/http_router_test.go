@@ -14,6 +14,7 @@ import (
 
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/aegis/aegis/internal/queue"
@@ -189,11 +190,12 @@ func TestDispatchIdempotencyKey(t *testing.T) {
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
 	rec := &enqueueRecorder{}
 	app := fiber.New()
-	router.RegisterRoutes(app, router.NewAPIGroup(app, idp, audit.NoopLedger{}), stream.NewHub(), rec, idempotency.NewInMemoryStore(time.Hour), idp, audit.NoopLedger{}, nil, nil, nil, nil, nil)
+	runs := cluster.NewRunStateStore()
+	router.RegisterRoutes(app, router.NewAPIGroup(app, idp, audit.NoopLedger{}), stream.NewHub(), rec, idempotency.NewInMemoryStore(time.Hour), idp, audit.NoopLedger{}, nil, nil, nil, nil, runs)
 	tok := testToken(t, idp)
 	post := func(header, bodyKey string) (int, string) {
 		t.Helper()
-		body, _ := json.Marshal(map[string]any{"workspace_id": "ws_x", "prompt": "hello", "idempotency_key": bodyKey})
+		body, _ := json.Marshal(map[string]any{"workspace_id": "ws_x", "prompt": "hello", "idempotency_key": bodyKey, "principal_id": "usr_someone_else"})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+tok)
@@ -220,6 +222,13 @@ func TestDispatchIdempotencyKey(t *testing.T) {
 	code, first := post("k1", "")
 	if code != http.StatusAccepted {
 		t.Fatalf("first: %d want 202", code)
+	}
+	claims, err := idp.Verify(t.Context(), tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run, _ := runs.Record(first); run.StartedBy == "" || run.StartedBy != claims.ID {
+		t.Errorf("started_by %q, want the token's %q", run.StartedBy, claims.ID)
 	}
 	for _, again := range [][2]string{{"k1", ""}, {"", "k1"}} {
 		if code, id := post(again[0], again[1]); code != http.StatusOK || id != first {

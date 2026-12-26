@@ -718,3 +718,25 @@ test('the smoke script drives a shipped template against this gateway', { timeou
   const ran = await smoke('--run');
   assert.match(ran, /state: done\nstage runs: 2, all runs: 2\nok\n/);
 });
+
+test('a chat-only engine is never given the stage that changes code', { timeout: 120_000 }, async () => {
+  const factory = await createFactory(`blueprint:
+  worker: foreman
+  start:
+    to: implement
+  stages:
+    implement:
+      worker: coder
+      prompt: Implement it.
+      to: end
+`, { files: [{ path: 'workers/coder/worker.md',
+    content: '---\nworkerRole: implement\nx-aegis:\n  engine: deepseek\n---\n\nYou write the code.\n' }] });
+
+  const { plan } = await api('POST', `/api/v1/factories/${factory}/dry-run`, {});
+  assert.match(plan.warnings.join('\n'), /E_ENGINE_NO_TOOLS/);
+
+  const runsBefore = (await api('GET', '/api/v1/runs')).items.length;
+  const { item } = await runWorkItem('', { factory });
+  assert.equal(item.state, 'blocked');
+  assert.equal((await api('GET', '/api/v1/runs')).items.length, runsBefore);
+});

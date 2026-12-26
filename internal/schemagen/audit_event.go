@@ -30,5 +30,6 @@ type AuditEvent struct {
 	Command        string       `json:"command,omitempty"`
 	Outcome        AuditOutcome `json:"outcome"`
 	ApprovalID     string       `json:"approval_id,omitempty"`
+	RunStartedBy   string       `json:"run_started_by,omitempty"`
 	PrevHash       string       `json:"prev_hash,omitempty"`
 }

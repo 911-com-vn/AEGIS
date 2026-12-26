@@ -91,7 +91,7 @@ type Config struct {
 	Resolver       WorkerResolver
 	MCPResolver    func(ctx context.Context, engine, workerName string, factoryDefs map[string]any) map[string]any
 	ReplySink      ReplySink
-	RunRecorder    func(runID, taskID, workspaceID, lane, promptPreview string)
+	RunRecorder    func(runID, taskID, workspaceID, lane, promptPreview, startedBy string)
 	// CancelRun, when set, stops the agent of a run the service gave up on.
 	CancelRun func(ctx context.Context, workspaceID, runID string) error
 	// OnTerminal, when set, is told about each item that reached a final state.
