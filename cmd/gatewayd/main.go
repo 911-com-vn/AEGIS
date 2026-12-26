@@ -621,7 +621,7 @@ func main() {
 	reg := cluster.NewRegistry()
 
 	// F-learnings Task 1: declarative permission policy (arch 10.5).
-	// Unset path = no gate (legacy: every MCP tool runs ungated). A
+	// Unset path = the built-in policy (NewApp applies it). A
 	// CONFIGURED path that fails to load is fatal for the same reason the
 	// ledger is: a policy that fails must never degrade into allow-all.
 	var mcpPolicy *approval.PolicyConfig
@@ -632,6 +632,8 @@ func main() {
 		}
 		mcpPolicy = pc
 		log.Printf("gatewayd: MCP permission policy loaded from %s (%d rule(s); empty rules ask for every tool)", policyPath, len(pc.Rules))
+	} else {
+		log.Printf("gatewayd: AEGIS_PERMISSIONS_PATH is unset - built-in MCP policy: read-only tools run, everything else asks")
 	}
 
 	// F13 full pass: automations persist when a DSN is configured; dev

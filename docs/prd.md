@@ -111,7 +111,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Leo thang 1h → 4h → 24h rồi tự từ chối | ✅ | Từ chối sẽ dừng run liên quan |
 | Tự động duyệt việc rủi ro thấp | ✅ | Chỉ dưới mức `write.shared`; agent không đặt được chính sách |
 | Hệ thống ngoài quyết định qua webhook ký HMAC | ✅ | Mặc định đóng và chỉ được từ chối; chỉ loại approval được khai. Cổng factory gửi thông báo; mới thử với hệ thống giả |
-| Chính sách quyền cho công cụ MCP | 🟡 | Chỉ bật khi đặt `AEGIS_PERMISSIONS_PATH`; không đặt thì cho phép hết |
+| Chính sách quyền cho công cụ MCP | ✅ | Mặc định chỉ công cụ đọc chạy ngay, còn lại phải duyệt; đổi bằng `AEGIS_PERMISSIONS_PATH` |
 | Báo qua email | 🟡 | Cần `AEGIS_SMTP_URL`; người nhận đang cố định là `approver@aegis.local` |
 | Báo qua webhook | 🟡 | Chỉ bật khi có `aegis_routing.yaml` |
 | Nhận quyết định duyệt qua webhook | 🔌 | Bị lớp đăng nhập chặn (401) và chưa gắn bộ xử lý |
@@ -234,7 +234,6 @@ Chi tiết ở [runbook](operations/runbook.md).
 | Gateway tin `principal_id` do client gửi khi tạo run | Có thể tạo run dưới tên người khác | P0 |
 | Khóa tài khoản mất nếu gateway dừng đột ngột; chưa có chức năng mở khóa | Người bị khóa dùng lại được, hoặc khóa nhầm thì không gỡ được | P1 |
 | Trần chi phí không chặn run thường | Vượt ngân sách | P1 |
-| Chính sách quyền MCP mặc định cho phép hết | Công cụ nguy hiểm không cần duyệt | P1 |
 | CORS cho phép mọi nguồn | Tăng rủi ro khi trình duyệt bị lợi dụng | P1 |
 | `AEGIS_WEBHOOK_SECRET` (ký thông báo gửi đi) có giá trị mặc định trong mã nguồn | Có thể giả mạo thông báo nếu quên đặt; không còn dùng để nhận quyết định | P1 |
 | Token node dùng chung | Một node bị chiếm có thể giả làm node khác | P1 |

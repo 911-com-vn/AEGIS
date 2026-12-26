@@ -13,22 +13,16 @@ import (
 
 // RegisterMCPRoutes attaches the MCP WebSocket surface.
 //
-// F3 ships the routing structure; the F3 stub is anonymous. Full
-// authentication is added in F6 (per spec §F3.5: MCP surface is
-// auth-required). DO NOT install auth.RequireBearer here on *fiber.App:
-// it would fire on every route — including /healthz — and break S3
-// (anonymous /healthz) per spec §20.2. Auth lives in RegisterRoutes,
-// scoped to /api/v1.
+// It is a scaffold that answers every message with a fixed reply. The bearer
+// check sits on this route only: installed on the app it would also guard
+// /healthz, which must stay anonymous (S3).
 func RegisterMCPRoutes(app *fiber.App, hub *stream.Hub, idp auth.IdentityProvider, allowlist []string) {
-	_ = idp        // reserved for F6 (auth integration with MCP surface)
-	_ = allowlist  // reserved for F6 (CORS policy for MCP)
+	_ = allowlist // reserved for F6 (CORS policy for MCP)
 
-	upgrader := websocket.Upgrader{
-		CheckOrigin: func(r *http.Request) bool { return true },
-	}
+	// The default CheckOrigin refuses cross-origin browser pages.
+	upgrader := websocket.Upgrader{}
 
-	app.Get("/mcp", func(c fiber.Ctx) error {
-		// F3: upgrade scaffold only. Full JSON-RPC surface + auth in F6.
+	app.Get("/mcp", auth.RequireBearerHandler(idp), func(c fiber.Ctx) error {
 		// Bridge fiber.Ctx to net/http via adaptor.HTTPHandler so we can
 		// delegate to the gorilla/websocket upgrader (net/http).
 		return adaptor.HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -37,6 +31,7 @@ func RegisterMCPRoutes(app *fiber.App, hub *stream.Hub, idp auth.IdentityProvide
 				return
 			}
 			defer func() { _ = conn.Close() }()
+			conn.SetReadLimit(1 << 20)
 			for {
 				_, data, err := conn.ReadMessage()
 				if err != nil {
