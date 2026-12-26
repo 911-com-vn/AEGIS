@@ -64,6 +64,9 @@ type RunRecord struct {
 	// StartedBy is the verified principal that started the run. The first value
 	// recorded stays.
 	StartedBy string `json:"started_by,omitempty"`
+	// ParentRunID is the run whose agent started this one, "" for a root run.
+	// The first value recorded stays.
+	ParentRunID string `json:"parent_run_id,omitempty"`
 	// Operational columns from migration 0041, surfaced by GET /api/v1/runs.
 	Engine     string    `json:"engine,omitempty"`
 	Model      string    `json:"model,omitempty"`
@@ -97,6 +100,24 @@ func Terminal(status string) bool {
 // Stoppable reports whether a cancel still makes sense. An orphaned run may be
 // alive on a node the gateway cannot see.
 func Stoppable(status string) bool { return status == RunOrphaned || !Terminal(status) }
+
+// maxLineage bounds Lineage. Delegation stops far earlier.
+const maxLineage = 32
+
+// Lineage returns a run followed by its ancestors, the root run last. ok is
+// false if one of them is unknown, so that callers do not mistake a run whose
+// parent is missing for a root.
+func Lineage(s RunStore, runID string) (recs []RunRecord, ok bool) {
+	for id := runID; id != ""; {
+		rec, found := s.Record(id)
+		if !found || len(recs) == maxLineage {
+			return recs, false
+		}
+		recs = append(recs, rec)
+		id = rec.ParentRunID
+	}
+	return recs, len(recs) > 0
+}
 
 func NewRunStateStore() *RunStateStore {
 	return &RunStateStore{
@@ -160,6 +181,9 @@ func (s *RunStateStore) SetRecord(rec RunRecord) {
 	}
 	if rec.DurationMS <= 0 {
 		rec.DurationMS = prev.DurationMS
+	}
+	if prev.ParentRunID != "" {
+		rec.ParentRunID = prev.ParentRunID
 	}
 	if rec.CreatedAt.IsZero() {
 		rec.CreatedAt = prev.CreatedAt

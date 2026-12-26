@@ -56,6 +56,11 @@ type DispatchTask struct {
 	// short-lived WorkloadToken + broker endpoint.
 	EgressBroker  bool     `json:"egress_broker,omitempty"`
 	WorkloadToken string   `json:"workload_token,omitempty"` // short-lived JWT; never log/persist
+	// MCPURL and RunToken let the agent call the gateway's MCP tools as this
+	// run. They are added when the task is sent to a node, so the token is
+	// never in the queue.
+	MCPURL   string `json:"mcp_url,omitempty"`
+	RunToken string `json:"run_token,omitempty"`
 	RunnerLabels  []string `json:"runner_labels,omitempty"`
 	// WorkerInvocationID links the dispatch to worker_invocations (F17).
 	WorkerInvocationID string `json:"worker_invocation_id,omitempty"`

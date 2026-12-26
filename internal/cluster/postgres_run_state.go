@@ -137,11 +137,11 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO run_state (
 			run_id, task_id, workspace_id, status, lane, prompt_preview, created_at, started_by,
-			engine, model, node_id, cost_usd, duration_ms
+			engine, model, node_id, cost_usd, duration_ms, parent_run_id
 		)
 		VALUES (
 			$1, NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), NULLIF($6, ''), COALESCE($7, now()), NULLIF($8, ''),
-			NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12::double precision, 0), NULLIF($13::bigint, 0)
+			NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12::double precision, 0), NULLIF($13::bigint, 0), NULLIF($14, '')
 		)
 		ON CONFLICT (run_id) DO UPDATE
 		   -- cancelled is final: late events from a stopping agent must not reopen it
@@ -157,9 +157,10 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 		       node_id = COALESCE(EXCLUDED.node_id, run_state.node_id),
 		       cost_usd = GREATEST(run_state.cost_usd, EXCLUDED.cost_usd),
 		       duration_ms = COALESCE(EXCLUDED.duration_ms, run_state.duration_ms),
+		       parent_run_id = COALESCE(run_state.parent_run_id, EXCLUDED.parent_run_id),
 		       updated_at = now()`,
 		rec.RunID, rec.TaskID, rec.WorkspaceID, rec.Status, rec.Lane, rec.PromptPreview, createdAt, rec.StartedBy,
-		rec.Engine, rec.Model, rec.NodeID, rec.CostUSD, rec.DurationMS)
+		rec.Engine, rec.Model, rec.NodeID, rec.CostUSD, rec.DurationMS, rec.ParentRunID)
 	if err != nil {
 		return fmt.Errorf("upsert %s: %w", rec.RunID, err)
 	}
@@ -169,7 +170,8 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 const runColumns = `run_id, COALESCE(task_id, ''), COALESCE(workspace_id, ''), status,
 		       COALESCE(lane, ''), COALESCE(prompt_preview, ''), COALESCE(started_by, ''),
 		       COALESCE(engine, ''), COALESCE(model, ''), COALESCE(node_id, ''),
-		       COALESCE(cost_usd, 0), COALESCE(duration_ms, 0), created_at, updated_at`
+		       COALESCE(cost_usd, 0), COALESCE(duration_ms, 0),
+		       COALESCE(parent_run_id, ''), created_at, updated_at`
 
 // scanRun reads one row of runColumns.
 func scanRun(row interface{ Scan(...any) error }) (RunRecord, error) {
@@ -178,7 +180,7 @@ func scanRun(row interface{ Scan(...any) error }) (RunRecord, error) {
 		&rec.RunID, &rec.TaskID, &rec.WorkspaceID, &rec.Status,
 		&rec.Lane, &rec.PromptPreview, &rec.StartedBy,
 		&rec.Engine, &rec.Model, &rec.NodeID,
-		&rec.CostUSD, &rec.DurationMS, &rec.CreatedAt, &rec.UpdatedAt,
+		&rec.CostUSD, &rec.DurationMS, &rec.ParentRunID, &rec.CreatedAt, &rec.UpdatedAt,
 	)
 	return rec, err
 }

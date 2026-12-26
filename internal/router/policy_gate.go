@@ -150,6 +150,7 @@ func (g *PolicyGate) createApproval(ctx context.Context, p auth.Principal, tool 
 		// avoids the Nanosecond-clock collision window of apr_<unixnano>.
 		ID:          "apr_" + newULID(),
 		TaskID:      "mcp:" + tool,
+		RunID:       p.RunID,
 		PrincipalID: principal,
 		AuthorityChain: authorityChain(ctx, principal, ws),
 		WorkspaceID: ws,

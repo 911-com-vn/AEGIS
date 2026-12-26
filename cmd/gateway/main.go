@@ -103,6 +103,9 @@ type Config struct {
 	// MCPPolicy is the declarative permission policy (arch 10.5) applied to
 	// every POST /mcp/tools/:name. nil means approval.DefaultPolicyConfig.
 	MCPPolicy *approval.PolicyConfig
+	// RunTokens lets agents inside runs call the MCP tools as their run. nil
+	// accepts only the identity provider's tokens.
+	RunTokens *router.RunTokens
 
 	// AutomationStore (F13 v1) enables the interval-automation surface:
 	// POST/GET/PATCH/fire on /api/v1/automations. nil = not mounted. The
@@ -159,6 +162,9 @@ func NewApp(cfg Config) *App {
 		HealthOnly:      cfg.HealthOnly,
 	}
 	app := fiber.New(fiber.Config{
+		// Handlers keep route parameters and headers in stores and maps. Without
+		// this, the next request on the connection overwrites them.
+		Immutable: true,
 		AppName:      "aegis-gateway",
 		ReadTimeout:  60 * time.Second,
 		WriteTimeout: 0,            // SSE streams; no write timeout
@@ -278,7 +284,8 @@ func NewApp(cfg Config) *App {
 		router.RegisterRoutes(app, api, hub, enq, idem, idp, ledger, nil, prov, approvalDeps, cfg.TaskBudget, runStore)
 
 		// Wire MCP WebSocket surface (Task 11).
-		router.RegisterMCPRoutes(app, hub, idp, nil)
+		mcpIDP := cfg.RunTokens.Provider(idp)
+		router.RegisterMCPRoutes(app, hub, mcpIDP, nil)
 		// F13 v1: automation routes (only when a store is wired).
 		if cfg.AutomationStore != nil {
 			router.RegisterAutomationRoutes(api, ledger, cfg.AutomationStore, enq, cfg.AutomationLocker)
@@ -352,7 +359,7 @@ func NewApp(cfg Config) *App {
 		if policy == nil {
 			policy = approval.DefaultPolicyConfig()
 		}
-		router.RegisterMCPToolRoutesWithPolicy(app, idp, mcpReg, router.NewPolicyGate(policy, cfg.ApprovalStore, ledger, cfg.ApprovalNotifier))
+		router.RegisterMCPToolRoutesWithPolicy(app, mcpIDP, mcpReg, router.NewPolicyGate(policy, cfg.ApprovalStore, ledger, cfg.ApprovalNotifier))
 
 		// Wire NATS subscription consumer (Task 8). Keep the consumer on App so
 		// it remains live after NewApp returns and can be closed on shutdown.

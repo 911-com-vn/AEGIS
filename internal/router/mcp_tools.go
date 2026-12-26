@@ -122,11 +122,12 @@ func RegisterMCPToolRoutes(app *fiber.App, idp auth.IdentityProvider, reg *MCPRe
 	RegisterMCPToolRoutesWithPolicy(app, idp, reg, nil)
 }
 
-// RegisterMCPToolRoutesWithPolicy mounts GET /mcp/tools and
-// POST /mcp/tools/:name behind bearer auth + the permission gate (nil gate
+// RegisterMCPToolRoutesWithPolicy mounts GET /mcp/tools,
+// POST /mcp/tools/:name and the MCP protocol endpoint POST /mcp behind bearer auth + the permission gate (nil gate
 // = F6 baseline, still authenticated). deny returns 403, ask returns 202
 // with the pending approval id, allow dispatches as before.
 func RegisterMCPToolRoutesWithPolicy(app *fiber.App, idp auth.IdentityProvider, reg *MCPRegistry, gate *PolicyGate) {
+	app.Post("/mcp", auth.RequireBearerHandler(idp), mcpRPCHandler(reg, gate))
 	app.Get("/mcp/tools", auth.RequireBearerHandler(idp), func(c fiber.Ctx) error {
 		b, err := reg.SchemaJSON()
 		if err != nil {
@@ -136,70 +137,82 @@ func RegisterMCPToolRoutesWithPolicy(app *fiber.App, idp auth.IdentityProvider, 
 		return c.Send(b)
 	})
 	app.Post("/mcp/tools/:name", auth.RequireBearerHandler(idp), func(c fiber.Ctx) error {
-		name := c.Params("name")
 		p, _ := auth.PrincipalFrom(c)
-		// F3 fix: attribute the policy gate and tool dispatch to the verified
-		// bearer principal, never to caller-supplied workspace_id/principal_id.
-		args, ok := sanitizeMCPArgs(c.Body(), p)
-		if !ok {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		status, body := callMCPTool(c, p, reg, gate, c.Params("name"), c.Body(), c.Get(ApprovalIDHeader))
+		if text, ok := body.(string); ok {
+			c.Set("Content-Type", "application/json")
+			return c.Status(status).SendString(text)
 		}
-		if MCPAccessCheckHook != nil && !MCPAccessCheckHook(c.Context(), p.ID, name) {
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "mcp_access_denied", "tool": name})
-		}
-		if gate != nil {
-			allowed, status, body := gate.Wrap(c.Context(), p, name, args, c.Get(ApprovalIDHeader))
-			if !allowed {
-				return c.Status(status).JSON(body)
-			}
-		}
-		// A waiting tool ends when the server shuts down. c.Context() alone is
-		// never cancelled.
-		toolCtx, cancel := context.WithCancel(c.Context())
-		defer cancel()
-		defer context.AfterFunc(c.RequestCtx(), cancel)()
-		ctx := auth.WithPrincipal(toolCtx, p)
-		out, err := reg.Dispatch(ctx, name, args)
-		if err != nil {
-			status := fiber.StatusBadRequest
-			code := err.Error()
-			var te *mcpToolError
-			if errors.As(err, &te) {
-				return c.Status(te.status).JSON(te.body)
-			}
-			var ge *definition.GitError
-			if errors.As(err, &ge) {
-				status = ge.HTTPStatus
-				if status == 0 {
-					status = fiber.StatusBadGateway
-				}
-				code = ge.Code
-			} else if errors.Is(err, errMCPNotFound) || errors.Is(err, workitem.ErrNotFound) || errors.Is(err, workitem.ErrFactoryNotFound) {
-				status = fiber.StatusNotFound
-			} else if errors.Is(err, workitem.ErrWorkItemClosed) || errors.Is(err, workitem.ErrWorkItemTerminal) || errors.Is(err, workitem.ErrWorkItemBusy) || errors.Is(err, workitem.ErrGatePending) {
-				status = fiber.StatusConflict
-			} else if errors.Is(err, workitem.ErrSnapshotMismatch) || errors.Is(err, workitem.ErrUnknownStage) || errors.Is(err, workitem.ErrBlueprintInvalid) || errors.Is(err, workitem.ErrBudgetNotIncrease) {
-				status = fiber.StatusUnprocessableEntity
-			}
-			return c.Status(status).JSON(fiber.Map{"error": code})
-		}
-		// F17-Δ9 #54: Compact GitHub PR/issue MCP results before context injection.
-		if strings.Contains(strings.ToLower(name), "github") {
-			if m, ok := out.(map[string]any); ok {
-				out = CompactGitHubItem(m)
-			}
-		}
-		// S8 — agent-facing serialization when the consumer is an agent.
-		wrapped, err := stream.SendAsAgent(out, true)
-		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
-		}
-		// F17-Δ13 #173 & F17-Δ6 #52: Scrub payment cards and enforce output cap.
-		scrubbed := redact.ScrubPaymentCards(string(wrapped))
-		capped := CapToolOutput(scrubbed, "Narrow query or paginate output.", ToolOutputMaxChars)
-		c.Set("Content-Type", "application/json")
-		return c.SendString(capped)
+		return c.Status(status).JSON(body)
 	})
+}
+
+// callMCPTool checks and runs one tool call for the verified principal p. The
+// body is the tool's serialized output (a string) or, when the call did not
+// run, a value to send as JSON.
+func callMCPTool(c fiber.Ctx, p auth.Principal, reg *MCPRegistry, gate *PolicyGate, name string, raw []byte, approvalID string) (int, any) {
+	// F3 fix: attribute the policy gate and tool dispatch to the verified
+	// bearer principal, never to caller-supplied workspace_id/principal_id.
+	args, ok := sanitizeMCPArgs(raw, p)
+	if !ok {
+		return fiber.StatusNotFound, fiber.Map{"error": "not_found"}
+	}
+	// An agent inside a run has no more access than whoever started it.
+	if MCPAccessCheckHook != nil && (!MCPAccessCheckHook(c.Context(), p.ID, name) ||
+		(p.InitiatedBy != "" && p.InitiatedBy != p.ID && !MCPAccessCheckHook(c.Context(), p.InitiatedBy, name))) {
+		return fiber.StatusForbidden, fiber.Map{"error": "mcp_access_denied", "tool": name}
+	}
+	if gate != nil {
+		if allowed, status, body := gate.Wrap(c.Context(), p, name, args, approvalID); !allowed {
+			return status, body
+		}
+	}
+	// A waiting tool ends when the server shuts down. c.Context() alone is
+	// never cancelled.
+	toolCtx, cancel := context.WithCancel(c.Context())
+	defer cancel()
+	defer context.AfterFunc(c.RequestCtx(), cancel)()
+	out, err := reg.Dispatch(auth.WithPrincipal(toolCtx, p), name, args)
+	if err != nil {
+		return mcpErrorResponse(err)
+	}
+	// F17-Δ9 #54: Compact GitHub PR/issue MCP results before context injection.
+	if strings.Contains(strings.ToLower(name), "github") {
+		if m, ok := out.(map[string]any); ok {
+			out = CompactGitHubItem(m)
+		}
+	}
+	// S8 — agent-facing serialization when the consumer is an agent.
+	wrapped, err := stream.SendAsAgent(out, true)
+	if err != nil {
+		return fiber.StatusInternalServerError, fiber.Map{"error": err.Error()}
+	}
+	// F17-Δ13 #173 & F17-Δ6 #52: Scrub payment cards and enforce output cap.
+	scrubbed := redact.ScrubPaymentCards(string(wrapped))
+	return fiber.StatusOK, CapToolOutput(scrubbed, "Narrow query or paginate output.", ToolOutputMaxChars)
+}
+
+func mcpErrorResponse(err error) (int, any) {
+	var te *mcpToolError
+	if errors.As(err, &te) {
+		return te.status, te.body
+	}
+	status, code := fiber.StatusBadRequest, err.Error()
+	var ge *definition.GitError
+	if errors.As(err, &ge) {
+		status = ge.HTTPStatus
+		if status == 0 {
+			status = fiber.StatusBadGateway
+		}
+		code = ge.Code
+	} else if errors.Is(err, errMCPNotFound) || errors.Is(err, workitem.ErrNotFound) || errors.Is(err, workitem.ErrFactoryNotFound) {
+		status = fiber.StatusNotFound
+	} else if errors.Is(err, workitem.ErrWorkItemClosed) || errors.Is(err, workitem.ErrWorkItemTerminal) || errors.Is(err, workitem.ErrWorkItemBusy) || errors.Is(err, workitem.ErrGatePending) {
+		status = fiber.StatusConflict
+	} else if errors.Is(err, workitem.ErrSnapshotMismatch) || errors.Is(err, workitem.ErrUnknownStage) || errors.Is(err, workitem.ErrBlueprintInvalid) || errors.Is(err, workitem.ErrBudgetNotIncrease) {
+		status = fiber.StatusUnprocessableEntity
+	}
+	return status, fiber.Map{"error": code}
 }
 
 // NewF6MCPRegistry returns a registry with the core run tools (mcp_runs.go).

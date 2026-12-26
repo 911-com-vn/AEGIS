@@ -26,3 +26,11 @@ func TestCoreMCPToolsUseTheGatewayStores(t *testing.T) {
 		t.Fatalf("await = %s", s)
 	}
 }
+
+// Stores keep IDs taken from the URL, so a later request must not change them.
+func TestRequestStringsSurviveTheRequest(t *testing.T) {
+	t.Setenv("AEGIS_DEV_AUTH", "1")
+	if !NewApp(Config{}).App.Config().Immutable {
+		t.Fatal("route parameters are reused by the next request")
+	}
+}

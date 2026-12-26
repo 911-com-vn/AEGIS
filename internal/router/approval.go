@@ -277,7 +277,7 @@ func commitDecision(c fiber.Ctx, store ApprovalStore, ledger audit.Ledger, a, be
 	}
 	// F4 design D4: rejection propagates as run.cancel via F7 NATS subject
 	// (except acp.permission:* where the daemon handles option outcome).
-	if action == "approval.deny" && a.RunID != "" && !acp {
+	if action == "approval.deny" && DenialStopsRun(a) {
 		_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
 	}
 	return true, nil
@@ -369,21 +369,29 @@ func auditEventFor(a capability.Approval, action, principalID string) audit.Even
 	}
 }
 
+// DenialStopsRun reports whether refusing a stops the run that asked. It does
+// not when the agent is told and can go on without: one tool call, or a
+// permission its engine handles.
+func DenialStopsRun(a capability.Approval) bool {
+	return a.RunID != "" && a.Action != actionMCPTool && !strings.HasPrefix(a.Action, "acp.permission:")
+}
+
 // runStarters is the run store decisions look the starter up in. RegisterRoutes
 // sets it.
 var runStarters cluster.RunStore
 
-// runStarter returns who started the run a belongs to, or "" when unknown.
+// runStarter returns who started the run a belongs to, or "" when unknown. For
+// a run an agent started, that is whoever started the root of its tree.
 // Deciding on your own run is allowed; the ledger only records that it happened.
 func runStarter(a capability.Approval) string {
 	if runStarters == nil || a.RunID == "" {
 		return ""
 	}
-	rec, ok := runStarters.Record(a.RunID)
-	if !ok || rec.WorkspaceID != a.WorkspaceID {
+	line, ok := cluster.Lineage(runStarters, a.RunID)
+	if !ok || line[0].WorkspaceID != a.WorkspaceID {
 		return "" // the requester names the run, so it may not be theirs
 	}
-	return rec.StartedBy
+	return line[len(line)-1].StartedBy
 }
 
 // RiskRank returns an ordinal severity rank for RiskClass, failing closed (99)
@@ -743,7 +751,7 @@ func RegisterApprovalRoutesUI(app *fiber.App, store ApprovalStore) {
 		}
 		// F4 design D4: rejection propagates as run.cancel via F7 NATS subject
 		// (except acp.permission:* where the daemon handles option outcome).
-		if decision != "approve" && a.RunID != "" && !strings.HasPrefix(a.Action, "acp.permission:") {
+		if decision != "approve" && DenialStopsRun(a) {
 			_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
 		}
 		return c.Redirect().To("/admin/approvals")

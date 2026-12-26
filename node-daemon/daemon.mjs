@@ -80,7 +80,7 @@ import { createLoopGuard, killProcessGroup } from './executors/acp_flavors.mjs';
 import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './run_recovery.mjs';
 import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { syncCodexStaging } from './codex_staging.mjs';
-import { formatAcpMcpServers } from './mcp_adapter.mjs';
+import { formatAcpMcpServers, gatewayMcpServer, RUN_TOKEN_ENV } from './mcp_adapter.mjs';
 import { prepareWorkspace } from './executors/workitem_workspace.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
 import { buildSafeChildEnv, pickEngineEnv } from './env_allowlist.mjs';
@@ -661,7 +661,7 @@ const initPromise = (async () => {
         const scrub = createSecretScrubber(
           // Include the per-run workload token so it can never leak through
           // stdout into NATS/audit (W14).
-          collectSecrets({ ...process.env, ...pickEngineEnv(engine), AEGIS_WORKLOAD_TOKEN: workloadToken }),
+          collectSecrets({ ...process.env, ...pickEngineEnv(engine), AEGIS_WORKLOAD_TOKEN: workloadToken, AEGIS_RUN_TOKEN: d.run_token || '' }),
         );
         let seq = 0;
         const subagentTracker = createSubagentTracker(run_id);
@@ -931,6 +931,9 @@ const initPromise = (async () => {
           console.warn(`aegis-node: ${toolPlan.reason} (run ${run_id})`);
           return;
         }
+        // A restricted agent must not start an unrestricted one through the
+        // gateway, and a brokered sandbox reaches only its broker.
+        const gatewayTools = !toolPolicy && !egressBroker ? d : null;
         // F17 §8.1: per-run model/effort selectors are validated BEFORE any
         // runtime exists. An engine with no verified selector fails closed
         // instead of silently dropping the requested model/reasoning level;
@@ -1044,7 +1047,10 @@ const initPromise = (async () => {
             principalId: d.principal_id || '',
             log: (m) => console.warn(m),
           });
-          const acpMcpServers = formatAcpMcpServers(d.context?.mcp_servers);
+          const acpMcpServers = [
+            ...formatAcpMcpServers(gatewayMcpServer(gatewayTools, { inline: true })),
+            ...formatAcpMcpServers(d.context?.mcp_servers).filter((s) => s.name !== 'aegis' || !gatewayMcpServer(gatewayTools)),
+          ];
           if (acpMcpServers.length > 0) {
             const mcpNames = acpMcpServers.map((s) => s.name).filter(Boolean).sort();
             emitEnv('run.note', { kind: 'mcp', detail: `injected ${mcpNames.length} MCP server(s): ${mcpNames.join(', ')}`, mcp_servers: mcpNames });
@@ -1189,9 +1195,12 @@ const initPromise = (async () => {
           // there is no long-lived Claude Code to "restart" (arch §15.3).
           let claudeConfigMount = process.env.AEGIS_CLAUDE_CONFIG_MOUNT || '';
           try {
-            const dispatchMcp = d.context?.mcp_servers && typeof d.context.mcp_servers === 'object' && Object.keys(d.context.mcp_servers).length > 0
-              ? d.context.mcp_servers
-              : null;
+            const contextMcp = d.context?.mcp_servers;
+            const dispatchMcpAll = {
+              ...(contextMcp && typeof contextMcp === 'object' ? contextMcp : {}),
+              ...gatewayMcpServer(gatewayTools),
+            };
+            const dispatchMcp = Object.keys(dispatchMcpAll).length > 0 ? dispatchMcpAll : null;
             if (engine === 'codex') {
               const codexSync = syncCodexStaging({
                 log: (m) => console.log(m),
@@ -1274,6 +1283,7 @@ const initPromise = (async () => {
             // mode) just AEGIS_BROKER_URL + AEGIS_WORKLOAD_TOKEN. Never merge
             // pickEngineEnv over it in broker mode.
             const agentEnv = Object.assign(baseEnv, resolvedEnv.env);
+            if (gatewayTools?.run_token) agentEnv[RUN_TOKEN_ENV] = gatewayTools.run_token;
             // W13 warm pool: claim a pre-warmed sandbox, run via docker exec,
             // then destroy it completely after the run (never reused). Default
             // AEGIS_SANDBOX_WARM_POOL_SIZE=0 leaves warmPool null -> unchanged

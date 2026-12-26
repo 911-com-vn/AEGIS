@@ -38,6 +38,10 @@ type Principal struct {
 	ExpiresAt   time.Time
 	// DeptID is the fair-share department (dpt_*). Empty until Verify/FillDeptID.
 	DeptID string
+	// RunID is set when the caller is the agent inside that run, proven by a
+	// run token. InitiatedBy is then who started the root run of its tree.
+	RunID       string
+	InitiatedBy string
 }
 
 // HasWorkspaceAccess reports whether the principal can act on `workspaceID`.
