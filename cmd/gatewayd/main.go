@@ -749,7 +749,7 @@ func main() {
 			Resolver:       workerSvc,
 			ReplySink:      nil, // replies are relayed from the event log (wire_replies.go)
 			CancelRun:      router.EmitRunCancel,
-			RunRecorder: func(runID, taskID, workspaceID, lane, promptPreview string) {
+			RunRecorder: func(runID, taskID, workspaceID, lane, promptPreview, startedBy string) {
 				if runStore == nil || runID == "" {
 					return
 				}
@@ -761,6 +761,7 @@ func main() {
 					Status:        cluster.RunQueued,
 					Lane:          lane,
 					PromptPreview: promptPreview,
+					StartedBy:     startedBy,
 					CreatedAt:     now,
 					UpdatedAt:     now,
 				})

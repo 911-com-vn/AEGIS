@@ -63,6 +63,7 @@ export interface RunSummary {
   status: RunStatus;
   lane: string;
   prompt_preview: string;
+  started_by?: string;
   created_at: string;
 }
 
@@ -157,6 +158,7 @@ export interface AuditEvent {
   run_id?: string;
   task_id?: string;
   approval_id?: string;
+  run_started_by?: string;
   dept_id?: string;
   tenant_id?: string;
   feature_flag?: string;

@@ -183,6 +183,9 @@ export default function RunDetail() {
           <div><span className="text-muted-foreground">Status:</span> {data.status}</div>
           <div><span className="text-muted-foreground">Lane:</span> {data.lane || '—'}</div>
           <div><span className="text-muted-foreground">Started:</span> {formatStarted(data.created_at)}</div>
+          {data.started_by ? (
+            <div><span className="text-muted-foreground">Started by:</span> {data.started_by}</div>
+          ) : null}
           {rollingCostUsd !== null ? (
             <div><span className="text-muted-foreground">Cost:</span> {formatRollingPrice(rollingCostUsd)}</div>
           ) : null}

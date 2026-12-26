@@ -85,6 +85,10 @@ func validTaskID(id string) bool {
 }
 
 func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider, approvalDeps *ApprovalDeps, tb budget.TaskBudget, runs cluster.RunStore) {
+	runStarters = runs
+	if approvalDeps != nil && approvalDeps.RunStore != nil {
+		runStarters = approvalDeps.RunStore
+	}
 	if prov == nil {
 		prov = knowledge.Noop{}
 	}
@@ -295,6 +299,11 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		// otherwise GET /tasks/:id reports an empty tree for a run the caller
 		// has just been told was accepted.
 		if runs != nil {
+			// From the token: principal_id in the body is the caller's claim.
+			startedBy := ""
+			if p, ok := auth.PrincipalFrom(c); ok {
+				startedBy = p.ID
+			}
 			runs.SetRecord(cluster.RunRecord{
 				RunID:         runID,
 				TaskID:        taskID,
@@ -302,6 +311,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 				Status:        cluster.RunQueued,
 				Lane:          string(lane),
 				PromptPreview: promptPreview(body.Prompt),
+				StartedBy:     startedBy,
 				CreatedAt:     time.Now(),
 			})
 		}
@@ -791,6 +801,7 @@ func runSummaryMap(rec cluster.RunRecord) fiber.Map {
 		"status":         runStatusToSPA(rec.Status),
 		"lane":           rec.Lane,
 		"prompt_preview": rec.PromptPreview,
+		"started_by":     rec.StartedBy,
 		"created_at":     ts.UTC().Format(time.RFC3339Nano),
 	}
 }
@@ -929,6 +940,9 @@ func listAuditItems(c fiber.Ctx, ledger audit.Ledger) []fiber.Map {
 		}
 		if ev.ApprovalID != "" {
 			row["approval_id"] = ev.ApprovalID
+		}
+		if ev.RunStartedBy != "" {
+			row["run_started_by"] = ev.RunStartedBy
 		}
 		if ev.DeptID != "" {
 			row["dept_id"] = ev.DeptID

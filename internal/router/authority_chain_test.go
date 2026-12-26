@@ -15,6 +15,9 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
+// decisionStore is the approval store of the last delegationFixture.
+var decisionStore *memoryApprovalStore
+
 func delegationFixture(t *testing.T, ledger audit.Ledger) (*fiber.App, func(auth.Principal) string) {
 	t.Helper()
 	SetAdminTokenStore(capability.NewMemoryTokenStore())
@@ -23,7 +26,8 @@ func delegationFixture(t *testing.T, ledger audit.Ledger) (*fiber.App, func(auth
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "iss", "aud")
 	api := NewAPIGroup(app, idp, ledger)
 	registerPrincipalTokenRoutes(api, ledger)
-	RegisterApprovalRoutes(api, &memoryApprovalStore{items: map[string]capability.Approval{}}, ledger)
+	decisionStore = newMemoryApprovalStore()
+	RegisterApprovalRoutes(api, decisionStore, ledger)
 	return app, func(p auth.Principal) string {
 		p.Workspaces = []string{"ws_a"}
 		tok, err := idp.Issue(p)
