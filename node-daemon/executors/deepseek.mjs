@@ -9,6 +9,7 @@ import { join } from 'node:path';
 const DEFAULT_BASE = 'https://api.deepseek.com';
 
 import { resolveModel, makeModelCache } from './deepseek_discovery.mjs';
+import { deepseekCostUSD, estimateUsage } from './deepseek_pricing.mjs';
 // Discovered model catalog, cached by a fingerprint of (base, key) for the
 // daemon's lifetime. See deepseek_discovery.mjs - the model id comes from the
 // provider, not from a hard-coded marketing name (deepseek-v4.1-flash !=
@@ -74,7 +75,7 @@ export async function runDeepSeek(prompt, onEvent, opts = {}) {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer ' + apiKey,
       },
-      body: JSON.stringify({ model, messages, stream: true }),
+      body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } }),
       signal: opts.signal,
     });
   } catch (e) {
@@ -92,6 +93,18 @@ export async function runDeepSeek(prompt, onEvent, opts = {}) {
   const decoder = new TextDecoder();
   let buf = '';
   let full = '';
+  let usage = null;
+  let thought = '';
+  // One cost per run: the gateway charges the task budget and the spend limit
+  // from it. Without usage from the API it is estimated from the text.
+  const reportCost = () => {
+    const estimated = !usage;
+    const counted = usage ?? estimateUsage(messages.map((m) => m.content).join(''), thought + full);
+    const cost_usd = deepseekCostUSD(model, counted);
+    if (cost_usd > 0) {
+      onEvent({ kind: 'stdout', event: { type: 'run.note', detail: estimated ? 'cost estimated from text length' : 'model cost', cost_usd } });
+    }
+  };
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -105,6 +118,8 @@ export async function runDeepSeek(prompt, onEvent, opts = {}) {
         if (data === '[DONE]') continue;
         try {
           const chunk = JSON.parse(data);
+          if (chunk?.usage) usage = chunk.usage;
+          thought += chunk?.choices?.[0]?.delta?.reasoning_content ?? '';
           const delta = chunk?.choices?.[0]?.delta?.content;
           if (delta) {
             full += delta;
@@ -115,6 +130,9 @@ export async function runDeepSeek(prompt, onEvent, opts = {}) {
       }
     }
   } catch (e) {
+    // The tokens up to here are billed all the same. With no text yet, stay
+    // silent: a note would count as output and stop the daemon retrying.
+    if (full) reportCost();
     onEvent({ kind: 'error', error: 'deepseek stream: ' + e.message });
     return;
   }
@@ -124,5 +142,6 @@ export async function runDeepSeek(prompt, onEvent, opts = {}) {
     messages.push({ role: 'assistant', content: full });
     saveHistory(sessionId, sessionsDir, messages);
   }
+  reportCost();
   onEvent({ kind: 'eof', code: 0 });
 }
