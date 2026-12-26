@@ -284,7 +284,7 @@ func TestDispatchInjectsMCPServersAndAuthEventHookRecords(t *testing.T) {
 
 	tok, _ := idp.Issue(auth.Principal{ID: "usr_dev", Workspaces: []string{"ws_1"}})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs",
-		bytes.NewBufferString(`{"workspace_id":"ws_1","principal_id":"usr_dev","prompt":"hi","engine":"claude"}`))
+		bytes.NewBufferString(`{"workspace_id":"ws_1","principal_id":"usr_dev","prompt":"hi","engine":"claude","idempotency_key":"k1"}`))
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
@@ -327,7 +327,7 @@ func TestTunnelHooksReceiveIdentityFenceAndMetrics(t *testing.T) {
 
 	app := fiber.New()
 	reg := cluster.NewRegistry()
-	RegisterTunnelRoute(app, reg, "node-secret")
+	RegisterTunnelRoute(app, reg, "node-secret", false)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

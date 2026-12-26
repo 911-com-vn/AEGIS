@@ -166,9 +166,8 @@ func NewApp(cfg Config) *App {
 		BodyLimit:    10 << 20,     // F15: allow 8 MiB definition trees + JSON envelope
 	})
 	app.Use(recover.New())
-	// F3.2 S2: CORS. Empty allowlist = allow all origins (dev mode), so a
-	// locally-opened test console (file:// origin) can reach the gateway.
-	auth.CORS(app, nil)
+	// F3.2 S2: CORS is deny-by-default; the console is same-origin.
+	auth.CORS(app, auth.ParseCORSOrigins(os.Getenv(auth.CORSOriginsEnv)))
 
 	// /healthz — anonymous per arch §20.2 S3
 	app.Get("/healthz", func(c fiber.Ctx) error {

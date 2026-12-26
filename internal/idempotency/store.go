@@ -74,6 +74,18 @@ func (s *InMemoryStore) Reserve(ws, idempotencyKey, runID string) (existing stri
 	return runID, true
 }
 
+// Release drops the claim runID holds on (ws, key), so a request that failed
+// after Reserve can be retried with the same key. A claim held by another run
+// is left alone.
+func (s *InMemoryStore) Release(ws, idempotencyKey, runID string) {
+	k := key(ws, idempotencyKey)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := s.entries[k]; ok && e.runID == runID {
+		delete(s.entries, k)
+	}
+}
+
 // Get returns the runID for (ws, key) if present and not expired.
 func (s *InMemoryStore) Get(ws, idempotencyKey string) (string, bool) {
 	k := key(ws, idempotencyKey)

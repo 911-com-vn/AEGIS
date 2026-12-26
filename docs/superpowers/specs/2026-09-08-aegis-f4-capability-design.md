@@ -74,7 +74,7 @@ interceptor framework — no new mechanism needed.
 2. **Capability token schema** — `capabilities` table migration (with append-only trigger per F3-style S6)
 3. **Capability token interface** — `TokenIssuer` Go interface, `Claims` struct, `Scope` enum
 4. **JWT issuer impl** — `JWTIssuer` with RS256 signing; depends on F3's `go-jose/v3` stack; periodic key rotation via F3's `internal/auth/rotation.go`
-5. **Token minting endpoint** — `POST /api/v1/capabilities` in `internal/router/`; depth-checked; audit-recorded
+5. **Token minting endpoint** — `POST /api/v1/principals/:id/delegate` in `internal/router/principal_tokens.go`; depth-checked; audit-recorded
 6. **Token verification middleware** — Fiber middleware that validates JWT, populates `Claims` in ctx; integrates with F3's `auth.RequireBearer` chain
 7. **Approval state machine** — `Approval` struct, transitions (Pending → Approved/Denied/Expired), persistence
 8. **Approval endpoints** — `POST /api/v1/approvals` (create) + `POST /api/v1/approvals/:id/decision` (decide)

@@ -5,6 +5,8 @@ import (
 	_ "embed"
 	"encoding/json"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Lane identifies a worker queue priority.
@@ -16,12 +18,9 @@ const (
 	LaneSlow Lane = "slow"
 )
 
-// LaneKeywordSet is the per-lane keyword set used by ClassifyLane.
-// Source: /internal/router/lane_keywords.json (embedded at compile time).
-// Renamed from LaneKeywords (per brief) so the LaneKeywords() function
-// (test API) and the type can coexist.
+// LaneKeywordSet is the per-lane keyword set used by ClassifyLane. Fast has
+// none: it is the lane for prompts that match nothing else.
 type LaneKeywordSet struct {
-	Fast []string `json:"fast"`
 	Ops  []string `json:"ops"`
 	Slow []string `json:"slow"`
 }
@@ -36,57 +35,60 @@ func LoadLaneKeywords() LaneKeywordSet {
 	return k
 }
 
-// LaneKeywords returns the default embedded keyword set.
-// Convenience wrapper for tests.
+// LaneKeywordsFn returns the default embedded keyword set.
 func LaneKeywordsFn() LaneKeywordSet { return LoadLaneKeywords() }
 
-// Alias for test callsite brevity.
+// LaneKeywords is an alias for test callsite brevity.
 func LaneKeywords() LaneKeywordSet { return LoadLaneKeywords() }
 
-// MatchScore returns the fraction of `keywordSet` keywords that appear
-// (case-insensitive substring match) in `prompt`.
-// Returns 0 if keywordSet is empty or nil.
-func MatchScore(prompt string, keywordSet []string) float64 {
-	if len(keywordSet) == 0 {
-		return 0
-	}
+// ClassifyLane picks the lane of a prompt (spec §7.1). One keyword decides:
+// scoring by the share of the list that matched needed most of the list in
+// one prompt, so every real prompt fell back to Fast. Slow goes first, so a
+// prompt that also mentions code work is never put in a lighter lane.
+func ClassifyLane(prompt string, kw LaneKeywordSet) Lane {
 	lower := strings.ToLower(prompt)
-	hit := 0
-	for _, kw := range keywordSet {
-		if kw == "" {
-			continue
-		}
-		if strings.Contains(lower, strings.ToLower(kw)) {
-			hit++
-		}
+	switch {
+	case matchesAny(lower, kw.Slow):
+		return LaneSlow
+	case matchesAny(lower, kw.Ops):
+		return LaneOps
 	}
-	return float64(hit) / float64(len(keywordSet))
+	return LaneFast
 }
 
-const laneThreshold = 0.78
-
-// ClassifyLane picks the highest-scoring lane; ties go to slower lane
-// (conservative — never accidentally fast-lane a risky op).
-// Below threshold for all lanes → fallback to Fast (spec §7.1).
-func ClassifyLane(prompt string, kw LaneKeywordSet) Lane {
-	type score struct {
-		lane  Lane
-		value float64
-	}
-	scores := []score{
-		{LaneFast, MatchScore(prompt, kw.Fast)},
-		{LaneOps, MatchScore(prompt, kw.Ops)},
-		{LaneSlow, MatchScore(prompt, kw.Slow)},
-	}
-	// Find max; tiebreak prefers slower lane (higher index wins).
-	best := score{LaneFast, scores[0].value}
-	for _, s := range scores[1:] {
-		if s.value >= best.value {
-			best = s
+func matchesAny(lower string, keywords []string) bool {
+	for _, kw := range keywords {
+		if containsWord(lower, strings.ToLower(strings.TrimPrefix(kw, "*"))) {
+			return true
 		}
 	}
-	if best.value >= laneThreshold {
-		return best.lane
+	return false
+}
+
+// containsWord reports whether word occurs in s without a letter or digit
+// running on from either end. An end of word that is punctuation ("src/",
+// ".go") needs no boundary there.
+func containsWord(s, word string) bool {
+	if word == "" {
+		return false
 	}
-	return LaneFast // fallback
+	first, _ := utf8.DecodeRuneInString(word)
+	last, _ := utf8.DecodeLastRuneInString(word)
+	for from := 0; ; {
+		i := strings.Index(s[from:], word)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(word)
+		before, _ := utf8.DecodeLastRuneInString(s[:start])
+		after, _ := utf8.DecodeRuneInString(s[end:])
+		if !(isWordRune(first) && isWordRune(before)) && !(isWordRune(last) && isWordRune(after)) {
+			return true
+		}
+		from = end
+	}
+}
+
+func isWordRune(r rune) bool {
+	return r != utf8.RuneError && (unicode.IsLetter(r) || unicode.IsDigit(r))
 }

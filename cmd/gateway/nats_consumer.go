@@ -26,6 +26,7 @@ import (
 
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/metrics"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/nats-io/nats.go"
 )
@@ -485,6 +486,13 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	}
 	status := c.recordAndFoldStatus(ev.RunID, typ)
 	if c.runStore != nil && status != "" {
+		if status == cluster.RunCompleted || status == cluster.RunFailed {
+			// Read before the write below: a repeated terminal event must not
+			// count the same run twice.
+			if rec, ok := c.runStore.Record(ev.RunID); ok && rec.Lane != "" && !rec.CreatedAt.IsZero() && !cluster.Terminal(rec.Status) {
+				metrics.Default.ObserveLaneDuration(rec.Lane, time.Since(rec.CreatedAt))
+			}
+		}
 		c.runStore.SetRecord(cluster.RunRecord{
 			RunID:       ev.RunID,
 			TaskID:      ev.TaskID,

@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -15,7 +16,7 @@ type PgProvider struct {
 
 func NewPgProvider(ctx context.Context, dsn string, embed Embedder) (*PgProvider, error) {
 	if embed == nil {
-		embed = HashEmbedder{}
+		return nil, errors.New("knowledge: no embedder")
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -57,8 +58,12 @@ func (p *PgProvider) Ingest(ctx context.Context, rec Record) error {
 	if conf == 0 {
 		conf = 1
 	}
-	vec := pgvector.NewVector(p.embed.Embed(rec.Body))
-	_, err := p.pool.Exec(ctx, `
+	emb, err := p.embed.Embed(ctx, rec.Body)
+	if err != nil {
+		return fmt.Errorf("embed: %w", err)
+	}
+	vec := pgvector.NewVector(emb)
+	_, err = p.pool.Exec(ctx, `
 INSERT INTO knowledge_records (workspace_id, vault, body, source, embedding, confidence, token_count)
 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 		rec.WorkspaceID, rec.Vault, rec.Body, rec.Source, vec, conf, tokenCount(rec.Body))
@@ -74,7 +79,11 @@ func (p *PgProvider) Retrieve(ctx context.Context, q RetrieveQuery) ([]Snippet, 
 	if vaults == nil {
 		vaults = []string{}
 	}
-	vec := pgvector.NewVector(p.embed.Embed(q.Query))
+	emb, err := p.embed.Embed(ctx, q.Query)
+	if err != nil {
+		return nil, fmt.Errorf("embed: %w", err)
+	}
+	vec := pgvector.NewVector(emb)
 	rows, err := p.pool.Query(ctx, `
 SELECT body, vault, source, confidence, token_count
 FROM knowledge_records

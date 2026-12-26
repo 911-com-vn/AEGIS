@@ -2,10 +2,12 @@ package router
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -80,6 +82,22 @@ func tunnelCallerAllowed(c fiber.Ctx, nodeToken string) bool {
 	return ok && auth.SameSecret(presented, nodeToken)
 }
 
+// verifiedClientCert returns the client certificate the TLS layer checked
+// against the node CA, or nil.
+func verifiedClientCert(c fiber.Ctx) *x509.Certificate {
+	st := c.RequestCtx().TLSConnectionState()
+	if st == nil || len(st.VerifiedChains) == 0 || len(st.VerifiedChains[0]) == 0 {
+		return nil
+	}
+	return st.VerifiedChains[0][0]
+}
+
+// certNamesNode reports whether cert was issued for nodeID, by common name or
+// DNS name.
+func certNamesNode(cert *x509.Certificate, nodeID string) bool {
+	return cert.Subject.CommonName == nodeID || slices.Contains(cert.DNSNames, nodeID)
+}
+
 // RegisterTunnelRoute mounts the node tunnel WSS endpoint at
 // /aegis/v1/tunnel (F1 Task 3 + F2 Task 7). Node daemons connect
 // OUTBOUND over WSS and send:
@@ -92,8 +110,10 @@ func tunnelCallerAllowed(c fiber.Ctx, nodeToken string) bool {
 // in-flight runs.
 //
 // nodeToken is the shared secret nodes send as "Authorization: Bearer"; see
-// tunnelCallerAllowed for what an empty value means.
-func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string) {
+// tunnelCallerAllowed for what an empty value means. The token is the same for
+// every node; requireCert adds a verified client certificate, which also fixes
+// the node ID the connection may register.
+func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string, requireCert bool) {
 	// The default CheckOrigin refuses cross-origin browser pages and accepts
 	// node daemons, which send no Origin header.
 	upgrader := websocket.Upgrader{}
@@ -101,6 +121,12 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 	app.Get("/aegis/v1/tunnel", func(c fiber.Ctx) error {
 		if !tunnelCallerAllowed(c, nodeToken) {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "node authentication required"})
+		}
+		var cert *x509.Certificate
+		if requireCert {
+			if cert = verifiedClientCert(c); cert == nil {
+				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "node client certificate required"})
+			}
 		}
 		return adaptor.HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			conn, err := upgrader.Upgrade(w, r, nil)
@@ -140,6 +166,10 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 					// fixed for the life of the connection.
 					if msg.NodeID == "" || (nodeID != "" && msg.NodeID != nodeID) {
 						continue
+					}
+					if cert != nil && !certNamesNode(cert, msg.NodeID) {
+						log.Printf("aegis-gateway: tunnel refused: certificate %q is not for node %q", cert.Subject.CommonName, msg.NodeID)
+						return
 					}
 					nodeID = msg.NodeID
 					tunnelConnsMu.Lock()

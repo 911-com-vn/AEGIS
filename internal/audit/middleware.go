@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"context"
 	"log"
 	"time"
 
@@ -19,6 +20,10 @@ func auditWorkspaceID(c fiber.Ctx) string {
 	return c.Params("ws_id")
 }
 
+// ChainFunc returns the principals behind id in a workspace, from the human who
+// delegated down to id itself.
+type ChainFunc func(ctx context.Context, id, workspaceID string) []string
+
 // RecordMiddlewareFor returns a Fiber handler that records every
 // authenticated request to the Ledger. The handler is suitable for
 // registering as middleware on a Fiber group via app.Group(prefix, ...)
@@ -28,7 +33,10 @@ func auditWorkspaceID(c fiber.Ctx) string {
 //
 // MUST be installed AFTER auth.RequireBearerHandler so
 // `auth.PrincipalFrom(c)` returns a non-zero principal.
-func RecordMiddlewareFor(l Ledger) fiber.Handler {
+//
+// chain resolves the principal's authority chain (N5); nil records the
+// principal alone.
+func RecordMiddlewareFor(l Ledger, chain ChainFunc) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		err := c.Next() // run downstream first so c.Route() resolves to the matched route
 		p, ok := auth.PrincipalFrom(c)
@@ -56,12 +64,12 @@ func RecordMiddlewareFor(l Ledger) fiber.Handler {
 			TenantID:    "tnt_" + extractSuffix(p.ID, 0), // simplified; F3.5+ uses OIDC tenant claim
 			WorkspaceID: auditWorkspaceID(c),
 			PrincipalID: p.ID,
-			// TODO(F6): replace with full N5 authority chain tracking from
-			// internal/identity/authority_chain.go. Recording OIDC Groups here
-			// would conflate RBAC groups with the human→agent provenance chain.
 			AuthorityChain: []string{p.ID},
 			Action:         c.Method() + " " + c.FullPath(),
 			Outcome:        outcome,
+		}
+		if chain != nil {
+			ev.AuthorityChain = chain(ctx, p.ID, ev.WorkspaceID)
 		}
 		// F12 D5 precondition: append synchronously so the error is
 		// surfaced and the request context is still valid (fasthttp
@@ -88,7 +96,7 @@ func RecordMiddlewareFor(l Ledger) fiber.Handler {
 // RecordMiddlewareFor(l) and register the returned handler on a group
 // BEFORE any route is registered.
 func RecordMiddleware(router fiber.Router, l Ledger) {
-	router.Use(RecordMiddlewareFor(l))
+	router.Use(RecordMiddlewareFor(l, nil))
 }
 
 // shims so the file compiles standalone

@@ -1,22 +1,17 @@
 {
-  "_comment": "Lane classifier keywords per spec §7.1. Score = matched_keywords / total_keywords_for_lane using case-insensitive substring matching. Threshold >= 0.78. Tiebreak prefers the slower lane (conservative). Edit conservatively; wrong keywords cause misclassification.",
-  "fast": [
-    "hello", "hi", "what is", "explain", "describe", "summarize",
-    "find", "lookup", "search", "list", "show", "get",
-    "tell me", "how does", "what does"
-  ],
+  "_comment": "Lane keywords per spec 7.1, matched as whole words, case-insensitive. One hit is enough; slow is checked before ops, and no hit means fast. A leading '*' marks a suffix such as a file extension. Avoid words that are common in ordinary questions (open, test, build, viết, ngày).",
   "ops": [
-    "report", "báo cáo", "xuất", "summary", "tổng",
-    "sql", "query", "đối soát", "reconcile",
-    "monthly", "weekly", "tháng", "tuần", "ngày",
+    "report", "reports", "báo cáo", "xuất file", "xuất excel", "summary", "tổng hợp", "tổng số",
+    "sql", "đối soát", "reconcile",
+    "monthly", "weekly", "theo tháng", "theo tuần",
     "attendance", "chấm công", "revenue", "doanh thu",
     "dashboard", "metrics", "kpi"
   ],
   "slow": [
-    "fix", "implement", "refactor", "sửa", "viết",
-    "git push", "open", "pr", "merge", "commit",
-    "test", "deploy", "build",
-    "src/", "package.json", "*.cs", "*.py", "*.ts", "*.js",
-    "linear", "jira", "bug"
+    "fix", "fixes", "implement", "refactor", "sửa", "viết code", "viết hàm", "viết test", "lập trình",
+    "git push", "pull request", "pr", "merge", "commit",
+    "unit test", "unit tests", "deploy", "triển khai",
+    "src/", "package.json", "*.cs", "*.py", "*.ts", "*.tsx", "*.js", "*.mjs", "*.go",
+    "linear", "jira", "bug", "bugs"
   ]
 }

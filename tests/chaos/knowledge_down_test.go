@@ -60,6 +60,7 @@ func TestKnowledgeDownStillAccepted(t *testing.T) {
 		"workspace_id": "ws_x",
 		"principal_id": "usr_test",
 		"prompt":       "hello",
+		"idempotency_key": "k1",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")

@@ -9,6 +9,15 @@ const TAG = (d) => `<aegis-context>${d}</aegis-context>`;
 // F12 D5: scrub common PII from session summaries before they reach the
 // Knowledge Plane. Mirrors internal/redact (Go). Lossy by design.
 const PII_PATTERNS = [
+  // arch 19.1; first, since the general patterns would cut these in half
+  /\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|nats|sqlserver):\/\/[^\s@"'<>]*:[^\s"'<>]+@[^\s"'<>]*/gi,
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@"'<>]*:[^\s/@"'<>]+@[^\s"'<>]*/gi,
+  /\b(?:x-api-key:[ \t]*[^\s$<{*]{6,}|authorization:[ \t]*(?:basic|bearer|token|digest)[ \t]+[^\s$<{*]{6,}|(?:set-)?cookie:[ \t]*[^\s=;]+=[^\r\n]+)/gi,
+  /\b[A-Z0-9_]*(?:API_?KEY|TOKEN|SECRET(?:_[A-Z0-9_]+)?|PASSWORD|PASSWD)\s*=\s*["']?[^\s"'$<{(*]{4,}["']?/g,
+  /\b0\d{11}\b/g,                                       // CCCD
+  /(?:\+84[ .-]?|\b0)[35789](?:[ .-]?\d){8}\b/g,         // VN mobile
+  /(?:CMND|CCCD|căn cước(?: công dân)?|chứng minh nhân dân|số tài khoản|STK)(?:\s+số)?\s*(?:là|[:=#])?\s*\d[\d .-]{4,}\d/gi,
+  /(?:lương|thu nhập|thực lĩnh|thực nhận)[^\r\n]{0,40}?(?:\d[\d.,]{4,}|\d[\d.,]*\s*(?:triệu|tr|nghìn|k|vnđ|vnd|đồng|đ|₫))/gi,
   /\b[^@\s]+@[^@\s]+\.[^@\s]+\b/gi,                 // email
   /\b(?:\d{1,3}\.){3}\d{1,3}\b/g,                    // IPv4
   /\b\d{3}-\d{2}-\d{4}\b/g,                          // SSN

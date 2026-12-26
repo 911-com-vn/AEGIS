@@ -1,17 +1,32 @@
 package auth
 
 import (
+	"strings"
+
 	"github.com/gofiber/fiber/v3"
 )
 
+// CORSOriginsEnv lists the origins allowed to call the API from a browser,
+// comma separated. The console is served by the gateway itself, so it needs
+// none; set it only for a UI hosted elsewhere (e.g. a Vite dev server).
+const CORSOriginsEnv = "AEGIS_CORS_ALLOWED_ORIGINS"
+
+// ParseCORSOrigins splits the CORSOriginsEnv value. "*" is dropped: the
+// responses allow credentials, so origins must be named.
+func ParseCORSOrigins(raw string) []string {
+	var out []string
+	for _, o := range strings.Split(raw, ",") {
+		o = strings.TrimRight(strings.TrimSpace(o), "/")
+		if o != "" && o != "*" {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
 // CORS configures an allowlist-driven CORS middleware. Origins not in
-// the list get no CORS headers. Per spec §F3.2 S2.
-//
-// An EMPTY allowlist means "allow all origins" — dev mode only. This
-// lets a locally-opened test console (file:// origin, which sends
-// Origin: null) reach the gateway without a browser CORS block.
+// the list get no CORS headers, and an empty list allows none (§F3.2 S2).
 func CORS(app *fiber.App, allowlist []string) {
-	allowAll := len(allowlist) == 0
 	set := make(map[string]struct{}, len(allowlist))
 	for _, o := range allowlist {
 		set[o] = struct{}{}
@@ -21,17 +36,11 @@ func CORS(app *fiber.App, allowlist []string) {
 		if origin == "" {
 			return c.Next()
 		}
-		if allowAll {
+		if _, ok := set[origin]; ok {
 			c.Set("Access-Control-Allow-Origin", origin)
 			c.Set("Vary", "Origin")
-			c.Set("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS")
-			c.Set("Access-Control-Allow-Headers", "Authorization,Content-Type")
-			c.Set("Access-Control-Allow-Credentials", "true")
-		} else if _, ok := set[origin]; ok {
-			c.Set("Access-Control-Allow-Origin", origin)
-			c.Set("Vary", "Origin")
-			c.Set("Access-Control-Allow-Methods", "GET,POST,DELETE")
-			c.Set("Access-Control-Allow-Headers", "Authorization,Content-Type")
+			c.Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
+			c.Set("Access-Control-Allow-Headers", "Authorization,Content-Type,Idempotency-Key,Last-Event-ID")
 			c.Set("Access-Control-Allow-Credentials", "true")
 		}
 		// Pre-flight short-circuit

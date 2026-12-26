@@ -10,6 +10,7 @@ import (
 
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/metrics"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -46,12 +47,13 @@ func RegisterRunSteerRoutes(api fiber.Router, runs cluster.RunStore, pub SteerPu
 		if !canAccessRun(c, runs, runID) {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "run_not_found"})
 		}
-		wsID := defaultWorkspaceID
+		wsID, lane := defaultWorkspaceID, ""
 		if runs != nil {
 			rec, ok := runs.Record(runID)
 			if !ok {
 				return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "run_not_found"})
 			}
+			lane = rec.Lane
 			if rec.WorkspaceID != "" {
 				wsID = rec.WorkspaceID
 			}
@@ -73,6 +75,7 @@ func RegisterRunSteerRoutes(api fiber.Router, runs cluster.RunStore, pub SteerPu
 		if err := pub.PublishSteer(c.Context(), wsID, runID, payload); err != nil {
 			return c.Status(http.StatusBadGateway).JSON(fiber.Map{"error": "steer publish failed"})
 		}
+		metrics.Default.IncIntervention(wsID, lane, "steer")
 		return c.Status(http.StatusAccepted).JSON(fiber.Map{
 			"run_id":    runID,
 			"delivered": true,

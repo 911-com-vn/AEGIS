@@ -41,6 +41,27 @@
 Tuỳ chọn: AEGIS_PROFILE (readonly tool policy), AEGIS_PREFLIGHT_DISABLED (fail-open),
 AEGIS_READONLY_DISALLOWED_TOOLS, AEGIS_HOOK_LOG / AEGIS_HOOK_EVENTS (debug).
 
+Bảo mật và quan sát (gateway, trừ khi ghi khác):
+
+| Biến | Tác dụng | Khi không đặt |
+|---|---|---|
+| AEGIS_CORS_ALLOWED_ORIGINS | Origin trình duyệt được gọi API, cách nhau bằng dấu phẩy | Không origin nào; console đi kèm gateway vẫn chạy |
+| AEGIS_METRICS_TOKEN | Bearer token để Prometheus đọc `/metrics` | Chỉ client loopback đọc được |
+| AEGIS_TLS_CLIENT_CA_FILE | CA ký chứng chỉ node; bật thì mỗi node phải có chứng chỉ với CN hoặc DNS name bằng `--node-id` | Node chỉ cần token dùng chung |
+| AEGIS_NODE_TLS_CERT_FILE / AEGIS_NODE_TLS_KEY_FILE | daemon: chứng chỉ của node | Không gửi chứng chỉ |
+| AEGIS_NODE_TLS_CA_FILE | daemon: CA của gateway nếu là CA riêng | CA hệ thống |
+| AEGIS_EMBED_URL / AEGIS_EMBED_MODEL / AEGIS_EMBED_API_KEY | API embedding kiểu OpenAI (`<URL>/embeddings`), tối đa 1536 chiều | Tắt tra cứu tri thức |
+
+- Gateway đứng sau reverse proxy cùng máy: phải đặt `AEGIS_METRICS_TOKEN`, vì
+  khi đó mọi request đều đến từ loopback.
+- Bật chứng chỉ node: cấp chứng chỉ cho các node trước, rồi mới đặt
+  `AEGIS_TLS_CLIENT_CA_FILE` trên gateway. Chưa có CRL: thu hồi một node bằng
+  cách đổi CA.
+- Đổi model embedding thì phải tạo lại vector đã lưu; vector của hai model
+  không so sánh được với nhau.
+- `POST /api/v1/runs` bắt buộc có `Idempotency-Key` (header hoặc
+  `idempotency_key` trong body); thiếu thì trả 400.
+
 **Định dạng giá trị - đọc kỹ, đã từng gây bug:**
 
 - `AEGIS_REDIS_ADDR` là **`host:port`** (ví dụ `127.0.0.1:6379`), KHÔNG phải URL.
