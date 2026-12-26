@@ -777,6 +777,7 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
       const steps = buildEscalatingStopSteps(500);
       killProcessGroup(child, steps[0]?.waitMs ?? 500);
     }
+    return Boolean(sessionId || flavor.cancelLocallyThenResume);
   };
 
   return child;

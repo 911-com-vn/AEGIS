@@ -14,6 +14,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
+
 	"github.com/aegis/aegis/internal/natsconn"
 	"github.com/nats-io/nats.go"
 )
@@ -49,7 +51,9 @@ func WireNATSCancel(url string) error {
 	if err != nil {
 		return err
 	}
-	natsCancelClient = &natsConnAdapter{conn: conn}
+	adapter := &natsConnAdapter{conn: conn}
+	natsCancelClient = adapter
+	requestRunInterrupt = adapter.interrupt
 	return nil
 }
 
@@ -115,19 +119,47 @@ func EmitRunCancel(ctx context.Context, workspaceID, runID string) error {
 	return errors.Join(emitRunCancel(ctx, workspaceID, runID), StopChildRuns(ctx, runID))
 }
 
-// EmitRunInterruptWith publishes a run.interrupt signal (soft SIGINT, does
-// NOT latch the run as CANCELLED) onto NATS. No-op when c is nil.
-func EmitRunInterruptWith(_ context.Context, c NatsCancelClient, workspaceID, runID string) error {
-	if c == nil {
-		return nil
-	}
-	subject := "aegis.v1." + workspaceID + ".run.interrupt"
-	return c.Publish(subject, []byte(runID))
+// interruptAnswerWait covers a `docker exec` on a busy node.
+const interruptAnswerWait = 10 * time.Second
+
+var (
+	errInterruptUnwired  = errors.New("no NATS connection")
+	errInterruptNoAnswer = errors.New("no node answered")
+)
+
+// requestRunInterrupt asks the node that holds a run to interrupt its agent, as
+// Ctrl-C does, and reports whether it did. WireNATSCancel sets it.
+var requestRunInterrupt = func(context.Context, string, string) (bool, error) {
+	return false, errInterruptUnwired
 }
 
-// EmitRunInterrupt publishes a run.interrupt on the package's NATS client.
-func EmitRunInterrupt(ctx context.Context, workspaceID, runID string) error {
-	return EmitRunInterruptWith(ctx, natsCancelClient, workspaceID, runID)
+func (a *natsConnAdapter) interrupt(ctx context.Context, workspaceID, runID string) (bool, error) {
+	// The reply address travels in the payload, not as the reply subject:
+	// JetStream records run subjects and would answer in place of the node.
+	inbox := a.conn.NewInbox()
+	sub, err := a.conn.SubscribeSync(inbox)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = sub.Unsubscribe() }()
+	payload, err := json.Marshal(map[string]string{"interrupt": runID, "reply_to": inbox})
+	if err != nil {
+		return false, err
+	}
+	if !a.conn.IsConnected() {
+		// Do not queue it: it must not stop an agent minutes later.
+		return false, errInterruptUnwired
+	}
+	if err := a.conn.Publish("aegis.v1."+workspaceID+".run.interrupt", payload); err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, interruptAnswerWait)
+	defer cancel()
+	msg, err := sub.NextMsgWithContext(ctx)
+	if err != nil {
+		return false, errInterruptNoAnswer
+	}
+	return string(msg.Data) == "interrupted", nil
 }
 
 // PublishPermissionReplyWith publishes an ACP onPermission decision reply onto

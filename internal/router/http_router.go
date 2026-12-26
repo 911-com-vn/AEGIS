@@ -337,7 +337,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 			if err != nil || ms < 0 {
 				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "timeout_ms must be a non-negative integer"})
 			}
-			wait = time.Duration(ms) * time.Millisecond
+			wait = awaitTimeout(ms)
 		} else if len(c.Body()) > 0 {
 			var body struct {
 				TimeoutMS *int64 `json:"timeout_ms"`
@@ -349,7 +349,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 				if *body.TimeoutMS < 0 {
 					return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "timeout_ms must be a non-negative integer"})
 				}
-				wait = time.Duration(*body.TimeoutMS) * time.Millisecond
+				wait = awaitTimeout(*body.TimeoutMS)
 			}
 		}
 		p, _ := auth.PrincipalFrom(c)
@@ -398,9 +398,14 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 				"already_terminal": true,
 			})
 		}
-		if err := EmitRunInterrupt(c.Context(), rec.WorkspaceID, runID); err != nil {
-			log.Printf("router: run.interrupt for %s failed: %v", runID, err)
-			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "interrupt_not_delivered", "run_id": runID})
+		if rec.Status == cluster.RunQueued {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "run_not_started", "run_id": runID})
+		}
+		// Succeed only once the node says that it reached the agent.
+		interrupted, err := requestRunInterrupt(c.Context(), rec.WorkspaceID, runID)
+		outcome := "ok"
+		if err != nil || !interrupted {
+			outcome = "failed"
 		}
 		if ledger != nil {
 			_, _ = ledger.Append(c.Context(), audit.Event{
@@ -410,9 +415,19 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 				RunID:       runID,
 				PrincipalID: p.ID,
 				Action:      "run.interrupt",
-				Outcome:     "ok",
+				Outcome:     outcome,
 			})
 		}
+		switch {
+		case errors.Is(err, errInterruptNoAnswer):
+			return c.Status(fiber.StatusGatewayTimeout).JSON(fiber.Map{"error": "interrupt_not_confirmed", "run_id": runID})
+		case err != nil:
+			log.Printf("router: run.interrupt for %s failed: %v", runID, err)
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "interrupt_not_delivered", "run_id": runID})
+		case !interrupted:
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "run_not_interruptible", "run_id": runID})
+		}
+		metrics.Default.IncIntervention(rec.WorkspaceID, rec.Lane, "interrupt")
 		return c.Status(fiber.StatusOK).JSON(fiber.Map{
 			"run_id":           runID,
 			"status":           runStatusToSPA(rec.Status),

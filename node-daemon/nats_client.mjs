@@ -161,14 +161,18 @@ export async function createNatsClient(opts = {}) {
     }
   }
 
-  // Soft run interrupt (SIGINT / ACP cancel without terminal CANCELLED latch).
+  // A run interrupt. Every node hears it and only the one holding the run
+  // answers. The reply address is in the payload: JetStream records this
+  // subject, and would itself answer a message that has a reply subject.
   const onInterrupt = opts.onInterrupt;
   if (typeof onInterrupt === 'function') {
     nc.subscribe('aegis.v1.*.run.interrupt', {
-      callback: (err, msg) => {
+      callback: async (err, msg) => {
         if (err) return;
         try {
-          onInterrupt(new TextDecoder().decode(msg.data).trim());
+          const { interrupt, reply_to: replyTo } = msg.json();
+          const outcome = await onInterrupt(interrupt);
+          if (outcome !== 'unknown' && /^_INBOX\./.test(replyTo)) nc.publish(replyTo, outcome);
         } catch (e) {
           console.warn('aegis-node: interrupt handler error:', e?.message ?? e);
         }

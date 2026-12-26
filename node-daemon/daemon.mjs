@@ -74,6 +74,7 @@ import {
   parseRunnerLabels,
   spawnContainer,
   stopContainer,
+  interruptContainer,
   warmPoolSize,
 } from './container.mjs';
 import { streamWrapperEvents, watchChild, parseClaudeStreamLine } from './interceptors/wrapper.mjs';
@@ -233,7 +234,6 @@ let tunnel;
 let nats;
 let active = true;
 const activeAcpRuns = new Map();
-const activeHostPids = new Map();
 const runCancels = createRunCancelRegistry({ log: (m) => console.warn(m) });
 const initPromise = (async () => {
   const removedTmp = sweepProviderTemp(defaultTempRoot());
@@ -565,22 +565,10 @@ const initPromise = (async () => {
         const outcome = runCancels.cancel(runId);
         if (outcome === 'stopping') console.log(`aegis-node: cancelling run ${runId}`);
       },
-      onInterrupt: (runId) => {
-        const acp = activeAcpRuns.get(runId);
-        if (acp) {
-          acp.cancel?.();
-          console.log(`aegis-node: interrupted active ACP run ${runId}`);
-          return;
-        }
-        const hostPid = activeHostPids.get(runId);
-        if (hostPid) {
-          try {
-            process.kill(hostPid, 'SIGINT');
-            console.log(`aegis-node: sent SIGINT to run ${runId} (pid=${hostPid})`);
-          } catch (e) {
-            console.warn(`aegis-node: SIGINT failed for ${runId} (pid=${hostPid}):`, e?.message ?? e);
-          }
-        }
+      onInterrupt: async (runId) => {
+        const outcome = await runCancels.interrupt(runId);
+        if (outcome !== 'unknown') console.log(`aegis-node: interrupt run ${runId}: ${outcome}`);
+        return outcome;
       },
       onMessage: async (subject, payload, { nc, reply }) => {
         // Subject MUST be aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch
@@ -698,6 +686,11 @@ const initPromise = (async () => {
               if (ended) return;
               type = 'cancelled';
               extra = { ...extra, status: 'CANCELLED' };
+            } else if (runCancel.interrupted) {
+              // A process ended by SIGINT looks like exit 0: never a success.
+              if (ended) return;
+              type = 'failed';
+              extra = { ...extra, status: 'FAILED', error: 'interrupted' };
             }
             ended = true;
             runCancel.end();
@@ -1103,15 +1096,18 @@ const initPromise = (async () => {
             acpHandle?.cancel?.();
             setTimeout(() => killProcessGroup(acpHandle, 1_000), 3_000);
           });
+          runCancel.onInterrupt(() => acpHandle?.cancel?.() ?? false);
           return;
         }
         // DeepSeek V4.1 Flash -> direct OpenAI-compatible chat-completions API.
         if (engine === 'deepseek') {
           console.log(`aegis-node: run ${run_id} engine=deepseek (API)`);
           activeRunsCount += 1;
+          const interrupt = new AbortController();
+          runCancel.onInterrupt(() => { interrupt.abort(); return true; });
           void runTransientWithRetry({
             fn: () => new Promise((resolve, reject) => {
-              if (runCancel.cancelled) {
+              if (runCancel.cancelled || runCancel.interrupted) {
                 reject(new Error('run cancelled'));
                 return;
               }
@@ -1142,7 +1138,7 @@ const initPromise = (async () => {
                     resolve();
                   }
                 }
-              }, { sessionId: d.session_id, model, signal: runCancel.signal });
+              }, { sessionId: d.session_id, model, signal: AbortSignal.any([runCancel.signal, interrupt.signal]) });
             }),
             onRetryUpdate: (u) => {
               emitEnv('run.note', { kind: 'retry', detail: `${u.tag} attempt ${u.attempt}/${u.max_attempts}`, ...u });
@@ -1166,7 +1162,6 @@ const initPromise = (async () => {
               activeRunsCount = Math.max(0, activeRunsCount - 1);
               if (hostChild?.pid) {
                 trackedChildPids.delete(hostChild.pid);
-                activeHostPids.delete(run_id);
                 exitTracker.markExited(hostChild.pid, e.code ?? (e.kind === 'eof' ? 0 : 1));
               }
               runTmp.cleanup();
@@ -1182,11 +1177,9 @@ const initPromise = (async () => {
               ...runTmp.env,
             },
           });
-          if (hostChild?.pid) {
-            trackedChildPids.add(hostChild.pid);
-            activeHostPids.set(run_id, hostChild.pid);
-          }
+          if (hostChild?.pid) trackedChildPids.add(hostChild.pid);
           runCancel.onStop(() => hostChild?.stop?.());
+          runCancel.onInterrupt(() => hostChild?.interrupt?.() ?? false);
         } else {
           // W14: resolve the container credential env BEFORE staging/spawning.
           // With egressBroker=true this returns ONLY AEGIS_BROKER_URL +
@@ -1337,6 +1330,7 @@ const initPromise = (async () => {
                 });
                 if (!stopped) console.error(`aegis-node: could NOT stop container ${containerName} of cancelled run ${run_id}`);
               });
+              runCancel.onInterrupt(() => interruptContainer(containerName));
               streamWrapperEvents(child, onAgentStreamEvent);
               // Tail the hook-event feed the container is writing (one file per
               // attempt) and fold each recognized hook event into the envelope via
@@ -1357,6 +1351,7 @@ const initPromise = (async () => {
                 : null;
               return await watched;
             } finally {
+              runCancel.onInterrupt(null);
               if (hookTail) { try { hookTail.stop(); } catch { /* best effort */ } }
               // W13: a claimed warm sandbox is single-use: destroy it after the
               // run, whether spawn failed, the run succeeded, or it was interrupted.
@@ -1372,7 +1367,7 @@ const initPromise = (async () => {
           const result = await runWithRecovery({
             attempt: runAttempt,
             policy,
-            isCancelled: () => runCancel.cancelled,
+            isCancelled: () => runCancel.cancelled || runCancel.interrupted,
             onEvent: ({ type, ...rest }) => emitEnv(type, rest),
           });
           if (result.ok) {
