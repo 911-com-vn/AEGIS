@@ -5,7 +5,7 @@
 `aegis_prompt_cache.hit_rate` (spec §22.1 metric #6) dropped by more
 than 20% from its rolling-hour baseline and held for 15 minutes.
 This is the cost-regression sentinel — sustained miss means we're
-spending more per task; eventually capped by budget exhaustion
+spending more per task (Claude runs only; other engines do not report it); eventually capped by budget exhaustion
 (AEGISDeptBudgetExceeded fires next).
 
 ## First 3 things to check

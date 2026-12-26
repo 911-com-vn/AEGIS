@@ -1,0 +1,137 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+	"sync"
+	"time"
+
+	"github.com/aegis/aegis/internal/budget"
+	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/metrics"
+	"github.com/aegis/aegis/internal/queue"
+	"github.com/aegis/aegis/internal/stream"
+)
+
+const (
+	// nodeLostAfter is three missed heartbeats (arch 11.1).
+	nodeLostAfter = 30 * time.Second
+	// forgetRunAfter drops runs whose end was never reported.
+	forgetRunAfter = 24 * time.Hour
+)
+
+type watchedRun struct {
+	nodeID string
+	seen   time.Time // last event, or the dispatch
+	lost   bool
+}
+
+// runWatch notices runs whose node is gone. Such a run is marked orphaned, not
+// failed: it may still be working, and its next event puts it back.
+type runWatch struct {
+	next budget.RunObserver
+
+	mu   sync.Mutex
+	runs map[string]watchedRun
+}
+
+func newRunWatch(next budget.RunObserver) *runWatch {
+	return &runWatch{next: next, runs: map[string]watchedRun{}}
+}
+
+// Observe implements budget.RunObserver.
+func (w *runWatch) Observe(ev budget.RunEvent) {
+	if w.next != nil {
+		w.next.Observe(ev)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	r, ok := w.runs[ev.RunID]
+	if !ok {
+		return
+	}
+	if budget.IsTerminal(ev.Type) {
+		delete(w.runs, ev.RunID)
+		return
+	}
+	r.seen, r.lost = time.Now(), false
+	w.runs[ev.RunID] = r
+}
+
+func (w *runWatch) placed(runID, nodeID string, now time.Time) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.runs[runID] = watchedRun{nodeID: nodeID, seen: now}
+}
+
+// lost returns the runs that newly count as orphaned: their node is offline and
+// neither has been heard from for nodeLostAfter.
+func (w *runWatch) lost(reg *cluster.Registry, now time.Time) []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var out []string
+	for id, r := range w.runs {
+		if now.Sub(r.seen) > forgetRunAfter {
+			delete(w.runs, id)
+			continue
+		}
+		n, ok := reg.Get(r.nodeID)
+		if r.lost || !ok || n.Online || now.Sub(n.LastHeartbeat) < nodeLostAfter || now.Sub(r.seen) < nodeLostAfter {
+			continue
+		}
+		r.lost = true
+		w.runs[id] = r
+		out = append(out, id)
+	}
+	return out
+}
+
+// sweep marks lost runs orphaned and tells whoever is watching them.
+func (w *runWatch) sweep(reg *cluster.Registry, runs cluster.RunStore, hub *stream.Hub, now time.Time) {
+	for _, id := range reg.SweepOffline(nodeLostAfter) {
+		log.Printf("gatewayd: node %s offline: no heartbeat for %s", id, nodeLostAfter)
+	}
+	for _, id := range w.lost(reg, now) {
+		if status, ok := runs.Get(id); !ok || cluster.Terminal(status) {
+			continue
+		}
+		runs.SetRecord(cluster.RunRecord{RunID: id, Status: cluster.RunOrphaned})
+		metrics.Default.RunsFinished.WithLabelValues("orphaned").Inc()
+		log.Printf("gatewayd: run %s orphaned: its node is gone", id)
+		if hub != nil {
+			data, _ := json.Marshal(map[string]string{"run_id": id, "type": "orphaned", "occurred_at": now.UTC().Format(time.RFC3339Nano),
+				"error": "lost contact with the node; the run may still be working"})
+			hub.PublishLocal(id, "orphaned", data)
+		}
+	}
+}
+
+func (w *runWatch) run(ctx context.Context, reg *cluster.Registry, runs cluster.RunStore, hub *stream.Hub) {
+	tick := time.NewTicker(10 * time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-tick.C:
+			w.sweep(reg, runs, hub, now)
+		}
+	}
+}
+
+// publisher notes which node each run was sent to.
+func (w *runWatch) publisher(inner queue.DispatchPublisher) queue.DispatchPublisher {
+	return watchedPublisher{inner: inner, watch: w}
+}
+
+type watchedPublisher struct {
+	inner queue.DispatchPublisher
+	watch *runWatch
+}
+
+func (p watchedPublisher) PublishDispatch(ctx context.Context, nodeID string, t queue.DispatchTask) error {
+	// Before the publish, so that a quick run cannot end first.
+	p.watch.placed(t.RunID, nodeID, time.Now())
+	return p.inner.PublishDispatch(ctx, nodeID, t)
+}

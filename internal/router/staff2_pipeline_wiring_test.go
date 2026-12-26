@@ -327,7 +327,7 @@ func TestTunnelHooksReceiveIdentityFenceAndMetrics(t *testing.T) {
 
 	app := fiber.New()
 	reg := cluster.NewRegistry()
-	RegisterTunnelRoute(app, reg, "node-secret", false)
+	RegisterTunnelRoute(app, reg, "node-secret", false, nil)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

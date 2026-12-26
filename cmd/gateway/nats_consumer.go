@@ -52,6 +52,12 @@ type wireRunEvent struct {
 	Type       string    `json:"type"`
 	TaskID     string    `json:"task_id"`
 	CostUSD    float64   `json:"cost_usd"`
+	// PromptTokens is what the agent's final report says about its input.
+	PromptTokens *struct {
+		Uncached   float64 `json:"uncached"`
+		CacheRead  float64 `json:"cache_read"`
+		CacheWrite float64 `json:"cache_write"`
+	} `json:"prompt_tokens"`
 	OccurredAt time.Time `json:"occurred_at"`
 	// WorkspaceID is needed to authorise GET /tasks/:id and to address the
 	// run.cancel subject, so the record keeps it rather than guessing later.
@@ -491,6 +497,7 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 			// count the same run twice.
 			if rec, ok := c.runStore.Record(ev.RunID); ok && rec.Lane != "" && !rec.CreatedAt.IsZero() && !cluster.Terminal(rec.Status) {
 				metrics.Default.ObserveLaneDuration(rec.Lane, time.Since(rec.CreatedAt))
+				metrics.Default.RunsFinished.WithLabelValues(strings.ToLower(status)).Inc()
 			}
 		}
 		c.runStore.SetRecord(cluster.RunRecord{
@@ -505,6 +512,9 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 		c.fenceMu.Lock()
 		delete(c.statusHistory, ev.RunID)
 		c.fenceMu.Unlock()
+	}
+	if t := ev.PromptTokens; t != nil {
+		metrics.Default.AddPromptTokens(t.Uncached, t.CacheRead, t.CacheWrite)
 	}
 	// Budget accounting rides the same event stream. It is called before the
 	// hub publish so a slow subscriber cannot delay a charge, and Observe

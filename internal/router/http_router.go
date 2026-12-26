@@ -577,7 +577,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		if !canAccessWorkspace(c, rec.WorkspaceID) {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown run " + runID})
 		}
-		if cluster.Terminal(rec.Status) {
+		if !cluster.Stoppable(rec.Status) {
 			return c.JSON(fiber.Map{
 				"run_id":           runID,
 				"status":           runStatusToSPA(rec.Status),
@@ -750,7 +750,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		// cancel for it would be noise on the wire.
 		killed, undelivered := 0, 0
 		for _, r := range records {
-			if cluster.Terminal(r.Status) {
+			if !cluster.Stoppable(r.Status) {
 				continue
 			}
 			if err := EmitRunCancel(c.Context(), ws, r.RunID); err != nil {

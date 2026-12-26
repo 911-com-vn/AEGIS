@@ -1798,7 +1798,7 @@ Mỗi bản ghi: `tenant_id`, `dept_id`, `workspace_id`, `task_id`, `run_id`, **
 | `aegis.node.active_ratio` | theo dõi | Standby tiering có tiết kiệm thật không |
 | `aegis.symbolic.compression_ratio` | đo trước khi tin | §18.2 |
 
-> **Trạng thái thực tế:** `/metrics` cần `AEGIS_METRICS_TOKEN` hoặc client loopback, và có số đo thật cho dispatch (`aegis_dispatch_total`, `aegis_dispatch_latency_seconds`), `aegis_lane_duration_seconds`, `aegis_approval_requests_total`, `aegis_interventions_total`, `aegis_knowledge_retrieval_total` (🟡). Chưa có nguồn phát: orphan rate, prompt cache hit rate, ngân sách phòng ban, thời điểm ghi audit cuối, TTFT, fair-share wait. Bốn cảnh báo tương ứng trong `deploy/prometheus/alerts.yaml` vì vậy chưa bao giờ kêu.
+> **Trạng thái thực tế:** `/metrics` cần `AEGIS_METRICS_TOKEN` hoặc client loopback, và có số đo thật cho dispatch (`aegis_dispatch_total`, `aegis_dispatch_latency_seconds`), `aegis_lane_duration_seconds`, `aegis_approval_requests_total`, `aegis_interventions_total`, `aegis_knowledge_retrieval_total` (🟡). Cả năm cảnh báo trong `deploy/prometheus/alerts.yaml` đều có số liệu: `aegis_runs_finished_total` (orphan rate), `aegis_prompt_tokens_total` (prompt cache, chỉ engine Claude), `aegis_dept_budget_consumed_ratio` (hạn mức chung của workspace, chỉ run của Software Factory) và `aegis_audit_last_*_timestamp_seconds`. Chưa có nguồn phát: TTFT, fair-share wait.
 
 ### 22.2. Tracing & Logging
 
@@ -1962,7 +1962,7 @@ Thực tế codebase đã đi theo hướng **lõi Control/Execution + Software 
 | Workspace Apps (F21, migration `0023`) | 🟡 | Kết nối, bảng động, CSV, backup ✅; AI field & outgoing webhook `🔌` |
 | Knowledge Plane (tra cứu / nạp / compounding / decay) | 🟡 / 🔌 | Tra cứu cần API embedding; nạp, compounding và decay chưa nối caller |
 | 8 công cụ MCP lõi (`aegis_dispatch`, `aegis_await`...) | 🔌 | Công cụ factory/work-item/table chạy thật |
-| Observability (`aegis_*` Prometheus metrics) | ⬜ | Endpoint `/metrics` đã mount nhưng chưa phát số đo |
+| Observability (`aegis_*` Prometheus metrics) | 🟡 | Cả năm cảnh báo có số liệu; chưa có TTFT và fair-share wait |
 | Cập nhật sau baseline PRD cũ (`72085d2` → `bb27177`) | ✅ | PR #5/#6/#7 + `0028`, `F17-Δ27`, `PickNodeForEngine`, `wsl --exec`, loop guard, `RunCancelledHook`, `codegraph` `:ro` guard, auto-score/benchmark/reply/spend |
 
 ---

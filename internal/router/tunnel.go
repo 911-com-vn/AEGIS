@@ -112,8 +112,9 @@ func certNamesNode(cert *x509.Certificate, nodeID string) bool {
 // nodeToken is the shared secret nodes send as "Authorization: Bearer"; see
 // tunnelCallerAllowed for what an empty value means. The token is the same for
 // every node; requireCert adds a verified client certificate, which also fixes
-// the node ID the connection may register.
-func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string, requireCert bool) {
+// the node ID the connection may register. revoked, which may be nil, is asked
+// on every message, so revoking a certificate also ends an open tunnel.
+func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string, requireCert bool, revoked func(*x509.Certificate) bool) {
 	// The default CheckOrigin refuses cross-origin browser pages and accepts
 	// node daemons, which send no Origin header.
 	upgrader := websocket.Upgrader{}
@@ -126,6 +127,10 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 		if requireCert {
 			if cert = verifiedClientCert(c); cert == nil {
 				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "node client certificate required"})
+			}
+			if revoked != nil && revoked(cert) {
+				log.Printf("aegis-gateway: tunnel refused: certificate %q (serial %x) is revoked", cert.Subject.CommonName, cert.SerialNumber)
+				return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "node client certificate revoked"})
 			}
 		}
 		return adaptor.HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -147,6 +152,10 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 			for {
 				_, data, err := conn.ReadMessage()
 				if err != nil {
+					break
+				}
+				if cert != nil && revoked != nil && revoked(cert) {
+					log.Printf("aegis-gateway: tunnel closed: certificate %q (serial %x) is revoked", cert.Subject.CommonName, cert.SerialNumber)
 					break
 				}
 				var msg struct {

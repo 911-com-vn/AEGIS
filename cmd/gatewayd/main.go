@@ -537,7 +537,7 @@ func main() {
 		// lock, the prev_hash read and the INSERT are paid once per batch.
 		// Close drains whatever is still queued, so shutdown loses nothing.
 		batched := audit.NewBatchingLedger(l, audit.DefaultBatchSize, audit.DefaultBatchWait)
-		auditLedger = batched
+		auditLedger = watchLedger(batched, metrics.Default.Ops)
 		defer batched.Close()
 		log.Printf("gatewayd: audit ledger -> postgres (append-only, hash-chained, group commit %d rows/%s)",
 			audit.DefaultBatchSize, audit.DefaultBatchWait)
@@ -575,6 +575,7 @@ func main() {
 	// also why it needs no new subscription.
 	var taskBudget budget.TaskBudget
 	var runObserver budget.RunObserver
+	var reportPools func(context.Context, metrics.Ops)
 	if dsn != "" {
 		tb, err := budget.NewPostgresTaskBudget(context.Background(), dsn)
 		if err != nil {
@@ -729,6 +730,7 @@ func main() {
 		var scoring *factoryScoring
 		spend := newFactorySpend(pool, taskBudget)
 		runObserver = spend.observe(runObserver)
+		reportPools = spend.runPoolReport
 
 		// F17: worker runtime resolver (config/skills/router/prompt + snapshots).
 		workerSvc = &worker.Service{
@@ -1076,6 +1078,7 @@ func main() {
 		}
 	}
 
+	watch := newRunWatch(runObserver)
 	app := gateway.NewApp(gateway.Config{
 		HTTPAddr:        cfg.HTTPAddr,
 		NATSURL:         cfg.NATSURL,
@@ -1096,7 +1099,7 @@ func main() {
 		ApprovalStore:    approvalStore,
 		AuditLedger:      auditLedger,
 		TaskBudget:       taskBudget,
-		RunObserver:      runObserver,
+		RunObserver:      watch,
 		RunStore:         runStore,
 		ApprovalDeciders: deciders,
 		MCPPolicy:        mcpPolicy,
@@ -1133,7 +1136,14 @@ func main() {
 	if nodeToken == "" {
 		log.Printf("gatewayd: WARNING %s is unset - node tunnels are REFUSED (only loopback nodes are accepted, and only with AEGIS_DEV_AUTH=1)", router.NodeTokenEnv)
 	}
-	router.RegisterTunnelRoute(app.App, reg, nodeToken, cfg.TLSClientCAFile != "")
+	if cfg.TLSClientCRLFile != "" && cfg.TLSClientCAFile == "" {
+		log.Fatalf("aegis-gateway: AEGIS_TLS_CLIENT_CRL_FILE needs AEGIS_TLS_CLIENT_CA_FILE: without it no node certificate is checked")
+	}
+	revocations, err := tlspkg.LoadRevocations(cfg.TLSClientCRLFile, cfg.TLSClientCAFile)
+	if err != nil {
+		log.Fatalf("aegis-gateway: %v", err)
+	}
+	router.RegisterTunnelRoute(app.App, reg, nodeToken, cfg.TLSClientCAFile != "", revocations.Revoked)
 
 	// F17-Δ4 #7 & #10: unified Attention Queue + compact MCP tool discovery.
 	router.RegisterAttentionRoutes(app.API, approvalStore, runStore)
@@ -1263,6 +1273,10 @@ func main() {
 	// so the worker exits when the gateway receives SIGTERM/SIGINT.
 	// (Defined later in main; capture into a closure variable.)
 	mainCtx, mainStop := context.WithCancel(context.Background())
+	go watch.run(mainCtx, reg, runStore, app.Hub)
+	if reportPools != nil {
+		go reportPools(mainCtx, metrics.Default.Ops)
+	}
 	worker.Start(mainCtx)
 	defer func() {
 		worker.Stop()
@@ -1551,9 +1565,10 @@ func main() {
 			if orphaned, oerr := cluster.SweepOrphanedRuns(runStore, nil, 30*time.Minute, time.Now()); oerr != nil {
 				log.Printf("aegis-gateway: boot orphan sweep failed: %v", oerr)
 			} else if len(orphaned) > 0 {
+				metrics.Default.RunsFinished.WithLabelValues("orphaned").Add(float64(len(orphaned)))
 				log.Printf("aegis-gateway: boot orphan sweep marked %d stale run(s) orphaned", len(orphaned))
 			}
-			handler := queue.NewDispatchHandler(disp, pub).WithAffinity(newNodeAffinity(opsPool), blockUnroutable(workItemSvc)).WithPrincipalGuard(func(_ context.Context, principalID string) error {
+			handler := queue.NewDispatchHandler(disp, watch.publisher(pub)).WithAffinity(newNodeAffinity(opsPool), blockUnroutable(workItemSvc)).WithPrincipalGuard(func(_ context.Context, principalID string) error {
 				if router.IsPrincipalSuspended(principalID) {
 					return queue.ErrPrincipalSuspended
 				}

@@ -852,6 +852,7 @@ const initPromise = (async () => {
                     ...(item.cost_usd !== undefined ? { cost_usd: item.cost_usd } : {}),
                     ...(item.duration_ms !== undefined ? { duration_ms: item.duration_ms } : {}),
                     ...(item.num_turns !== undefined ? { num_turns: item.num_turns } : {}),
+                    ...(item.prompt_tokens !== undefined ? { prompt_tokens: item.prompt_tokens } : {}),
                   });
                 } else if (item.kind === 'result_text' && !sawStopTurn && !sawDelta) {
                   emitEnv('stdout', {

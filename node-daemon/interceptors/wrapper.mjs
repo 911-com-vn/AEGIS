@@ -74,6 +74,17 @@ function summarizeToolInput(input) {
   }
 }
 
+/** Input tokens of a finished call, split by how the prompt cache served them. */
+function promptTokens(usage) {
+  if (!usage || typeof usage !== 'object') return undefined;
+  const count = (n) => (Number.isSafeInteger(n) && n > 0 ? n : 0);
+  return {
+    uncached: count(usage.input_tokens),
+    cache_read: count(usage.cache_read_input_tokens),
+    cache_write: count(usage.cache_creation_input_tokens),
+  };
+}
+
 /**
  * Parse one JSONL line from `claude -p --output-format stream-json --verbose`
  * into zero or more normalized live-stream items for SSE fan-out.
@@ -145,6 +156,7 @@ export function parseClaudeStreamLine(line) {
       cost_usd: obj.total_cost_usd,
       duration_ms: obj.duration_ms,
       num_turns: obj.num_turns,
+      prompt_tokens: promptTokens(obj.usage),
     }];
     if (typeof obj.result === 'string' && obj.result.trim()) {
       out.push({ kind: 'result_text', text: obj.result });
