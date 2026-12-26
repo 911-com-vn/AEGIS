@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,6 +22,8 @@ import (
 const (
 	// mcpMaxRunsPerTask is max_runs_per_task (arch 10.5).
 	mcpMaxRunsPerTask = 20
+	// mcpMaxDepth is max_depth (arch 10.5). A root run has depth 0.
+	mcpMaxDepth = 3
 	// mcpAwaitMax is both the default and the longest wait (arch 10.2).
 	mcpAwaitMax = 10 * time.Minute
 	// mcpSummaryMaxRunes keeps a result well under ToolOutputMaxChars, so the
@@ -76,7 +79,7 @@ func RegisterRunMCPTools(reg *MCPRegistry, t RunTools) {
 		`{"type":"object","properties":{`+
 			`"prompt":{"type":"string"},`+
 			`"workspace_id":{"type":"string","description":"Defaults to your first workspace"},`+
-			`"parent_run_id":{"type":"string","description":"Your own run, if you are inside one: the new run joins its task and budget"},`+
+			`"parent_run_id":{"type":"string","description":"A run whose task and budget the new run joins. Inside a run this is always your own run; leave it out"},`+
 			`"engine":{"type":"string"},"model":{"type":"string"},"reasoning_level":{"type":"string"},"profile":{"type":"string"},`+
 			`"budget_usd":{"type":"number","description":"Spend ceiling of a new task; a task that has one keeps it"},`+
 			`"idempotency_key":{"type":"string","description":"Repeating a call with the same key returns the first run"}},"required":["prompt"]}`,
@@ -84,7 +87,7 @@ func RegisterRunMCPTools(reg *MCPRegistry, t RunTools) {
 	add("aegis_await", "Wait until a run ends and return its result. If timeout_ms passes first, status is still_running.",
 		`{"type":"object","properties":{"run_id":{"type":"string"},"timeout_ms":{"type":"integer","minimum":0,"maximum":600000,"default":600000}},"required":["run_id"]}`,
 		t.await)
-	add("aegis_cancel", "Stop a run. Agents can stop only runs they started.",
+	add("aegis_cancel", "Stop a run. Agents can stop only runs they started, directly or through one of those runs.",
 		`{"type":"object","properties":{"run_id":{"type":"string"}},"required":["run_id"]}`,
 		t.cancel)
 	add("aegis_get_run", "Get a run's status, and its result once it has ended",
@@ -140,12 +143,21 @@ func (t RunTools) dispatch(ctx context.Context, p auth.Principal, raw json.RawMe
 		}
 	}
 
+	// An agent inside a run cannot choose its parent: that would let it leave
+	// the limits of its own task.
+	if p.RunID != "" {
+		if a.ParentRunID != "" && a.ParentRunID != p.RunID {
+			return nil, mcpFail(fiber.StatusForbidden, "parent_run_id must be your own run")
+		}
+		a.ParentRunID = p.RunID
+	}
 	taskID := ""
 	if a.ParentRunID != "" {
-		parent, ok := t.Service.Runs.Record(a.ParentRunID)
-		if !ok || !principalCanAccess(p, parent.WorkspaceID) {
+		line, ok := cluster.Lineage(t.Service.Runs, a.ParentRunID)
+		if !ok || !principalCanAccess(p, line[0].WorkspaceID) {
 			return nil, errMCPNotFound
 		}
+		parent := line[0]
 		if parent.WorkspaceID != a.WorkspaceID {
 			return nil, mcpFail(fiber.StatusBadRequest, "workspace_id must be the parent run's workspace")
 		}
@@ -155,6 +167,10 @@ func (t RunTools) dispatch(ctx context.Context, p auth.Principal, raw json.RawMe
 		taskID = parent.TaskID
 		// A replay starts nothing, so it is not another turn of a loop.
 		if !replay {
+			if len(line) > mcpMaxDepth {
+				return nil, &mcpToolError{status: fiber.StatusConflict,
+					body: fiber.Map{"error": "delegation_rejected", "reason": "depth", "task_id": taskID}}
+			}
 			if err := t.checkTaskLimits(ctx, taskID, a.Engine, a.Prompt); err != nil {
 				return nil, err
 			}
@@ -165,6 +181,7 @@ func (t RunTools) dispatch(ctx context.Context, p auth.Principal, raw json.RawMe
 		WorkspaceID: a.WorkspaceID, PrincipalID: p.ID, Prompt: a.Prompt, Profile: a.Profile,
 		IdempotencyKey: key, TaskID: taskID, BudgetUSD: a.BudgetUSD,
 		Engine: a.Engine, Model: a.Model, ReasoningLevel: a.ReasoningLevel,
+		parentRunID: a.ParentRunID,
 	})
 	if status >= 300 {
 		return nil, &mcpToolError{status: status, body: body}
@@ -242,6 +259,9 @@ func (t RunTools) await(ctx context.Context, p auth.Principal, raw json.RawMessa
 	if err != nil {
 		return nil, err
 	}
+	if p.RunID == a.RunID {
+		return nil, mcpFail(fiber.StatusBadRequest, "a run cannot wait for itself")
+	}
 	wait := mcpAwaitMax
 	if a.TimeoutMS != nil {
 		if *a.TimeoutMS < 0 {
@@ -312,7 +332,7 @@ func (t RunTools) cancel(ctx context.Context, p auth.Principal, raw json.RawMess
 	if err != nil {
 		return nil, err
 	}
-	if p.Kind != auth.KindHuman && rec.StartedBy != p.ID {
+	if !t.mayCancel(p, rec) {
 		return nil, mcpFail(fiber.StatusForbidden, "not_your_run")
 	}
 	status, body := t.Service.Cancel(ctx, p, a.RunID)
@@ -324,6 +344,17 @@ func (t RunTools) cancel(ctx context.Context, p auth.Principal, raw json.RawMess
 	}
 	return fiber.Map{"run_id": rec.RunID, "status": mcpRunStatus(rec.Status),
 		"cancelled": body["cancelled"], "already_terminal": body["already_terminal"]}, nil
+}
+
+// mayCancel: an agent inside a run may stop only what descends from that run.
+// Runs of one tree share a principal, so StartedBy alone would let it stop its
+// siblings.
+func (t RunTools) mayCancel(p auth.Principal, rec cluster.RunRecord) bool {
+	if p.RunID == "" {
+		return p.Kind == auth.KindHuman || rec.StartedBy == p.ID
+	}
+	line, _ := cluster.Lineage(t.Service.Runs, rec.RunID)
+	return len(line) > 1 && slices.ContainsFunc(line[1:], func(r cluster.RunRecord) bool { return r.RunID == p.RunID })
 }
 
 func (t RunTools) getRun(_ context.Context, p auth.Principal, raw json.RawMessage) (any, error) {
@@ -388,6 +419,7 @@ func mcpRunSummary(rec cluster.RunRecord) fiber.Map {
 	return fiber.Map{
 		"run_id": rec.RunID, "task_id": rec.TaskID, "workspace_id": rec.WorkspaceID,
 		"status": mcpRunStatus(rec.Status), "started_by": rec.StartedBy,
+		"parent_run_id":  rec.ParentRunID,
 		"prompt_preview": strings.ToValidUTF8(rec.PromptPreview, ""),
 		"created_at":     rec.CreatedAt.UTC().Format(time.RFC3339),
 	}

@@ -72,7 +72,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Kế toán, nhân sự, trưởng nhóm bán hàng, điều phối | Hỏi đáp và thao tác nhanh trên dữ liệu nội bộ | ⬜ `cmd/opsrunner` còn trống, chưa có nguồn dữ liệu nghiệp vụ |
 | Người duyệt | Thấy yêu cầu chờ duyệt và quyết định nhanh | 🟡 Duyệt trên console được; kênh thông báo còn hạn chế |
 | Quản trị viên | Quản lý node, quyền, nhật ký, sự cố | 🟡 Có đủ màn hình; một phần dữ liệu mất khi khởi động lại |
-| Agent điều phối | Giao việc cho agent khác qua MCP | 🟡 Giao việc, chờ, dừng và xem run chạy thật; chưa chặn theo độ sâu ủy quyền |
+| Agent điều phối | Giao việc cho agent khác qua MCP | 🟡 Giao việc, chờ, dừng và xem run chạy thật; run con luôn gắn với run cha và sâu tối đa 3 cấp. Cần đặt `AEGIS_MCP_URL` |
 
 ## 4. Tính năng và trạng thái
 

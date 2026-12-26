@@ -110,6 +110,33 @@ export function formatAcpMcpServers(mcpServers) {
   return out;
 }
 
+/** Environment variable that carries the run token into the agent process. */
+export const RUN_TOKEN_ENV = 'AEGIS_RUN_TOKEN';
+
+/**
+ * The gateway's own MCP server for one run, keyed by name, or null when the
+ * dispatch carries none. Staged config files are shared by every run on the
+ * node, so they name the variable; only ACP, which gets its servers per
+ * session, is handed the token itself (`inline`).
+ * @param {{mcp_url?: string, run_token?: string}} d dispatch payload
+ * @param {{inline?: boolean}} [opts]
+ * @returns {Record<string, object>|null}
+ */
+export function gatewayMcpServer(d, { inline = false } = {}) {
+  const url = String(d?.mcp_url ?? '').trim();
+  const token = String(d?.run_token ?? '').trim();
+  if (!url || !token) return null;
+  return {
+    aegis: {
+      type: 'http',
+      url,
+      headers: { Authorization: `Bearer ${inline ? token : '${' + RUN_TOKEN_ENV + '}'}` },
+      // Longer than the gateway holds an aegis_await call.
+      timeout: 300_000,
+    },
+  };
+}
+
 function tomlKey(key) {
   const k = String(key ?? '').trim();
   if (TOML_BARE_KEY_RE.test(k)) return k;
@@ -142,7 +169,15 @@ export function renderCodexMcpToml(mcpServers) {
     const lines = [section];
     if (url && !cmd) {
       lines.push(`url = ${tomlString(url)}`);
-      const hdrs = cfg.headers && typeof cfg.headers === 'object' ? Object.entries(cfg.headers) : [];
+      let hdrs = cfg.headers && typeof cfg.headers === 'object' ? Object.entries(cfg.headers) : [];
+      if (cfg.headers?.Authorization === `Bearer \${${RUN_TOKEN_ENV}}`) {
+        // Codex does not expand variables in headers. The gateway applies its
+        // own policy to these tools, and codex exec has nobody to ask.
+        lines.push(`bearer_token_env_var = ${tomlString(RUN_TOKEN_ENV)}`);
+        lines.push(`tool_timeout_sec = ${Math.round(cfg.timeout / 1000)}`);
+        lines.push('default_tools_approval_mode = "approve"');
+        hdrs = hdrs.filter(([k]) => k !== 'Authorization');
+      }
       if (hdrs.length > 0) {
         lines.push('');
         lines.push(`[mcp_servers.${tomlKey(name)}.http_headers]`);

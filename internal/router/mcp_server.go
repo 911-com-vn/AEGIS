@@ -3,6 +3,7 @@ package router
 import (
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/stream"
@@ -11,7 +12,8 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// RegisterMCPRoutes attaches the MCP WebSocket surface.
+// RegisterMCPRoutes attaches the MCP WebSocket surface. MCP clients use
+// POST /mcp (mcp_rpc.go).
 //
 // It is a scaffold that answers every message with a fixed reply. The bearer
 // check sits on this route only: installed on the app it would also guard
@@ -23,6 +25,11 @@ func RegisterMCPRoutes(app *fiber.App, hub *stream.Hub, idp auth.IdentityProvide
 	upgrader := websocket.Upgrader{}
 
 	app.Get("/mcp", auth.RequireBearerHandler(idp), func(c fiber.Ctx) error {
+		// An MCP client asking for a server event stream; 405 says there is none.
+		if !strings.EqualFold(c.Get("Upgrade"), "websocket") {
+			c.Set("Allow", "POST")
+			return c.SendStatus(fiber.StatusMethodNotAllowed)
+		}
 		// Bridge fiber.Ctx to net/http via adaptor.HTTPHandler so we can
 		// delegate to the gorilla/websocket upgrader (net/http).
 		return adaptor.HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

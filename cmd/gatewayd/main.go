@@ -1079,6 +1079,7 @@ func main() {
 	}
 
 	watch := newRunWatch(runObserver)
+	runTokens := router.NewRunTokens(runTokenKey(), runStore)
 	app := gateway.NewApp(gateway.Config{
 		HTTPAddr:        cfg.HTTPAddr,
 		NATSURL:         cfg.NATSURL,
@@ -1103,6 +1104,7 @@ func main() {
 		RunStore:         runStore,
 		ApprovalDeciders: deciders,
 		MCPPolicy:        mcpPolicy,
+		RunTokens:        runTokens,
 		// F13 v1: in-process automation store - schedules are LOST on
 		// restart until the Postgres store lands (spec 2026-09-15 sec 2).
 		AutomationStore:  automationStore,
@@ -1252,7 +1254,7 @@ func main() {
 		if router.ApprovalCardHook != nil {
 			router.ApprovalCardHook(ctx, ap, "expired")
 		}
-		if ap.RunID != "" {
+		if ap.RunID != "" && ap.Action != "mcp.tool" { // one refused tool call does not end a run
 			_ = router.EmitRunCancel(ctx, ap.WorkspaceID, ap.RunID)
 		}
 		// F5 escalation transition MUST be audit-logged per the F0-F11
@@ -1570,7 +1572,7 @@ func main() {
 				metrics.Default.RunsFinished.WithLabelValues("orphaned").Add(float64(len(orphaned)))
 				log.Printf("aegis-gateway: boot orphan sweep marked %d stale run(s) orphaned", len(orphaned))
 			}
-			handler := queue.NewDispatchHandler(disp, watch.publisher(pub)).WithAffinity(newNodeAffinity(opsPool), blockUnroutable(workItemSvc)).WithPrincipalGuard(func(_ context.Context, principalID string) error {
+			handler := queue.NewDispatchHandler(disp, watch.publisher(withRunTokens(pub, runTokens, runStore, mcpURL()))).WithAffinity(newNodeAffinity(opsPool), blockUnroutable(workItemSvc)).WithPrincipalGuard(func(_ context.Context, principalID string) error {
 				if router.IsPrincipalSuspended(principalID) {
 					return queue.ErrPrincipalSuspended
 				}

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, chmodSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { gatewayMcpServer } from '../mcp_adapter.mjs';
 import {
   containerizeMcpServers,
   containerOnlyMcpServers,
@@ -114,4 +115,22 @@ test('verifyStagingReadability predicts what container uid 10001 can read', {
     bad.problems.some((p) => p.includes('claude.json') && p.includes('600')),
     `expected a mode-600 problem, got: ${bad.problems.join('; ')}`,
   );
+});
+
+test('the gateway MCP server is allowed without a prompt, and its token is not written', () => {
+  const home = mkdtempSync(join(tmpdir(), 'aegis-gw-mcp-'));
+  const settings = join(home, 'settings.json');
+  writeFileSync(settings, JSON.stringify({ permissions: { allow: ['Read'], deny: ['WebFetch'] } }));
+  const env = { AEGIS_CLAUDE_HOST_HOME: home, AEGIS_CLAUDE_JSON: join(home, 'absent.json'), AEGIS_CLAUDE_STAGE: join(home, 'stage'), HOME: home };
+  const stage = (extraMcpServers) => {
+    const { mount } = syncClaudeStaging({ env, extraMcpServers });
+    const read = (name) => readFileSync(mount.split('|').find((m) => m.includes(`/${name}:`)).split(':')[0], 'utf8');
+    return [JSON.parse(read('claude.json')), JSON.parse(read('settings.json'))];
+  };
+  const [doc, conf] = stage(gatewayMcpServer({ mcp_url: 'https://gw/mcp', run_token: 'art_run_1.abc' }));
+  assert.equal(doc.mcpServers.aegis.url, 'https://gw/mcp');
+  assert.deepEqual(conf.permissions, { allow: ['Read', 'mcp__aegis'], deny: ['WebFetch'] });
+  assert.ok(!JSON.stringify([doc, conf]).includes('art_run_1'));
+  // Another server that happens to have the name gets no such trust.
+  assert.deepEqual(stage({ aegis: { type: 'http', url: 'https://x' } })[1].permissions.allow, ['Read']);
 });

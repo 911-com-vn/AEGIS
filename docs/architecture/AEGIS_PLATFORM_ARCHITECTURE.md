@@ -727,7 +727,7 @@ Cách rẻ nhất để mọi Coding Agent hiện có dùng được AEGIS mà *
 > Ba tool cuối **không được đưa vào MCP schema**, không chỉ chặn ở tầng authz. Tool mà agent không nhìn thấy thì không prompt injection nào gọi được.
 
 > **Trạng thái thực tế (`bb27177`):**
-> - **5 công cụ điều phối lõi** (`aegis_dispatch`, `aegis_await`, `aegis_cancel`, `aegis_get_run`, `aegis_list_runs`) chạy thật, dùng chung `router.RunService` với REST (✅). Run con khai `parent_run_id` để vào chung task: tối đa 20 run, chặn khi đã tiêu hết ngân sách, và chặn prompt lặp lần thứ 3 (đếm trong bộ nhớ gateway). `parent_run_id` do agent tự khai, nên agent bỏ trống sẽ mở task mới; **độ sâu uỷ quyền chưa chặn** (🔌). `RunResult` chưa có `artifacts`, `files_touched`, `tokens`, `tail`; `summary` đọc từ event còn giữ trong bộ nhớ gateway.
+> - **5 công cụ điều phối lõi** (`aegis_dispatch`, `aegis_await`, `aegis_cancel`, `aegis_get_run`, `aegis_list_runs`) chạy thật, dùng chung `router.RunService` với REST (✅). Run con vào chung task với run cha: tối đa 20 run, sâu tối đa 3 cấp (`delegation_rejected`, `reason: depth`), chặn khi đã tiêu hết ngân sách, và chặn prompt lặp lần thứ 3 (đếm trong bộ nhớ gateway). Agent chạy trong một run nhận **token gắn với run đó** (`internal/router/run_tokens.go`), nên gateway tự biết run cha; khai `parent_run_id` khác thì bị 403. Token chỉ dùng được ở `/mcp` và `/mcp/tools`, hết hiệu lực khi run kết thúc, và chỉ hủy được run con cháu. Người gọi ở ngoài mọi run vẫn tự khai `parent_run_id`, bỏ trống thì mở task mới. Engine `claude`, `codex`, `acp` gọi qua `POST /mcp` (giao thức MCP) khi đặt `AEGIS_MCP_URL`; engine khác, profile `readonly` và run dùng egress broker thì không có. `RunResult` chưa có `artifacts`, `files_touched`, `tokens`, `tail`; `summary` đọc từ event còn giữ trong bộ nhớ gateway.
 > - `aegis_approve`, `aegis_delegate`, `aegis_suspend` đã gỡ khỏi registry: gọi theo tên cũng bị từ chối.
 > - Các tool còn lại trong bảng trên (`aegis_list_nodes`, `aegis_lease`, `aegis_request_approval`...) chưa có.
 > - **Công cụ MCP của Software Factory & F21** (`aegis_factory_list`, `aegis_factory_validate`, `aegis_work_item_*`, `aegis_factory_metrics`, `aegis_improvement_list`, bảng dữ liệu động) đã nối thật với Postgres (✅).
@@ -1963,7 +1963,7 @@ Thực tế codebase đã đi theo hướng **lõi Control/Execution + Software 
 | Kế thừa MCP & Skill thống nhất (`F17-Δ27`, `e6210a4`) | ✅ | `mcp_agent_grants`, `mcp_adapter.mjs`, `codex_staging.mjs`, `W0530`, `DetectLostSkills`, `McpServersPanel` |
 | Workspace Apps (F21, migration `0023`) | 🟡 | Kết nối, bảng động, CSV, backup ✅; AI field & outgoing webhook `🔌` |
 | Knowledge Plane (tra cứu / nạp / compounding / decay) | 🟡 / 🔌 | Tra cứu cần API embedding; nạp, compounding và decay chưa nối caller |
-| 5 công cụ MCP lõi (`aegis_dispatch`, `aegis_await`...) | ✅ | Còn thiếu chặn độ sâu uỷ quyền (§10.1) |
+| 5 công cụ MCP lõi (`aegis_dispatch`, `aegis_await`...) | ✅ | Agent trong run cần `AEGIS_MCP_URL` (§10.1) |
 | Observability (`aegis_*` Prometheus metrics) | 🟡 | Cả năm cảnh báo có số liệu; chưa có TTFT và fair-share wait |
 | Cập nhật sau baseline PRD cũ (`72085d2` → `bb27177`) | ✅ | PR #5/#6/#7 + `0028`, `F17-Δ27`, `PickNodeForEngine`, `wsl --exec`, loop guard, `RunCancelledHook`, `codegraph` `:ro` guard, auto-score/benchmark/reply/spend |
 

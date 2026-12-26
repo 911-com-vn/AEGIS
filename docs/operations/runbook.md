@@ -52,6 +52,8 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
 | AEGIS_NODE_TLS_CERT_FILE / AEGIS_NODE_TLS_KEY_FILE | daemon: chứng chỉ của node | Không gửi chứng chỉ |
 | AEGIS_NODE_TLS_CA_FILE | daemon: CA của gateway nếu là CA riêng | CA hệ thống |
 | AEGIS_PERMISSIONS_PATH | File chính sách cho công cụ MCP (allow / ask / deny) | Chính sách dựng sẵn: công cụ đọc chạy ngay, còn lại phải duyệt |
+| AEGIS_MCP_URL | Địa chỉ `POST /mcp` của gateway nhìn từ nơi agent chạy (trong container), ví dụ `https://gateway.internal/mcp` | Agent trong run không có công cụ của gateway |
+| AEGIS_RUN_TOKEN_KEY | Khóa ký token của run, ít nhất 32 ký tự; mọi gateway dùng chung một khóa | Khóa ngẫu nhiên: gateway khởi động lại thì agent đang chạy mất công cụ |
 | AEGIS_EMBED_URL / AEGIS_EMBED_MODEL / AEGIS_EMBED_API_KEY | API embedding kiểu OpenAI (`<URL>/embeddings`), tối đa 1536 chiều | Tắt tra cứu tri thức |
 
 - Gateway đứng sau reverse proxy cùng máy: phải đặt `AEGIS_METRICS_TOKEN`, vì
@@ -78,6 +80,15 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
   gọi lại đúng công cụ và tham số đó với header `X-Aegis-Approval-Id`; mỗi lần
   duyệt chỉ chạy một lần, trong 1 giờ kể từ lúc xin. Cần Postgres và migration
   `0036`.
+- Chạy migration `0039` trước khi khởi động gateway mới. Thiếu cột này thì mọi
+  lần ghi trạng thái run đều lỗi.
+- Agent trong run có danh tính riêng (`agt_run_...`) nếu run do người khởi chạy,
+  nên người đó duyệt được yêu cầu của nó. Từ chối một lần gọi công cụ không dừng
+  run. Khóa tài khoản người khởi chạy thì agent mất công cụ ngay.
+- Token của run đi qua NATS cùng nội dung việc; đặt `AEGIS_MCP_URL` là `https`
+  khi agent và gateway không cùng máy.
+- Gọi công cụ qua `POST /mcp`: `aegis_await` chờ tối đa 4 phút mỗi lần, và ID
+  duyệt truyền bằng tham số `approval_id`.
 - `aegis_await` giữ kết nối tối đa 10 phút (`timeout_ms`) và không gửi gì trong
   lúc chờ. Proxy đứng trước gateway phải cho phép kết nối im lặng lâu hơn thế,
   hoặc agent phải đặt `timeout_ms` ngắn hơn.
