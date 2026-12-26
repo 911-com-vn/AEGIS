@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { cancelRun, dispatchRun, listRuns, searchRuns } from '~/api/runs';
+import { cancelledMessage, cancelRun, dispatchRun, listRuns, searchRuns } from '~/api/runs';
 import { listNodes } from '~/api/nodes';
 import { listWorkspaces } from '~/api/workspaces';
 import { validateAttachments } from '~/api/system';
@@ -173,7 +173,7 @@ export default function Runs() {
       void qc.invalidateQueries({ queryKey: ['runs'] });
       void qc.invalidateQueries({ queryKey: ['run', res.run_id] });
       if (res.cancelled) {
-        emitToast(`Cancelled run ${res.run_id}`, 'success');
+        emitToast(cancelledMessage(res), 'success');
       } else {
         emitToast(`Run ${res.run_id} is already ${res.status}`, 'default');
       }

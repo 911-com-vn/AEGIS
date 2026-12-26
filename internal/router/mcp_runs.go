@@ -343,7 +343,8 @@ func (t RunTools) cancel(ctx context.Context, p auth.Principal, raw json.RawMess
 		return nil, err
 	}
 	return fiber.Map{"run_id": rec.RunID, "status": mcpRunStatus(rec.Status),
-		"cancelled": body["cancelled"], "already_terminal": body["already_terminal"]}, nil
+		"cancelled": body["cancelled"], "already_terminal": body["already_terminal"],
+		"children_cancelled": body["children_cancelled"]}, nil
 }
 
 // mayCancel: an agent inside a run may stop only what descends from that run.

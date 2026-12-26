@@ -47,15 +47,15 @@ const (
 // fields below are only read by the optional F16 tap; RunObserver/SSE keep
 // consuming the same base fields.
 type wireRunEvent struct {
-	RunID      string    `json:"run_id"`
-	Seq        int64     `json:"seq"`
-	Type       string    `json:"type"`
-	TaskID     string    `json:"task_id"`
-	CostUSD    float64   `json:"cost_usd"`
-	DurationMS int64     `json:"duration_ms"`
-	Engine     string    `json:"engine"`
-	Model      string    `json:"model"`
-	NodeID     string    `json:"node_id"`
+	RunID      string  `json:"run_id"`
+	Seq        int64   `json:"seq"`
+	Type       string  `json:"type"`
+	TaskID     string  `json:"task_id"`
+	CostUSD    float64 `json:"cost_usd"`
+	DurationMS int64   `json:"duration_ms"`
+	Engine     string  `json:"engine"`
+	Model      string  `json:"model"`
+	NodeID     string  `json:"node_id"`
 	// PromptTokens is what the agent's final report says about its input.
 	PromptTokens *struct {
 		Uncached   float64 `json:"uncached"`
@@ -148,8 +148,9 @@ var (
 	runEventListenerMu sync.RWMutex
 	runEventListener   RunEventListener
 
-	permHandlerMu sync.RWMutex
-	permHandler   PermissionRequestHandler
+	permHandlerMu       sync.RWMutex
+	permHandler         PermissionRequestHandler
+	runCancelledHandler func(ctx context.Context, runID string)
 )
 
 // SetPermissionRequestHandler installs the handler for aegis.v1.*.run.*.permission.request.
@@ -163,6 +164,20 @@ func currentPermissionRequestHandler() PermissionRequestHandler {
 	permHandlerMu.RLock()
 	defer permHandlerMu.RUnlock()
 	return permHandler
+}
+
+// SetRunCancelledHandler installs a handler for runs that a node reports as
+// cancelled, whoever asked for it. Call it before NewApp.
+func SetRunCancelledHandler(fn func(ctx context.Context, runID string)) {
+	permHandlerMu.Lock()
+	runCancelledHandler = fn
+	permHandlerMu.Unlock()
+}
+
+func currentRunCancelledHandler() func(ctx context.Context, runID string) {
+	permHandlerMu.RLock()
+	defer permHandlerMu.RUnlock()
+	return runCancelledHandler
 }
 
 // SetRunEventListener installs a process-wide tap that STARTNatsConsumer feeds
@@ -532,6 +547,17 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 			CostUSD:     ev.CostUSD,
 			DurationMS:  ev.DurationMS,
 		})
+	}
+	if status == cluster.RunCancelled {
+		if fn := currentRunCancelledHandler(); fn != nil {
+			parent := c.ctx
+			if parent == nil {
+				parent = context.Background()
+			}
+			ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+			fn(ctx, ev.RunID)
+			cancel()
+		}
 	}
 	if cluster.Terminal(status) {
 		f.Close(ev.RunID)

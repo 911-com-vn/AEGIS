@@ -892,6 +892,13 @@ nó thì "task" chỉ là bí danh của "run" và mô hình ngân sách trong s
 Phát `task.cancelled` (`cancelled_by`, `runs_killed`) — bản ghi **quyết định**, để người
 quan sát biết *vì sao* một loạt run dừng lại thay vì tự suy từ việc chúng biến mất.
 
+**`POST /api/v1/runs/:id/cancel`** huỷ run đó **và mọi run bên dưới nó** (theo
+`parent_run_id`, kể cả qua một run con đã xong), rồi trả `children_cancelled`. Mọi đường
+huỷ khác cũng vậy: work item, từ chối duyệt, quá hạn duyệt, node tự dừng vì lặp. Run con
+được tạo đúng lúc run cha bị huỷ nhận **409** `delegation_rejected` / `parent_cancelled`.
+Không gửi được lệnh cho một run con thì trả **503** `child_cancel_not_delivered`; gọi lại
+sẽ thử lại. Run cha **tự kết thúc** thì run con vẫn chạy tiếp.
+
 **Uỷ quyền.** Mọi run của một task chia sẻ một workspace (nguồn của `run.cancel` và của
 `task.cancelled`). Caller không thấy workspace đó nhận **404**, không phải 403 — 403 sẽ
 xác nhận rằng id đó có thật.

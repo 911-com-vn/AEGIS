@@ -13,6 +13,7 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -58,7 +59,7 @@ func WireNATSCancel(url string) error {
 // emitRunCancel publishes a run.cancel event to F7's NATS subject. If no
 // client is wired (dev mode), the call is a no-op.
 //
-// Called from internal/router/approval.go on the deny branch.
+// It stops this run alone; EmitRunCancel also stops the runs below it.
 func emitRunCancel(ctx context.Context, workspaceID, runID string) error {
 	return EmitRunCancelWith(ctx, natsCancelClient, workspaceID, runID)
 }
@@ -105,8 +106,10 @@ func EmitTaskCancelled(ctx context.Context, workspaceID, taskID, cancelledBy str
 // no-decision), the worker publishes here so the F7 interceptor
 // stops the running agent. If no NATS client is wired (dev mode),
 // the call is a no-op.
+//
+// The runs below runID are stopped too, see WireRunCancelCascade.
 func EmitRunCancel(ctx context.Context, workspaceID, runID string) error {
-	return EmitRunCancelWith(ctx, natsCancelClient, workspaceID, runID)
+	return errors.Join(emitRunCancel(ctx, workspaceID, runID), StopChildRuns(ctx, runID))
 }
 
 // PublishPermissionReplyWith publishes an ACP onPermission decision reply onto
