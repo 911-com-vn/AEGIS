@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { Badge } from '~/components/ui/badge';
 import { slidingTabOffset } from '~/lib/wave_f_primitives';
 import { slugifyWorkspaceName } from '~/lib/wave_p_ui';
@@ -173,6 +173,13 @@ export default function WorkspaceApps() {
 
   return (
     <>
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <Link className="underline hover:text-foreground" to="/admin/workspaces">
+          ← Workspaces
+        </Link>
+        <span>/</span>
+        <Badge variant="outline" className="font-mono">{workspaceId || '—'}</Badge>
+      </div>
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-2xl font-semibold">Workspace apps</h1>
         <Badge variant="secondary">{workspaceId}</Badge>
