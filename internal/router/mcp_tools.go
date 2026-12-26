@@ -26,10 +26,9 @@ type MCPTool struct {
 // MCPHandler is the callable backing for a tool.
 type MCPHandler func(ctx context.Context, args json.RawMessage) (any, error)
 
-// MCPRegistry holds both visible and hidden tools. Hidden tools are
-// registered for in-process use but excluded from the schema emitter
-// (per spec S11 — `aegis_approve`, `aegis_delegate`, `aegis_suspend`
-// MUST NOT appear in tools/list).
+// MCPRegistry holds both visible and hidden tools. Hiding only leaves a tool
+// out of tools/list: callers can still invoke it by name. A tool agents must
+// not use (S11: approve, delegate, suspend) must not be registered at all.
 type MCPRegistry struct {
 	visible map[string]MCPTool
 	hidden  map[string]MCPTool
@@ -154,11 +153,20 @@ func RegisterMCPToolRoutesWithPolicy(app *fiber.App, idp auth.IdentityProvider, 
 				return c.Status(status).JSON(body)
 			}
 		}
-		ctx := auth.WithPrincipal(c.Context(), p)
+		// A waiting tool ends when the server shuts down. c.Context() alone is
+		// never cancelled.
+		toolCtx, cancel := context.WithCancel(c.Context())
+		defer cancel()
+		defer context.AfterFunc(c.RequestCtx(), cancel)()
+		ctx := auth.WithPrincipal(toolCtx, p)
 		out, err := reg.Dispatch(ctx, name, args)
 		if err != nil {
 			status := fiber.StatusBadRequest
 			code := err.Error()
+			var te *mcpToolError
+			if errors.As(err, &te) {
+				return c.Status(te.status).JSON(te.body)
+			}
 			var ge *definition.GitError
 			if errors.As(err, &ge) {
 				status = ge.HTTPStatus
@@ -194,65 +202,9 @@ func RegisterMCPToolRoutesWithPolicy(app *fiber.App, idp auth.IdentityProvider, 
 	})
 }
 
-// aegisDispatchStub, aegisAwaitStub, etc. are the 8 tool handlers.
-// In production each handler fans out to the relevant F2/F4/F6
-// subsystem. F6 ships these as stubs that return a JSON-RPC-shaped
-// placeholder; production wiring is the calling code's job (Task 6
-// hands the registry to internal/agentctl/dispatcher.go).
-func aegisDispatchStub(_ context.Context, _ json.RawMessage) (any, error) {
-	return map[string]any{"queued": true, "run_id": "run_pending"}, nil
-}
-func aegisAwaitStub(_ context.Context, _ json.RawMessage) (any, error) {
-	return map[string]any{"status": "RUNNING"}, nil
-}
-func aegisCancelStub(_ context.Context, _ json.RawMessage) (any, error) {
-	return map[string]any{"cancelled": true}, nil
-}
-func aegisGetRunStub(_ context.Context, _ json.RawMessage) (any, error) {
-	return map[string]any{"run": nil}, nil
-}
-func aegisListRunsStub(_ context.Context, _ json.RawMessage) (any, error) {
-	return map[string]any{"items": []any{}}, nil
-}
-func aegisApproveStub(_ context.Context, _ json.RawMessage) (any, error) {
-	return map[string]any{"approved": true}, nil
-}
-func aegisDelegateStub(_ context.Context, _ json.RawMessage) (any, error) {
-	return map[string]any{"delegated": true}, nil
-}
-func aegisSuspendStub(_ context.Context, _ json.RawMessage) (any, error) {
-	return map[string]any{"suspended": true}, nil
-}
-
-// NewF6MCPRegistry constructs the F6 MCP registry with all 8 tools
-// registered (5 visible, 3 hidden). Production call-sites call this
-// during gateway boot.
-func NewF6MCPRegistry() *MCPRegistry {
+// NewF6MCPRegistry returns a registry with the core run tools (mcp_runs.go).
+func NewF6MCPRegistry(tools RunTools) *MCPRegistry {
 	r := NewMCPRegistry()
-	r.Register(MCPTool{Name: "aegis_dispatch", Description: "Dispatch a child run",
-		InputSchema: rawSchema(`{"type":"object","properties":{"prompt":{"type":"string"}},"required":["prompt"]}`)},
-		aegisDispatchStub, false)
-	r.Register(MCPTool{Name: "aegis_await", Description: "Long-poll for run completion",
-		InputSchema: rawSchema(`{"type":"object","properties":{"run_id":{"type":"string"}},"required":["run_id"]}`)},
-		aegisAwaitStub, false)
-	r.Register(MCPTool{Name: "aegis_cancel", Description: "Cancel a run",
-		InputSchema: rawSchema(`{"type":"object","properties":{"run_id":{"type":"string"}},"required":["run_id"]}`)},
-		aegisCancelStub, false)
-	r.Register(MCPTool{Name: "aegis_get_run", Description: "Get run summary",
-		InputSchema: rawSchema(`{"type":"object","properties":{"run_id":{"type":"string"}},"required":["run_id"]}`)},
-		aegisGetRunStub, false)
-	r.Register(MCPTool{Name: "aegis_list_runs", Description: "List runs in workspace",
-		InputSchema: rawSchema(`{"type":"object","properties":{"workspace_id":{"type":"string"}},"required":["workspace_id"]}`)},
-		aegisListRunsStub, false)
-	// 3 hidden per S11
-	r.Register(MCPTool{Name: "aegis_approve", Description: "Approve a pending approval (admin only)",
-		InputSchema: rawSchema(`{"type":"object","properties":{"approval_id":{"type":"string"}},"required":["approval_id"]}`)},
-		aegisApproveStub, true)
-	r.Register(MCPTool{Name: "aegis_delegate", Description: "Delegate an approval (internal)",
-		InputSchema: rawSchema(`{"type":"object","properties":{"approval_id":{"type":"string"},"to":{"type":"string"}},"required":["approval_id","to"]}`)},
-		aegisDelegateStub, true)
-	r.Register(MCPTool{Name: "aegis_suspend", Description: "Suspend a principal (T6)",
-		InputSchema: rawSchema(`{"type":"object","properties":{"principal_id":{"type":"string"}},"required":["principal_id"]}`)},
-		aegisSuspendStub, true)
+	RegisterRunMCPTools(r, tools)
 	return r
 }

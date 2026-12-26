@@ -11,36 +11,28 @@ import (
 	"testing"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/gofiber/fiber/v3"
 )
 
-// S11 — visible tools must NOT include the 3 hidden names.
-func TestF6MCPRegistryExcludesHidden(t *testing.T) {
-	r := NewF6MCPRegistry()
-	forbidden := []string{"aegis_approve", "aegis_delegate", "aegis_suspend"}
-	names := map[string]bool{}
-	for _, t := range r.ToolsList() {
-		names[t.Name] = true
-	}
-	for _, f := range forbidden {
-		if names[f] {
-			t.Errorf("S11: forbidden tool %q present in ToolsList", f)
+// S11 — decisions that belong to humans must not exist on the MCP surface:
+// a tool left out of tools/list can still be called by name.
+func TestF6MCPRegistryHasNoHumanOnlyTools(t *testing.T) {
+	r := NewF6MCPRegistry(RunTools{Service: &RunService{Runs: cluster.NewRunStateStore()}})
+	ctx := auth.WithPrincipal(t.Context(), auth.Principal{ID: "usr_a", Workspaces: []string{"ws_x"}})
+	for _, name := range []string{"aegis_approve", "aegis_delegate", "aegis_suspend"} {
+		if _, err := r.Dispatch(ctx, name, json.RawMessage(`{}`)); err == nil || !strings.Contains(err.Error(), "unknown tool") {
+			t.Errorf("S11: %s can be called: err=%v", name, err)
 		}
 	}
-	// Hidden list contains them
-	hidden := map[string]bool{}
-	for _, n := range r.HiddenNames() {
-		hidden[n] = true
-	}
-	for _, f := range forbidden {
-		if !hidden[f] {
-			t.Errorf("S11: forbidden tool %q missing from HiddenNames", f)
-		}
+	if h := r.HiddenNames(); len(h) != 0 {
+		t.Errorf("hidden tools: %v", h)
 	}
 }
 
 func TestF6MCPToolsListHas5Visible(t *testing.T) {
-	r := NewF6MCPRegistry()
+	r := NewF6MCPRegistry(RunTools{Service: &RunService{Runs: cluster.NewRunStateStore(), Queue: &mcpQueue{}, Knowledge: knowledge.Noop{}}})
 	got := r.ToolsList()
 	if len(got) != 5 {
 		t.Errorf("visible: got %d want 5", len(got))
@@ -66,24 +58,8 @@ func TestF6MCPToolsListHas5Visible(t *testing.T) {
 	}
 }
 
-func TestF6MCPDispatchHidden(t *testing.T) {
-	// Hidden tools must still be reachable via Dispatch.
-	r := NewF6MCPRegistry()
-	out, err := r.Dispatch(t.Context(), "aegis_approve", json.RawMessage(`{}`))
-	if err != nil {
-		t.Fatalf("dispatch hidden: %v", err)
-	}
-	m, ok := out.(map[string]any)
-	if !ok {
-		t.Fatalf("expected map, got %T", out)
-	}
-	if _, ok := m["approved"]; !ok {
-		t.Errorf("expected approved key in %v", m)
-	}
-}
-
 func TestF6MCPDispatchUnknown(t *testing.T) {
-	r := NewF6MCPRegistry()
+	r := NewF6MCPRegistry(RunTools{Service: &RunService{Runs: cluster.NewRunStateStore(), Queue: &mcpQueue{}, Knowledge: knowledge.Noop{}}})
 	_, err := r.Dispatch(t.Context(), "nope", nil)
 	if err == nil || !strings.Contains(err.Error(), "unknown tool") {
 		t.Errorf("got %v want unknown tool error", err)
@@ -92,7 +68,7 @@ func TestF6MCPDispatchUnknown(t *testing.T) {
 
 func TestF6MCPToolRoutesMount(t *testing.T) {
 	app := fiber.New()
-	r := NewF6MCPRegistry()
+	r := NewF6MCPRegistry(RunTools{Service: &RunService{Runs: cluster.NewRunStateStore(), Queue: &mcpQueue{}, Knowledge: knowledge.Noop{}}})
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
 	RegisterMCPToolRoutes(app, idp, r)
 

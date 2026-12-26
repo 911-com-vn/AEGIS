@@ -191,6 +191,23 @@ func (h *Hub) Subscribe(runID, fromLastEventID string, subBuffer int) (<-chan Ev
 	return s.ch, cancel
 }
 
+// Retained returns the events still held for a run, oldest first.
+func (h *Hub) Retained(runID string) []Event {
+	h.mu.Lock()
+	b := h.runs[runID]
+	h.mu.Unlock()
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]Event, 0, len(b.buf))
+	for i := range b.buf {
+		out = append(out, b.buf[(b.head+i)%len(b.buf)])
+	}
+	return out
+}
+
 // Close ends every stream for a run and drops its retained events. Publishing
 // to a closed run is a no-op.
 func (h *Hub) Close(runID string) {

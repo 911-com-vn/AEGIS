@@ -174,7 +174,7 @@ func TestMCPAccessHookEnforcedOnToolInvoke(t *testing.T) {
 
 	app := fiber.New()
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "iss", "aud")
-	reg := NewF6MCPRegistry()
+	reg := NewF6MCPRegistry(RunTools{Service: &RunService{Runs: cluster.NewRunStateStore()}})
 	RegisterMCPToolRoutes(app, idp, reg)
 
 	blockedTok, _ := idp.Issue(auth.Principal{ID: "usr_blocked", Workspaces: []string{"ws_1"}})

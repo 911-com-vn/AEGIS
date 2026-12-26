@@ -72,7 +72,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Kế toán, nhân sự, trưởng nhóm bán hàng, điều phối | Hỏi đáp và thao tác nhanh trên dữ liệu nội bộ | ⬜ `cmd/opsrunner` còn trống, chưa có nguồn dữ liệu nghiệp vụ |
 | Người duyệt | Thấy yêu cầu chờ duyệt và quyết định nhanh | 🟡 Duyệt trên console được; kênh thông báo còn hạn chế |
 | Quản trị viên | Quản lý node, quyền, nhật ký, sự cố | 🟡 Có đủ màn hình; một phần dữ liệu mất khi khởi động lại |
-| Agent điều phối | Giao việc cho agent khác qua MCP | 🟡 Công cụ factory chạy thật; 8 công cụ lõi còn là bản giả lập |
+| Agent điều phối | Giao việc cho agent khác qua MCP | 🟡 Giao việc, chờ, dừng và xem run chạy thật; chưa chặn theo độ sâu ủy quyền |
 
 ## 4. Tính năng và trạng thái
 
@@ -173,7 +173,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Quản lý node | ✅ | Kết nối phải có `AEGIS_NODE_TOKEN` |
 | Quản lý người dùng, workspace | 🟡 | Lưu trong bộ nhớ, chỉ hiện người đã gọi API; khóa tài khoản chỉ được lưu khi gateway tắt bình thường, và chưa có chức năng mở khóa |
 | Công cụ MCP cho factory, work item, bảng dữ liệu | ✅ | Cần Postgres |
-| 8 công cụ MCP lõi (`aegis_dispatch`, `aegis_await`...) | 🔌 | Trả kết quả giữ chỗ, không thực hiện hành động |
+| 5 công cụ MCP lõi (`aegis_dispatch`, `aegis_await`, `aegis_cancel`, `aegis_get_run`, `aegis_list_runs`) | ✅ | `aegis_dispatch` và `aegis_cancel` mặc định phải có người duyệt. Câu trả lời của run mất khi gateway khởi động lại |
 | Bộ cài cho tổ chức khác (L2) | 🟡 | Có playbook Ansible cho node; chưa có bộ cài gateway |
 
 ## 5. Phân quyền

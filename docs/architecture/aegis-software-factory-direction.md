@@ -122,7 +122,7 @@ Ký hiệu: ● có · ◐ một phần · ○ thiếu
 | Self-improvement | — | ○ | Mới hoàn toàn |
 | Metrics (factory) | budget engine, audit ledger, Prometheus /metrics | ◐ | Cần metrics mức factory: cost/merged PR, cycle time, autonomy, adoption, pass rate |
 | Artifacts | run events, event buffer, MinIO dự kiến | ◐ | Cần artifact model: plan, evidence, PR link, preview URL |
-| Factory MCP | 8 tool mức run: aegis_dispatch/await/cancel/get_run/list_runs/approve/delegate/suspend | ◐ | Cần tool mức work item/factory |
+| Factory MCP | 5 tool mức run: aegis_dispatch/await/cancel/get_run/list_runs | ◐ | Cần tool mức work item/factory |
 | Factory endpoints | REST dispatch `/api/v1/runs`… | ◐ | Cần `/api/v1/factories/{id}/work-items` |
 | Multi-tenant | workspace + capability token + feature flags | ● | (mạnh hơn Warp) |
 | Network policy | container envelope; env allowlist; chưa networkPolicy theo factory | ◐ | Cần networkPolicy trong definition |
