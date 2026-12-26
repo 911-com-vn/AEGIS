@@ -567,6 +567,8 @@ func main() {
 	}
 	closePrincipals := wirePrincipals(context.Background(), dsn)
 	defer closePrincipals()
+	closeWorkspaces := wireWorkspaces(context.Background(), dsn)
+	defer closeWorkspaces()
 
 	// Task budget + run accounting (F6 D8). The budget engine, its schema and
 	// its tests all existed, and NOTHING in a running gateway ever charged a

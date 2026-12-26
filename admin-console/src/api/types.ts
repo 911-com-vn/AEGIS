@@ -106,10 +106,24 @@ export interface CapabilityTokenRecord {
   created_at: string;
 }
 
+export type LLMMode = 'sovereign' | 'hybrid' | 'cloud';
+
 export interface Workspace {
   id: string;
   display_name: string;
   datasource_id: string;
+  llm_mode?: LLMMode;
+  description?: string;
+  archived?: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface WorkspaceLeaseRecord {
+  resource: string;
+  holder: string;
+  run_id?: string;
+  expires_at: string;
 }
 
 export interface NodeModel {

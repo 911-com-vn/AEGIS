@@ -9,6 +9,20 @@ export function slugifyWorkspaceName(raw: string): string {
     .slice(0, 48) || 'workspace';
 }
 
+/**
+ * Generates a canonical capability-compatible workspace ID matching ^ws_[a-z0-9_]+$
+ * (fixing the legacy `ws-` hyphen bug that failed capability token validation).
+ */
+export function slugifyWorkspaceId(raw: string): string {
+  const slug = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 48);
+  return slug ? `ws_${slug}` : '';
+}
+
 export function interpolateTemplateChips(template: string, vars: Record<string, string>): string {
   return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_m, k) => vars[k] ?? `{{${k}}}`);
 }
