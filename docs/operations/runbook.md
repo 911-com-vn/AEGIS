@@ -75,6 +75,11 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
 - Node mất NATS thì tự nối lại mãi và đọc bù các lệnh hủy bị lỡ. Nếu run đã hủy
   vẫn báo hoạt động sau 15 giây, gateway gửi lại lệnh mỗi 30 giây; tìm dòng log
   `still works after its cancel`.
+- Sự kiện của run không gửi được lúc mất NATS nằm trong
+  `$AEGIS_AGENT_SESSIONS/hook-spool-<node-id>.ndjson` và tự gửi đi, đúng thứ tự,
+  khi có lại NATS. Đừng xóa file này khi còn dữ liệu. Quá 256 MB thì node chỉ giữ
+  thêm sự kiện kết thúc run.
+- Node khởi động trước NATS thì tự thử lại; tìm dòng log `cannot use NATS yet`.
 - Người khởi chạy một run được duyệt quyền mà chính run đó xin. Nhật ký audit
   ghi lại: tìm dòng `approval.*` có `principal_id` bằng `run_started_by`.
   Chạy migration `0035` trước khi khởi động gateway mới, vì thiếu cột này thì
