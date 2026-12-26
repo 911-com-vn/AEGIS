@@ -20,7 +20,8 @@
 import { redactNatsUrl } from './nats_url.mjs';
 import minimist from 'minimist';
 import { createTunnel, takeNodeToken, tunnelTLSFromEnv } from './tunnel.mjs';
-import { createNatsClient } from './nats_client.mjs';
+import { connectNatsWithRetry } from './nats_client.mjs';
+import { createEventOutbox } from './event_outbox.mjs';
 import { createEventBuffer } from './event_buffer.mjs';
 import { runCodingAgent } from './executors/coding_agent.mjs';
 import { runDeepSeek } from './executors/deepseek.mjs';
@@ -88,7 +89,7 @@ import { planDispatch } from './interceptors/select.mjs';
 import { preflightDispatch, probeRepoToolRequirements } from './preflight.mjs';
 import { hasAuthProbe, loadAuthCredentialEnvelope, probeAuthStatus } from './auth_probe.mjs';
 import { buildSelfImprovePrompt } from './executors/self_improve.mjs';
-import { appendHookSpool, flushHookSpool, handleHookEventLine, startHookEventTail } from './hook_events.mjs';
+import { handleHookEventLine, startHookEventTail } from './hook_events.mjs';
 import { policyForProfile, resolveEnginePolicy } from './tool_policy.mjs';
 import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.mjs';
 import { parseStandbyPayload, shouldSpawn, standbySubject } from './standby_gate.mjs';
@@ -270,6 +271,8 @@ const initPromise = (async () => {
   const jobPolicy = windowsJobObjectConfig();
   const sessionsRoot = process.env.AEGIS_AGENT_SESSIONS || tmpdir();
   const spoolPath = join(sessionsRoot, `hook-spool-${argv['node-id']}.ndjson`);
+  const outbox = createEventOutbox({ path: spoolPath, client: () => nats });
+  process.on('exit', () => outbox.persist());
   const workspaceRoot = process.env.AEGIS_WORKSPACE_SRC || process.cwd();
   let activeRunsCount = 0;
   let lastRunEndedAt = Date.now();
@@ -455,14 +458,7 @@ const initPromise = (async () => {
       for (const raw of eventBackpressure.drain()) {
         try {
           const item = JSON.parse(raw);
-          if (nats?.publish) {
-            nats.publish(item.subject, JSON.stringify(item)).catch((err) => {
-              appendHookSpool(spoolPath, item);
-              console.warn('aegis-node: nats publish failed:', err.message);
-            });
-          } else {
-            appendHookSpool(spoolPath, item);
-          }
+          outbox.send(item.subject, raw);
         } catch { /* ignore */ }
       }
     },
@@ -551,7 +547,7 @@ const initPromise = (async () => {
       });
   }
   try {
-    nats = await createNatsClient({
+    nats = await connectNatsWithRetry({
       url: argv['nats-url'],
       nodeId: argv['node-id'],
       name: `aegis-node-${argv['node-id']}`,
@@ -690,7 +686,6 @@ const initPromise = (async () => {
           const lanePriority = timelineLanePriority(type);
           const envelope = {
             schema_version: '1.0',
-            event_id: 'evt_' + makeUlid(),
             seq,
             lane_priority: lanePriority,
             occurred_at: new Date().toISOString(),
@@ -703,18 +698,11 @@ const initPromise = (async () => {
             ...(model ? { model } : {}),
             type,
             ...payload,
+            // Last: repeats are recognized by it, so an engine must not set it.
+            event_id: 'evt_' + makeUlid(),
           };
           eventBackpressure.push(JSON.stringify(envelope));
-          for (const raw of eventBackpressure.drain()) {
-            if (nats?.publish) {
-              nats.publish(evSubject, raw).catch((err) => {
-                appendHookSpool(spoolPath, { subject: evSubject, raw });
-                console.warn('aegis-node: event publish failed:', err?.message ?? err);
-              });
-            } else {
-              appendHookSpool(spoolPath, { subject: evSubject, raw });
-            }
-          }
+          for (const raw of eventBackpressure.drain()) outbox.send(evSubject, raw);
         };
 
         const recordRunStep = (kind, summary, detail) => {
@@ -1380,16 +1368,8 @@ const initPromise = (async () => {
         if (parsed) active = parsed.active;
       },
     });
-    const flushed = flushHookSpool(spoolPath, (ev) => {
-      if (ev?.subject && ev?.raw) {
-        void nats.publish(ev.subject, ev.raw);
-      } else if (ev?.subject) {
-        void nats.publish(ev.subject, JSON.stringify(ev));
-      }
-    });
-    if (flushed > 0) {
-      console.log(`aegis-node: flushed ${flushed} spooled event(s) on NATS connect`);
-    }
+    console.log('aegis-node: NATS connected');
+    void outbox.drain();
   } catch (err) {
     console.warn('aegis-node: nats init failed:', err?.message ?? err);
   }
