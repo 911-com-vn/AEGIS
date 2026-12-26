@@ -451,3 +451,14 @@ func (r *Registry) SweepOffline(timeout time.Duration) []string {
 	}
 	return changed
 }
+
+// NodeFit reports whether one node can be dispatched to, and whether it
+// satisfies the labels and engine of a run.
+func (d *Dispatcher) NodeFit(nodeID string, labels []string, engine string) (available, capable bool) {
+	s, ok := d.reg.Get(nodeID)
+	if !ok || !s.Online || !s.Active {
+		return false, false
+	}
+	have := SanitizeLabels(s.Labels)
+	return true, hasAllLabels(have, SanitizeLabels(labels)) && nodeSupportsEngine(have, strings.ToLower(strings.TrimSpace(engine)))
+}

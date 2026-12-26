@@ -63,6 +63,7 @@
 | **F5-Δ1** | F5 | `2026-12-26` | ✅ | — | Webhook quyết định phê duyệt cho hệ thống ngoài; thông báo khi factory mở cổng | [thiết kế](./2026-12-26-aegis-approval-webhook-design.md) |
 | **F16-Δ8** | F16 | `2026-12-26` | ✅ | `0030` | Rẽ nhánh theo `outputs` (`x-aegis.if`); `maxEntries` cho từng bước | [spec F16](./2026-12-21-aegis-f16-work-item-blueprint-design.md) |
 | **F16-Δ9** | F16 | `2026-12-26` | ✅ | — | Ba mẫu factory; chạy thử không gửi run (console chưa làm) | [spec F16](./2026-12-21-aegis-f16-work-item-blueprint-design.md) |
+| **F16-Δ10** | F16 | `2026-12-26` | ✅ | `0033` | Các bước của một work item chạy trên cùng một node | [thiết kế](./2026-12-26-aegis-parallel-stages-design.md) |
 
 ## 2. Milestones
 

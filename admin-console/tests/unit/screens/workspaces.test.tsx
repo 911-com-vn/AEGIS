@@ -96,7 +96,7 @@ describe('Workspaces UI overhaul', () => {
 
     const drawer = await screen.findByRole('dialog');
     await within(drawer).findByText(/Active advisory leases/i);
-    expect(within(drawer).getByDisplayValue('100')).toBeInTheDocument();
+    expect(await within(drawer).findByDisplayValue('100')).toBeInTheDocument();
 
     fireEvent.click(within(drawer).getByRole('button', { name: 'Archive' }));
     const confirm = await screen.findByRole('alertdialog');
