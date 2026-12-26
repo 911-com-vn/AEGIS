@@ -13,6 +13,7 @@ import (
 	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/identity"
+	"github.com/aegis/aegis/internal/workspace"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -24,9 +25,41 @@ var (
 	adminStoreMu       sync.RWMutex
 	adminPrincipalSt   identity.PrincipalStore = identity.NewMemoryPrincipalStore()
 	adminTokenSt       capability.TokenStore   = capability.NewMemoryTokenStore()
+	adminWorkspaceSt   workspace.Store         = workspace.NewMemoryStore()
 	adminPrincipalKind                         = "memory"
 	adminTokenKind                             = "memory"
+	adminWorkspaceKind                         = "memory"
 )
+
+// SetAdminWorkspaceStore configures the backing store (Postgres 0032 in prod,
+// memory fallback otherwise) for /api/v1/workspaces routes.
+func SetAdminWorkspaceStore(s workspace.Store) {
+	adminStoreMu.Lock()
+	defer adminStoreMu.Unlock()
+	if s == nil {
+		adminWorkspaceSt = workspace.NewMemoryStore()
+		adminWorkspaceKind = "memory"
+		return
+	}
+	adminWorkspaceSt = s
+	if _, isMem := s.(*workspace.MemoryStore); isMem {
+		adminWorkspaceKind = "memory"
+	} else {
+		adminWorkspaceKind = "postgres"
+	}
+}
+
+func getAdminWorkspaceStore() workspace.Store {
+	adminStoreMu.RLock()
+	defer adminStoreMu.RUnlock()
+	return adminWorkspaceSt
+}
+
+func adminWorkspaceStorageKind() string {
+	adminStoreMu.RLock()
+	defer adminStoreMu.RUnlock()
+	return adminWorkspaceKind
+}
 
 // SetAdminPrincipalStore configures the backing store (Postgres 0031 in prod,
 // memory fallback otherwise) for /api/v1/principals routes.
@@ -153,12 +186,6 @@ func SetPrincipalSuspended(id string, suspended bool) {
 	}
 }
 
-type adminWorkspaceRecord struct {
-	ID           string `json:"id"`
-	DisplayName  string `json:"display_name"`
-	DataSourceID string `json:"datasource_id"`
-}
-
 func appendPrincipalAudit(ctx context.Context, ledger audit.Ledger, actorID, action, wsID string) {
 	if ledger == nil {
 		return
@@ -171,14 +198,7 @@ func appendPrincipalAudit(ctx context.Context, ledger audit.Ledger, actorID, act
 	})
 }
 
-// registerAdminConsoleDataRoutes mounts the /api/v1/principals and
-// /api/v1/workspaces endpoints consumed by the Admin Console SPA.
-// All routes require a valid Bearer token (from the parent /api/v1 group)
-// plus the agent.admin.console flag.
 func registerAdminConsoleDataRoutes(api fiber.Router, ledger audit.Ledger) {
-	var wsMu sync.RWMutex
-	workspaces := map[string]*adminWorkspaceRecord{}
-
 	ensureCaller := func(c fiber.Ctx) {
 		p, ok := auth.PrincipalFrom(c)
 		if !ok || p.ID == "" {
@@ -207,21 +227,19 @@ func registerAdminConsoleDataRoutes(api fiber.Router, ledger audit.Ledger) {
 				Suspended:   IsPrincipalSuspended(p.ID),
 			})
 		}
-		wsMu.Lock()
+		wsStore := getAdminWorkspaceStore()
 		for _, wsID := range p.Workspaces {
 			wsID = strings.TrimSpace(wsID)
 			if wsID == "" {
 				continue
 			}
-			if _, exists := workspaces[wsID]; !exists {
-				workspaces[wsID] = &adminWorkspaceRecord{
-					ID:           wsID,
-					DisplayName:  wsID,
-					DataSourceID: "pg-main",
-				}
-			}
+			_ = wsStore.Ensure(c.Context(), workspace.Record{
+				ID:           wsID,
+				DisplayName:  wsID,
+				DataSourceID: "pg-main",
+				LLMMode:      workspace.LLMModeHybrid,
+			})
 		}
-		wsMu.Unlock()
 	}
 
 	api.Get("/principals", authz.RequireAdminFlag, func(c fiber.Ctx) error {
@@ -388,22 +406,22 @@ func registerAdminConsoleDataRoutes(api fiber.Router, ledger audit.Ledger) {
 
 	api.Get("/workspaces", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		ensureCaller(c)
-		wsMu.RLock()
-		items := make([]adminWorkspaceRecord, 0, len(workspaces))
-		for _, rec := range workspaces {
-			items = append(items, *rec)
+		items, err := getAdminWorkspaceStore().List(c.Context())
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		wsMu.RUnlock()
-		sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
-		return c.JSON(fiber.Map{"items": items})
+		return c.JSON(fiber.Map{"items": items, "storage": adminWorkspaceStorageKind()})
 	})
 
 	api.Post("/workspaces", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		ensureCaller(c)
+		actor, _ := auth.PrincipalFrom(c)
 		var body struct {
 			ID           string `json:"id"`
 			DisplayName  string `json:"display_name"`
 			DataSourceID string `json:"datasource_id"`
+			LLMMode      string `json:"llm_mode"`
+			Description  string `json:"description"`
 		}
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid json"})
@@ -411,31 +429,91 @@ func registerAdminConsoleDataRoutes(api fiber.Router, ledger audit.Ledger) {
 		body.ID = strings.TrimSpace(body.ID)
 		body.DisplayName = strings.TrimSpace(body.DisplayName)
 		body.DataSourceID = strings.TrimSpace(body.DataSourceID)
+		body.LLMMode = strings.TrimSpace(body.LLMMode)
+		body.Description = strings.TrimSpace(body.Description)
 		if body.ID == "" || body.DisplayName == "" {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "id and display_name are required"})
+		}
+		if err := workspace.ValidateWorkspaceID(body.ID); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error(), "code": "workspace.invalid_id"})
 		}
 		if body.DataSourceID == "" {
 			body.DataSourceID = "pg-main"
 		}
-		rec := &adminWorkspaceRecord{
+		if body.LLMMode == "" {
+			body.LLMMode = workspace.LLMModeHybrid
+		}
+		if err := workspace.ValidateLLMMode(body.LLMMode); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error(), "code": "workspace.invalid_llm_mode"})
+		}
+		rec, err := getAdminWorkspaceStore().Create(c.Context(), workspace.Record{
 			ID:           body.ID,
 			DisplayName:  body.DisplayName,
 			DataSourceID: body.DataSourceID,
+			LLMMode:      body.LLMMode,
+			Description:  body.Description,
+		})
+		if errors.Is(err, workspace.ErrAlreadyExists) {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "workspace already exists", "code": "workspace.exists"})
 		}
-		wsMu.Lock()
-		workspaces[rec.ID] = rec
-		wsMu.Unlock()
-		if ledger != nil {
-			actor, _ := auth.PrincipalFrom(c)
-			_, _ = ledger.Append(c.Context(), audit.Event{
-				WorkspaceID: rec.ID,
-				PrincipalID: actor.ID,
-				Action:      "workspace.register",
-				Outcome:     "ok",
-			})
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		return c.Status(fiber.StatusCreated).JSON(*rec)
+		appendPrincipalAudit(c.Context(), ledger, actor.ID, "workspace.register", rec.ID)
+		return c.Status(fiber.StatusCreated).JSON(rec)
 	})
+
+	api.Patch("/workspaces/:id", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		ensureCaller(c)
+		actor, _ := auth.PrincipalFrom(c)
+		id := c.Params("id")
+		var patch workspace.Patch
+		if err := c.Bind().Body(&patch); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid json"})
+		}
+		rec, err := getAdminWorkspaceStore().Update(c.Context(), id, patch)
+		if errors.Is(err, workspace.ErrNotFound) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "workspace not found", "code": "workspace.not_found"})
+		}
+		if errors.Is(err, workspace.ErrInvalidLLMMode) {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error(), "code": "workspace.invalid_llm_mode"})
+		}
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		appendPrincipalAudit(c.Context(), ledger, actor.ID, "workspace.update", rec.ID)
+		return c.JSON(rec)
+	})
+
+	api.Post("/workspaces/:id/archive", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		ensureCaller(c)
+		actor, _ := auth.PrincipalFrom(c)
+		rec, err := getAdminWorkspaceStore().SetArchived(c.Context(), c.Params("id"), true)
+		if errors.Is(err, workspace.ErrNotFound) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "workspace not found", "code": "workspace.not_found"})
+		}
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		appendPrincipalAudit(c.Context(), ledger, actor.ID, "workspace.archive", rec.ID)
+		return c.JSON(rec)
+	})
+
+	api.Post("/workspaces/:id/unarchive", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		ensureCaller(c)
+		actor, _ := auth.PrincipalFrom(c)
+		rec, err := getAdminWorkspaceStore().SetArchived(c.Context(), c.Params("id"), false)
+		if errors.Is(err, workspace.ErrNotFound) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "workspace not found", "code": "workspace.not_found"})
+		}
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		appendPrincipalAudit(c.Context(), ledger, actor.ID, "workspace.unarchive", rec.ID)
+		return c.JSON(rec)
+	})
+
+	registerWorkspaceLeaseRoutes(api)
 
 	// F17-Δ7 #15: Account switch preflight check verifying no connectors remain bound to another owner.
 	api.Post("/principals/switch-check", authz.RequireAdminFlag, func(c fiber.Ctx) error {
