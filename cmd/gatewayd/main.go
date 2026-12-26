@@ -31,7 +31,6 @@ import (
 	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
-	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/capability"
@@ -1139,31 +1138,7 @@ func main() {
 	router.RegisterMCPDiscoveryRoutes(app.App, app.IDP, app.MCPRegistry, auditLedger)
 
 	// Admin Console /api/v1/nodes backed by live tunnel registry.
-	app.App.Get("/api/v1/nodes", auth.RequireBearerHandler(app.IDP), authz.RequireAdminFlag, func(c fiber.Ctx) error {
-		online := reg.Online()
-		items := make([]fiber.Map, 0, len(online))
-		for _, n := range online {
-			status := "offline"
-			if n.Online {
-				if n.Active {
-					status = "active"
-				} else {
-					status = "standby"
-				}
-			}
-			items = append(items, fiber.Map{
-				"id":                n.NodeID,
-				"status":            status,
-				"region":            "local",
-				"last_heartbeat_at": n.LastHeartbeat.UTC().Format(time.RFC3339Nano),
-				"active_runs":       n.ActiveLoad,
-				"labels":            n.Labels,
-				"models":            n.Models,
-				"default_model":     n.DefaultModel,
-			})
-		}
-		return c.JSON(fiber.Map{"items": items})
-	})
+	registerNodeAdminRoutes(app.App, app.IDP, reg, auditLedger)
 
 	// Status endpoint for the end-to-end test console. S3-compliant:
 	// requires a Bearer token via the same auth middleware as /api/v1.
