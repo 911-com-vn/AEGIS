@@ -50,6 +50,15 @@ export interface CancelRunResponse {
   cancelled: boolean;
   already_terminal: boolean;
   cancelled_by?: string;
+  /** Runs its agent had started, stopped along with it. */
+  children_cancelled?: string[];
+}
+
+/** What to tell the user after cancelling a live run. */
+export function cancelledMessage(res: CancelRunResponse): string {
+  const n = res.children_cancelled?.length ?? 0;
+  const also = n === 0 ? '' : ` and ${n} run${n === 1 ? '' : 's'} it started`;
+  return `Cancelled run ${res.run_id}${also}`;
 }
 
 export const cancelRun = (id: string) =>

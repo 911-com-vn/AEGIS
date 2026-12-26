@@ -938,6 +938,7 @@ func main() {
 		opsDB: opsDB,
 		reg:   notifyReg,
 	}
+	wireRunCancelCascade(runStore, auditLedger)
 	// Wire cross-process ACP onPermission NATS request-reply handler (§4.3).
 	gateway.SetPermissionRequestHandler(func(ctx context.Context, req gateway.PermissionRequestPayload) {
 		handleACPPermissionRequest(ctx, approvalStore, permNotifier, router.PublishPermissionReply, req)

@@ -282,7 +282,7 @@ func commitDecision(c fiber.Ctx, store ApprovalStore, ledger audit.Ledger, a, be
 	// F4 design D4: rejection propagates as run.cancel via F7 NATS subject
 	// (except acp.permission:* where the daemon handles option outcome).
 	if action == "approval.deny" && DenialStopsRun(a) {
-		_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
+		_ = EmitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
 	}
 	return true, nil
 }
@@ -756,7 +756,7 @@ func RegisterApprovalRoutesUI(app *fiber.App, store ApprovalStore) {
 		// F4 design D4: rejection propagates as run.cancel via F7 NATS subject
 		// (except acp.permission:* where the daemon handles option outcome).
 		if decision != "approve" && DenialStopsRun(a) {
-			_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
+			_ = EmitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
 		}
 		return c.Redirect().To("/admin/approvals")
 	})
