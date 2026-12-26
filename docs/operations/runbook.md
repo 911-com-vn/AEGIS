@@ -80,7 +80,7 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
   gọi lại đúng công cụ và tham số đó với header `X-Aegis-Approval-Id`; mỗi lần
   duyệt chỉ chạy một lần, trong 1 giờ kể từ lúc xin. Cần Postgres và migration
   `0036`.
-- Chạy migration `0038` trước khi khởi động gateway mới. Thiếu cột này thì mọi
+- Chạy migration `0039` trước khi khởi động gateway mới. Thiếu cột này thì mọi
   lần ghi trạng thái run đều lỗi.
 - Agent trong run có danh tính riêng (`agt_run_...`) nếu run do người khởi chạy,
   nên người đó duyệt được yêu cầu của nó. Từ chối một lần gọi công cụ không dừng

@@ -162,6 +162,9 @@ func NewApp(cfg Config) *App {
 		HealthOnly:      cfg.HealthOnly,
 	}
 	app := fiber.New(fiber.Config{
+		// Handlers keep route parameters and headers in stores and maps. Without
+		// this, the next request on the connection overwrites them.
+		Immutable: true,
 		AppName:      "aegis-gateway",
 		ReadTimeout:  60 * time.Second,
 		WriteTimeout: 0,            // SSE streams; no write timeout

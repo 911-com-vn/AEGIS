@@ -303,6 +303,9 @@ func (s *RunService) Cancel(ctx context.Context, p auth.Principal, runID string)
 	if s.Runs == nil {
 		return fiber.StatusServiceUnavailable, fiber.Map{"error": "run store not configured"}
 	}
+	// A route parameter points into a buffer the next request overwrites, and
+	// the store keeps the ID.
+	runID = strings.Clone(runID)
 	rec, ok := s.Runs.Record(runID)
 	if !ok {
 		return fiber.StatusNotFound, fiber.Map{"error": "unknown run " + runID}
