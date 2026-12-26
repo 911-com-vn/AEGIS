@@ -28,6 +28,7 @@ import (
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/metrics"
+	"github.com/aegis/aegis/internal/natsconn"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/nats-io/nats.go"
 )
@@ -480,7 +481,8 @@ func isValidPermissionReplySubject(req PermissionRequestPayload) bool {
 }
 
 // StartNatsConsumer connects to NATS at url and starts consuming
-// `aegis.v1.*.run.>` into the given Hub.
+// `aegis.v1.*.run.>` into the given Hub. If NATS is down it starts when NATS is
+// up.
 //
 // P1-F2-T2: uses a JetStream durable consumer with the (subject, seq)
 // cursor that the F2 spec requires. If JetStream is unavailable on the
@@ -502,10 +504,7 @@ func StartNatsConsumer(url string, hub *stream.Hub, runStore cluster.RunStore, o
 			log.Printf("nats_consumer: F16 run-event tap enabled (TLS + credentials present in NATS URL)")
 		}
 	}
-	nc, err := nats.Connect(url,
-		nats.MaxReconnects(-1),
-		nats.ReconnectWait(2*time.Second),
-	)
+	nc, err := natsconn.Connect(url, "run events")
 	if err != nil {
 		return nil, fmt.Errorf("nats connect: %w", err)
 	}
@@ -741,23 +740,63 @@ func subjectsMatch(configured []string, required string) bool {
 func (c *NatsConsumer) run(nc *nats.Conn) {
 	defer nc.Close()
 
-	if sub, err := c.tryJetStream(nc); err == nil && sub != nil {
-		c.consumeJetStream(sub)
-		return
-	} else if err != nil {
-		// JetStream unavailable (server not configured for it, or the
-		// wildcard consumer exists with incompatible params). Loudly
-		// log the fallback so operators see it in production.
-		log.Printf("nats_consumer: JetStream path unavailable (%v) — falling back to ephemeral core NATS. T2 (gateway-restart replay) is NOT durable in this mode.", err)
+	durable := false // JetStream has worked, so it is only away
+	for failures := 0; ; {
+		if !nc.IsConnected() {
+			// Asking now would look as if NATS had no JetStream.
+			if !c.pause(200 * time.Millisecond) {
+				return
+			}
+			continue
+		}
+		sub, err := c.tryJetStream(nc)
+		if err == nil {
+			durable, failures = true, 0
+			if err = c.consumeJetStream(sub); err == nil {
+				return
+			}
+			log.Printf("nats_consumer: the durable consumer is gone (%v), setting it up again", err)
+		} else if nc.IsConnected() && !durable {
+			failures++
+			if !errors.Is(err, nats.ErrTimeout) || failures >= jetStreamAttempts {
+				// JetStream unavailable (server not configured for it, or the
+				// wildcard consumer exists with incompatible params). Loudly
+				// log the fallback so operators see it in production.
+				log.Printf("nats_consumer: JetStream path unavailable (%v) — falling back to ephemeral core NATS. T2 (gateway-restart replay) is NOT durable in this mode.", err)
+				break
+			}
+		} else if durable {
+			if failures++; failures%30 == 1 {
+				log.Printf("nats_consumer: run events are not arriving, trying again: %v", err)
+			}
+		}
+		if !c.pause(time.Second) {
+			return
+		}
 	}
 	// Fallback: ephemeral core NATS. Same handler; no replay on restart.
 	c.consumeCore(nc)
 }
 
+// jetStreamAttempts is how often a JetStream that does not answer is asked
+// before the consumer does without it.
+const jetStreamAttempts = 3
+
+// pause waits and reports whether to go on.
+func (c *NatsConsumer) pause(d time.Duration) bool {
+	select {
+	case <-c.ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
 // consumeJetStream processes messages from the durable consumer and
 // acks each. Fetching from a (subject, seq) cursor — that's the F2
-// replay contract.
-func (c *NatsConsumer) consumeJetStream(sub *nats.Subscription) {
+// replay contract. It returns nil on shutdown, and an error when the consumer no
+// longer exists, as after NATS was restarted without its data.
+func (c *NatsConsumer) consumeJetStream(sub *nats.Subscription) error {
 	for {
 		select {
 		case <-c.ctx.Done():
@@ -767,7 +806,7 @@ func (c *NatsConsumer) consumeJetStream(sub *nats.Subscription) {
 			// breaks T2 resume-after-restart. Leaving it (and just closing this
 			// NATS connection via run()'s defer) keeps the cursor server-side so a
 			// restart resumes from the last ack.
-			return
+			return nil
 		default:
 		}
 		msgs, err := sub.Fetch(50)
@@ -775,10 +814,16 @@ func (c *NatsConsumer) consumeJetStream(sub *nats.Subscription) {
 			if errors.Is(err, nats.ErrTimeout) {
 				continue
 			}
+			for _, gone := range []error{nats.ErrNoResponders, nats.ErrConsumerNotFound, nats.ErrConsumerDeleted, nats.ErrStreamNotFound} {
+				if errors.Is(err, gone) {
+					return err
+				}
+			}
 			// Do NOT exit the consume loop on transient fetch errors
 			// (e.g. Exceeded MaxWaiting) — log and keep consuming so
 			// in-flight run events still reach the SSE hub.
 			log.Printf("nats_consumer: fetch: %v (retrying)", err)
+			c.pause(time.Second)
 			continue
 		}
 		for _, msg := range msgs {

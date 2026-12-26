@@ -457,7 +457,7 @@ func main() {
 	// cancel hook degrades to a no-op (dev mode).
 	if cfg.NATSURL != "" {
 		if err := router.WireNATSCancel(cfg.NATSURL); err != nil {
-			log.Printf("aegis-gateway: cancel wire failed (will run in dev mode without NATS): %v", err)
+			log.Printf("aegis-gateway: cancel wire failed, runs cannot be cancelled: %v", err)
 		} else {
 			log.Printf("aegis-gateway: F7 cancel channel wired to %s", redactAddrURL(cfg.NATSURL))
 		}
