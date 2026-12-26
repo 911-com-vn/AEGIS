@@ -16,6 +16,8 @@ vi.mock('~/components/McpServersPanel', () => ({ McpServersPanel: () => <div dat
 vi.mock('~/components/SkillsLibraryPanel', () => ({ SkillsLibraryPanel: () => <div data-testid="skills-library" /> }));
 vi.mock('~/components/BranchClaimsPanel', () => ({ BranchClaimsPanel: () => <div data-testid="branch-claims" /> }));
 vi.mock('~/components/PluginConsentPanel', () => ({ PluginConsentPanel: () => <div data-testid="plugin-consent" /> }));
+vi.mock('~/components/OpsWatchPanel', () => ({ OpsWatchPanel: () => <div data-testid="ops-watch" /> }));
+vi.mock('~/components/MemoryReviewPanel', () => ({ MemoryReviewPanel: () => <div data-testid="memory-review" /> }));
 
 function wrap() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });

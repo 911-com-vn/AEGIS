@@ -37,6 +37,8 @@ import { McpServersPanel } from '~/components/McpServersPanel';
 import { SkillsLibraryPanel } from '~/components/SkillsLibraryPanel';
 import { BranchClaimsPanel } from '~/components/BranchClaimsPanel';
 import { PluginConsentPanel } from '~/components/PluginConsentPanel';
+import { OpsWatchPanel } from '~/components/OpsWatchPanel';
+import { MemoryReviewPanel } from '~/components/MemoryReviewPanel';
 import { UiBlockCard } from '~/components/UiBlockCard';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { emitToast } from '~/components/ToastHost';
@@ -664,6 +666,8 @@ export default function System() {
       </section>
 
       <McpServersPanel />
+      <OpsWatchPanel ops={opsQuery.data} />
+      <MemoryReviewPanel />
       <SkillsLibraryPanel />
       <BranchClaimsPanel />
       <PluginConsentPanel />
