@@ -7,28 +7,33 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // PostgresAutomationStore persists automations in migration 0015's table.
 // Schedules survive restarts - the in-memory store stays the dev/test path.
 type PostgresAutomationStore struct {
-	db *pgx.Conn
+	// A pool, not one connection: the HTTP API, the scheduler and the outbox
+	// dispatcher use the store at the same time.
+	db *pgxpool.Pool
 }
 
 func NewPostgresAutomationStore(ctx context.Context, dsn string) (*PostgresAutomationStore, error) {
-	db, err := pgx.Connect(ctx, dsn)
+	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("automation/pg: connect: %w", err)
 	}
 	if err := db.Ping(ctx); err != nil {
-		_ = db.Close(context.Background())
+		db.Close()
 		return nil, fmt.Errorf("automation/pg: ping: %w", err)
 	}
 	return &PostgresAutomationStore{db: db}, nil
 }
 
-func (s *PostgresAutomationStore) Close(ctx context.Context) error { return s.db.Close(ctx) }
+func (s *PostgresAutomationStore) Close(context.Context) error {
+	s.db.Close()
+	return nil
+}
 
 // scanAutomation mirrors the row order of automationColumns.
 func scanAutomation(row interface{ Scan(dest ...any) error }) (Automation, error) {
