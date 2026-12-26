@@ -3,11 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   type DefinitionSnapshot,
   type Diagnostic,
+  type DryRunResponse,
   type FactoryDetail,
   type FactoryFileInput,
   type SyncFactoryDefinitionResponse,
   type ValidationReport,
   applyFactoryDefinition,
+  dryRunFactory,
   getActiveDefinitionId,
   listFactoryDefinitions,
   syncFactoryDefinition,
@@ -67,8 +69,22 @@ export function DefinitionTab({
   const [syncRef, setSyncRef] = useState(factory.git?.ref ?? 'main');
 
   const [validationReport, setValidationReport] = useState<ValidationReport | null>(null);
+  const [dryRunResult, setDryRunResult] = useState<DryRunResponse | null>(null);
   const [syncResult, setSyncResult] = useState<SyncFactoryDefinitionResponse | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const dryRunMutation = useMutation({
+    mutationFn: () => dryRunFactory(factory.id),
+    onSuccess: (res) => {
+      setActionError(null);
+      setDryRunResult(res);
+      emitToast(`Dry run hoàn tất (${res.plan.stages.length} stage).`, 'success');
+    },
+    onError: (err) => {
+      setDryRunResult(null);
+      setActionError(err instanceof Error ? err.message : String(err));
+    },
+  });
 
   const [rollbackTarget, setRollbackTarget] = useState<DefinitionSnapshot | null>(null);
 
@@ -518,6 +534,15 @@ export function DefinitionTab({
               </Button>
               <Button
                 type="button"
+                variant="outline"
+                disabled={!activeDefId || dryRunMutation.isPending}
+                title={activeDefId ? 'Chạy thử kế hoạch từ snapshot active (không gửi run)' : 'Cần áp dụng snapshot trước khi dry run'}
+                onClick={() => dryRunMutation.mutate()}
+              >
+                {dryRunMutation.isPending ? 'Đang chạy thử…' : 'Chạy thử (Dry run)'}
+              </Button>
+              <Button
+                type="button"
                 disabled={applyMutation.isPending}
                 onClick={() => applyMutation.mutate()}
               >
@@ -545,6 +570,58 @@ export function DefinitionTab({
               className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
             >
               {actionError}
+            </div>
+          ) : null}
+
+          {dryRunResult ? (
+            <div
+              role="region"
+              aria-label="Kết quả Dry run"
+              className="rounded-md border border-border bg-muted/30 p-3 text-xs space-y-2"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="font-semibold">
+                  Kế hoạch Dry run (F16-Δ9) · snapshot <code>{dryRunResult.definition_id}</code>
+                </div>
+                <Badge variant="outline">
+                  {dryRunResult.plan.stages.length} stage · {dryRunResult.plan.warnings.length} cảnh báo
+                </Badge>
+              </div>
+              {dryRunResult.plan.warnings.length > 0 ? (
+                <ul className="list-disc pl-5 text-amber-700 dark:text-amber-300 space-y-0.5">
+                  {dryRunResult.plan.warnings.map((w, idx) => (
+                    <li key={idx}>{w}</li>
+                  ))}
+                </ul>
+              ) : null}
+              {dryRunResult.plan.foreman ? (
+                <div>
+                  Foreman: <code>{dryRunResult.plan.foreman.worker}</code>
+                  {dryRunResult.plan.foreman.engine ? ` (${dryRunResult.plan.foreman.engine})` : ''}
+                </div>
+              ) : null}
+              <div className="space-y-1">
+                {dryRunResult.plan.stages.map((st) => (
+                  <div key={st.path} className="rounded border border-border bg-background px-2 py-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono font-medium">{st.path}</span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {st.agent ? (
+                        <Badge variant="secondary">
+                          {st.agent.worker}
+                          {st.agent.engine ? ` · ${st.agent.engine}` : ''}
+                          {st.agent.model ? ` · ${st.agent.model}` : ''}
+                        </Badge>
+                      ) : null}
+                      {(st.gates ?? []).map((g) => (
+                        <Badge key={g} variant="warning">gate:{g}</Badge>
+                      ))}
+                      {(st.next ?? []).map((e, i) => (
+                        <Badge key={`${e.to}-${i}`} variant="outline">→ {e.to}</Badge>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           ) : null}
 

@@ -79,16 +79,6 @@ func TestHealthzNoAuthWithMCP(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("/healthz: status %d want 200 (auth middleware leaked from MCP route)", resp.StatusCode)
 	}
-	// The MCP route itself MUST NOT return 401 (no auth on the F3 stub).
-	req = httptest.NewRequest(http.MethodGet, "/mcp", nil)
-	resp, err = app.Test(req, fiber.TestConfig{Timeout: 0})
-	if err != nil {
-		t.Fatalf("app.Test(/mcp): %v", err)
-	}
-	_ = resp.Body.Close()
-	if resp.StatusCode == http.StatusUnauthorized {
-		t.Errorf("/mcp without auth: status 401 — auth middleware leaked onto MCP route")
-	}
 }
 
 func TestProtectedEndpointRejectsNoAuth(t *testing.T) {

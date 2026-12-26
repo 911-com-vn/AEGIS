@@ -10,6 +10,7 @@ import {
   type FactoryDetail,
   type FireAutomationResponse,
 } from '~/api/factories';
+import { previewAutomationCalendar } from '~/api/ops_extras';
 import { DelayedLoadingStatus } from '~/components/DelayedLoadingStatus';
 import { EmptyState } from '~/components/EmptyState';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
@@ -174,6 +175,28 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
   });
 
   const automations = automationsQuery.data?.items ?? [];
+  const [cronExpr, setCronExpr] = useState('0 9 * * 1-5');
+  const [cronCount, setCronCount] = useState('5');
+  const [cronSpread, setCronSpread] = useState('60');
+  const [calendarRuns, setCalendarRuns] = useState<string[] | null>(null);
+  const [calendarError, setCalendarError] = useState<string | null>(null);
+  const calendarMut = useMutation({
+    mutationFn: () =>
+      previewAutomationCalendar({
+        expr: cronExpr.trim(),
+        id: factory.id,
+        count: Number(cronCount) || 5,
+        spread_sec: Number(cronSpread) || 0,
+      }),
+    onSuccess: (res) => {
+      setCalendarError(null);
+      setCalendarRuns(res.runs);
+    },
+    onError: (err) => {
+      setCalendarRuns(null);
+      setCalendarError(err instanceof Error ? err.message : String(err));
+    },
+  });
   const integrations = integrationsQuery.data?.items ?? [];
   const deliveries = deliveriesQuery.data?.items ?? [];
   const customWebhooks = integrations.find((i) => i.custom_webhooks && i.custom_webhooks.length > 0)?.custom_webhooks ?? [];
@@ -432,6 +455,72 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
               )}
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      {/* Section 1b: Cron Calendar Preview (F19 / F17-Δ9 #70) */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Xem trước lịch Cron (Calendar Preview)</CardTitle>
+          <CardDescription>
+            Kiểm tra các mốc chạy kế tiếp có spread xác định (/api/v1/automations/calendar-preview).
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="space-y-1">
+              <Label htmlFor="cal-expr" className="text-xs">Cron expression</Label>
+              <Input
+                id="cal-expr"
+                value={cronExpr}
+                onChange={(e) => setCronExpr(e.target.value)}
+                placeholder="0 9 * * 1-5"
+                className="h-8 w-44 text-xs font-mono"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="cal-count" className="text-xs">Số lần</Label>
+              <Input
+                id="cal-count"
+                type="number"
+                min="1"
+                max="50"
+                value={cronCount}
+                onChange={(e) => setCronCount(e.target.value)}
+                className="h-8 w-20 text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="cal-spread" className="text-xs">Spread (giây)</Label>
+              <Input
+                id="cal-spread"
+                type="number"
+                min="0"
+                value={cronSpread}
+                onChange={(e) => setCronSpread(e.target.value)}
+                className="h-8 w-24 text-xs"
+              />
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={calendarMut.isPending || !cronExpr.trim()}
+              onClick={() => calendarMut.mutate()}
+            >
+              {calendarMut.isPending ? 'Đang tính…' : 'Xem trước lịch'}
+            </Button>
+          </div>
+          {calendarError ? (
+            <p role="alert" className="text-xs text-destructive">{calendarError}</p>
+          ) : null}
+          {calendarRuns ? (
+            <ul className="rounded-md border border-border bg-muted/20 p-2 text-xs font-mono space-y-1">
+              {calendarRuns.map((ts, idx) => (
+                <li key={`${ts}-${idx}`}>{new Date(ts).toLocaleString()} ({ts})</li>
+              ))}
+            </ul>
+          ) : null}
         </CardContent>
       </Card>
 
