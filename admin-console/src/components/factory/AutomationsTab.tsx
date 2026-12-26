@@ -271,7 +271,13 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
                             </div>
                           )}
                         </td>
-                        <td className="p-2 font-mono">{a.trigger_kind}</td>
+                        <td className="p-2 font-mono">
+                          {a.trigger_kind === 'db_change' ? (
+                            <Badge variant="outline">db_change</Badge>
+                          ) : (
+                            a.trigger_kind
+                          )}
+                        </td>
                         <td className="p-2">
                           {a.target_worker || '—'}
                           {a.target_stage ? ` → ${a.target_stage}` : ''}

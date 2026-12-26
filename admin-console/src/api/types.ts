@@ -64,6 +64,11 @@ export interface RunSummary {
   lane: string;
   prompt_preview: string;
   started_by?: string;
+  engine?: string;
+  model?: string;
+  node_id?: string;
+  cost_usd?: number;
+  duration_ms?: number;
   created_at: string;
 }
 

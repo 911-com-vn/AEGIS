@@ -698,6 +698,9 @@ const initPromise = (async () => {
             workspace_id,
             task_id: taskId,
             run_id,
+            node_id: nodeId,
+            engine,
+            ...(model ? { model } : {}),
             type,
             ...payload,
           };

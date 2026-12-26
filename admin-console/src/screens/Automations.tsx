@@ -29,19 +29,39 @@ export default function Automations() {
   const [prompt, setPrompt] = useState('');
   const [engine, setEngine] = useState('claude');
   const [lane, setLane] = useState('background');
+  const [triggerKind, setTriggerKind] = useState<'interval' | 'db_change'>('interval');
   const [intervalSec, setIntervalSec] = useState('3600');
+  const [tableSlug, setTableSlug] = useState('');
+  const [dbOps, setDbOps] = useState<string[]>(['insert', 'update']);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const toggleDbOp = (op: string) => {
+    setDbOps((prev) => (prev.includes(op) ? prev.filter((x) => x !== op) : [...prev, op]));
+  };
 
   const createMut = useMutation({
     mutationFn: () =>
-      createAutomation({
-        prompt: prompt.trim(),
-        engine: engine.trim() || undefined,
-        lane: lane.trim() || undefined,
-        interval_seconds: Math.max(1, Number(intervalSec) || 3600),
-      }),
+      createAutomation(
+        triggerKind === 'db_change'
+          ? {
+              prompt: prompt.trim(),
+              engine: engine.trim() || undefined,
+              lane: lane.trim() || undefined,
+              trigger_kind: 'db_change',
+              table_slug: tableSlug.trim(),
+              ops: dbOps.length > 0 ? dbOps : ['insert', 'update'],
+            }
+          : {
+              prompt: prompt.trim(),
+              engine: engine.trim() || undefined,
+              lane: lane.trim() || undefined,
+              trigger_kind: 'interval',
+              interval_seconds: Math.max(1, Number(intervalSec) || 3600),
+            },
+      ),
     onSuccess: (created) => {
       setPrompt('');
+      setTableSlug('');
       setFormError(null);
       void qc.invalidateQueries({ queryKey: ['standalone-automations'] });
       emitToast(`Created automation ${created.id}`, 'success');
@@ -95,10 +115,21 @@ export default function Automations() {
             setFormError('Prompt is required.');
             return;
           }
-          const sec = Number(intervalSec);
-          if (!Number.isFinite(sec) || sec <= 0) {
-            setFormError('Interval seconds must be > 0.');
-            return;
+          if (triggerKind === 'db_change') {
+            if (!tableSlug.trim()) {
+              setFormError('Table slug is required for db_change trigger.');
+              return;
+            }
+            if (dbOps.length === 0) {
+              setFormError('Select at least one operation (insert, update, or delete).');
+              return;
+            }
+          } else {
+            const sec = Number(intervalSec);
+            if (!Number.isFinite(sec) || sec <= 0) {
+              setFormError('Interval seconds must be > 0.');
+              return;
+            }
           }
           createMut.mutate();
         }}
@@ -129,16 +160,57 @@ export default function Automations() {
             </select>
           </div>
           <div>
-            <Label htmlFor="auto-interval" className="text-xs">Interval (s)</Label>
-            <Input
-              id="auto-interval"
-              type="number"
-              min="1"
-              value={intervalSec}
-              onChange={(e) => setIntervalSec(e.target.value)}
-            />
+            <Label htmlFor="auto-trigger-kind" className="text-xs">Trigger</Label>
+            <select
+              id="auto-trigger-kind"
+              className="flex h-10 w-full rounded-md border border-border bg-background px-2 text-sm"
+              value={triggerKind}
+              onChange={(e) => setTriggerKind(e.target.value as 'interval' | 'db_change')}
+            >
+              <option value="interval">interval</option>
+              <option value="db_change">db_change</option>
+            </select>
           </div>
         </div>
+        {triggerKind === 'db_change' ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 items-end">
+            <div>
+              <Label htmlFor="auto-table-slug" className="text-xs">Table slug</Label>
+              <Input
+                id="auto-table-slug"
+                value={tableSlug}
+                onChange={(e) => setTableSlug(e.target.value)}
+                placeholder="leads"
+              />
+            </div>
+            <div className="md:col-span-2 flex items-center gap-4 pb-2 text-xs">
+              <span className="text-muted-foreground">Operations:</span>
+              {(['insert', 'update', 'delete'] as const).map((op) => (
+                <label key={op} className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={dbOps.includes(op)}
+                    onChange={() => toggleDbOp(op)}
+                  />
+                  <span className="font-mono">{op}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+            <div>
+              <Label htmlFor="auto-interval" className="text-xs">Interval (s)</Label>
+              <Input
+                id="auto-interval"
+                type="number"
+                min="1"
+                value={intervalSec}
+                onChange={(e) => setIntervalSec(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
         <div className="flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <Label htmlFor="auto-lane" className="text-xs">Lane</Label>
@@ -189,7 +261,16 @@ export default function Automations() {
                   <td className="px-3 py-2 text-xs">{a.workspace_id}</td>
                   <td className="px-3 py-2 text-xs max-w-sm truncate">{a.template?.prompt}</td>
                   <td className="px-3 py-2 text-xs font-mono">
-                    {a.trigger?.kind} ({a.trigger?.interval_seconds ?? 0}s)
+                    {a.trigger?.kind === 'db_change' ? (
+                      <span className="inline-flex items-center gap-1.5 flex-wrap">
+                        <Badge variant="outline">db_change</Badge>
+                        <span>
+                          {a.trigger.table_slug || '—'} [{(a.trigger.ops ?? []).join(', ') || '*'}]
+                        </span>
+                      </span>
+                    ) : (
+                      `${a.trigger?.kind} (${a.trigger?.interval_seconds ?? 0}s)`
+                    )}
                   </td>
                   <td className="px-3 py-2">
                     <Badge variant={a.enabled ? 'success' : 'secondary'}>

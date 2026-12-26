@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { listRuns } from '~/api/runs';
-import type { OpsStatus } from '~/api/system';
+import { getInterventions, type OpsStatus } from '~/api/system';
 import { Badge } from '~/components/ui/badge';
 
 export function OpsWatchPanel({ ops }: { ops?: OpsStatus }) {
@@ -9,6 +9,12 @@ export function OpsWatchPanel({ ops }: { ops?: OpsStatus }) {
     queryKey: ['runs'],
     queryFn: listRuns,
     staleTime: 10_000,
+    retry: false,
+  });
+  const interventionsQuery = useQuery({
+    queryKey: ['system-interventions'],
+    queryFn: () => getInterventions(),
+    staleTime: 15_000,
     retry: false,
   });
 
@@ -82,6 +88,46 @@ export function OpsWatchPanel({ ops }: { ops?: OpsStatus }) {
           </table>
         </div>
       )}
+      <div className="border-t border-border pt-3 space-y-2">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <h4 className="text-xs font-semibold">Human Interventions (F12 D4)</h4>
+          <Badge variant="outline">
+            total: {interventionsQuery.data?.total ?? 0}
+          </Badge>
+        </div>
+        {interventionsQuery.error ? (
+          <p className="text-xs text-muted-foreground">
+            Interventions unavailable ({interventionsQuery.error instanceof Error ? interventionsQuery.error.message : 'admin access required'}).
+          </p>
+        ) : (interventionsQuery.data?.items?.length ?? 0) === 0 ? (
+          <p className="text-xs text-muted-foreground">No human interventions recorded yet.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-muted/50 text-left">
+                <tr>
+                  <th className="px-2 py-1">Workspace</th>
+                  <th className="px-2 py-1">Lane</th>
+                  <th className="px-2 py-1">Kind</th>
+                  <th className="px-2 py-1 text-right">Count</th>
+                </tr>
+              </thead>
+              <tbody>
+                {interventionsQuery.data!.items.map((row, idx) => (
+                  <tr key={`${row.workspace_id}|${row.lane}|${row.kind}|${idx}`} className="border-t">
+                    <td className="px-2 py-1 font-mono">{row.workspace_id || '—'}</td>
+                    <td className="px-2 py-1">{row.lane || '—'}</td>
+                    <td className="px-2 py-1">
+                      <Badge variant="secondary">{row.kind}</Badge>
+                    </td>
+                    <td className="px-2 py-1 text-right font-mono">{row.count}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

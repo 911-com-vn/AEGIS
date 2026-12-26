@@ -211,6 +211,9 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 			Lane:          string(lane),
 			PromptPreview: promptPreview(body.Prompt),
 			StartedBy:     p.ID,
+			Engine:        body.Engine,
+			Model:         body.Model,
+			NodeID:        body.NodeID,
 			ParentRunID:   body.parentRunID,
 			CreatedAt:     time.Now(),
 		})
