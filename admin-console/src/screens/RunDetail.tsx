@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { cancelRun, getRun, runStreamURL, steerRun } from '~/api/runs';
+import { cancelledMessage, cancelRun, getRun, runStreamURL, steerRun } from '~/api/runs';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
@@ -75,7 +75,7 @@ export default function RunDetail() {
       qc.invalidateQueries({ queryKey: ['run', id] });
       qc.invalidateQueries({ queryKey: ['runs'] });
       if (res.cancelled) {
-        emitToast(`Cancelled run ${id}`, 'success');
+        emitToast(cancelledMessage(res), 'success');
       } else {
         emitToast(`Run ${id} is already ${res.status}`, 'default');
       }

@@ -87,7 +87,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Chia hàng đợi công bằng giữa phòng ban | ✅ | `AEGIS_FAIRSHARE_DEPTS`, `AEGIS_FAIRSHARE_WEIGHTS` |
 | Gửi chỉ dẫn khi run đang chạy | 🟡 | Chỉ engine ACP có hỗ trợ steering |
 | Xếp hàng tin nhắn tiếp theo (follow-up) | ✅ | Xử lý mỗi 5 giây |
-| Hủy run, task hoặc work item | ✅ | Node dừng agent hoặc container; run còn trong hàng đợi không được gửi đi. Node mất kết nối NATS đúng lúc hủy sẽ không nhận được lệnh |
+| Hủy run, task hoặc work item | ✅ | Node dừng agent hoặc container; run còn trong hàng đợi không được gửi đi. Hủy một run cũng hủy mọi run mà agent của nó đã giao. Node mất kết nối NATS đúng lúc hủy sẽ không nhận được lệnh |
 | Chờ kết quả (`/await`), ngắt (`/interrupt`) | ⬜ | Trả 501 |
 
 ### 4.2. Engine và cô lập

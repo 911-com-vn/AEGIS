@@ -471,17 +471,35 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		// completed is not "killed" by a later cancel, and re-publishing a
 		// cancel for it would be noise on the wire.
 		killed, undelivered := 0, 0
-		for _, r := range records {
+		stop := func(r cluster.RunRecord) {
 			if !cluster.Stoppable(r.Status) {
-				continue
+				return
 			}
-			if err := EmitRunCancel(c.Context(), ws, r.RunID); err != nil {
+			if err := emitRunCancel(c.Context(), ws, r.RunID); err != nil {
 				log.Printf("router: task %s run.cancel for %s failed: %v", taskID, r.RunID, err)
 				undelivered++
-				continue
+				return
 			}
 			runs.SetRecord(cluster.RunRecord{RunID: r.RunID, Status: cluster.RunCancelled})
 			killed++
+		}
+		known := map[string]bool{}
+		for _, r := range records {
+			known[r.RunID] = true
+			stop(r)
+		}
+		// An agent may have started a run while the loop above was working.
+		// Later ones are refused, because their parent is marked by now.
+		late, listErr := runs.ListByTask(taskID)
+		if listErr != nil {
+			log.Printf("router: task %s second lookup failed: %v", taskID, listErr)
+			undelivered++
+		}
+		for _, r := range late {
+			if !known[r.RunID] && r.ParentRunID != "" {
+				records = append(records, r)
+				stop(r)
+			}
 		}
 		if err := EmitTaskCancelled(c.Context(), ws, taskID, principal.ID, killed); err != nil {
 			log.Printf("router: task %s cancelled event failed: %v", taskID, err)

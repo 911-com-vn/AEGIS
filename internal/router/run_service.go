@@ -218,6 +218,12 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 			CreatedAt:     time.Now(),
 		})
 	}
+	// Checked after the run is recorded: a cancel of the parent either finds this
+	// run in the store, or has already marked the parent.
+	if body.parentRunID != "" && s.Runs != nil && belowCancelled(s.Runs, body.parentRunID) {
+		s.Runs.SetRecord(cluster.RunRecord{RunID: runID, TaskID: taskID, WorkspaceID: body.WorkspaceID, Status: cluster.RunCancelled})
+		return fiber.StatusConflict, fiber.Map{"error": "delegation_rejected", "reason": "parent_cancelled", "task_id": taskID}
+	}
 	task := queue.DispatchTask{
 		WorkspaceID: body.WorkspaceID,
 		PrincipalID: body.PrincipalID,
@@ -301,7 +307,8 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 	}
 }
 
-// Cancel stops a live run that p can access.
+// Cancel stops a live run that p can access, and every run below it. Cancelling
+// a cancelled run again retries the runs below it that could not be reached.
 func (s *RunService) Cancel(ctx context.Context, p auth.Principal, runID string) (int, fiber.Map) {
 	if s.Runs == nil {
 		return fiber.StatusServiceUnavailable, fiber.Map{"error": "run store not configured"}
@@ -316,46 +323,36 @@ func (s *RunService) Cancel(ctx context.Context, p auth.Principal, runID string)
 	if !principalCanAccess(p, rec.WorkspaceID) {
 		return fiber.StatusNotFound, fiber.Map{"error": "unknown run " + runID}
 	}
-	if !cluster.Stoppable(rec.Status) {
-		return fiber.StatusOK, fiber.Map{
-			"run_id":           runID,
-			"status":           runStatusToSPA(rec.Status),
-			"cancelled":        false,
-			"already_terminal": true,
-			"cancelled_by":     p.ID,
+	live := cluster.Stoppable(rec.Status)
+	out := fiber.Map{
+		"run_id":             runID,
+		"status":             runStatusToSPA(rec.Status),
+		"cancelled":          live,
+		"already_terminal":   !live,
+		"cancelled_by":       p.ID,
+		"children_cancelled": []string{},
+	}
+	cascade := runCascade{runs: s.Runs, ledger: s.Ledger}
+	if live {
+		if err := emitRunCancel(ctx, rec.WorkspaceID, runID); err != nil {
+			// The agent was not told to stop, so do not claim that it was.
+			log.Printf("router: run.cancel for %s failed: %v", runID, err)
+			return fiber.StatusServiceUnavailable, fiber.Map{"error": "cancel_not_delivered", "run_id": runID}
 		}
+		cascade.markCancelled(ctx, rec, p.ID)
+		metrics.Default.IncIntervention(rec.WorkspaceID, rec.Lane, "cancel")
+		out["status"] = "CANCELLED"
+	} else if rec.Status != cluster.RunCancelled {
+		return fiber.StatusOK, out // finished by itself; what it started goes on
 	}
-	if err := EmitRunCancel(ctx, rec.WorkspaceID, runID); err != nil {
-		// The agent was not told to stop, so do not claim that it was.
-		log.Printf("router: run.cancel for %s failed: %v", runID, err)
-		return fiber.StatusServiceUnavailable, fiber.Map{"error": "cancel_not_delivered", "run_id": runID}
+	stopped, err := cascade.stopBelow(ctx, runID, p.ID)
+	if len(stopped) > 0 {
+		out["children_cancelled"] = stopped
 	}
-	s.Runs.SetRecord(cluster.RunRecord{
-		RunID:       runID,
-		TaskID:      rec.TaskID,
-		WorkspaceID: rec.WorkspaceID,
-		Status:      cluster.RunCancelled,
-	})
-	metrics.Default.IncIntervention(rec.WorkspaceID, rec.Lane, "cancel")
-	if RunCancelledHook != nil {
-		RunCancelledHook(ctx, runID, p.ID)
+	if err != nil {
+		log.Printf("router: runs below %s not all cancelled: %v", runID, err)
+		out["error"] = "child_cancel_not_delivered"
+		return fiber.StatusServiceUnavailable, out
 	}
-	if s.Ledger != nil {
-		_, _ = s.Ledger.Append(ctx, audit.Event{
-			OccurredAt:  time.Now().UTC(),
-			WorkspaceID: rec.WorkspaceID,
-			TaskID:      rec.TaskID,
-			RunID:       runID,
-			PrincipalID: p.ID,
-			Action:      "run.cancel",
-			Outcome:     "ok",
-		})
-	}
-	return fiber.StatusOK, fiber.Map{
-		"run_id":           runID,
-		"status":           "CANCELLED",
-		"cancelled":        true,
-		"already_terminal": false,
-		"cancelled_by":     p.ID,
-	}
+	return fiber.StatusOK, out
 }
