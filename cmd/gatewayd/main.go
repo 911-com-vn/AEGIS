@@ -1212,6 +1212,8 @@ func main() {
 	} else {
 		log.Printf("gatewayd: WARNING automation tick disabled - queue unavailable: %v", qerr)
 	}
+	closePreviewTickets := wirePreviewTicketStore(context.Background(), cfg.RedisAddr)
+	defer closePreviewTickets()
 	stopOutbox := wireOutboxDispatcher(context.Background(), dsn, cfg.RedisAddr, automationStore, automationLocker)
 	defer stopOutbox()
 	// P1-F5: wire the EscalationWorker. P1-C4 made the decision endpoint

@@ -190,12 +190,35 @@ func f21IssuePreviewTicket(c fiber.Ctx, deps F21Deps) error {
 	if err != nil {
 		return f21Err(http.StatusInternalServerError, "ticket_issue_failed")
 	}
+	if claims, verr := VerifyPreviewTicket(tok, art.ID, deps.Now()); verr == nil {
+		_ = currentPreviewTicketStore().Register(c.Context(), claims.JTI, art.ID, time.Until(exp))
+	}
 	f21Audit(deps, c, p, art.WorkspaceID, "preview.ticket.issue", "ok", art.ID)
 	return c.JSON(fiber.Map{
 		"ticket":      tok,
 		"preview_url": "/preview/" + art.ID + "/?ticket=" + tok,
 		"expires_at":  exp.Format(time.RFC3339Nano),
 	})
+}
+
+// f21RevokePreviewTicket revokes an issued preview ticket JTI (admin-only).
+func f21RevokePreviewTicket(c fiber.Ctx, deps F21Deps) error {
+	p, err := f21Principal(c)
+	if err != nil {
+		return err
+	}
+	if !f21IsAdmin(p) {
+		return f21Err(http.StatusForbidden, "forbidden")
+	}
+	jti := strings.TrimSpace(c.Params("jti"))
+	if jti == "" {
+		return f21Err(http.StatusBadRequest, "jti_required")
+	}
+	if err := currentPreviewTicketStore().Revoke(c.Context(), jti, maxPreviewTicketTTL); err != nil {
+		return f21Err(http.StatusInternalServerError, "revoke_failed")
+	}
+	f21Audit(deps, c, p, "*", "preview.ticket.revoke", "ok", jti)
+	return c.JSON(fiber.Map{"revoked": true, "jti": jti})
 }
 
 // previewTicketOrBearerMiddleware accepts standard Bearer auth OR a valid
@@ -225,8 +248,14 @@ func previewTicketOrBearerMiddleware(idp auth.IdentityProvider, nowFn func() tim
 		if err != nil {
 			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": err.Error(), "code": "preview.ticket_invalid"})
 		}
+		if revoked, _ := currentPreviewTicketStore().IsRevoked(c.Context(), claims.JTI); revoked {
+			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "preview ticket: revoked", "code": "preview.ticket_revoked"})
+		}
 		// Strip ?ticket= from URL immediately via 302 after setting scoped HttpOnly cookie.
 		if queryTok != "" {
+			if ok, cerr := currentPreviewTicketStore().Consume(c.Context(), claims.JTI); cerr == nil && !ok {
+				return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "preview ticket: already redeemed", "code": "preview.ticket_replayed"})
+			}
 			maxAge := int(claims.Exp - now.UTC().Unix())
 			if maxAge < 1 {
 				maxAge = 1

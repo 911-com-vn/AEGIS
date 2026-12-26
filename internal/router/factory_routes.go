@@ -20,6 +20,7 @@ import (
 
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/worker"
@@ -90,13 +91,13 @@ func RegisterFactoryRoutesWithMaterializer(g fiber.Router, ledger audit.Ledger, 
 		return
 	}
 
-	g.Get("/factories", factoryHandler(func(c fiber.Ctx) error { return factoryList(c, store) }))
-	g.Post("/factories", factoryHandler(func(c fiber.Ctx) error { return factoryCreate(c, ledger, store, git, materializer) }))
-	g.Get("/factories/:id", factoryHandler(func(c fiber.Ctx) error { return factoryGet(c, store) }))
-	g.Get("/factories/:id/definitions", factoryHandler(func(c fiber.Ctx) error { return factoryDefinitions(c, store) }))
-	g.Post("/factories/:id/definitions/validate", factoryHandler(func(c fiber.Ctx) error { return factoryValidate(c, store, git) }))
-	g.Post("/factories/:id/definitions/apply", factoryHandler(func(c fiber.Ctx) error { return factoryApply(c, ledger, store, git, materializer) }))
-	g.Post("/factories/:id/definitions/sync", factoryHandler(func(c fiber.Ctx) error { return factorySync(c, ledger, store, git, materializer) }))
+	g.Get("/factories", authz.RequireScope(authz.ScopeFactoryRead), factoryHandler(func(c fiber.Ctx) error { return factoryList(c, store) }))
+	g.Post("/factories", authz.RequireScope(authz.ScopeFactoryWrite), factoryHandler(func(c fiber.Ctx) error { return factoryCreate(c, ledger, store, git, materializer) }))
+	g.Get("/factories/:id", authz.RequireScope(authz.ScopeFactoryRead), factoryHandler(func(c fiber.Ctx) error { return factoryGet(c, store) }))
+	g.Get("/factories/:id/definitions", authz.RequireScope(authz.ScopeFactoryRead), factoryHandler(func(c fiber.Ctx) error { return factoryDefinitions(c, store) }))
+	g.Post("/factories/:id/definitions/validate", authz.RequireScope(authz.ScopeFactoryRead), factoryHandler(func(c fiber.Ctx) error { return factoryValidate(c, store, git) }))
+	g.Post("/factories/:id/definitions/apply", authz.RequireScope(authz.ScopeFactoryWrite), factoryHandler(func(c fiber.Ctx) error { return factoryApply(c, ledger, store, git, materializer) }))
+	g.Post("/factories/:id/definitions/sync", authz.RequireScope(authz.ScopeFactoryWrite), factoryHandler(func(c fiber.Ctx) error { return factorySync(c, ledger, store, git, materializer) }))
 }
 
 func factoryMaterializeSnapshot(ctx context.Context, materializer FactoryAutomationMaterializer, snap definition.Snapshot) {
