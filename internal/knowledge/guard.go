@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aegis/aegis/internal/redact"
 )
 
 type Guarded struct {
@@ -86,12 +88,24 @@ func (g *Guarded) Retrieve(ctx context.Context, q RetrieveQuery) ([]Snippet, err
 			return nil, nil
 		}
 		g.record(true)
-		return out.snips, nil
+		return redactSnippets(out.snips), nil
 	case <-ctx.Done():
 		g.recordGap(nil, nil, nil, ctx.Err())
 		g.record(false)
 		return nil, nil
 	}
+}
+
+// redactSnippets covers records stored before a pattern existed, or written
+// past the ingest check: the write path alone cannot fix those.
+func redactSnippets(in []Snippet) []Snippet {
+	out := make([]Snippet, len(in))
+	for i, s := range in {
+		s.Text, _ = redact.Redact(s.Text)
+		s.Source, _ = redact.Redact(s.Source)
+		out[i] = s
+	}
+	return out
 }
 
 // recordGap updates the F12 D8 GapSignal counters. Best-effort: a

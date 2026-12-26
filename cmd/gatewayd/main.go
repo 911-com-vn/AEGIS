@@ -46,11 +46,9 @@ import (
 	"github.com/aegis/aegis/internal/router"
 	tlspkg "github.com/aegis/aegis/internal/tls"
 	"github.com/gofiber/fiber/v3"
-	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/hibiken/asynq"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 // approvalStoreWithPending is what the gateway needs from an approval store:
@@ -100,6 +98,7 @@ func (s *cardHookedApprovalStore) Create(ctx context.Context, a capability.Appro
 	if err := s.approvalStoreWithPending.Create(ctx, a); err != nil {
 		return err
 	}
+	metrics.Default.IncApprovalRequest()
 	if router.ApprovalCardHook != nil {
 		state := "open"
 		if a.State == capability.ApprovalExpired {
@@ -1131,7 +1130,7 @@ func main() {
 	if nodeToken == "" {
 		log.Printf("gatewayd: WARNING %s is unset - node tunnels are REFUSED (only loopback nodes are accepted, and only with AEGIS_DEV_AUTH=1)", router.NodeTokenEnv)
 	}
-	router.RegisterTunnelRoute(app.App, reg, nodeToken)
+	router.RegisterTunnelRoute(app.App, reg, nodeToken, cfg.TLSClientCAFile != "")
 
 	// F17-Δ4 #7 & #10: unified Attention Queue + compact MCP tool discovery.
 	router.RegisterAttentionRoutes(app.API, approvalStore, runStore)
@@ -1632,10 +1631,7 @@ func main() {
 		}()
 	}
 
-	// Expose Prometheus /metrics using the default registry. The endpoint is
-	// anonymous per common convention; F3 can make it conditional on the
-	// scraper's source range.
-	app.Get("/metrics", adaptor.HTTPHandler(promhttp.Handler()))
+	registerMetricsRoute(app.App, os.Getenv(metricsTokenEnv))
 
 	// Build the ListenConfig. When mTLS is configured, install a
 	// GetCertificate callback that delegates to the live CertLoader snapshot,
@@ -1649,6 +1645,10 @@ func main() {
 			log.Fatalf("aegis-gateway: TLS init: %v", err)
 		}
 		certLoader = loader
+		clientCAs, err := tlspkg.LoadClientCAs(cfg.TLSClientCAFile)
+		if err != nil {
+			log.Fatalf("aegis-gateway: %v", err)
+		}
 		listenCfg.TLSConfig = &tls.Config{
 			MinVersion: tls.VersionTLS12,
 			GetCertificate: func(_ *tls.ClientHelloInfo) (*tls.Certificate, error) {
@@ -1659,7 +1659,10 @@ func main() {
 				return &snap.Cert, nil
 			},
 		}
-		log.Printf("aegis-gateway: mTLS enabled cert=%s key=%s", cfg.TLSCertFile, cfg.TLSKeyFile)
+		tlspkg.VerifyClients(listenCfg.TLSConfig, clientCAs)
+		log.Printf("aegis-gateway: TLS enabled cert=%s key=%s node_client_certs=%v", cfg.TLSCertFile, cfg.TLSKeyFile, clientCAs != nil)
+	} else if cfg.TLSClientCAFile != "" {
+		log.Fatalf("aegis-gateway: AEGIS_TLS_CLIENT_CA_FILE needs AEGIS_TLS_CERT_FILE and AEGIS_TLS_KEY_FILE: without TLS no node certificate can be checked")
 	} else {
 		log.Printf("aegis-gateway: TLS not configured (AEGIS_TLS_CERT_FILE / AEGIS_TLS_KEY_FILE unset); serving plain HTTP — dev mode only")
 	}

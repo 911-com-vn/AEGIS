@@ -110,6 +110,7 @@ func TestProtectedEndpointAcceptsBearer(t *testing.T) {
 	body, _ := json.Marshal(map[string]any{
 		"workspace_id": "ws_x",
 		"prompt":       "hello",
+		"idempotency_key": "k1",
 		"profile":      "auto",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(body))
@@ -172,25 +173,61 @@ func TestDispatchRunsEnqueued(t *testing.T) {
 		t.Fatalf("first dispatch: body %s", firstBody)
 	}
 
-	// The generated run ID is retained by the real idempotency store even when
-	// the scheduler is unavailable, so a retry gets the same replay response.
-	replay := post()
-	defer replay.Body.Close()
-	if replay.StatusCode != http.StatusOK {
-		t.Fatalf("idempotent replay: status %d want 200", replay.StatusCode)
+	// No run exists, so a retry must be tried again, not answered with the ID
+	// of a run that was never queued.
+	retry := post()
+	retryBody, _ := io.ReadAll(retry.Body)
+	_ = retry.Body.Close()
+	if retry.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("retry after a failed dispatch: status %d want 503, body %s", retry.StatusCode, retryBody)
 	}
-	var got struct {
-		RunID            string `json:"run_id"`
-		IdempotentReplay bool   `json:"idempotent_replay"`
+}
+
+// Spec §8.1: the key is mandatory, and the header form the console and the
+// docs use must actually deduplicate.
+func TestDispatchIdempotencyKey(t *testing.T) {
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
+	rec := &enqueueRecorder{}
+	app := fiber.New()
+	router.RegisterRoutes(app, router.NewAPIGroup(app, idp, audit.NoopLedger{}), stream.NewHub(), rec, idempotency.NewInMemoryStore(time.Hour), idp, audit.NoopLedger{}, nil, nil, nil, nil, nil)
+	tok := testToken(t, idp)
+	post := func(header, bodyKey string) (int, string) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"workspace_id": "ws_x", "prompt": "hello", "idempotency_key": bodyKey})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+tok)
+		if header != "" {
+			req.Header.Set("Idempotency-Key", header)
+		}
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out struct {
+			RunID string `json:"run_id"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out.RunID
 	}
-	if err := json.NewDecoder(replay.Body).Decode(&got); err != nil {
-		t.Fatalf("decode replay: %v", err)
+	if code, _ := post("", ""); code != http.StatusBadRequest {
+		t.Errorf("no key: %d want 400", code)
 	}
-	if !got.IdempotentReplay {
-		t.Fatal("idempotent replay: flag is false")
+	if code, _ := post("k1", "k2"); code != http.StatusBadRequest {
+		t.Errorf("header and body differ: %d want 400", code)
 	}
-	if !strings.HasPrefix(got.RunID, "run_") || len(got.RunID) != len("run_")+26 {
-		t.Errorf("run_id %q: want run_ plus 26 characters", got.RunID)
+	code, first := post("k1", "")
+	if code != http.StatusAccepted {
+		t.Fatalf("first: %d want 202", code)
+	}
+	for _, again := range [][2]string{{"k1", ""}, {"", "k1"}} {
+		if code, id := post(again[0], again[1]); code != http.StatusOK || id != first {
+			t.Errorf("replay %v: %d %s, want 200 %s", again, code, id, first)
+		}
+	}
+	if len(rec.tasks) != 1 {
+		t.Errorf("enqueued %d runs, want 1", len(rec.tasks))
 	}
 }
 
@@ -266,6 +303,7 @@ func TestDispatchAttachesGrounding(t *testing.T) {
 		"workspace_id": "ws_x",
 		"principal_id": "usr_test",
 		"prompt":       prompt,
+		"idempotency_key": "k1",
 		"context":      map[string]any{"keep": "me"},
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(body))
@@ -309,6 +347,7 @@ func TestDispatchStripsClientGroundingOnEmptyRetrieve(t *testing.T) {
 		"workspace_id": "ws_x",
 		"principal_id": "usr_test",
 		"prompt":       "hello",
+		"idempotency_key": "k1",
 		"context": map[string]any{
 			"keep":      "me",
 			"grounding": "client-injected-dossier",
@@ -357,6 +396,7 @@ func TestDispatchStampsDeptIDFromBearerGroups(t *testing.T) {
 		"workspace_id": "ws_x",
 		"principal_id": "usr_test",
 		"prompt":       "hello",
+		"idempotency_key": "k1",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/runs", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")

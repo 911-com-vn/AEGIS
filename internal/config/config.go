@@ -16,12 +16,15 @@ type Config struct {
 	ShutdownTimeout time.Duration // graceful shutdown budget
 	HealthOnly      bool          // test flag: only register /healthz (no business routes)
 
-	// mTLS: when both files are set, the gateway serves HTTPS with a
+	// TLS: when both files are set, the gateway serves HTTPS with a
 	// GetCertificate callback backed by tls.CertLoader. When either is
 	// empty, the gateway falls back to plain HTTP (dev mode). See
 	// cmd/gatewayd/main.go.
 	TLSCertFile string
 	TLSKeyFile  string
+	// TLSClientCAFile is the CA that signs node certificates. When set, a node
+	// tunnel needs one, issued for its node ID, on top of the node token.
+	TLSClientCAFile string
 }
 
 // FromEnv builds a Config from environment variables with sensible defaults.
@@ -34,6 +37,7 @@ func FromEnv() Config {
 		ShutdownTimeout: envDuration("AEGIS_SHUTDOWN_TIMEOUT", 15*time.Second),
 		TLSCertFile:     os.Getenv("AEGIS_TLS_CERT_FILE"),
 		TLSKeyFile:      os.Getenv("AEGIS_TLS_KEY_FILE"),
+		TLSClientCAFile: os.Getenv("AEGIS_TLS_CLIENT_CA_FILE"),
 	}
 }
 

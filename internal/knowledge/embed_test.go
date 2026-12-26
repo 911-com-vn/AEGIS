@@ -7,9 +7,9 @@ import (
 
 func TestHashEmbedderStableAndSized(t *testing.T) {
 	var h HashEmbedder
-	a := h.Embed("hello grounding")
-	b := h.Embed("hello grounding")
-	c := h.Embed("other text")
+	a, _ := h.Embed(t.Context(), "hello grounding")
+	b, _ := h.Embed(t.Context(), "hello grounding")
+	c, _ := h.Embed(t.Context(), "other text")
 	if len(a) != 1536 || len(b) != 1536 || len(c) != 1536 {
 		t.Fatalf("len a=%d b=%d c=%d", len(a), len(b), len(c))
 	}

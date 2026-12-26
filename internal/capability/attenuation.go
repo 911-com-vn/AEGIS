@@ -12,6 +12,9 @@ var (
 	ErrAttenuateScope   = errors.New("attenuate: derived scope must be subset of parent")
 	ErrAttenuateBudget  = errors.New("attenuate: derived budget_id must equal parent's")
 	ErrAttenuateMaxDepth = errors.New("attenuate: derived max_depth cannot exceed parent's")
+	ErrAttenuateWorkspace = errors.New("attenuate: derived workspace must equal parent's")
+	ErrAttenuateRisk      = errors.New("attenuate: derived risk_class cannot exceed parent's")
+	ErrAttenuateExpiry    = errors.New("attenuate: derived token cannot outlive parent")
 	// F12 D3: derived roles/tags must be a subset of the parent's.
 	ErrAttenuateRole = errors.New("attenuate: derived roles must be subset of parent")
 	ErrAttenuateTag  = errors.New("attenuate: derived tags must be subset of parent")
@@ -37,6 +40,15 @@ func Attenuate(parent, derived *Claims) error {
 	if !subsetScope(derived.Scope, parent.Scope) {
 		return fmt.Errorf("%w: derived=%v parent=%v", ErrAttenuateScope, derived.Scope, parent.Scope)
 	}
+	if derived.Workspace != parent.Workspace {
+		return fmt.Errorf("%w: derived=%q parent=%q", ErrAttenuateWorkspace, derived.Workspace, parent.Workspace)
+	}
+	if riskRank(derived.RiskClass) > riskRank(parent.RiskClass) {
+		return fmt.Errorf("%w: derived=%q parent=%q", ErrAttenuateRisk, derived.RiskClass, parent.RiskClass)
+	}
+	if derived.ExpiresAt.After(parent.ExpiresAt) {
+		return fmt.Errorf("%w: derived=%s parent=%s", ErrAttenuateExpiry, derived.ExpiresAt, parent.ExpiresAt)
+	}
 	if derived.BudgetID != parent.BudgetID {
 		return fmt.Errorf("%w: derived=%q parent=%q", ErrAttenuateBudget, derived.BudgetID, parent.BudgetID)
 	}
@@ -54,6 +66,17 @@ func Attenuate(parent, derived *Claims) error {
 		return fmt.Errorf("%w: derived pin scope must equal parent", ErrAttenuateScope)
 	}
 	return nil
+}
+
+// riskRank orders risk classes; an unknown one ranks highest, so it is never
+// accepted under a known parent.
+func riskRank(r RiskClass) int {
+	for i, c := range []RiskClass{RiskRead, RiskWriteLocal, RiskWriteShared, RiskEgress, RiskDestructive} {
+		if r == c {
+			return i
+		}
+	}
+	return len("unknown")
 }
 
 // subsetScope returns true if a ⊆ b (every element of a is in b).

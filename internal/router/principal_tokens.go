@@ -170,6 +170,9 @@ func registerPrincipalTokenRoutes(api fiber.Router, ledger audit.Ledger) {
 			if parent.Revoked {
 				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "parent token is revoked", "code": "delegation.parent_revoked"})
 			}
+			if !parent.ExpiresAt.After(now) {
+				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "parent token has expired", "code": "delegation.parent_expired"})
+			}
 			parentClaims := capability.Claims{
 				Subject:        parent.SubjectID,
 				Workspace:      parent.WorkspaceID,
@@ -178,6 +181,10 @@ func registerPrincipalTokenRoutes(api fiber.Router, ledger audit.Ledger) {
 				Depth:          parent.Depth,
 				MaxDepth:       parent.MaxDepth,
 				AuthorityChain: parent.AuthorityChain,
+				ExpiresAt:      parent.ExpiresAt,
+			}
+			if claims.ExpiresAt.After(parent.ExpiresAt) {
+				claims.ExpiresAt = parent.ExpiresAt
 			}
 			claims.Depth = parent.Depth + 1
 			if claims.MaxDepth > parent.MaxDepth {
@@ -230,6 +237,7 @@ func registerPrincipalTokenRoutes(api fiber.Router, ledger audit.Ledger) {
 				OccurredAt:  now,
 				WorkspaceID: rec.WorkspaceID,
 				PrincipalID: actor.ID,
+				AuthorityChain: rec.AuthorityChain,
 				Action:      "capability.issue",
 				Outcome:     "ok",
 			})
