@@ -106,6 +106,33 @@ func (c *Checker) Check(ctx context.Context, workspaceID, principalID string, co
 	return nil
 }
 
+// Record adds money already spent to the principal's rolling total. Unlike
+// Charge it never refuses: the cost has been incurred, and dropping the run
+// that crosses the ceiling would leave the principal below it forever.
+func (c *Checker) Record(ctx context.Context, workspaceID, principalID string, costUSD float64) error {
+	amount := tenthsOfCents(costUSD)
+	if c == nil || c.Store == nil || c.Budget == nil || workspaceID == "" || principalID == "" || amount == 0 {
+		return nil
+	}
+	policy, err := c.Store.GetPolicy(ctx, workspaceID)
+	if err != nil {
+		return err
+	}
+	period := policy.Period
+	if period == "" {
+		period = PeriodMonth
+	}
+	key := PrincipalTaskKey(workspaceID, principalID, PeriodKey(period, c.now()))
+	c.Budget.SetLimit(key, 1<<30)
+	if err := c.Budget.TryCharge(ctx, key, int(amount)); err != nil {
+		return err
+	}
+	if rec, ok := c.Store.(SpendRecorder); ok {
+		return rec.RecordSpent(ctx, key, amount)
+	}
+	return nil
+}
+
 // Charge checks the ceiling and, when allowed, accumulates costUSD into the
 // principal's rolling task_budget row. Callers should invoke Charge before
 // enqueuing new AI work.

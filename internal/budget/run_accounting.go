@@ -65,6 +65,9 @@ const maxTrackedRuns = 10000
 type trackedRun struct {
 	taskID    string
 	startedAt time.Time
+	// costUSD is the highest model cost reported so far. An engine may report
+	// it on a mid-run note and leave it off the terminal event.
+	costUSD float64
 }
 
 // RunAccountant charges a task budget from observed run events.
@@ -94,7 +97,7 @@ func normalizeType(t string) string {
 
 func isTerminal(t string) bool {
 	switch normalizeType(t) {
-	case "completed", "finished", "failed", "orphaned":
+	case "completed", "finished", "failed", "orphaned", "cancelled":
 		return true
 	}
 	return false
@@ -124,12 +127,16 @@ func (a *RunAccountant) Observe(ev RunEvent) {
 			a.evictOldestLocked()
 		}
 		a.runs[ev.RunID] = trackedRun{taskID: taskID, startedAt: started}
-	} else if taskID != "" && prev.taskID == "" {
-		a.runs[ev.RunID] = trackedRun{taskID: taskID, startedAt: prev.startedAt}
 	}
-	if !seen {
-		prev = a.runs[ev.RunID]
+	entry := a.runs[ev.RunID]
+	if entry.taskID == "" {
+		entry.taskID = taskID
 	}
+	if ev.CostUSD > entry.costUSD {
+		entry.costUSD = ev.CostUSD
+	}
+	a.runs[ev.RunID] = entry
+	prev = entry
 	ter := isTerminal(ev.Type)
 	if ter {
 		delete(a.runs, ev.RunID)
@@ -142,7 +149,7 @@ func (a *RunAccountant) Observe(ev RunEvent) {
 
 	// Model cost, then wall-clock runtime. Both go through the same ceiling,
 	// so whichever crosses the limit first stops further spending.
-	if tenths := TenthsFromUSD(ev.CostUSD); tenths > 0 {
+	if tenths := TenthsFromUSD(prev.costUSD); tenths > 0 {
 		if err := a.budget.TryCharge(context.Background(), taskID, tenths); err != nil {
 			log.Printf("budget: run %s task %s model charge %d tenths refused: %v", ev.RunID, taskID, tenths, err)
 		}

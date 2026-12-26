@@ -321,6 +321,9 @@ func validateSemantic(t *Tree) []Diagnostic {
 	// 10. Best-effort secret scan on markdown bodies (W0304_SECRET_LIKE_CONTENT).
 	diags = append(diags, scanSecretLikeContent(t)...)
 
+	// 11. Skill directory vs worker engine compatibility warnings (W0530_SKILL_ENGINE_MISMATCH).
+	diags = append(diags, scanSkillEngineCompatibility(t)...)
+
 	return diags
 }
 
@@ -561,6 +564,87 @@ func scanSecretLikeContent(t *Tree) []Diagnostic {
 	}
 	for _, p := range sortedKeys(t.StagePrompts) {
 		checkText(p, t.StagePrompts[p], 1)
+	}
+	return diags
+}
+
+func skillDirsForEngine(engine string) []string {
+	switch strings.ToLower(strings.TrimSpace(engine)) {
+	case "claude":
+		return []string{".claude/skills", "skills"}
+	case "codex":
+		return []string{".agents/skills", "skills"}
+	case "opencode":
+		return []string{".agents/skills", ".claude/skills", ".opencode/skills", "skills"}
+	case "agy":
+		return []string{".agents/skills", ".gemini/skills", "skills"}
+	default:
+		return []string{".agents/skills", "skills"}
+	}
+}
+
+func workerEffectiveEngine(t *Tree, w Worker) string {
+	if w.XAegis != nil {
+		if e, ok := w.XAegis["engine"].(string); ok && strings.TrimSpace(e) != "" {
+			return strings.ToLower(strings.TrimSpace(e))
+		}
+	}
+	if wd := t.Factory.WorkerDefaults; wd != nil && wd.XAegis != nil {
+		if e, ok := wd.XAegis["engine"].(string); ok && strings.TrimSpace(e) != "" {
+			return strings.ToLower(strings.TrimSpace(e))
+		}
+	}
+	if t.Factory.XAegis != nil {
+		if e, ok := t.Factory.XAegis["engine"].(string); ok && strings.TrimSpace(e) != "" {
+			return strings.ToLower(strings.TrimSpace(e))
+		}
+	}
+	return "claude"
+}
+
+func scanSkillEngineCompatibility(t *Tree) []Diagnostic {
+	var diags []Diagnostic
+	knownRoots := []string{
+		".claude/skills",
+		".agents/skills",
+		".opencode/skills",
+		".gemini/skills",
+		".cline/skills",
+		".cursor/skills",
+	}
+	for _, f := range t.Files {
+		norm := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(f.Path), "\\", "/"), "./")
+		matchedRoot := ""
+		for _, root := range knownRoots {
+			if norm == root || strings.HasPrefix(norm, root+"/") {
+				matchedRoot = root
+				break
+			}
+		}
+		if matchedRoot == "" {
+			continue
+		}
+		for _, name := range sortedKeys(t.Workers) {
+			eng := workerEffectiveEngine(t, t.Workers[name])
+			readDirs := skillDirsForEngine(eng)
+			ok := false
+			for _, d := range readDirs {
+				if matchedRoot == d {
+					ok = true
+					break
+				}
+			}
+			if !ok {
+				diags = append(diags, newWarning(
+					WarnSkillEngineMismatch,
+					norm,
+					1,
+					1,
+					"",
+					fmt.Sprintf("skill %q is under %s which worker %q (engine %q) does not read (expected: %s)", norm, matchedRoot, name, eng, strings.Join(readDirs, ", ")),
+				))
+			}
+		}
 	}
 	return diags
 }

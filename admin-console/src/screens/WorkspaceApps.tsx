@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { Badge } from '~/components/ui/badge';
+import { slidingTabOffset } from '~/lib/wave_f_primitives';
+import { slugifyWorkspaceName } from '~/lib/wave_p_ui';
 import * as wsApi from '~/api/workspace';
 
 const TABS = ['Connections', 'Tables', 'Backups', 'Webhooks', 'Security Scans'] as const;
@@ -166,23 +168,40 @@ export default function WorkspaceApps() {
   const findings = scans.data?.findings ?? [];
   const activeTable = (tables.data?.items ?? []).find((t) => t.slug === selectedSlug);
   const aiFields = (activeTable?.fields ?? []).filter((f) => f.field_type === 'ai_autofill');
+  const tabIndex = Math.max(0, TABS.indexOf(tab));
+  const tabSlider = slidingTabOffset(tabIndex, TABS.map((t) => t.length * 8 + 24));
 
   return (
     <>
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <Link className="underline hover:text-foreground" to="/admin/workspaces">
+          ← Workspaces
+        </Link>
+        <span>/</span>
+        <Badge variant="outline" className="font-mono">{workspaceId || '—'}</Badge>
+      </div>
       <div className="flex items-center justify-between mb-4">
         <h1 className="text-2xl font-semibold">Workspace apps</h1>
         <Badge variant="secondary">{workspaceId}</Badge>
       </div>
-      <div className="flex flex-wrap gap-2 mb-4" role="tablist">
-        {TABS.map((t) => (
-          <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => {
-            setTab(t); setMessage(''); setError('');
-          }}>
-            <Badge variant={tab === t ? 'default' : 'secondary'} className="cursor-pointer">
-              {t}
-            </Badge>
-          </button>
-        ))}
+      <div className="relative mb-4">
+        <div className="flex flex-wrap gap-2" role="tablist">
+          {TABS.map((t) => (
+            <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => {
+              setTab(t); setMessage(''); setError('');
+            }}>
+              <Badge variant={tab === t ? 'default' : 'secondary'} className="cursor-pointer">
+                {t}
+              </Badge>
+            </button>
+          ))}
+        </div>
+        <div
+          aria-hidden="true"
+          data-slot="sliding-tab-indicator"
+          className="mt-1 h-0.5 bg-primary transition-all"
+          style={{ marginLeft: `${tabSlider.left}px`, width: `${tabSlider.width}px` }}
+        />
       </div>
       {message && <p className="mb-2 text-sm text-muted-foreground" role="status">{message}</p>}
       {error && <p className="mb-2 text-sm text-destructive" role="alert">{error}</p>}
@@ -218,8 +237,17 @@ export default function WorkspaceApps() {
 
       {tab === 'Tables' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap gap-2">
-            <input aria-label="Table slug" className="rounded border border-border p-1 text-sm" placeholder="contacts" value={slug} onChange={(e) => setSlug(e.target.value)} />
+          <div className="flex flex-wrap gap-2 items-center">
+            <input
+              aria-label="Table slug"
+              className="rounded border border-border p-1 text-sm"
+              placeholder="contacts"
+              value={slug}
+              onChange={(e) => setSlug(e.target.value)}
+              onBlur={() => {
+                if (slug.trim()) setSlug(slugifyWorkspaceName(slug));
+              }}
+            />
             <input aria-label="Table name" className="rounded border border-border p-1 text-sm" placeholder="Contacts" value={tableName} onChange={(e) => setTableName(e.target.value)} />
             <button type="button" className="rounded-md border border-border px-3 py-1 text-sm" disabled={createTable.isPending} onClick={() => createTable.mutate()}>Create table</button>
           </div>

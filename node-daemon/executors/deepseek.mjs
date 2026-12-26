@@ -75,6 +75,7 @@ export async function runDeepSeek(prompt, onEvent, opts = {}) {
         'Authorization': 'Bearer ' + apiKey,
       },
       body: JSON.stringify({ model, messages, stream: true }),
+      signal: opts.signal,
     });
   } catch (e) {
     onEvent({ kind: 'error', error: 'deepseek fetch: ' + e.message });
@@ -107,7 +108,8 @@ export async function runDeepSeek(prompt, onEvent, opts = {}) {
           const delta = chunk?.choices?.[0]?.delta?.content;
           if (delta) {
             full += delta;
-            onEvent({ kind: 'stdout', line: delta });
+            // A token is a fragment, not a line: stream it as a delta.
+            onEvent({ kind: 'stdout', event: { type: 'run.output.delta', text: delta } });
           }
         } catch { /* skip malformed chunk */ }
       }

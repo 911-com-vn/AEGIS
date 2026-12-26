@@ -17,6 +17,7 @@
 // passing the encoded bytes is equivalent to passing the string directly.
 
 import { connect } from '@nats-io/transport-node';
+import { natsConnectOptions } from './nats_url.mjs';
 import { AckPolicy, DeliverPolicy, jetstreamManager, jetstream } from '@nats-io/jetstream';
 
 const textEncoder = new TextEncoder();
@@ -34,14 +35,14 @@ export function subjectFor({ workspaceId, domain, nodeId, runId, type }) {
 }
 
 /**
- * Connect to NATS, ensure AEGIS_RUNS stream exists, return a client.
- * @param {{url?: string, name?: string}} opts
- * @returns {Promise<{ nc: object, js: object, publish: Function, close: Function }>}
+ * NATS hands out a Uint8Array, whose toString() is a comma-separated byte list,
+ * not the text. Over TLS that is what arrives, so give handlers a Buffer.
  */
-export async function createNatsClient(opts = {}) {
-  const url = opts.url ?? process.env.AEGIS_NATS_URL ?? 'nats://localhost:4222';
-  const nc = await connect({ servers: url, name: opts.name ?? 'aegis-node' });
+export function asBuffer(data) {
+  return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+}
 
+async function ensureRunStream(nc) {
   const jsm = await jetstreamManager(nc);
   // Idempotent stream lookup: reuse AEGIS_RUNS or any existing stream that
   // already covers aegis.v1.*.run.> (such as gatewayd's AEGIS_RUN_EVENTS).
@@ -72,6 +73,24 @@ export async function createNatsClient(opts = {}) {
       }
     }
   }
+}
+
+/**
+ * Connect to NATS, ensure AEGIS_RUNS stream exists, return a client.
+ * @param {{url?: string, name?: string}} opts
+ * @returns {Promise<{ nc: object, js: object, publish: Function, close: Function }>}
+ */
+export async function createNatsClient(opts = {}) {
+  const url = opts.url ?? process.env.AEGIS_NATS_URL ?? 'nats://localhost:4222';
+  const nc = await connect({ ...natsConnectOptions(url), name: opts.name ?? 'aegis-node' });
+
+  try {
+    await ensureRunStream(nc);
+  } catch (err) {
+    // An open connection keeps the process alive and nothing else will close it.
+    await nc.close().catch(() => {});
+    throw err;
+  }
 
   const js = jetstream(nc);
 
@@ -86,7 +105,7 @@ export async function createNatsClient(opts = {}) {
     nc.subscribe(dispatchSub, {
       callback: (err, msg) => {
         if (err) return;
-        onMessage(msg.subject, msg.data).catch((e) => {
+        onMessage(msg.subject, asBuffer(msg.data)).catch((e) => {
           console.warn('aegis-node: dispatch handler error:', e?.message ?? e);
         });
       },
@@ -97,9 +116,25 @@ export async function createNatsClient(opts = {}) {
     nc.subscribe('aegis.v1.*.run.*.steer', {
       callback: (err, msg) => {
         if (err) return;
-        Promise.resolve(onSteer(msg.subject, msg.data)).catch((e) => {
+        Promise.resolve(onSteer(msg.subject, asBuffer(msg.data))).catch((e) => {
           console.warn('aegis-node: steer handler error:', e?.message ?? e);
         });
+      },
+    });
+  }
+
+  // Run cancellation: aegis.v1.<ws>.run.cancel, payload = run id. The subject
+  // names no node, so every node hears it and the one holding the run acts.
+  const onCancel = opts.onCancel;
+  if (typeof onCancel === 'function') {
+    nc.subscribe('aegis.v1.*.run.cancel', {
+      callback: (err, msg) => {
+        if (err) return;
+        try {
+          onCancel(new TextDecoder().decode(msg.data).trim());
+        } catch (e) {
+          console.warn('aegis-node: cancel handler error:', e?.message ?? e);
+        }
       },
     });
   }

@@ -5,11 +5,15 @@ package router
 import (
 	"context"
 	"net/http"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
+	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/worker"
 	"github.com/gofiber/fiber/v3"
@@ -100,6 +104,12 @@ func RegisterWorkerRoutes(g fiber.Router, store workerFactoryStore) {
 			for _, sk := range visible {
 				skills = append(skills, fiber.Map{"name": sk.Name, "scope": sk.Scope, "sha256": sk.SHA256})
 			}
+			skillWarnings := make([]worker.SkillCompatibilityWarning, 0)
+			for _, f := range snap.Files {
+				if warn := worker.CheckSkillCompatibility(eff.Engine, f.Path); warn != nil {
+					skillWarnings = append(skillWarnings, *warn)
+				}
+			}
 			var budget any
 			if eff.BudgetMaxUsd > 0 {
 				budget = fiber.Map{"maxUsdPerTask": eff.BudgetMaxUsd}
@@ -110,7 +120,7 @@ func RegisterWorkerRoutes(g fiber.Router, store workerFactoryStore) {
 				"reasoningLevel": eff.ReasoningLevel, "profile": eff.Profile,
 				"taskClass": eff.TaskClass, "runner": eff.Runner, "runnerLabels": eff.RunnerLabels,
 				"isolation": orDef(eff.Isolation, worker.IsolationContainer),
-				"budget":    budget, "skills": skills, "mcpServers": eff.MCPServers,
+				"budget":    budget, "skills": skills, "skillWarnings": skillWarnings, "mcpServers": eff.MCPServers,
 				"source": fiber.Map{"path": "workers/" + name + "/worker.md", "sha256": rw.SourceSHA256},
 			})
 		}
@@ -127,4 +137,101 @@ func orDef(v, def string) string {
 		return def
 	}
 	return v
+}
+
+func validPersonaWorkerID(id string) (string, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" || len(id) > 128 || strings.Contains(id, "..") || strings.ContainsAny(id, `/\`) {
+		return "", false
+	}
+	for _, r := range id {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-') {
+			return "", false
+		}
+	}
+	return id, true
+}
+
+// RegisterWorkerUtilityRoutes mounts import validation (#77, #200) and
+// worker persona files CRUD (#71) behind the /api/v1 authenticated group.
+func RegisterWorkerUtilityRoutes(g fiber.Router, personaBaseDir string) {
+	if g == nil {
+		return
+	}
+	if strings.TrimSpace(personaBaseDir) == "" {
+		personaBaseDir = filepath.Join("data", "personas")
+	}
+
+	g.Post("/workers/import/validate", func(c fiber.Ctx) error {
+		var body struct {
+			SourcePath     string                     `json:"source_path"`
+			Fields         []string                   `json:"fields,omitempty"`
+			CustomProvider *worker.CustomProviderSpec `json:"custom_provider,omitempty"`
+		}
+		if err := c.Bind().Body(&body); err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		}
+		if err := worker.ValidateImportSourcePath(body.SourcePath); err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error(), "ok": false})
+		}
+		if body.CustomProvider != nil {
+			if err := worker.ValidateCustomProviderSpec(*body.CustomProvider); err != nil {
+				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error(), "ok": false})
+			}
+		}
+		if len(body.Fields) > 0 {
+			allowed := map[string]bool{
+				"name": true, "workerRole": true, "description": true,
+				"engine": true, "model": true, "router": true,
+				"profile": true, "skills": true, "mcpServers": true,
+			}
+			if err := cluster.ValidateWriteScope(body.Fields, allowed); err != nil {
+				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error(), "ok": false})
+			}
+		}
+		return c.JSON(fiber.Map{"ok": true, "source_path": body.SourcePath})
+	})
+
+	g.Get("/workers/:id/persona", func(c fiber.Ctx) error {
+		id, ok := validPersonaWorkerID(c.Params("id"))
+		if !ok {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid worker id"})
+		}
+		pf := worker.LoadPersonaFiles(filepath.Join(personaBaseDir, id))
+		return c.JSON(fiber.Map{
+			"worker_id": id,
+			"soul":      pf.Soul,
+			"memory":    pf.Memory,
+		})
+	})
+
+	g.Put("/workers/:id/persona", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		id, ok := validPersonaWorkerID(c.Params("id"))
+		if !ok {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid worker id"})
+		}
+		var body worker.PersonaFiles
+		if err := c.Bind().Body(&body); err != nil {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		}
+		if len(body.Soul) > worker.MaxPersonaFileBytes || len(body.Memory) > worker.MaxPersonaFileBytes {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "persona file exceeds 64 KiB limit"})
+		}
+		dir := filepath.Join(personaBaseDir, id)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SOUL.md"), []byte(body.Soul), 0o600); err != nil {
+			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		if err := os.WriteFile(filepath.Join(dir, "MEMORY.md"), []byte(body.Memory), 0o600); err != nil {
+			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.JSON(fiber.Map{
+			"worker_id": id,
+			"soul":      strings.TrimSpace(body.Soul),
+			"memory":    strings.TrimSpace(body.Memory),
+			"ok":        true,
+		})
+	})
 }

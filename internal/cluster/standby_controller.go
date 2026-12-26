@@ -79,6 +79,7 @@ type StandbyController struct {
 	idleSince     time.Time // depth=0 observed since
 	drainingSince time.Time
 	cooldownUntil time.Time
+	vmWake        *VMWakeRegistry
 }
 
 // NewStandbyController creates a controller in StateActive.
@@ -92,7 +93,18 @@ func NewStandbyController(workspace string, clock Clock) *StandbyController {
 		state:     StateActive,
 		clock:     clock,
 		idleSince: clock.Now(),
+		vmWake:    NewVMWakeRegistry(),
 	}
+}
+
+// RegisterVMWake records a VM wake-pairing mapping (#85) and evaluates whether
+// an inbound verified event should wake the VM (#153).
+func (s *StandbyController) RegisterVMWake(p VMWakePairing, eventVerified bool) bool {
+	if s.vmWake == nil {
+		s.vmWake = NewVMWakeRegistry()
+	}
+	s.vmWake.Set(p)
+	return ShouldWakeForEvent(p.Asleep, eventVerified)
 }
 
 // State returns the current FSM state (safe to call from any goroutine).

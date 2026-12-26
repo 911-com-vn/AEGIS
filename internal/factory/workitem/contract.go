@@ -63,6 +63,7 @@ type PreparedInvocation struct {
 	WorkerInvocationID string
 	BudgetCapTenths    int64
 	RouterDecision     map[string]any
+	MCPServers         map[string]any
 }
 
 // ReplySink delivers copies of foreman messages to the originating source
@@ -88,7 +89,13 @@ type Config struct {
 	Approvals      ApprovalCreator
 	Ledger         AuditAppender
 	Resolver       WorkerResolver
+	MCPResolver    func(ctx context.Context, engine, workerName string, factoryDefs map[string]any) map[string]any
 	ReplySink      ReplySink
+	RunRecorder    func(runID, taskID, workspaceID, lane, promptPreview string)
+	// CancelRun, when set, stops the agent of a run the service gave up on.
+	CancelRun func(ctx context.Context, workspaceID, runID string) error
+	// OnTerminal, when set, is told about each item that reached a final state.
+	OnTerminal func(wi WorkItem)
 	GateTTLSeconds int64         // default 86400 (AEGIS_GATE_TTL_SECONDS)
 	StageTimeout   time.Duration // default 2h (AEGIS_STAGE_TIMEOUT)
 	Now            func() time.Time
@@ -116,6 +123,11 @@ func (s *Service) Store() Store { return s.cfg.Store }
 
 // SetResolver attaches the F17 worker resolver after Service construction.
 func (s *Service) SetResolver(r WorkerResolver) { s.cfg.Resolver = r }
+
+// SetMCPResolver attaches the Gateway SSOT + ACL MCP merger after Service construction.
+func (s *Service) SetMCPResolver(fn func(ctx context.Context, engine, workerName string, factoryDefs map[string]any) map[string]any) {
+	s.cfg.MCPResolver = fn
+}
 
 // GetFactory resolves factory workspace ownership for route authorization.
 func (s *Service) GetFactory(ctx context.Context, factoryID string) (definition.Factory, error) {

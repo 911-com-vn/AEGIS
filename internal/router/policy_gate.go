@@ -62,6 +62,9 @@ func (g *PolicyGate) Wrap(tool string, args json.RawMessage) (bool, int, any) {
 			// even record the request. Refusing loudly beats running unasked.
 			return false, 503, map[string]any{"error": "policy_ask_unavailable", "tool": tool, "detail": err.Error()}
 		}
+		if a.State == capability.ApprovalApproved {
+			return true, 0, nil
+		}
 		return false, 202, map[string]any{"approval_id": a.ID, "state": string(a.State), "tool": tool}
 	}
 }
@@ -111,6 +114,25 @@ func (g *PolicyGate) createApproval(tool string, args json.RawMessage) (capabili
 	}
 	if err := g.store.Create(context.Background(), a); err != nil {
 		return capability.Approval{}, fmt.Errorf("store approval: %w", err)
+	}
+	// F17-Δ6 #22: per-agent auto-approve policy applies only to low-risk
+	// operations (read / write.local) so S4/S7 human control holds on
+	// write.shared and destructive actions.
+	if ApprovalAutoPolicyHook != nil && RiskRank(a.RiskClass) < RiskRank(capability.RiskWriteShared) && ApprovalAutoPolicyHook(context.Background(), a.PrincipalID, a.RiskClass) {
+		if err := a.Approve("system:auto-policy", "agent auto-approve policy", context.Background()); err == nil {
+			if uerr := g.store.Update(context.Background(), a); uerr == nil {
+				if ApprovalCardHook != nil {
+					ApprovalCardHook(context.Background(), a, "resolved")
+				}
+				if g.ledger != nil {
+					_, _ = g.ledger.Append(context.Background(), auditEventFor(a, "approval.auto_approve", a.PrincipalID))
+				}
+				return a, nil
+			}
+		}
+	}
+	if ApprovalCardHook != nil {
+		ApprovalCardHook(context.Background(), a, "open")
 	}
 	if g.ledger != nil {
 		_, _ = g.ledger.Append(context.Background(), auditEventFor(a, "approval.create", a.PrincipalID))

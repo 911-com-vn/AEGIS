@@ -348,7 +348,9 @@ func (s *PostgresStore) Get(ctx context.Context, id string) (WorkItem, error) {
 	return scanWorkItem(q.QueryRow(ctx, `SELECT `+workItemCols+` FROM work_items WHERE id = $1`, id))
 }
 
-// Lock acquires a row lock (SELECT ... FOR UPDATE) on a work item.
+// Lock acquires a row lock (SELECT ... FOR NO KEY UPDATE) on a work item.
+// FOR NO KEY UPDATE serializes concurrent work-item transitions while remaining
+// compatible with FK FOR KEY SHARE checks from worker_snapshots / worker_invocations.
 func (s *PostgresStore) Lock(ctx context.Context, id string) (WorkItem, error) {
 	q, err := s.runner(ctx)
 	if err != nil {
@@ -357,7 +359,7 @@ func (s *PostgresStore) Lock(ctx context.Context, id string) (WorkItem, error) {
 	if !wiIDRe.MatchString(id) {
 		return WorkItem{}, ErrNotFound
 	}
-	return scanWorkItem(q.QueryRow(ctx, `SELECT `+workItemCols+` FROM work_items WHERE id = $1 FOR UPDATE`, id))
+	return scanWorkItem(q.QueryRow(ctx, `SELECT `+workItemCols+` FROM work_items WHERE id = $1 FOR NO KEY UPDATE`, id))
 }
 
 // List returns work items for factoryID filtered by optional state/source, ordered by created_at DESC, id DESC.
@@ -462,7 +464,7 @@ func (s *PostgresStore) Save(ctx context.Context, wi WorkItem) error {
 	return nil
 }
 
-const stageRunCols = `id, work_item_id, stage, kind, COALESCE(purpose, ''), worker, attempt,
+const stageRunCols = `id, work_item_id, stage, kind, COALESCE(purpose, ''), worker, COALESCE(subject_stage_run_id, ''), attempt,
 	run_id, task_id, lane, COALESCE(session_key, ''), state, COALESCE(prompt_sha256, ''),
 	started_at, ended_at, output_json, COALESCE(output_text, ''), COALESCE(error_code, ''),
 	COALESCE(error_message, ''), created_at`
@@ -517,12 +519,64 @@ func (s *PostgresStore) CreateStageRun(ctx context.Context, sr StageRun) error {
 		INSERT INTO stage_runs (
 			id, work_item_id, stage, kind, purpose, worker, attempt,
 			run_id, task_id, lane, session_key, state, prompt_sha256,
-			started_at, ended_at, output_json, output_text, error_code, error_message
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`,
+			started_at, ended_at, output_json, output_text, error_code, error_message, subject_stage_run_id
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
 		sr.ID, sr.WorkItemID, sr.Stage, sr.Kind, nullableStr(sr.Purpose), sr.Worker, sr.Attempt,
 		sr.RunID, sr.TaskID, sr.Lane, nullableStr(sr.SessionKey), sr.State, nullableStr(sr.PromptSHA256),
 		sr.StartedAt, sr.EndedAt, outJSON, nullableStr(sr.OutputText), nullableStr(sr.ErrorCode), nullableStr(sr.ErrorMessage),
+		nullableStr(sr.SubjectStageRunID),
 	)
+	return err
+}
+
+// ListStageRuns returns every run of the work item, oldest first.
+func (s *PostgresStore) ListStageRuns(ctx context.Context, wiID string) ([]StageRun, error) {
+	q, err := s.runner(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.Query(ctx, `SELECT `+stageRunCols+` FROM stage_runs WHERE work_item_id = $1 ORDER BY created_at, id`, wiID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []StageRun
+	for rows.Next() {
+		sr, err := scanStageRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sr)
+	}
+	return out, rows.Err()
+}
+
+// ClaimBranch reserves repo:branch for wiID; claiming it again is a no-op.
+func (s *PostgresStore) ClaimBranch(ctx context.Context, repo, branch, wiID string) error {
+	q, err := s.runner(ctx)
+	if err != nil {
+		return err
+	}
+	tag, err := q.Exec(ctx, `
+		INSERT INTO work_item_branch_claims (claim_key, work_item_id) VALUES ($1, $2)
+		ON CONFLICT (claim_key) DO UPDATE SET work_item_id = EXCLUDED.work_item_id
+		WHERE work_item_branch_claims.work_item_id = EXCLUDED.work_item_id`, claimKey(repo, branch), wiID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("branch %s already claimed by another work item", branch)
+	}
+	return nil
+}
+
+// ReleaseBranches drops every branch claim of the work item.
+func (s *PostgresStore) ReleaseBranches(ctx context.Context, wiID string) error {
+	q, err := s.runner(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = q.Exec(ctx, `DELETE FROM work_item_branch_claims WHERE work_item_id = $1`, wiID)
 	return err
 }
 
@@ -560,6 +614,15 @@ func (s *PostgresStore) ActiveStageRun(ctx context.Context, wiID string) (*Stage
 
 // ClaimStageRunTerminal atomically transitions a live stage run to a terminal state.
 // Returns (nil, nil) if the stage run was already terminal (no-op for duplicate hooks/ticks).
+func (s *PostgresStore) MarkStageRunRunning(ctx context.Context, id string) error {
+	q, err := s.runner(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = q.Exec(ctx, `UPDATE stage_runs SET state = 'running' WHERE id = $1 AND state = 'queued'`, id)
+	return err
+}
+
 func (s *PostgresStore) ClaimStageRunTerminal(ctx context.Context, id, state, outputText string, outputJSON map[string]any, errCode, errMsg string) (*StageRun, error) {
 	q, err := s.runner(ctx)
 	if err != nil {
@@ -977,10 +1040,10 @@ func (s *PostgresStore) GetEvidence(ctx context.Context, id string) (Evidence, e
 		return Evidence{}, ErrNotFound
 	}
 	var (
-		e          Evidence
-		eventID    *int64
-		candRaw    []byte
-		chosenRaw  []byte
+		e         Evidence
+		eventID   *int64
+		candRaw   []byte
+		chosenRaw []byte
 	)
 	err = q.QueryRow(ctx, `
 		SELECT id, work_item_id, event_id, kind, method, COALESCE(stage, ''),
@@ -1016,8 +1079,9 @@ func (s *PostgresStore) GetEvidence(ctx context.Context, id string) (Evidence, e
 	return e, nil
 }
 
-// TickCandidates selects active work items (queued/running/awaiting_gate/blocked)
-// using FOR UPDATE SKIP LOCKED in batches (default 50).
+// TickCandidates selects active work items (queued/running/awaiting_gate)
+// using FOR NO KEY UPDATE SKIP LOCKED in batches (default 50).
+// Blocked/awaiting_human items wait for external human input and need no tick.
 func (s *PostgresStore) TickCandidates(ctx context.Context, limit int) ([]WorkItem, error) {
 	q, err := s.runner(ctx)
 	if err != nil {
@@ -1029,10 +1093,10 @@ func (s *PostgresStore) TickCandidates(ctx context.Context, limit int) ([]WorkIt
 	rows, err := q.Query(ctx, `
 		SELECT `+workItemCols+`
 		FROM work_items
-		WHERE state IN ('queued','running','awaiting_gate','blocked')
+		WHERE state IN ('queued','running','awaiting_gate')
 		ORDER BY updated_at ASC, id ASC
 		LIMIT $1
-		FOR UPDATE SKIP LOCKED`, limit)
+		FOR NO KEY UPDATE SKIP LOCKED`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -1099,7 +1163,7 @@ func scanStageRun(row rowScanner) (StageRun, error) {
 		outRaw []byte
 	)
 	err := row.Scan(
-		&sr.ID, &sr.WorkItemID, &sr.Stage, &sr.Kind, &sr.Purpose, &sr.Worker, &sr.Attempt,
+		&sr.ID, &sr.WorkItemID, &sr.Stage, &sr.Kind, &sr.Purpose, &sr.Worker, &sr.SubjectStageRunID, &sr.Attempt,
 		&sr.RunID, &sr.TaskID, &sr.Lane, &sr.SessionKey, &sr.State, &sr.PromptSHA256,
 		&sr.StartedAt, &sr.EndedAt, &outRaw, &sr.OutputText, &sr.ErrorCode, &sr.ErrorMessage,
 		&sr.CreatedAt,

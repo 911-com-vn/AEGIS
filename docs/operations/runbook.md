@@ -31,6 +31,7 @@
 | AEGIS_REDIS_ADDR | gateway (queue Asynq + occurrence lock) | tuyến queue |
 | AEGIS_PG_DSN | gateway (ledger/state) | có |
 | DATABASE_URL | db/migrations/run.sh | có (khi migrate) |
+| AEGIS_NODE_TOKEN | daemon + gateway (cùng một giá trị) | có |
 | AEGIS_WORKSPACE_SRC | daemon | có |
 | AEGIS_AGENT_SESSIONS | daemon (session volume) | có |
 | AEGIS_WORKER_IMAGE | daemon (container engine) | nếu dùng claude/codex |
@@ -51,6 +52,11 @@ AEGIS_READONLY_DISALLOWED_TOOLS, AEGIS_HOOK_LOG / AEGIS_HOOK_EVENTS (debug).
   chạy tiếp KHÔNG có lock (chỉ có 1 warning trong log).
 - `AEGIS_PG_DSN` là **URL** `postgres://user:pass@host:port/db`. Không cần mật
   khẩu trong DSN nếu máy đã có file `.pgpass` (Windows: `%APPDATA%\postgresql\pgpass.conf`).
+- `AEGIS_NODE_TOKEN` là secret dùng chung để node mở tunnel (tạo bằng
+  `openssl rand -hex 32`). Gateway không có biến này sẽ **từ chối mọi node**
+  (401), trừ node loopback khi `AEGIS_DEV_AUTH=1`. Khi nâng cấp: đặt biến trên
+  các node trước, rồi mới đến gateway. Token đi trong header nên production phải
+  dùng `wss://`.
 - `DATABASE_URL` (dùng cho `db/migrations/run.sh`) và `AEGIS_PG_DSN` là **hai tên
   khác nhau cho cùng một database** - đặt cùng giá trị.
 

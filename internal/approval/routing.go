@@ -15,6 +15,8 @@ type Route struct {
     OnCall      string   `yaml:"on_call"`
     WebhookURL  string   `yaml:"webhook_url,omitempty"`
     SigningKey  string   `yaml:"signing_key,omitempty"`
+
+    ExternalDeciders []ExternalDecider `yaml:"external_deciders,omitempty"`
 }
 
 // RoutingConfig is the parsed aegis_routing.yaml.

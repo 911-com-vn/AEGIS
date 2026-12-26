@@ -3,14 +3,35 @@ package router
 import (
 	"context"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/factory/worker"
 	"github.com/gofiber/fiber/v3"
 )
 
 const maxAttentionItems = 50
+
+var (
+	bgWaitMu sync.RWMutex
+	bgWaits  = map[string]worker.BackgroundWait{}
+)
+
+// RecordBackgroundWait registers or clears a background command wait descriptor (#196).
+func RecordBackgroundWait(w worker.BackgroundWait) {
+	bgWaitMu.Lock()
+	defer bgWaitMu.Unlock()
+	if w.RunID == "" {
+		return
+	}
+	if w.Reason == "" {
+		delete(bgWaits, w.RunID)
+		return
+	}
+	bgWaits[w.RunID] = w
+}
 
 // AttentionApprovalLister lists pending approvals for the unified Attention Queue.
 type AttentionApprovalLister interface {
@@ -29,7 +50,8 @@ type AttentionItem struct {
 	OccurredAt  time.Time `json:"occurred_at"`
 }
 
-// RegisterAttentionRoutes mounts GET /api/v1/attention (authenticated).
+// RegisterAttentionRoutes mounts GET /api/v1/attention: the items of the
+// workspaces the caller can access.
 func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister, runs cluster.RunStore) {
 	if api == nil {
 		return
@@ -42,7 +64,7 @@ func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister
 
 		if approvals != nil {
 			if list, err := approvals.List(c.Context(), capability.ApprovalPending, ""); err == nil {
-				for _, a := range list {
+				for _, a := range accessibleApprovals(c, list) {
 					approvalCount++
 					items = append(items, AttentionItem{
 						ID:          "approval:" + a.ID,
@@ -50,7 +72,7 @@ func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister
 						Title:       a.Action,
 						Summary:     string(a.RiskClass) + " approval pending",
 						WorkspaceID: a.WorkspaceID,
-						TargetHref:  "/admin/approvals",
+						TargetHref:  "/admin/approvals/" + a.ID,
 						OccurredAt:  a.CreatedAt,
 					})
 				}
@@ -59,7 +81,7 @@ func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister
 
 		if runs != nil {
 			if list, err := runs.ListAll(); err == nil {
-				for _, r := range list {
+				for _, r := range accessibleRuns(c, list) {
 					if r.Status != cluster.RunFailed && r.Status != cluster.RunOrphaned {
 						continue
 					}
@@ -80,6 +102,22 @@ func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister
 				}
 			}
 		}
+
+		bgWaitMu.RLock()
+		for _, bw := range bgWaits {
+			if !canAccessRun(c, runs, bw.RunID) {
+				continue
+			}
+			items = append(items, AttentionItem{
+				ID:         "bgwait:" + bw.RunID,
+				Kind:       "background_wait",
+				Title:      bw.Command,
+				Summary:    bw.Reason,
+				TargetHref: "/admin/runs/" + bw.RunID,
+				OccurredAt: time.Now().UTC(),
+			})
+		}
+		bgWaitMu.RUnlock()
 
 		sort.Slice(items, func(i, j int) bool {
 			return items[i].OccurredAt.After(items[j].OccurredAt)

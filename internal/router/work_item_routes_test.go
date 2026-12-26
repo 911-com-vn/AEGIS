@@ -32,6 +32,7 @@ import (
 
 // wifStore is an in-memory Store.
 type wifStore struct {
+	claims    *workitem.BranchClaimRegistry
 	mu        sync.Mutex
 	factories map[string]definition.Factory
 	snapshots map[string]definition.Snapshot
@@ -195,6 +196,16 @@ func (s *wifStore) ActiveStageRun(_ context.Context, wiID string) (*workitem.Sta
 	return nil, nil
 }
 
+func (s *wifStore) MarkStageRunRunning(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sr, ok := s.runs[id]; ok && sr.State == "queued" {
+		sr.State = "running"
+		s.runs[id] = sr
+	}
+	return nil
+}
+
 func (s *wifStore) ClaimStageRunTerminal(_ context.Context, id, state, outputText string, outputJSON map[string]any, errCode, errMsg string) (*workitem.StageRun, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -213,6 +224,32 @@ func (s *wifStore) ClaimStageRunTerminal(_ context.Context, id, state, outputTex
 	s.runs[id] = sr
 	out := sr
 	return &out, nil
+}
+
+func (s *wifStore) ListStageRuns(_ context.Context, wiID string) ([]workitem.StageRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []workitem.StageRun
+	for _, id := range s.runOrder {
+		if r := s.runs[id]; r.WorkItemID == wiID {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func (s *wifStore) ClaimBranch(_ context.Context, repo, branch, wiID string) error {
+	if s.claims == nil {
+		s.claims = workitem.NewBranchClaimRegistry()
+	}
+	return s.claims.Claim(repo, branch, wiID)
+}
+
+func (s *wifStore) ReleaseBranches(_ context.Context, wiID string) error {
+	if s.claims != nil {
+		s.claims.ReleaseAll(wiID)
+	}
+	return nil
 }
 
 func (s *wifStore) StageRunCount(_ context.Context, wiID string) (int, error) {
@@ -790,7 +827,7 @@ func wifRouterApp(t *testing.T, svc *workitem.Service, gate *PolicyGate) (*fiber
 	t.Helper()
 	idp := auth.NewMockProvider([]byte("f16-test-secret-key-32-bytes!!"), "test-issuer", "aegis-test")
 	app := fiber.New()
-	RegisterWorkItemRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), svc)
+	RegisterWorkItemRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), svc, nil)
 	reg := NewMCPRegistry()
 	RegisterWorkItemMCPTools(reg, svc)
 	RegisterMCPToolRoutesWithPolicy(app, idp, reg, gate)

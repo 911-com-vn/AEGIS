@@ -8,6 +8,15 @@ import (
 	"github.com/aegis/aegis/internal/queue"
 )
 
+// defaultLaneLocker serializes triggers of the same automation ID (#25).
+var defaultLaneLocker = NewLaneLocker()
+
+// CheckRoutineQuietOutput evaluates whether a routine run output is a quiet
+// marker (routine_no_update / NO_REPLY) that should be suppressed (#11, #61).
+func CheckRoutineQuietOutput(output, scope string) RoutineOutputDecision {
+	return EvaluateRoutineOutput(output, scope)
+}
+
 // fireAutomation enqueues one occurrence of an automation and marks it
 // fired. Shared by the scheduled Tick and the manual /fire endpoint.
 func fireAutomation(ctx context.Context, store AutomationStore, enq queue.Enqueuer, a Automation, occ string, newRunID func() string, now time.Time) error {
@@ -34,28 +43,39 @@ func fireAutomation(ctx context.Context, store AutomationStore, enq queue.Enqueu
 // due check but keeps occurrence idempotency - a second call in the same
 // interval bucket is a no-op, matching the scheduled tick semantics.
 func FireOnce(ctx context.Context, store AutomationStore, enq queue.Enqueuer, locker OccurrenceLocker, id string, newRunID func() string, now time.Time) (int, error) {
-	a, err := store.Get(ctx, id)
-	if err != nil {
-		return 0, err
-	}
-	if !a.Enabled {
-		return 0, fmt.Errorf("automation %s is disabled", id)
-	}
-	occ := OccurrenceID(a, now)
-	if occ == a.LastOccurrence {
-		return 0, nil
-	}
-	if locker != nil {
-		ok, lerr := locker.Acquire(ctx, "aegis:auto:occ:"+occ, time.Duration(a.Trigger.IntervalSeconds)*time.Second+time.Minute)
-		if lerr != nil {
-			return 0, fmt.Errorf("acquire lock %s: %w", occ, lerr)
+	var (
+		fired int
+		err   error
+	)
+	defaultLaneLocker.InLane(id, func() {
+		a, gerr := store.Get(ctx, id)
+		if gerr != nil {
+			err = gerr
+			return
 		}
-		if !ok {
-			return 0, nil // another instance owns this occurrence
+		if !a.Enabled {
+			err = fmt.Errorf("automation %s is disabled", id)
+			return
 		}
-	}
-	if err := fireAutomation(ctx, store, enq, a, occ, newRunID, now); err != nil {
-		return 0, err
-	}
-	return 1, nil
+		occ := OccurrenceID(a, now)
+		if occ == a.LastOccurrence {
+			return
+		}
+		if locker != nil {
+			ok, lerr := locker.Acquire(ctx, "aegis:auto:occ:"+occ, time.Duration(a.Trigger.IntervalSeconds)*time.Second+time.Minute)
+			if lerr != nil {
+				err = fmt.Errorf("acquire lock %s: %w", occ, lerr)
+				return
+			}
+			if !ok {
+				return // another instance owns this occurrence
+			}
+		}
+		if ferr := fireAutomation(ctx, store, enq, a, occ, newRunID, now); ferr != nil {
+			err = ferr
+			return
+		}
+		fired = 1
+	})
+	return fired, err
 }

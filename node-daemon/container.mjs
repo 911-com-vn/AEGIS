@@ -392,6 +392,17 @@ export function resolveDockerCommand(dockerArgs, env = process.env) {
     } catch { /* fall back to whitespace split */ }
   }
   if (!parts) parts = raw.split(/\s+/).filter(Boolean);
+  // On Windows/WSL2, `wsl ... -- <cmd>` runs the command through `/bin/bash -c`,
+  // which breaks prompts containing backticks/quotes and exposes shell command
+  // substitution (`$(...)`). Replace `--` with `--exec` so WSL executes docker
+  // directly via execvp() with verbatim argv.
+  if (parts.length >= 2 && /^(?:wsl|wsl\.exe)$/i.test(parts[0].split(/[\\/]/).pop() || '')) {
+    const dashIdx = parts.indexOf('--');
+    if (dashIdx > 0) {
+      parts = [...parts];
+      parts[dashIdx] = '--exec';
+    }
+  }
   return { cmd: parts[0], args: [...parts.slice(1), ...dockerArgs] };
 }
 
@@ -451,6 +462,31 @@ export function createDockerWarmPool(opts = {}) {
       if (!r.ok) throw new Error(r.error || ('docker exit ' + r.code));
     },
   });
+}
+
+/**
+ * Stop the container of a cancelled run. Killing the attached docker CLI would
+ * leave the container running, so the container itself is stopped by name.
+ *
+ * `docker run` may not have created the container yet when the cancel lands,
+ * hence the retry while the run is still alive.
+ *
+ * @param {string} name
+ * @param {{isAlive: () => boolean, docker?: Function, sleep?: Function, attempts?: number, graceSeconds?: number}} opts
+ * @returns {Promise<boolean>} true once the container is stopped or already gone
+ */
+export async function stopContainer(name, opts) {
+  const docker = opts.docker ?? runDocker;
+  const sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  const attempts = opts.attempts ?? 20;
+  for (let i = 0; i < attempts; i += 1) {
+    if (!opts.isAlive()) return true;
+    const r = await docker(['stop', '-t', String(opts.graceSeconds ?? 5), name]);
+    if (r.ok) return true;
+    await sleep(500);
+  }
+  if (!opts.isAlive()) return true;
+  return (await docker(['rm', '-f', name])).ok;
 }
 
 export async function spawnContainer(dockerArgs) {

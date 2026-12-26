@@ -95,6 +95,12 @@ func AuthorizeDecision(p auth.Principal, a capability.Approval) error {
 	if p.ID == a.PrincipalID {
 		return errSelfApproval()
 	}
+	// A8 / N5: forbid approval by any principal present in authority_chain.
+	for _, id := range a.AuthorityChain {
+		if id != "" && id == p.ID {
+			return errSelfApproval()
+		}
+	}
 	if !p.HasWorkspaceAccess(a.WorkspaceID) {
 		return errMissingWorkspace(a.WorkspaceID)
 	}

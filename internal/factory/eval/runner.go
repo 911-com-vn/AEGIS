@@ -63,6 +63,11 @@ type RunContext struct {
 	State       string
 	OutputText  string
 	OutputJSON  map[string]any
+	// Set by the Postgres resolver for automatic scoring.
+	Kind                 string // stage | foreman_turn
+	DefinitionSnapshotID string
+	WorkItemState        string
+	Source               string
 }
 
 // RunContextResolver binds a run_id to its owning factory/workspace and terminal state (F18-F3).
@@ -98,6 +103,7 @@ type Service struct {
 	budgetBlocked sync.Map // budgetTaskID -> true after ErrBudgetExceeded (F18-F5)
 	reservedByID  sync.Map // scorer_result_id -> int64 already reserved for this job
 	transcripts   sync.Map // scorer_result_id -> encoded transcript (event payload)
+	trialOutput   sync.Map // trial_id -> output text of the finished trial
 }
 
 func NewService(cfg Config) *Service {
@@ -400,6 +406,9 @@ func (s *Service) ClaimAndEvaluate(ctx context.Context, id string) (bool, error)
 		return s.finishUnknown(ctx, *claimed, ErrCodeJudgeRouteUnavailable, err.Error()), nil
 	}
 	sc, ok := def.Scorers[claimed.ScorerSlug]
+	if claimed.ScorerSlug == CorrectnessScorer {
+		sc, ok = s.correctnessScorer(ctx, def, *claimed)
+	}
 	if !ok || sc.SHA256 != claimed.ScorerSHA256 {
 		return s.finishUnknown(ctx, *claimed, ErrCodeJudgeRouteUnavailable, "scorer snapshot mismatch"), nil
 	}

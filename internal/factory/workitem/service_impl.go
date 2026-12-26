@@ -280,6 +280,12 @@ func (s *Service) svcTransition(ctx context.Context, wi *WorkItem, from, to, rea
 	if to == StateDone || to == StateCancelled || to == StateFailed {
 		t := wi.UpdatedAt
 		wi.TerminalAt = &t
+		if wi.ActiveStageRunID != "" {
+			DefaultOrchestrationTracker.Record(wi.ID, wi.ActiveStageRunID, to, t)
+		}
+		if err := s.cfg.Store.ReleaseBranches(ctx, wi.ID); err != nil {
+			return err
+		}
 	}
 	if err := s.cfg.Store.Save(ctx, *wi); err != nil {
 		return err
@@ -288,6 +294,9 @@ func (s *Service) svcTransition(ctx context.Context, wi *WorkItem, from, to, rea
 		return err
 	}
 	s.svcAudit(ctx, *wi, actorID, "work_item.transition", "", "ok", fmt.Sprintf("from=%s; to=%s; reason=%s; evidence=%s", from, to, reason, decisionID))
+	if s.cfg.OnTerminal != nil && (to == StateDone || to == StateCancelled || to == StateFailed) {
+		s.cfg.OnTerminal(*wi)
+	}
 	return nil
 }
 

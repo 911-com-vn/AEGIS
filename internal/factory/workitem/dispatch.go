@@ -7,11 +7,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/aegis/aegis/internal/factory/blueprint"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/queue"
+)
+
+var (
+	// DefaultOrchestrationTracker tracks active stage workers per work item (#27).
+	DefaultOrchestrationTracker = NewOrchestrationTracker()
 )
 
 var (
@@ -92,6 +98,8 @@ func svcStageTimeoutBlock(ctx context.Context, s *Service, wi *WorkItem, sr Stag
 	if claimed == nil {
 		return nil
 	}
+	s.svcCancelRun(ctx, wi.WorkspaceID, sr.RunID)
+	wi.ActiveStageRunID = ""
 	if err := s.svcTransition(ctx, wi, "", StateBlocked, reason, sr.Stage, "", "system", actorID, map[string]any{"stage_run_id": sr.ID}); err != nil {
 		return err
 	}
@@ -134,7 +142,7 @@ func svcMaxRuns(snap definition.Snapshot) int {
 	return int(v)
 }
 
-func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, kind, purpose, worker, actorID string, attempt int) (*StageRun, string, error) {
+func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, kind, purpose, worker, subject, actorID string, attempt int) (*StageRun, string, error) {
 	if s.cfg.Enqueuer == nil {
 		return nil, "dispatch_failed", fmt.Errorf("no enqueuer")
 	}
@@ -142,6 +150,19 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 	if err != nil {
 		return nil, "dispatch_failed", err
 	}
+	if repo, _ := wi.SourceRef["repo"].(string); repo != "" {
+		if branch, _ := wi.SourceRef["branch"].(string); branch != "" {
+			// Claimed per work item: its later runs share the branch.
+			if cerr := s.cfg.Store.ClaimBranch(ctx, repo, branch, wi.ID); cerr != nil {
+				return nil, "dispatch_failed", cerr
+			}
+		}
+	}
+	earlier, err := s.svcStageContext(ctx, *wi)
+	if err != nil {
+		return nil, "dispatch_failed", err
+	}
+	spec.Prompt += earlier
 	prepared, prepErr := s.svcPrepare(ctx, *wi, snap, stageName, spec, attempt, srID, runID)
 	if prepErr != nil {
 		return nil, "dispatch_failed", prepErr
@@ -149,9 +170,33 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 	scopePath := strings.Join(wi.CurrentScopeNames(), "/")
 	sr := StageRun{
 		ID: srID, WorkItemID: wi.ID, Stage: stageName, Kind: kind, Purpose: purpose,
-		Worker: worker, Attempt: attempt, RunID: runID, TaskID: wi.BudgetTaskID,
+		Worker: worker, SubjectStageRunID: subject, Attempt: attempt, RunID: runID, TaskID: wi.BudgetTaskID,
 		Lane: "slow", SessionKey: fmt.Sprintf("%s|%s|%s", wi.ID, scopePath, worker),
 		PromptSHA256: prepared.PromptSHA256, CreatedAt: s.cfg.Now().UTC(),
+	}
+	taskCtx := map[string]any{
+		"work_item_id": wi.ID, "stage_run_id": srID, "stage": stageName, "kind": kind,
+		"model": prepared.Model, "profile": prepared.Profile,
+		"worker_invocation_id": prepared.WorkerInvocationID,
+	}
+	tree, _ := definition.Parse(snap.Files)
+	if workspace := svcWorkspace(*wi, tree, worker); workspace != nil {
+		taskCtx["workspace"] = workspace
+	}
+	var resolvedMCP map[string]any
+	if s.cfg.MCPResolver != nil {
+		resolvedMCP = s.cfg.MCPResolver(ctx, prepared.Engine, worker, prepared.MCPServers)
+	} else if len(prepared.MCPServers) > 0 {
+		resolvedMCP = prepared.MCPServers
+	}
+	var mcpNames []string
+	if len(resolvedMCP) > 0 {
+		taskCtx["mcp_servers"] = resolvedMCP
+		mcpNames = make([]string, 0, len(resolvedMCP))
+		for k := range resolvedMCP {
+			mcpNames = append(mcpNames, k)
+		}
+		sort.Strings(mcpNames)
 	}
 	task := queue.DispatchTask{
 		WorkspaceID: wi.WorkspaceID, PrincipalID: wi.CreatedBy, TaskID: wi.BudgetTaskID,
@@ -160,56 +205,75 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 		Profile: prepared.Profile, RunnerLabels: prepared.RunnerLabels,
 		Isolation: prepared.Isolation, EgressBroker: prepared.EgressBroker,
 		WorkloadToken: prepared.WorkloadToken, WorkerInvocationID: prepared.WorkerInvocationID,
-		Context: map[string]any{
-			"work_item_id": wi.ID, "stage_run_id": srID, "stage": stageName, "kind": kind,
-			"model": prepared.Model, "profile": prepared.Profile,
-			"worker_invocation_id": prepared.WorkerInvocationID,
-		},
+		Context: taskCtx,
 	}
-	if _, err := s.cfg.Enqueuer.Enqueue(ctx, task); err != nil {
-		sr.State = "failed"
-		sr.ErrorCode = "enqueue_failed"
-		sr.ErrorMessage = err.Error()
-		t := s.cfg.Now().UTC()
-		sr.EndedAt = &t
-		if cerr := s.cfg.Store.CreateStageRun(ctx, sr); cerr != nil {
-			return nil, "dispatch_failed", cerr
-		}
-		return nil, "dispatch_failed", err
-	}
-	sr.State = "running"
+	// Recorded first and sent after the commit (see svcSend), so an agent never
+	// runs for work the database does not know about.
 	now := s.cfg.Now().UTC()
-	sr.StartedAt = &now
+	sr.State, sr.StartedAt = "queued", &now
 	if err := s.cfg.Store.CreateStageRun(ctx, sr); err != nil {
 		return nil, "dispatch_failed", err
 	}
+	if s.cfg.RunRecorder != nil {
+		preview := strings.TrimSpace(fmt.Sprintf("[%s] %s", stageName, wi.Title))
+		if len(preview) > 140 {
+			preview = preview[:140]
+		}
+		s.cfg.RunRecorder(sr.RunID, wi.BudgetTaskID, wi.WorkspaceID, sr.Lane, preview)
+	}
+	if linker, ok := s.cfg.Resolver.(interface {
+		LinkStageRun(ctx context.Context, runID, stageRunID string) error
+	}); ok {
+		_ = linker.LinkStageRun(ctx, sr.RunID, sr.ID)
+	}
+	DefaultOrchestrationTracker.Record(wi.ID, sr.ID, "running", now)
 	wi.ActiveStageRunID = sr.ID
-	wi.CurrentStage = stageName
+	// A foreman turn judges the current stage; it does not replace it.
+	if kind == KindStage {
+		wi.CurrentStage = stageName
+	}
 	wi.State = StateRunning
 	wi.UpdatedAt = now
 	if err := s.cfg.Store.Save(ctx, *wi); err != nil {
 		return nil, "dispatch_failed", err
 	}
 	if kind == KindStage {
-		if _, err := s.svcAppendEvent(ctx, wi.ID, "stage.started", "foreman", "system:foreman", sr.ID, "", "", map[string]any{
+		evPayload := map[string]any{
 			"stage_run_id": sr.ID, "stage": stageName, "worker": worker, "run_id": runID, "attempt": attempt,
-		}); err != nil {
+		}
+		if len(mcpNames) > 0 {
+			evPayload["mcp_server_names"] = mcpNames
+		}
+		if _, err := s.svcAppendEvent(ctx, wi.ID, "stage.started", "foreman", "system:foreman", sr.ID, "", "", evPayload); err != nil {
 			return nil, "dispatch_failed", err
 		}
 	}
-	s.svcAudit(ctx, *wi, actorID, "stage.started", runID, "ok", "kind="+kind)
+	auditDetail := "kind=" + kind
+	if len(mcpNames) > 0 {
+		auditDetail += ",mcp=" + strings.Join(mcpNames, "|")
+	}
+	s.svcAudit(ctx, *wi, actorID, "stage.started", runID, "ok", auditDetail)
+	afterCommit(ctx, func(ctx context.Context) { s.svcSend(ctx, sr, task) })
 	return &sr, "", nil
 }
 
 // svcPrepare uses the F17 WorkerResolver seam when present, otherwise falls
 // back to the worker body + x-aegis engine/model in the pinned snapshot.
 func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, attempt int, stageRunID, runID string) (PreparedInvocation, error) {
+	// Added to the stage prompt so that both the resolver and the fallback send it.
+	for _, e := range spec.To {
+		if e.If != nil {
+			// The next stage is chosen from these keys, with the stated types.
+			spec.Prompt = strings.TrimRight(spec.Prompt, "\n") +
+				fmt.Sprintf("\nAlways report outputs.%s (%s).", e.If.Output, conditionType(*e.If))
+		}
+	}
 	if s.cfg.Resolver != nil {
 		prep, err := s.cfg.Resolver.Prepare(ctx, StageRequest{
 			WorkItem: wi, Snapshot: snap, StageName: stageName, StageSpec: spec,
 			Attempt: attempt, TaskClass: spec.TaskClass,
-			Context:   map[string]any{"work_item_id": wi.ID, "stage": stageName, "stage_run_id": stageRunID, "run_id": runID},
-			StageRunID: stageRunID, RunID: runID,
+			Context:    map[string]any{"work_item_id": wi.ID, "stage": stageName, "stage_run_id": stageRunID, "run_id": runID},
+			StageRunID: stageRunID, RunID: runID, ModelHint: svcBenchmarkModel(wi, spec.Worker),
 		})
 		if err != nil {
 			return PreparedInvocation{}, err // fail-closed: never enqueue on resolver error
@@ -251,4 +315,25 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 	prompt := b.String()
 	sum := sha256.Sum256([]byte(prompt))
 	return PreparedInvocation{Prompt: prompt, PromptSHA256: hex.EncodeToString(sum[:])}, nil
+}
+
+// svcBenchmarkModel is the model a benchmark configuration pins for a worker.
+// Only the gateway creates source=benchmark items.
+func svcBenchmarkModel(wi WorkItem, worker string) string {
+	if wi.Source != "benchmark" {
+		return ""
+	}
+	models, _ := wi.SourceRef["models"].(map[string]any)
+	model, _ := models[worker].(string)
+	return model
+}
+
+func conditionType(c blueprint.Condition) string {
+	switch c.Equals.(type) {
+	case string:
+		return "string"
+	case bool:
+		return "boolean"
+	}
+	return "number"
 }

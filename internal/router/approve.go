@@ -2,8 +2,8 @@
 //
 // Per F4 design D4, when an approval is denied, the Gateway publishes a
 // run.cancel event on the F7 NATS subject aegis.v1.<workspace_id>.run.cancel
-// so the existing F7 interceptors (node-daemon/interceptors/) stop the
-// running agent. F7 already subscribes; this file is the producer side.
+// so the node holding the run stops the agent (node-daemon/run_cancel.mjs).
+// This file is the producer side.
 //
 // WireNATSCancel is called from cmd/gatewayd/main.go at startup. emitRunCancel
 // is called from internal/router/approval.go on the deny branch. The two
@@ -13,6 +13,7 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/nats-io/nats.go"
 )
@@ -44,7 +45,9 @@ func (a *natsConnAdapter) Publish(subject string, payload []byte) error {
 // startup. On error, natsCancelClient is left unset and emitRunCancel
 // stays a no-op (safe dev-mode behavior).
 func WireNATSCancel(url string) error {
-	conn, err := nats.Connect(url)
+	// Reconnect forever: the library default gives up after 60 attempts, after
+	// which no run could be cancelled until the gateway restarts.
+	conn, err := nats.Connect(url, nats.MaxReconnects(-1), nats.ReconnectWait(2*time.Second))
 	if err != nil {
 		return err
 	}
@@ -104,4 +107,28 @@ func EmitTaskCancelled(ctx context.Context, workspaceID, taskID, cancelledBy str
 // the call is a no-op.
 func EmitRunCancel(ctx context.Context, workspaceID, runID string) error {
 	return EmitRunCancelWith(ctx, natsCancelClient, workspaceID, runID)
+}
+
+// PublishPermissionReplyWith publishes an ACP onPermission decision reply onto
+// replySubject (F17-Δ3 / Δ4 #6 §4.3). No-op when c is nil.
+func PublishPermissionReplyWith(_ context.Context, c NatsCancelClient, replySubject, requestID, approvalID, decision, optionID, decidedBy string) error {
+	if c == nil || replySubject == "" {
+		return nil
+	}
+	payload, err := json.Marshal(map[string]any{
+		"request_id":  requestID,
+		"approval_id": approvalID,
+		"decision":    decision,
+		"option_id":   optionID,
+		"decided_by":  decidedBy,
+	})
+	if err != nil {
+		return err
+	}
+	return c.Publish(replySubject, payload)
+}
+
+// PublishPermissionReply publishes on the package NATS client wired by WireNATSCancel.
+func PublishPermissionReply(ctx context.Context, replySubject, requestID, approvalID, decision, optionID, decidedBy string) error {
+	return PublishPermissionReplyWith(ctx, natsCancelClient, replySubject, requestID, approvalID, decision, optionID, decidedBy)
 }

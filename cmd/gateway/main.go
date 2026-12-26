@@ -58,6 +58,9 @@ type App struct {
 	// and GET /api/v1/tasks/:id. Written by the NATS consumer on run events.
 	// Postgres-backed when a DSN is configured, in-process otherwise.
 	RunStore cluster.RunStore
+	// MCPRegistry holds the gateway's registered MCP tools (F6, factory,
+	// work items, F20, F21) so discovery routes search the live catalog.
+	MCPRegistry *router.MCPRegistry
 }
 
 // Config is a subset of config.Config that NewApp reads.
@@ -90,10 +93,10 @@ type Config struct {
 	ApprovalRouting  *approval.RoutingConfig
 	// ApprovalStore is required when F5 deps are configured; nil falls back to F4.
 	ApprovalStore router.ApprovalStore
-	// ApprovalWebhook is the HMAC verifier for the F5 webhook receiver
-	// (POST /api/v1/webhooks/approvals). Optional; nil means the route
+	// ApprovalDeciders are the external systems allowed to decide approvals
+	// (POST /api/v1/webhooks/approvals/:decider_id). Empty means the route
 	// is not mounted.
-	ApprovalWebhook *approval.WebhookVerifier
+	ApprovalDeciders map[string]approval.ExternalDecider
 
 	// MCPPolicy is the declarative permission policy (arch 10.5) applied to
 	// the MCP tool surface (F-learnings Task 1). nil keeps the legacy
@@ -121,6 +124,8 @@ type Config struct {
 	// WorkerService (F17) provides the WorkerResolver seam for F16 and
 	// GET /api/v1/workers when FactoryStore is also configured.
 	WorkerService *worker.Service
+	// FactoryPlanner serves factory dry runs; nil leaves the route unmounted.
+	FactoryPlanner router.FactoryPlanner
 	// F18–F20 route dependencies. All nil when the corresponding Postgres
 	// stores are unavailable, so nothing mounts in dev.
 	EvalDeps               *router.EvalDeps
@@ -219,6 +224,11 @@ func NewApp(cfg Config) *App {
 			}
 		}
 		gatewayApp.IDP = idp
+		if devAuth {
+			if mockIDP, ok := idp.(*auth.MockProvider); ok {
+				router.RegisterDevAuthRoutes(app, mockIDP)
+			}
+		}
 
 		// F3: audit ledger. Real PostgreSQL backend wired in production via
 		// cfg.AuditLedger; otherwise a no-op stub so RecordMiddleware's
@@ -226,6 +236,19 @@ func NewApp(cfg Config) *App {
 		ledger := cfg.AuditLedger
 		if ledger == nil {
 			ledger = audit.NoopLedger{}
+		}
+
+		// F5-Δ1 decision webhook: also signature-authenticated, and ahead of
+		// F19, whose :source/:connection_id route would otherwise match it.
+		if cfg.ApprovalStore != nil && len(cfg.ApprovalDeciders) > 0 {
+			router.RegisterApprovalDecisionWebhook(app, cfg.ApprovalDeciders, cfg.ApprovalStore, ledger)
+		}
+
+		// F19 webhook ingress authenticates by signature, not bearer token, so
+		// it must be registered before the group below: Fiber runs the group's
+		// middleware for every /api/v1 route registered after it.
+		if cfg.IntegrationWebhookDeps != nil {
+			router.RegisterFactoryWebhookRoutes(app, *cfg.IntegrationWebhookDeps)
 		}
 
 		// The single /api/v1 group (R1): created once here and handed to every
@@ -249,7 +272,6 @@ func NewApp(cfg Config) *App {
 				Idem:            cfg.ApprovalIdem,
 				Notifier:        cfg.ApprovalNotifier,
 				Routing:         cfg.ApprovalRouting,
-				WebhookVerifier: cfg.ApprovalWebhook,
 				RunStore:        runStore,
 			}
 		}
@@ -264,14 +286,21 @@ func NewApp(cfg Config) *App {
 		}
 		// F15 v1: factory definition routes (auth + audit group attached before routes).
 		if cfg.FactoryStore != nil {
-			router.RegisterFactoryRoutes(api, ledger, cfg.FactoryStore, cfg.FactoryGit)
+			var materializer router.FactoryAutomationMaterializer
+			if cfg.IntegrationDeps != nil {
+				if ms, ok := cfg.IntegrationDeps.Automations.(automation.MaterializeStore); ok {
+					materializer = router.NewAutomationMaterializer(ms)
+				}
+			}
+			router.RegisterFactoryRoutesWithMaterializer(api, ledger, cfg.FactoryStore, cfg.FactoryGit, materializer)
+			router.RegisterFactoryTemplateRoutes(api, cfg.FactoryStore, cfg.FactoryPlanner)
 		}
 		// F16: work item routes + state driver.
 		if cfg.WorkItemService != nil {
 			if cfg.WorkerService != nil {
 				cfg.WorkItemService.SetResolver(cfg.WorkerService)
 			}
-			router.RegisterWorkItemRoutes(api, cfg.WorkItemService)
+			router.RegisterWorkItemRoutes(api, cfg.WorkItemService, gatewayApp.RunStore)
 		}
 		// F17: read-only effective worker view.
 		if cfg.WorkerService != nil && cfg.FactoryStore != nil {
@@ -281,13 +310,9 @@ func NewApp(cfg Config) *App {
 		if cfg.EvalDeps != nil {
 			router.RegisterEvalRoutes(api, ledger, *cfg.EvalDeps)
 		}
-		// F19: factory automations/integrations + webhook ingress. Register the
-		// webhook route AFTER RegisterRoutes so F5 /webhooks/approvals wins.
+		// F19: factory automations/integrations.
 		if cfg.IntegrationDeps != nil {
 			router.RegisterFactoryIntegrationRoutes(api, ledger, *cfg.IntegrationDeps)
-		}
-		if cfg.IntegrationWebhookDeps != nil {
-			router.RegisterFactoryWebhookRoutes(app, *cfg.IntegrationWebhookDeps)
 		}
 		// F20: self-improvement, metrics and artifacts + approval decision hooks.
 		if cfg.F20Deps != nil {
@@ -306,6 +331,7 @@ func NewApp(cfg Config) *App {
 		// permission policy (allow/ask/deny) in front of every tool POST;
 		// nil keeps the legacy ungated surface.
 		mcpReg := router.NewF6MCPRegistry()
+		gatewayApp.MCPRegistry = mcpReg
 		if cfg.FactoryStore != nil {
 			router.RegisterFactoryMCPTools(mcpReg, cfg.FactoryStore, cfg.FactoryGit)
 		}

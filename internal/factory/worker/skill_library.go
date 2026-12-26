@@ -101,6 +101,32 @@ func (l *LocalSkillLibrary) Install(agentID, skillID string, revision int, curre
 	return inst, nil
 }
 
+// HydrateRevision loads a persisted skill revision record into memory (e.g. from Postgres 0024).
+func (l *LocalSkillLibrary) HydrateRevision(rev SkillRevision) {
+	if rev.SkillID == "" || rev.Revision < 1 {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	list := l.revisions[rev.SkillID]
+	for _, existing := range list {
+		if existing.Revision == rev.Revision {
+			return
+		}
+	}
+	l.revisions[rev.SkillID] = append(list, rev)
+}
+
+// HydrateInstall loads a persisted skill install record into memory (e.g. from Postgres 0024).
+func (l *LocalSkillLibrary) HydrateInstall(inst InstalledSkill) {
+	if inst.AgentID == "" || inst.SkillID == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.installed[inst.AgentID+":"+inst.SkillID] = inst
+}
+
 // UpdateAvailable reports whether a newer revision exists than pinned by agentID.
 func (l *LocalSkillLibrary) UpdateAvailable(agentID, skillID string) (latest int, hasUpdate bool) {
 	l.mu.RLock()

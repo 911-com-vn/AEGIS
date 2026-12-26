@@ -162,6 +162,11 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 	}
 	sovereign := strings.EqualFold(strings.TrimSpace(s.WorkspaceMode), "sovereign")
 
+	// A caller's explicit model replaces the worker's own model and router.
+	if req.ModelHint != "" {
+		eff.Model, eff.Router = req.ModelHint, ""
+	}
+
 	// Router resolution (§7): model expression router:<slug>.
 	var rd *RouterDecision
 	if strings.HasPrefix(eff.Model, "router:") || eff.Router != "" {
@@ -247,8 +252,31 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 	if err != nil {
 		return workitem.PreparedInvocation{}, err
 	}
+	stagePrompt := req.StageSpec.Prompt
+	if (strings.TrimSpace(req.WorkItem.Title) != "" || strings.TrimSpace(req.WorkItem.Body) != "") &&
+		(req.WorkItem.ID == "" || !strings.Contains(stagePrompt, req.WorkItem.ID)) {
+		var sb strings.Builder
+		sb.WriteString(stagePrompt)
+		sb.WriteString("\n\n## Work Item\n")
+		if req.WorkItem.ID != "" {
+			sb.WriteString("ID: ")
+			sb.WriteString(req.WorkItem.ID)
+			sb.WriteString("\n")
+		}
+		if strings.TrimSpace(req.WorkItem.Title) != "" {
+			sb.WriteString("Title: ")
+			sb.WriteString(strings.TrimSpace(req.WorkItem.Title))
+			sb.WriteString("\n")
+		}
+		if strings.TrimSpace(req.WorkItem.Body) != "" {
+			sb.WriteString(strings.TrimSpace(req.WorkItem.Body))
+			sb.WriteString("\n")
+		}
+		sb.WriteString("\nFocus strictly on the Work Item above. When finished, end with a fenced ```aegis-output JSON block: {\"summary\":\"...\",\"outputs\":{},\"pr_url\":\"\",\"branch\":\"\"}")
+		stagePrompt = sb.String()
+	}
 	prompt, tokens, err := ComposePrompt(ComposeInput{
-		Instructions: ws.Instructions, StagePrompt: req.StageSpec.Prompt,
+		Instructions: ws.Instructions, StagePrompt: stagePrompt,
 		Catalog: visible, Skills: activated, Grounding: grounding, MaxTokens: s.maxPromptTokens(),
 	})
 	if err != nil {
@@ -307,6 +335,7 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 		Profile: eff.Profile, SessionID: sessionID, RunnerLabels: labels,
 		Isolation: inv.Isolation, EgressBroker: eff.EgressBroker,
 		WorkloadToken: workloadToken, WorkerInvocationID: inv.ID, BudgetCapTenths: capTenths,
+		MCPServers: NormalizeMCPServerDefs(ResolveWorkerMCPDefs(snap, workerName)),
 	}
 	if rd != nil {
 		b, _ := json.Marshal(rd)
@@ -344,6 +373,20 @@ func (s *Service) loadOrBuildSnapshot(ctx context.Context, wi workitem.WorkItem,
 		}
 	}
 	return ws, nil
+}
+
+// LinkStageRun attaches stage_run_id to the invocation created during Prepare
+// once stage_runs has been persisted.
+func (s *Service) LinkStageRun(ctx context.Context, runID, stageRunID string) error {
+	if s.Store == nil || runID == "" || stageRunID == "" {
+		return nil
+	}
+	if linker, ok := s.Store.(interface {
+		LinkInvocationStageRun(ctx context.Context, runID, stageRunID string) error
+	}); ok {
+		return linker.LinkInvocationStageRun(ctx, runID, stageRunID)
+	}
+	return nil
 }
 
 // MarkInvocation updates the terminal/live state of one invocation by run_id.

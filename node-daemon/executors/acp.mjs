@@ -13,17 +13,27 @@
 //     empty answer), stderr tail diagnostics, and process-group cleanup.
 
 import { spawn as nodeSpawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import {
   ACP_CLIENT_CAPABILITIES,
   ACP_PROTOCOL_VERSION,
   DEFAULT_MAX_LINE_BYTES,
   acpSessionSteers,
+  checkACPAgent,
   createLoopGuard,
   killProcessGroup,
   normalizePermissionAsQuestion,
   resolveACPFlavor,
   resolveACPPreset,
 } from './acp_flavors.mjs';
+import { normalizeToolInput, normalizeToolOutput } from './tool_field_normalizer.mjs';
+import { parseAgyTranscriptRetryLine } from '../agy_retry_observer.mjs';
+import { extractAgyTurnUsage } from '../agy_turn_usage.mjs';
+import { runToolHookFailOpen } from '../interceptors/tool_hook_gate.mjs';
+import { buildEscalatingStopSteps, withControlTimeout } from '../arch_p0_wave_k.mjs';
+import { isBootstrapReady } from '../arch_p1_wave_m.mjs';
+import { createCapabilityProbeCache } from '../concurrency_wave_i.mjs';
+import { warnIfCursorHeadlessMcpDisabled } from '../system_wave_e.mjs';
 
 export {
   ACP_AGENT_PRESETS,
@@ -38,6 +48,153 @@ export {
   resolveACPFlavor,
   resolveACPPreset,
 } from './acp_flavors.mjs';
+
+const acpProbeCache = createCapabilityProbeCache({ ttlMs: 60_000 });
+
+export async function checkACPAgentCached(opts = {}) {
+  const key = `${opts.command ?? ''}:${(opts.args ?? []).join(' ')}:${Boolean(opts.listModels)}`;
+  const versionKey = String(opts.version ?? 'default');
+  const hit = acpProbeCache.get(key, versionKey);
+  if (hit) return hit;
+  const res = await checkACPAgent(opts);
+  if (res?.ok) {
+    acpProbeCache.set(key, res.agentInfo?.version ? String(res.agentInfo.version) : versionKey, res);
+    if (res.agentInfo?.version) acpProbeCache.set(key, versionKey, res);
+  }
+  return res;
+}
+
+export const DEFAULT_ACP_PERMISSION_TIMEOUT_MS = 120_000;
+
+export function mapPermissionOutcome(params, reply) {
+  const cancelled = { outcome: { outcome: 'cancelled' } };
+  if (!reply || typeof reply !== 'object') return cancelled;
+  const options = Array.isArray(params?.options) ? params.options : [];
+  const decision = String(reply.decision ?? '').trim().toLowerCase();
+  const reqOptionId = typeof reply.option_id === 'string' ? reply.option_id.trim() : '';
+
+  if (decision === 'approve') {
+    if (reqOptionId) {
+      const matched = options.find(
+        (o) => String(o?.optionId ?? '') === reqOptionId && o?.kind !== 'reject_once' && o?.kind !== 'reject_always',
+      );
+      if (matched?.optionId) return { outcome: { outcome: 'selected', optionId: String(matched.optionId) } };
+    }
+    const allowOnce = options.find((o) => o?.kind === 'allow_once' && o?.optionId);
+    if (allowOnce) return { outcome: { outcome: 'selected', optionId: String(allowOnce.optionId) } };
+    return cancelled;
+  }
+
+  if (decision === 'deny') {
+    if (reqOptionId) {
+      const matched = options.find((o) => String(o?.optionId ?? '') === reqOptionId && o?.kind === 'reject_once');
+      if (matched?.optionId) return { outcome: { outcome: 'selected', optionId: String(matched.optionId) } };
+    }
+    const rejectOnce = options.find((o) => o?.kind === 'reject_once' && o?.optionId);
+    if (rejectOnce) return { outcome: { outcome: 'selected', optionId: String(rejectOnce.optionId) } };
+    return cancelled;
+  }
+
+  return cancelled;
+}
+
+function permissionRiskClass(params) {
+  const kind = String(params?.toolCall?.kind ?? '').trim().toLowerCase();
+  if (kind === 'delete') return 'destructive';
+  if (kind === 'execute' || kind === 'edit' || kind === 'move') return 'write.shared';
+  if (kind === 'read' || kind === 'search' || kind === 'fetch') return 'read';
+  return 'write.isolated';
+}
+
+export function createNatsPermissionRequester({
+  nats,
+  workspaceId,
+  runId,
+  nodeId,
+  principalId = '',
+  timeoutMs = Number(process.env.AEGIS_ACP_PERMISSION_TIMEOUT_MS) || DEFAULT_ACP_PERMISSION_TIMEOUT_MS,
+  makeId = () => randomBytes(12).toString('hex'),
+  log = () => {},
+} = {}) {
+  const effectiveTimeout = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
+    ? Number(timeoutMs)
+    : DEFAULT_ACP_PERMISSION_TIMEOUT_MS;
+
+  return async (params, question) => {
+    const cancelled = { outcome: { outcome: 'cancelled' } };
+    if (!nats?.nc?.subscribe || !nats?.publish || !workspaceId || !runId) {
+      return cancelled;
+    }
+
+    const requestId = `perm_${makeId()}`;
+    const replySubject = `aegis.v1.${workspaceId}.run.${runId}.permission.reply.${requestId}`;
+    const requestSubject = `aegis.v1.${workspaceId}.run.${runId}.permission.request`;
+
+    return await new Promise((resolve) => {
+      let settled = false;
+      let sub = null;
+      let timer = null;
+
+      const finish = (outcome) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        try { sub?.unsubscribe?.(); } catch {}
+        resolve(outcome);
+      };
+
+      timer = setTimeout(() => {
+        log(`aegis-node: ACP permission ${requestId} timed out after ${effectiveTimeout}ms; failing closed`);
+        finish(cancelled);
+      }, effectiveTimeout);
+      if (typeof timer.unref === 'function') timer.unref();
+
+      try {
+        sub = nats.nc.subscribe(replySubject, {
+          max: 1,
+          callback: (err, msg) => {
+            if (err) {
+              finish(cancelled);
+              return;
+            }
+            try {
+              const raw = msg?.data instanceof Uint8Array
+                ? new TextDecoder().decode(msg.data)
+                : String(msg?.data ?? '');
+              const parsed = JSON.parse(raw);
+              finish(mapPermissionOutcome(params, parsed));
+            } catch {
+              finish(cancelled);
+            }
+          },
+        });
+      } catch {
+        finish(cancelled);
+        return;
+      }
+
+      const payload = {
+        request_id: requestId,
+        run_id: runId,
+        workspace_id: workspaceId,
+        node_id: nodeId || '',
+        principal_id: principalId || '',
+        tool_title: String(params?.toolCall?.title ?? 'tool'),
+        tool_kind: String(params?.toolCall?.kind ?? 'other'),
+        risk_class: permissionRiskClass(params),
+        question: question ?? null,
+        options: Array.isArray(params?.options) ? params.options : [],
+        reply_subject: replySubject,
+        timeout_ms: effectiveTimeout,
+      };
+
+      Promise.resolve(nats.publish(requestSubject, JSON.stringify(payload))).catch((err) => {
+        log(`aegis-node: ACP permission publish failed: ${err?.message ?? err}`);
+        finish(cancelled);
+      });
+    });
+  };
+}
 
 /**
  * Translate one `session/update` notification into the daemon's `onAgentEvent`
@@ -72,6 +229,7 @@ export function mapACPUpdate(update, opts = {}) {
   }
 
   if (kind === 'tool_call') {
+    const normIn = update.rawInput ? normalizeToolInput(update.rawInput) : null;
     return [{
       kind: 'stdout',
       event: {
@@ -80,12 +238,19 @@ export function mapACPUpdate(update, opts = {}) {
         args_digest: 'acp',
         ...(update.toolCallId ? { tool_call_id: update.toolCallId } : {}),
         ...(update.status ? { status: update.status } : {}),
+        ...(normIn?.command ? { command: normIn.command } : {}),
+        ...(normIn?.cwd ? { cwd: normIn.cwd } : {}),
       },
     }];
   }
 
   if (kind === 'tool_call_update') {
-    const plan = flavor?.extractPlan?.(update);
+    const normIn = update.rawInput ? normalizeToolInput(update.rawInput) : undefined;
+    const normOut = update.rawOutput ? normalizeToolOutput(update.rawOutput) : undefined;
+    const normalizedUpdate = (normIn || normOut)
+      ? { ...update, ...(normIn ? { rawInput: normIn } : {}), ...(normOut ? { rawOutput: normOut } : {}) }
+      : update;
+    const plan = flavor?.extractPlan?.(normalizedUpdate);
     if (plan) {
       return [{ kind: 'stdout', event: { type: 'run.note', kind: 'plan', detail: plan.map((s) => `[${s.status}] ${s.title}`).join(' · '), steps: plan } }];
     }
@@ -98,6 +263,7 @@ export function mapACPUpdate(update, opts = {}) {
           detail: `${update.title ?? update.toolCallId ?? 'tool'} -> ${update.status}`,
           status: update.status,
           ...(update.toolCallId ? { tool_call_id: update.toolCallId } : {}),
+          ...(normOut?.exitCode !== undefined ? { exit_code: normOut.exitCode } : {}),
         },
       }];
     }
@@ -162,9 +328,13 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
   const pending = new Map();
   let sessionId = null;
   let steeringSupported = false;
+  let bootstrapStage = 'init';
   let settled = false;
   let stderrTail = '';
+  let stderrLineBuf = '';
   let buf = '';
+  let oversizedSkipping = false;
+  let oversizedBytes = 0;
   let openTools = 0;
   let inCompaction = false;
   let firstUpdateSeen = false;
@@ -316,6 +486,9 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
       }
 
       for (const ev of mapACPUpdate(update, { flavor })) onAgentEvent(ev);
+      if (typeof opts.onToolHook === 'function' && (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update')) {
+        void runToolHookFailOpen(() => opts.onToolHook(update));
+      }
       return;
     }
 
@@ -336,10 +509,38 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
   };
 
   child.stdout.on('data', (chunk) => {
-    buf += chunk.toString('utf8');
-    if (Buffer.byteLength(buf, 'utf8') > maxLineBytes && !buf.includes('\n')) {
-      fail(`acp: stdout line exceeded maxLineBytes (${maxLineBytes})`);
-      return;
+    const chunkStr = chunk.toString('utf8');
+    if (oversizedSkipping) {
+      const nlIdx = chunkStr.indexOf('\n');
+      if (nlIdx < 0) {
+        oversizedBytes += Buffer.byteLength(chunkStr, 'utf8');
+        return;
+      }
+      oversizedBytes += Buffer.byteLength(chunkStr.slice(0, nlIdx), 'utf8');
+      onAgentEvent({
+        kind: 'stdout',
+        event: {
+          type: 'run.note',
+          kind: 'diagnostic',
+          category: 'oversized_record',
+          bytes: oversizedBytes,
+        },
+      });
+      oversizedSkipping = false;
+      oversizedBytes = 0;
+      buf = chunkStr.slice(nlIdx + 1);
+    } else {
+      buf += chunkStr;
+      if (!buf.includes('\n') && Buffer.byteLength(buf, 'utf8') > maxLineBytes) {
+        if (opts.skipOversized) {
+          oversizedSkipping = true;
+          oversizedBytes = Buffer.byteLength(buf, 'utf8');
+          buf = '';
+          return;
+        }
+        fail(`acp: stdout line exceeded maxLineBytes (${maxLineBytes})`);
+        return;
+      }
     }
     let nl;
     while ((nl = buf.indexOf('\n')) >= 0) {
@@ -348,7 +549,15 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
       if (!line) continue;
       if (Buffer.byteLength(line, 'utf8') > maxLineBytes) {
         if (opts.skipOversized) {
-          onEvent?.({ type: 'diagnostic', category: 'oversized_record', bytes: Buffer.byteLength(line, 'utf8') });
+          onAgentEvent({
+            kind: 'stdout',
+            event: {
+              type: 'run.note',
+              kind: 'diagnostic',
+              category: 'oversized_record',
+              bytes: Buffer.byteLength(line, 'utf8'),
+            },
+          });
           continue;
         }
         fail(`acp: stdout line exceeded maxLineBytes (${maxLineBytes})`);
@@ -375,10 +584,41 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
         handleNotification(msg);
       }
     }
+    if (buf && Buffer.byteLength(buf, 'utf8') > maxLineBytes) {
+      if (opts.skipOversized) {
+        oversizedSkipping = true;
+        oversizedBytes = Buffer.byteLength(buf, 'utf8');
+        buf = '';
+      } else {
+        fail(`acp: stdout line exceeded maxLineBytes (${maxLineBytes})`);
+      }
+    }
   });
 
   child.stderr?.on('data', (chunk) => {
-    stderrTail = (stderrTail + chunk.toString('utf8')).slice(-4096);
+    const text = chunk.toString('utf8');
+    stderrTail = (stderrTail + text).slice(-4096);
+    if (flavor.id === 'antigravity') {
+      stderrLineBuf += text;
+      let idx;
+      while ((idx = stderrLineBuf.indexOf('\n')) >= 0) {
+        const l = stderrLineBuf.slice(0, idx).trim();
+        stderrLineBuf = stderrLineBuf.slice(idx + 1);
+        if (!l) continue;
+        const retryHit = parseAgyTranscriptRetryLine({ message: l });
+        if (retryHit) {
+          onAgentEvent({
+            kind: 'stdout',
+            event: {
+              type: 'run.note',
+              kind: 'retry',
+              attempt: retryHit.attempt,
+              detail: retryHit.message,
+            },
+          });
+        }
+      }
+    }
   });
 
   child.on('error', (err) => fail(`acp: spawn error: ${err?.message ?? String(err)}`));
@@ -443,6 +683,24 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
         activeModel = typeof updatedModel?.currentValue === 'string' ? updatedModel.currentValue : requestedModel;
       }
 
+      bootstrapStage = 'ready';
+      const cursorWarn = warnIfCursorHeadlessMcpDisabled({
+        engine: opts.preset || flavor.id,
+        headless: true,
+        mcpCount: Array.isArray(opts.mcpServers) ? opts.mcpServers.length : 0,
+      });
+      if (cursorWarn) {
+        onAgentEvent({
+          kind: 'stdout',
+          event: {
+            type: 'run.note',
+            kind: 'diagnostic',
+            category: cursorWarn,
+            detail: 'Cursor headless mode disables MCP server discovery',
+          },
+        });
+      }
+
       onAgentEvent({
         kind: 'stdout',
         event: {
@@ -477,7 +735,9 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
           fail(`acp: ${emptyErr}`);
           return;
         }
-        complete(0, result?.usage ? { usage: result.usage } : {});
+        const agyUsage = extractAgyTurnUsage(result?._meta);
+        const usage = result?.usage ?? agyUsage;
+        complete(0, usage ? { usage } : {});
       } else if (stopReason === 'cancelled') {
         complete(130);
       } else {
@@ -490,15 +750,20 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
 
   void start();
 
+  child.isReady = () => isBootstrapReady(bootstrapStage);
   child.supportsSteering = () => steeringSupported;
   child.steer = async (text) => {
     if (!steeringSupported || !sessionId) {
       throw new Error('acp: session steering is not supported by this agent');
     }
-    const res = await request('_session/steering', {
-      sessionId,
-      prompt: [{ type: 'text', text: String(text ?? '') }],
-    });
+    const res = await withControlTimeout(
+      request('_session/steering', {
+        sessionId,
+        prompt: [{ type: 'text', text: String(text ?? '') }],
+      }),
+      opts.controlTimeoutMs ?? 5_000,
+      'acp.steer',
+    );
     if (res?.outcome === 'promptRequired') {
       throw new Error('acp: turn changed before steering could be delivered');
     }
@@ -508,7 +773,10 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
     if (sessionId) {
       sendJson(child, { jsonrpc: '2.0', method: 'session/cancel', params: { sessionId } });
     }
-    if (flavor.cancelLocallyThenResume) killProcessGroup(child, 500);
+    if (flavor.cancelLocallyThenResume) {
+      const steps = buildEscalatingStopSteps(500);
+      killProcessGroup(child, steps[0]?.waitMs ?? 500);
+    }
   };
 
   return child;

@@ -2,9 +2,54 @@ package worker
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"unicode/utf8"
 )
+
+var (
+	personaDirMu        sync.RWMutex
+	defaultPersonaDir   string
+	lastContextCats     ContextCategories
+)
+
+// SetPersonaDir configures the base directory for worker SOUL.md/MEMORY.md
+// persona injection during prompt composition (#71).
+func SetPersonaDir(dir string) {
+	personaDirMu.Lock()
+	defaultPersonaDir = strings.TrimSpace(dir)
+	personaDirMu.Unlock()
+}
+
+// LastPromptContextCategories returns the ContextCategories breakdown from the
+// most recent composePrompt call (#191).
+func LastPromptContextCategories() ContextCategories {
+	personaDirMu.RLock()
+	defer personaDirMu.RUnlock()
+	return lastContextCats
+}
+
+func resolveWorkerPersonaBlock(baseDir, instructions string) string {
+	entries, err := os.ReadDir(baseDir)
+	if err != nil {
+		return ""
+	}
+	lowInstr := strings.ToLower(instructions)
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if strings.Contains(lowInstr, strings.ToLower(name)) {
+			if blk := LoadPersonaBlock(baseDir, name); blk != "" {
+				return blk
+			}
+		}
+	}
+	return LoadPersonaBlock(baseDir, "default")
+}
 
 // Prompt composition limits (F17 §5, §6).
 const (
@@ -22,6 +67,38 @@ const (
 	// MaxGroundingTokens caps block [5] (knowledge context).
 	MaxGroundingTokens = 1200
 )
+
+// LoadPersonaBlock loads optional SOUL.md / MEMORY.md persona files for a
+// worker (F17-Δ8 #71) when present under baseDir/<workerName>.
+func LoadPersonaBlock(baseDir, workerName string) string {
+	workerName = strings.TrimSpace(workerName)
+	if baseDir == "" || workerName == "" || strings.Contains(workerName, "..") || strings.ContainsAny(workerName, `/\`) {
+		return ""
+	}
+	pf := LoadPersonaFiles(filepath.Join(baseDir, workerName))
+	var parts []string
+	if pf.Soul != "" {
+		parts = append(parts, "## Persona (SOUL.md)\n"+pf.Soul)
+	}
+	if pf.Memory != "" {
+		parts = append(parts, "## Persona Memory (MEMORY.md)\n"+pf.Memory)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// ComputeContextCategories breaks down prompt tokens by category (F17-Δ14 #191).
+func ComputeContextCategories(in ComposeInput) ContextCategories {
+	var skillTok int
+	for _, sk := range in.Skills {
+		skillTok += EstimateTokens(sk.Body)
+	}
+	return ContextCategories{
+		System:   EstimateTokens(in.Instructions),
+		Tools:    EstimateTokens(formatSkillCatalog(in.Catalog)),
+		Memory:   skillTok + EstimateTokens(in.Grounding),
+		Messages: EstimateTokens(in.StagePrompt),
+	}
+}
 
 const (
 	groundingOpen  = "<aegis-context trust=\"knowledge\">\n"
@@ -168,9 +245,17 @@ func composePrompt(in ComposeInput) (string, int, error) {
 		maxTokens = DefaultMaxPromptTokens
 	}
 
-	fixed := make([]string, 0, 3)
+	fixed := make([]string, 0, 4)
 	if in.Instructions != "" {
 		fixed = append(fixed, in.Instructions)
+	}
+	personaDirMu.RLock()
+	pDir := defaultPersonaDir
+	personaDirMu.RUnlock()
+	if pDir != "" && in.Instructions != "" {
+		if personaBlk := resolveWorkerPersonaBlock(pDir, in.Instructions); personaBlk != "" {
+			fixed = append(fixed, personaBlk)
+		}
 	}
 	if in.StagePrompt != "" {
 		fixed = append(fixed, in.StagePrompt)
@@ -178,6 +263,11 @@ func composePrompt(in ComposeInput) (string, int, error) {
 	if catalog := formatSkillCatalog(in.Catalog); catalog != "" {
 		fixed = append(fixed, catalog)
 	}
+
+	cats := ComputeContextCategories(in)
+	personaDirMu.Lock()
+	lastContextCats = cats
+	personaDirMu.Unlock()
 
 	grounding := buildGroundingBlock(in.Grounding)
 	activated := make([]Skill, len(in.Skills))

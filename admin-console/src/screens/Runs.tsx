@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { dispatchRun, listRuns } from '~/api/runs';
+import { cancelRun, dispatchRun, listRuns, searchRuns } from '~/api/runs';
 import { listNodes } from '~/api/nodes';
+import { validateAttachments } from '~/api/system';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
@@ -10,9 +11,29 @@ import { Label } from '~/components/ui/label';
 import { EmptyState } from '~/components/EmptyState';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { MenuItemBlockedReason } from '~/components/MenuItemBlockedReason';
+import { ConfirmDialog } from '~/components/ConfirmDialog';
+import { emitToast } from '~/components/ToastHost';
 import { DelayedLoadingStatus } from '~/components/DelayedLoadingStatus';
 import { loadRecentInputs, pushRecentInput } from '~/lib/recent_input';
-import type { RunStatus } from '~/api/types';
+import {
+  createRetainedViewStore,
+  findTypeAheadIndex,
+  loadDraftPrompt,
+  saveDraftPrompt,
+} from '~/lib/ui_ux_wave_b';
+import { feedbackModeForDuration } from '~/lib/ui_feedback';
+import { clampRect, fitDimensionsForAgent } from '~/lib/image_redact';
+import { formatSearchCountStatus, preserveDraftOnHarnessSwitch } from '~/lib/wave_o_ui';
+import { computeWrappedSummary } from '~/lib/wave_p_ui';
+import type { RunStatus, RunSummary } from '~/api/types';
+
+const retainedRunsFilter = createRetainedViewStore<{ search: string; statusFilter: string }>();
+
+function AttentionDot({ status }: { status: RunStatus }) {
+  if (status !== 'FAILED' && status !== 'ERROR' && status !== 'ORPHANED') return null;
+  const tone = status === 'ORPHANED' ? 'bg-amber-500' : 'bg-destructive';
+  return <span aria-hidden="true" data-slot="attention-dot" className={`inline-block h-2 w-2 rounded-full ${tone}`} />;
+}
 
 function StatusBadge({ status }: { status: RunStatus }) {
   switch (status) {
@@ -23,10 +44,14 @@ function StatusBadge({ status }: { status: RunStatus }) {
       return <Badge variant="warning">{status}</Badge>;
     case 'DONE':
       return <Badge variant="success">{status}</Badge>;
+    case 'FAILED':
+      return <Badge variant="destructive">FAILED</Badge>;
     case 'ERROR':
       return <Badge variant="destructive">ERROR</Badge>;
     case 'CANCELLED':
       return <Badge variant="outline">CANCELLED</Badge>;
+    case 'ORPHANED':
+      return <Badge variant="warning">ORPHANED</Badge>;
     default:
       return <Badge variant="outline">{status}</Badge>;
   }
@@ -51,6 +76,7 @@ export default function Runs() {
     refetchInterval: 15_000,
   });
 
+  const retained = retainedRunsFilter.load('runs:filter');
   const [workspaceId, setWorkspaceId] = useState('ws_default');
   const [engine, setEngine] = useState('claude');
   const [model, setModel] = useState('');
@@ -59,24 +85,104 @@ export default function Runs() {
   const [budgetUsd, setBudgetUsd] = useState('1.5');
   const [sessionId, setSessionId] = useState('');
   const [taskId, setTaskId] = useState('');
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(() => loadDraftPrompt('runs:prompt'));
   const [formError, setFormError] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('ALL');
-  const searchRef = useRef<HTMLInputElement>(null);
+  const [search, setSearch] = useState(() => retained?.search ?? '');
+  const [statusFilter, setStatusFilter] = useState<string>(() => retained?.statusFilter ?? 'ALL');
+  const [serverMatches, setServerMatches] = useState<RunSummary[] | null>(null);
+  const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
+  const cancelMut = useMutation({
+    mutationFn: (runId: string) => cancelRun(runId),
+    onSuccess: (res) => {
+      setCancelTargetId(null);
+      qc.invalidateQueries({ queryKey: ['runs'] });
+      qc.invalidateQueries({ queryKey: ['run', res.run_id] });
+      if (res.cancelled) {
+        emitToast(`Cancelled run ${res.run_id}`, 'success');
+      } else {
+        emitToast(`Run ${res.run_id} is already ${res.status}`, 'default');
+      }
+    },
+    onError: (e: unknown) => {
+      setCancelTargetId(null);
+      emitToast(e instanceof Error ? e.message : String(e), 'error');
+    },
+  });
+  const [attachmentMeta, setAttachmentMeta] = useState<{
+    name: string;
+    size_bytes: number;
+    mime_type: string;
+    fitted?: { width: number; height: number };
+  } | null>(null);
+  const [dispatchElapsedMs, setDispatchElapsedMs] = useState(0);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const [searchEl, setSearchEl] = useState<HTMLInputElement | null>(null);
+  const suppressSlashRef = useRef(false);
+  const modelTypeAheadRef = useRef('');
 
-  // F17-Δ22 #412: Pressing `/` focuses the runs search bar.
   useEffect(() => {
+    saveDraftPrompt('runs:prompt', prompt);
+  }, [prompt]);
+
+  useEffect(() => {
+    retainedRunsFilter.save('runs:filter', { search, statusFilter });
+  }, [search, statusFilter]);
+
+  // F17-Δ22 #412: Capture-phase `/` shortcut focuses filter input without inserting `/`.
+  useEffect(() => {
+    let resetTimer: number | null = null;
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName?.toUpperCase();
-      if (e.key === '/' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
-        e.preventDefault();
-        searchRef.current?.focus();
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName?.toUpperCase();
+      const ceAttr = el?.getAttribute?.('contenteditable');
+      const isEditable =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(el?.isContentEditable) ||
+        ceAttr === 'true' ||
+        ceAttr === '' ||
+        Boolean(el?.closest?.('[contenteditable="true"], [contenteditable=""]'));
+      if (isEditable) return;
+      if (e.key !== '/') return;
+      e.preventDefault();
+      e.stopPropagation();
+      suppressSlashRef.current = true;
+      if (resetTimer !== null) window.clearTimeout(resetTimer);
+      resetTimer = window.setTimeout(() => {
+        suppressSlashRef.current = false;
+      }, 100);
+      searchRef.current?.focus();
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === '/') {
+        suppressSlashRef.current = false;
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    return () => {
+      if (resetTimer !== null) window.clearTimeout(resetTimer);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+    };
   }, []);
+
+  // Native beforeinput guard on the mounted filter input (cancels native InputEvent('/') while suppressed).
+  useEffect(() => {
+    if (!searchEl) return;
+    const onBeforeInput = (e: Event) => {
+      const ie = e as InputEvent;
+      if (suppressSlashRef.current && ie.data === '/') {
+        e.preventDefault();
+      }
+    };
+    searchEl.addEventListener('beforeinput', onBeforeInput);
+    return () => {
+      searchEl.removeEventListener('beforeinput', onBeforeInput);
+    };
+  }, [searchEl]);
 
   const matchedNode = (nodesData?.items ?? []).find((n) =>
     (n.labels ?? []).includes(`engine:${engine}`),
@@ -90,6 +196,8 @@ export default function Runs() {
     onSuccess: (res) => {
       setFormError(null);
       setPrompt('');
+      saveDraftPrompt('runs:prompt', '');
+      setAttachmentMeta(null);
       void qc.invalidateQueries({ queryKey: ['runs'] });
       navigate(`/admin/runs/${res.run_id}`);
     },
@@ -97,6 +205,36 @@ export default function Runs() {
       setFormError(e instanceof Error ? e.message : String(e));
     },
   });
+
+  useEffect(() => {
+    if (!create.isPending) {
+      setDispatchElapsedMs(0);
+      return;
+    }
+    const start = Date.now();
+    const id = window.setInterval(() => setDispatchElapsedMs(Date.now() - start), 150);
+    return () => window.clearInterval(id);
+  }, [create.isPending]);
+
+  const dispatchMode = feedbackModeForDuration(dispatchElapsedMs);
+
+  async function onAttachImage(file: File | undefined) {
+    if (!file) return;
+    try {
+      await validateAttachments([{ name: file.name, size_bytes: file.size, mime_type: file.type || 'image/png' }]);
+      const fitted = fitDimensionsForAgent(1920, 1080);
+      const crop = clampRect({ x: 0, y: 0, width: fitted.width, height: fitted.height }, fitted.width, fitted.height);
+      setAttachmentMeta({
+        name: file.name,
+        size_bytes: file.size,
+        mime_type: file.type || 'image/png',
+        fitted: { width: crop.width, height: crop.height },
+      });
+      setFormError(null);
+    } catch (e) {
+      setFormError(e instanceof Error ? e.message : String(e));
+    }
+  }
 
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -114,6 +252,10 @@ export default function Runs() {
         : undefined;
     const m = model.trim();
     pushRecentInput(`${workspaceId.trim() || 'ws_default'}:${engine}`, p);
+    const ctx: Record<string, unknown> = {
+      ...(isOpencode ? { acp_preset: 'opencode', acp_flavor: 'opencode', ...(m ? { model: m } : {}) } : {}),
+      ...(attachmentMeta ? { attachments: [attachmentMeta] } : {}),
+    };
     create.mutate({
       workspace_id: workspaceId.trim() || 'ws_default',
       engine: wireEngine,
@@ -124,13 +266,11 @@ export default function Runs() {
       ...(taskId.trim() ? { task_id: taskId.trim() } : {}),
       ...(Number.isFinite(budget) && budget > 0 ? { budget_usd: budget } : {}),
       ...(runnerLabels ? { runner_labels: runnerLabels } : {}),
-      ...(isOpencode
-        ? { context: { acp_preset: 'opencode', acp_flavor: 'opencode', ...(m ? { model: m } : {}) } }
-        : {}),
+      ...(Object.keys(ctx).length > 0 ? { context: ctx } : {}),
     });
   }
 
-  const allItems = data?.items ?? [];
+  const allItems = serverMatches ?? (data?.items ?? []);
   const items = allItems.filter((r) => {
     if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
     const q = search.trim().toLowerCase();
@@ -141,6 +281,7 @@ export default function Runs() {
       (r.prompt_preview ?? '').toLowerCase().includes(q)
     );
   });
+  const wrapped = computeWrappedSummary(allItems);
 
   return (
     <div className="space-y-6">
@@ -179,6 +320,7 @@ export default function Runs() {
               value={engine}
               onChange={(e) => {
                 const next = e.target.value;
+                setPrompt((prev) => preserveDraftOnHarnessSwitch(prev, engine, next));
                 setEngine(next);
                 setModel('');
                 setCustomModel(false);
@@ -206,6 +348,20 @@ export default function Runs() {
                 id="run-model"
                 className="flex h-10 w-full rounded-md border border-border bg-background px-2 text-sm"
                 value={model}
+                onKeyDown={(e) => {
+                  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                    modelTypeAheadRef.current = (modelTypeAheadRef.current + e.key).slice(-12);
+                    const idx = findTypeAheadIndex(
+                      availableModels.map((m) => m.name || m.id),
+                      modelTypeAheadRef.current,
+                    );
+                    if (idx >= 0 && availableModels[idx]) {
+                      setModel(availableModels[idx].id);
+                    }
+                  } else if (e.key === 'Backspace') {
+                    modelTypeAheadRef.current = '';
+                  }
+                }}
                 onChange={(e) => {
                   if (e.target.value === '__custom__') {
                     setCustomModel(true);
@@ -307,6 +463,22 @@ export default function Runs() {
               }}
               placeholder="Describe a multi-step analysis or coding task… (↑ recalls last prompt)"
             />
+            <div className="mt-1.5 flex items-center gap-2 flex-wrap text-xs text-muted-foreground">
+              <label className="cursor-pointer underline">
+                Attach image
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => void onAttachImage(e.target.files?.[0])}
+                />
+              </label>
+              {attachmentMeta ? (
+                <span>
+                  {attachmentMeta.name} ({attachmentMeta.fitted?.width}×{attachmentMeta.fitted?.height})
+                </span>
+              ) : null}
+            </div>
           </div>
           <div className="space-y-2">
             <div>
@@ -318,8 +490,12 @@ export default function Runs() {
                 placeholder="tsk_…"
               />
             </div>
-            <Button type="submit" className="w-full" disabled={create.isPending}>
-              {create.isPending ? 'Dispatching…' : 'Dispatch run'}
+            <Button type="submit" className="w-full min-w-[130px]" disabled={create.isPending}>
+              {create.isPending
+                ? dispatchMode === 'stage'
+                  ? 'Still queuing…'
+                  : 'Dispatching…'
+                : 'Dispatch run'}
             </Button>
           </div>
         </div>
@@ -338,14 +514,64 @@ export default function Runs() {
         <div className="space-y-2">
           <div className="flex items-center gap-2 flex-wrap">
             <Input
-              ref={searchRef}
+              ref={(node) => {
+                searchRef.current = node;
+                setSearchEl((prev) => (prev === node ? prev : node));
+              }}
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onBeforeInput={(e) => {
+                const ev = e.nativeEvent as InputEvent;
+                if (suppressSlashRef.current && ev.data === '/') {
+                  e.preventDefault();
+                }
+              }}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (suppressSlashRef.current) {
+                  suppressSlashRef.current = false;
+                  if (val.length === search.length + 1) {
+                    let diffIdx = 0;
+                    while (diffIdx < search.length && val[diffIdx] === search[diffIdx]) {
+                      diffIdx += 1;
+                    }
+                    if (
+                      val[diffIdx] === '/' &&
+                      val.slice(0, diffIdx) + val.slice(diffIdx + 1) === search
+                    ) {
+                      return;
+                    }
+                  }
+                }
+                setSearch(val);
+                if (!val.trim()) setServerMatches(null);
+              }}
               placeholder="Filter runs… (/ to focus)"
               aria-label="Filter runs"
               className="h-8 max-w-xs text-xs"
             />
-            {['ALL', 'RUNNING', 'DONE', 'ERROR', 'ORPHANED'].map((st) => (
+            {search.trim() ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={async () => {
+                  try {
+                    const res = await searchRuns(search.trim());
+                    setServerMatches(res.items);
+                  } catch {
+                    setServerMatches(null);
+                  }
+                }}
+              >
+                Search server
+              </Button>
+            ) : null}
+            {serverMatches ? (
+              <Button type="button" size="sm" variant="ghost" onClick={() => setServerMatches(null)}>
+                Reset search
+              </Button>
+            ) : null}
+            {['ALL', 'RUNNING', 'DONE', 'ERROR', 'FAILED', 'CANCELLED', 'ORPHANED'].map((st) => (
               <button
                 key={st}
                 type="button"
@@ -357,6 +583,9 @@ export default function Runs() {
                 {st}
               </button>
             ))}
+            <span className="ml-auto text-[11px] text-muted-foreground">
+              {formatSearchCountStatus(items.length, allItems.length)} · {wrapped.done}/{wrapped.total} done
+            </span>
           </div>
           <div className="rounded-md border border-border overflow-x-auto">
           <table className="w-full text-sm">
@@ -368,13 +597,17 @@ export default function Runs() {
                 <th className="px-3 py-2">Lane</th>
                 <th className="px-3 py-2">Prompt</th>
                 <th className="px-3 py-2">Created</th>
+                <th className="px-3 py-2 text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {items.map((r) => (
+              {items.map((r) => {
+                const isLive = r.status === 'RUNNING' || r.status === 'QUEUED' || r.status === 'PENDING';
+                return (
                 <tr key={r.id} className="border-t hover:bg-muted/30">
                   <td className="px-3 py-2">
-                    <Link className="text-primary underline" to={`/admin/runs/${r.id}`}>
+                    <Link className="text-primary underline inline-flex items-center gap-1.5" to={`/admin/runs/${r.id}`}>
+                      <AttentionDot status={r.status} />
                       <code>{r.id}</code>
                     </Link>
                   </td>
@@ -385,11 +618,39 @@ export default function Runs() {
                   <td className="px-3 py-2 text-xs text-muted-foreground">
                     {new Date(r.created_at).toLocaleString()}
                   </td>
+                  <td className="px-3 py-2 text-right">
+                    {isLive ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        disabled={cancelMut.isPending && cancelTargetId === r.id}
+                        onClick={() => setCancelTargetId(r.id)}
+                      >
+                        Cancel
+                      </Button>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">—</span>
+                    )}
+                  </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           </div>
+          <ConfirmDialog
+            open={cancelTargetId !== null}
+            title="Cancel active run?"
+            description={cancelTargetId ? `Stop run ${cancelTargetId} immediately via the F7 cancel channel?` : ''}
+            confirmLabel="Cancel run"
+            cancelLabel="Keep running"
+            destructive
+            onConfirm={() => {
+              if (cancelTargetId) cancelMut.mutate(cancelTargetId);
+            }}
+            onCancel={() => setCancelTargetId(null)}
+          />
         </div>
       )}
     </div>

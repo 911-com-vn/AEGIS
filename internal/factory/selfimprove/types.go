@@ -141,6 +141,9 @@ type Store interface {
 	GetProposal(ctx context.Context, id string) (Proposal, error)
 	ListProposals(ctx context.Context, factoryID, status, worker, cursor string, limit int) ([]Proposal, string, error)
 	UpdateProposal(ctx context.Context, p Proposal) error
+	// ListUnfinished returns queued and running proposals last updated before
+	// the given time, across factories.
+	ListUnfinished(ctx context.Context, before time.Time) ([]Proposal, error)
 	ActiveProposal(ctx context.Context, factoryID, worker string) (Proposal, error)
 	ListFailures(ctx context.Context, proposalID string) ([]Failure, error)
 	ReleaseFailures(ctx context.Context, proposalID string) error

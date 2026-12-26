@@ -20,6 +20,7 @@ services:
     command: ["node", "daemon.mjs"]
     environment:
       AEGIS_NATS_URL: nats://nats:4222
+      AEGIS_NODE_TOKEN: ${AEGIS_NODE_TOKEN:-}
       AEGIS_GATEWAY_WSS_URL: ${AEGIS_GATEWAY_WSS_URL:-ws://localhost:8443/aegis/v1/tunnel}
     depends_on:
       nats:

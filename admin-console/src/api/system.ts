@@ -46,6 +46,31 @@ export interface DrainStatus {
   ingress_per_sec: number;
   host_window_sec: number;
   ws_close_code: number;
+  active_connections?: number;
+  waves?: unknown[];
+}
+
+export interface OpsQuotaWindow {
+  UsedPercent?: number;
+  WindowDurationMins?: number;
+  ResetsAt?: string;
+}
+
+export interface OpsPerfNotice {
+  operation: string;
+  duration?: number;
+  duration_ms?: number;
+  threshold?: number;
+  exceeded?: boolean;
+}
+
+export interface NodeMetricRecord {
+  id?: number;
+  node_id: string;
+  cpu_pct?: number;
+  ram_used_pct?: number;
+  disk_free_bytes?: number;
+  recorded_at?: string;
 }
 
 export interface OpsStatus {
@@ -54,9 +79,108 @@ export interface OpsStatus {
   slow_rpcs?: string[];
   same_secret_ok: boolean;
   workflow_dag_acyclic: boolean;
+  reconciled_settings?: Record<string, unknown>;
+  readiness?: { port_open?: boolean; tunnel_ready?: boolean; pairing_ready?: boolean; ready?: boolean };
+  schema_check?: {
+    ok: boolean;
+    message?: string;
+    current_version?: number;
+    expected_min?: number;
+    min_version?: number;
+    missing_or_stale?: string[];
+  };
+  quota_groups?: {
+    gemini_group?: string;
+    '3p_group'?: string;
+    configured_accounts?: number;
+    spread_pick?: string;
+    most_constrained?: OpsQuotaWindow | null;
+    reset_credit_usable?: boolean;
+  };
+  perf_notices?: OpsPerfNotice[];
+  latest_metrics?: NodeMetricRecord[];
+  healthy_slot?: string;
+  shadow_diffs?: number;
+  wake_gate_ready?: boolean;
+  ed25519_configured?: boolean;
+  capacity?: {
+    active_runs?: number;
+    queue_depth?: number;
+    cpu_percent?: number;
+    shed_load?: boolean;
+  };
 }
+
+export type PresenceState = 'online' | 'away' | 'offline';
+
+export interface OperatorPresence {
+  operator_id: string;
+  state: PresenceState;
+  client_kind?: string;
+  active_run_id?: string;
+  updated_at?: string;
+}
+
+export interface RetentionPolicy {
+  table_name: string;
+  ttl_hours: number;
+  enabled?: boolean;
+  updated_at?: string;
+}
+
+export type NotificationLevel = 'all' | 'mentions' | 'muted';
 
 export const getDrainStatus = () => apiFetch<DrainStatus>(api('/system/drain-status'));
 export const getOpsStatus = () => apiFetch<OpsStatus>(api('/system/ops-status'));
 export const runRetentionPrune = () =>
   apiFetch<{ deleted: Record<string, number> }>(api('/system/retention/run'), { method: 'POST' });
+
+export const getPresence = () =>
+  apiFetch<{ items: OperatorPresence[] }>(api('/system/presence'));
+
+// The gateway records presence for the signed-in principal.
+export const updatePresence = (payload: {
+  state: PresenceState;
+  client_kind?: string;
+  active_run_id?: string;
+}) =>
+  apiFetch<{ item: OperatorPresence; storage: string }>(api('/system/presence'), {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+
+export const getRetentionPolicies = () =>
+  apiFetch<{ items: RetentionPolicy[] }>(api('/system/retention/policies'));
+
+export const updateRetentionPolicy = (table_name: string, ttl_hours: number) =>
+  apiFetch<{ item: RetentionPolicy; storage: string }>(api('/system/retention/policies'), {
+    method: 'PUT',
+    body: JSON.stringify({ table_name, ttl_hours }),
+  });
+
+export const getAgentNotificationLevel = (agentId: string) =>
+  apiFetch<{ agent_id: string; level: NotificationLevel; storage?: string }>(
+    api(`/agents/${encodeURIComponent(agentId)}/notifications`),
+  );
+
+export const setAgentNotificationLevel = (agentId: string, level: NotificationLevel) =>
+  apiFetch<{ agent_id: string; level: NotificationLevel; storage?: string }>(
+    api(`/agents/${encodeURIComponent(agentId)}/notifications`),
+    {
+      method: 'PUT',
+      body: JSON.stringify({ level }),
+    },
+  );
+
+export const getNodeMetrics = (limit = 50) =>
+  apiFetch<{ items: NodeMetricRecord[]; storage?: string }>(
+    api(`/system/node-metrics?limit=${encodeURIComponent(String(limit))}`),
+  );
+
+export const validateAttachments = (
+  files: Array<{ name: string; size_bytes: number; mime_type: string }>,
+) =>
+  apiFetch<{ ok: boolean; count: number }>(api('/attachments/validate'), {
+    method: 'POST',
+    body: JSON.stringify({ files }),
+  });

@@ -7,6 +7,13 @@ import { createAckBatcher } from '../ack_batch.mjs';
 import { classifySilenceEpisode } from '../watchdog.mjs';
 import { resolveACPPreset } from '../executors/acp_flavors.mjs';
 
+// Production timers are unref'ed on purpose. Keep the loop alive while a test
+// waits on one, or node cancels every test still pending.
+import { before as keepBefore, after as keepAfter } from 'node:test';
+let keepAlive;
+keepBefore(() => { keepAlive = setInterval(() => {}, 1000); });
+keepAfter(() => clearInterval(keepAlive));
+
 test('F17-Δ6 #1/#2: populated blocklist and ACP minimum version floors', () => {
   assert.equal(isBlockedRuntimeVersion('opencode', '2.3.1'), true);
   assert.equal(isBlockedRuntimeVersion('mistral', '3.1.5'), true);

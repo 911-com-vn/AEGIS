@@ -8,13 +8,23 @@ import {
   ACP_CLIENT_CAPABILITIES,
   buildOpenCodeConfigEnv,
   checkACPAgent,
+  checkACPAgentCached,
   createLoopGuard,
+  createNatsPermissionRequester,
   mapACPUpdate,
+  mapPermissionOutcome,
   normalizePermissionAsQuestion,
   resolveACPFlavor,
   resolveACPPreset,
   runACPAgent,
 } from '../executors/acp.mjs';
+
+// Production timers are unref'ed on purpose. Keep the loop alive while a test
+// waits on one, or node cancels every test still pending.
+import { before as keepBefore, after as keepAfter } from 'node:test';
+let keepAlive;
+keepBefore(() => { keepAlive = setInterval(() => {}, 1000); });
+keepAfter(() => clearInterval(keepAlive));
 
 function waitForTerminal(events, timeoutMs = 4000) {
   return new Promise((resolve, reject) => {
@@ -315,4 +325,155 @@ test('OpenBot defaults: capabilities, no-auto-update presets, and opencode reado
   assert.equal(roPerm.edit, 'deny');
   assert.equal(roPerm.write, 'deny');
   assert.equal(roPerm.patch, 'deny');
+});
+
+test('runACPAgent with skipOversized=true emits diagnostic run.note and continues cleanly (#271)', async () => {
+  const script = `
+    const rl = require('readline').createInterface({ input: process.stdin });
+    rl.on('line', (line) => {
+      const m = JSON.parse(line);
+      if (m.method === 'initialize') {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1 } }) + '\\n');
+      } else if (m.method === 'session/new') {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { sessionId: 's_skip' } }) + '\\n');
+      } else if (m.method === 'session/prompt') {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'x'.repeat(2048) } } } }) + '\\n');
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'RECOVERED_OK' } } } }) + '\\n');
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn', _meta: { antigravity: { turnUsage: { inputTokens: 10, outputTokens: 5, costUsd: 0.001 } } } } }) + '\\n');
+      }
+    });
+  `;
+  const [cmd, args] = mockAgentArgs(script);
+  const events = [];
+  const child = runACPAgent('hi', (e) => events.push(e), {
+    command: cmd,
+    args,
+    maxLineBytes: 512,
+    skipOversized: true,
+    flavor: 'antigravity',
+  });
+  const term = await waitForTerminal(events);
+  assert.equal(term.kind, 'eof');
+  assert.equal(term.code, 0);
+  assert.equal(term.usage?.inputTokens, 10);
+  assert.equal(child.isReady(), true);
+  assert.ok(events.some((e) => e.kind === 'stdout' && e.event?.type === 'run.note' && e.event?.category === 'oversized_record' && e.event?.bytes > 512));
+  assert.ok(events.some((e) => e.kind === 'stdout' && e.event?.type === 'run.output.delta' && e.event?.text === 'RECOVERED_OK'));
+});
+
+test('createNatsPermissionRequester maps approve/deny and fails closed on timeout, disconnect, or invalid JSON', async () => {
+  const params = {
+    toolCall: { kind: 'execute', title: 'Run tests' },
+    options: [
+      { optionId: 'opt_allow', name: 'Allow once', kind: 'allow_once' },
+      { optionId: 'opt_reject', name: 'Reject once', kind: 'reject_once' },
+    ],
+  };
+
+  // 1. NATS unavailable -> fail closed
+  const noNatsReq = createNatsPermissionRequester({ nats: null, workspaceId: 'ws_1', runId: 'run_1' });
+  assert.deepEqual(await noNatsReq(params, null), { outcome: { outcome: 'cancelled' } });
+
+  // 2. Timeout -> fail closed
+  const subs = new Map();
+  const fakeNatsTimeout = {
+    nc: {
+      subscribe: (subj, opts) => {
+        subs.set(subj, opts);
+        return { unsubscribe: () => subs.delete(subj) };
+      },
+    },
+    publish: async () => {},
+  };
+  const timeoutReq = createNatsPermissionRequester({
+    nats: fakeNatsTimeout,
+    workspaceId: 'ws_1',
+    runId: 'run_1',
+    nodeId: 'node_1',
+    timeoutMs: 25,
+  });
+  assert.deepEqual(await timeoutReq(params, null), { outcome: { outcome: 'cancelled' } });
+  assert.equal(subs.size, 0, 'subscription cleaned up after timeout');
+
+  // 3. Invalid JSON reply -> fail closed
+  const fakeNatsBadJson = {
+    nc: {
+      subscribe: (subj, opts) => {
+        subs.set(subj, opts);
+        return { unsubscribe: () => subs.delete(subj) };
+      },
+    },
+    publish: async (_subj, payloadStr) => {
+      const req = JSON.parse(payloadStr);
+      const subOpts = subs.get(req.reply_subject);
+      subOpts.callback(null, { data: new TextEncoder().encode('{bad-json') });
+    },
+  };
+  const badJsonReq = createNatsPermissionRequester({
+    nats: fakeNatsBadJson,
+    workspaceId: 'ws_1',
+    runId: 'run_1',
+    timeoutMs: 500,
+  });
+  assert.deepEqual(await badJsonReq(params, null), { outcome: { outcome: 'cancelled' } });
+
+  // 4. Approve -> selected optionId, Deny -> reject_once or cancelled
+  const fakeNatsApprove = {
+    nc: {
+      subscribe: (subj, opts) => {
+        subs.set(subj, opts);
+        return { unsubscribe: () => subs.delete(subj) };
+      },
+    },
+    publish: async (subj, payloadStr) => {
+      assert.equal(subj, 'aegis.v1.ws_1.run.run_1.permission.request');
+      const req = JSON.parse(payloadStr);
+      assert.equal(req.risk_class, 'write.shared');
+      const subOpts = subs.get(req.reply_subject);
+      subOpts.callback(null, {
+        data: new TextEncoder().encode(JSON.stringify({ request_id: req.request_id, decision: 'approve' })),
+      });
+    },
+  };
+  const approveReq = createNatsPermissionRequester({
+    nats: fakeNatsApprove,
+    workspaceId: 'ws_1',
+    runId: 'run_1',
+    timeoutMs: 500,
+  });
+  assert.deepEqual(await approveReq(params, null), { outcome: { outcome: 'selected', optionId: 'opt_allow' } });
+  assert.deepEqual(mapPermissionOutcome(params, { decision: 'deny', option_id: 'opt_reject' }), { outcome: { outcome: 'selected', optionId: 'opt_reject' } });
+  assert.deepEqual(mapPermissionOutcome({ options: [{ optionId: 'a', kind: 'allow_once' }] }, { decision: 'deny' }), { outcome: { outcome: 'cancelled' } });
+});
+
+test('mapACPUpdate normalizes tool_field_normalizer variants and checkACPAgentCached caches probe hits', async () => {
+  const tc = mapACPUpdate({
+    sessionUpdate: 'tool_call',
+    title: 'bash',
+    rawInput: { CommandLine: 'npm test', WorkingDirectory: 'c:/repo' },
+  });
+  assert.equal(tc[0].event.command, 'npm test');
+  assert.equal(tc[0].event.cwd, 'c:/repo');
+
+  const tu = mapACPUpdate({
+    sessionUpdate: 'tool_call_update',
+    title: 'bash',
+    status: 'completed',
+    rawOutput: { combinedOutput: 'ok', exit_code: 0 },
+  });
+  assert.equal(tu[0].event.exit_code, 0);
+
+  const okScript = `
+    require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
+      const m = JSON.parse(l);
+      if (m.method === 'initialize') {
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentInfo: { name: 'cached-mock', version: '1.0.0' } } }) + '\\n');
+      }
+    });
+  `;
+  const [cmd, args] = mockAgentArgs(okScript);
+  const r1 = await checkACPAgentCached({ command: cmd, args, version: 'cached_v1', timeoutMs: 3000 });
+  const r2 = await checkACPAgentCached({ command: cmd, args, version: 'cached_v1', timeoutMs: 3000 });
+  assert.equal(r1.ok, true);
+  assert.strictEqual(r1, r2);
 });

@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/factory/integration"
 	"github.com/aegis/aegis/internal/redact"
 	"github.com/aegis/aegis/internal/workspace"
@@ -60,11 +62,12 @@ func (s *Service) clock() time.Time {
 }
 
 type RegisterInput struct {
-	WorkspaceID string
-	TargetURL   string
-	EventTypes  []string
-	SecretRef   string
-	CreatedBy   string
+	WorkspaceID   string
+	TargetURL     string
+	EventTypes    []string
+	SecretRef     string
+	CreatedBy     string
+	WorkflowEdges map[string][]string
 }
 
 // Register validates the target against SSRF and stores only secret_ref.
@@ -74,6 +77,11 @@ func (s *Service) Register(ctx context.Context, p auth.Principal, in RegisterInp
 	}
 	if len(in.EventTypes) == 0 {
 		return WebhookDTO{}, ErrInvalidInput
+	}
+	if len(in.WorkflowEdges) > 0 {
+		if err := ValidateWorkflowGraph(in.WorkflowEdges); err != nil {
+			return WebhookDTO{}, ErrInvalidInput
+		}
 	}
 	if !strings.HasPrefix(in.SecretRef, "vault:") && !strings.HasPrefix(in.SecretRef, "env:") && !strings.HasPrefix(in.SecretRef, "kms:") {
 		return WebhookDTO{}, ErrInvalidInput
@@ -95,6 +103,14 @@ func (s *Service) Register(ctx context.Context, p auth.Principal, in RegisterInp
 		return WebhookDTO{}, err
 	}
 	return w.DTO(), nil
+}
+
+// ValidateWorkflowGraph checks a workflow adjacency map for cycles (#294).
+func ValidateWorkflowGraph(edges map[string][]string) error {
+	if automation.HasWorkflowCycle(edges) {
+		return errors.New("workflow graph contains a cycle")
+	}
+	return nil
 }
 
 // Sign computes the X-AEGIS-Signature: v1=<hex> header over the raw body using

@@ -24,6 +24,13 @@ import {
 } from '../arch_p2_wave_n.mjs';
 import { startHookEventTail } from '../hook_events.mjs';
 
+// Production timers are unref'ed on purpose. Keep the loop alive while a test
+// waits on one, or node cancels every test still pending.
+import { before as keepBefore, after as keepAfter } from 'node:test';
+let keepAlive;
+keepBefore(() => { keepAlive = setInterval(() => {}, 1000); });
+keepAfter(() => clearInterval(keepAlive));
+
 test('Waves K-N node suite (#301-#400)', async () => {
   // #301 circuit breaker
   let now = 0;

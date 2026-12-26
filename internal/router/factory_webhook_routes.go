@@ -13,10 +13,13 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"sync"
 	"time"
 
 	"github.com/aegis/aegis/internal/audit"
+	"github.com/aegis/aegis/internal/automation"
+	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/factory/integration"
 	"github.com/gofiber/fiber/v3"
 )
@@ -37,9 +40,12 @@ type WebhookDeps struct {
 	Enqueuer   IntegrationEnqueuer
 	Admission  *integration.Admission
 	Ledger     audit.Ledger
+	RecordCall func(context.Context, automation.WebhookCallRecord)
+	OpsDB      *OpsPGStore
+	MsgIdem    *cluster.IdempotencyStore
 	RateLimit  int // requests/min per (source, IP); 0 = disabled
 	Now        func() time.Time
-	rateMu     sync.Mutex
+	rateMu     *sync.Mutex // a pointer: WebhookDeps is passed by value
 	buckets    map[string]f19Bucket
 }
 
@@ -50,7 +56,7 @@ type f19Bucket struct {
 
 // RegisterFactoryWebhookRoutes mounts POST /api/v1/webhooks/:source and
 // POST /api/v1/webhooks/:source/:connection_id on app root.
-// Register AFTER RegisterRoutes (which registers F5 /webhooks/approvals).
+// Register BEFORE the bearer group. /webhooks/approvals is passed on to F5.
 func RegisterFactoryWebhookRoutes(app *fiber.App, deps WebhookDeps) {
 	if app == nil || deps.Store == nil || deps.Registry == nil {
 		return
@@ -62,10 +68,14 @@ func RegisterFactoryWebhookRoutes(app *fiber.App, deps WebhookDeps) {
 		deps.RateLimit = 120
 	}
 	deps.buckets = map[string]f19Bucket{}
+	deps.rateMu = &sync.Mutex{}
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
 	app.Post("/api/v1/webhooks/:source", func(c fiber.Ctx) error {
+		if c.Params("source") == "approvals" {
+			return c.Next()
+		}
 		return f19WebhookHandler(c, &deps, "")
 	})
 	app.Post("/api/v1/webhooks/:source/:connection_id", func(c fiber.Ctx) error {
@@ -202,11 +212,87 @@ func f19WebhookHandler(c fiber.Ctx, deps *WebhookDeps, connID string) error {
 	if extID == "" || eventName == "" {
 		return f19Err(c, http.StatusBadRequest, "invalid_payload")
 	}
+	// F17-Δ8 #68 + Δ13 #199 + Δ8 #64: Anti-loop bot self-reply suppression,
+	// channel scope isolation, and asker context annotation.
+	botActorID := os.Getenv("AEGIS_BOT_ACTOR_ID")
+	eventActor := integration.JSONString(doc, "sender")
+	if eventActor == "" {
+		eventActor = integration.JSONString(integration.JSONMap(doc["event"]), "user")
+	}
+	if automation.IsSelfTriggeredEvent(botActorID, eventActor, nil, "") {
+		if deps.RecordCall != nil {
+			deps.RecordCall(c.Context(), automation.WebhookCallRecord{
+				CallID: "self_" + payloadSHA[:16] + "_" + source,
+				RuleID: boundConnIDOr(boundConnID, source), Source: source,
+				Outcome: "skipped", SkipReason: "self_triggered_loop", ReceivedAt: deps.Now().UTC(),
+			})
+		}
+		return c.Status(http.StatusOK).JSON(fiber.Map{"status": "ignored", "reason": "self_triggered_loop"})
+	}
+	chEvent := automation.ChannelEvent{
+		Channel: source,
+		SubChan: integration.JSONString(integration.JSONMap(doc["event"]), "channel"),
+		Text:    integration.JSONString(integration.JSONMap(doc["event"]), "text"),
+		Sender:  eventActor,
+		Action:  integration.JSONString(doc, "action"),
+	}
+	var (
+		scopeKey      string
+		askerPrompt   string
+		needsApproval bool
+	)
+	if rawRule, hasRule := doc["channel_trigger"].(map[string]any); hasRule {
+		rule := automation.ChannelTriggerRule{Channel: source}
+		if rb, rerr := json.Marshal(rawRule); rerr == nil {
+			var parsedRule automation.ChannelTriggerRule
+			if json.Unmarshal(rb, &parsedRule) == nil && parsedRule.Channel != "" {
+				rule = parsedRule
+			}
+		}
+		var allowed bool
+		allowed, scopeKey, askerPrompt, needsApproval = automation.EvaluateChannelIntake(boundWorkspace, rule, chEvent, botActorID, nil, "")
+		if !allowed {
+			if deps.RecordCall != nil {
+				deps.RecordCall(c.Context(), automation.WebhookCallRecord{
+					CallID: "flt_" + payloadSHA[:16] + "_" + source,
+					RuleID: boundConnIDOr(boundConnID, source), Source: source,
+					Outcome: "skipped", SkipReason: "channel_trigger_filtered", ReceivedAt: deps.Now().UTC(),
+				})
+			}
+			return c.Status(http.StatusOK).JSON(fiber.Map{"status": "ignored", "reason": "channel_trigger_filtered"})
+		}
+	} else {
+		scopeKey = automation.ChannelHistoryScopeKey(boundWorkspace, source, chEvent.SubChan)
+		needsApproval = automation.RequiresExternalApproval(chEvent)
+		askerPrompt = automation.FormatConnectorAskerContext(automation.AskerContext{
+			Channel: source, Place: chEvent.SubChan, SenderID: eventActor, CanMutate: !needsApproval,
+		})
+	}
+	if doc != nil && (scopeKey != "" || askerPrompt != "") {
+		doc["aegis_intake"] = map[string]any{
+			"scope_key":      scopeKey,
+			"asker_prompt":   askerPrompt,
+			"needs_approval": needsApproval,
+		}
+		if enriched, merr := json.Marshal(doc); merr == nil {
+			raw = enriched
+		}
+	}
+	// F17-Δ21 #381: Cross-gateway messaging idempotency key claim (0027).
+	if deps.OpsDB != nil {
+		if freshKey, kerr := deps.OpsDB.ClaimMessagingIdempotencyKey(c.Context(), source+":"+extID, deps.Now().UTC(), 24*time.Hour); kerr == nil && !freshKey {
+			return c.Status(http.StatusOK).JSON(fiber.Map{"status": "duplicate", "delivery_id": extID})
+		}
+	} else if deps.MsgIdem != nil {
+		if !deps.MsgIdem.Claim(source+":"+extID, deps.Now().UTC(), 24*time.Hour) {
+			return c.Status(http.StatusOK).JSON(fiber.Map{"status": "duplicate", "delivery_id": extID})
+		}
+	}
 	ledgerDeliveryID := extID
 	rowID := "dlv_" + payloadSHA[:20]
 	if boundConnID != "" {
 		ledgerDeliveryID = "conn:" + boundConnID + ":" + extID
-		rowID = "dlv_" + integration.PayloadSHA256([]byte(boundConnID+":"+payloadSHA))[:20]
+		rowID = "dlv_" + integration.PayloadSHA256([]byte(boundConnID + ":" + payloadSHA))[:20]
 	}
 	row := integration.Delivery{
 		ID:            rowID,
@@ -238,6 +324,13 @@ func f19WebhookHandler(c fiber.Ctx, deps *WebhookDeps, connID string) error {
 		if row.ProcessStatus == integration.StatusFailed && row.Attempts < 3 && deps.Enqueuer != nil {
 			_ = deps.Enqueuer.EnqueueIntegration(c.Context(), row.ID, source)
 		}
+		if deps.RecordCall != nil {
+			deps.RecordCall(c.Context(), automation.WebhookCallRecord{
+				CallID: row.ID + ":dup:" + time.Now().UTC().Format("150405.000000"),
+				RuleID: boundConnIDOr(boundConnID, source), Source: source,
+				Outcome: "skipped", SkipReason: "duplicate", ReceivedAt: deps.Now().UTC(),
+			})
+		}
 		return c.Status(http.StatusOK).JSON(fiber.Map{
 			"status": "duplicate", "delivery_id": row.ID,
 			"process_status": row.ProcessStatus, "work_item_ids": row.WorkItemIDs,
@@ -254,6 +347,12 @@ func f19WebhookHandler(c fiber.Ctx, deps *WebhookDeps, connID string) error {
 		_, _ = deps.Store.Update(c.Context(), row.ID, integration.DeliveryPatch{
 			ProcessStatus: strPtrF19(integration.StatusIgnored), Processed: &done,
 		})
+		if deps.RecordCall != nil {
+			deps.RecordCall(c.Context(), automation.WebhookCallRecord{
+				CallID: row.ID, RuleID: boundConnIDOr(boundConnID, source), Source: source,
+				Outcome: "skipped", SkipReason: eventName, ReceivedAt: deps.Now().UTC(),
+			})
+		}
 		if challenge, ok := doc["challenge"].(string); ok {
 			return c.JSON(fiber.Map{"challenge": challenge})
 		}
@@ -264,12 +363,31 @@ func f19WebhookHandler(c fiber.Ctx, deps *WebhookDeps, connID string) error {
 			_, _ = deps.Store.Update(c.Context(), row.ID, integration.DeliveryPatch{
 				ProcessStatus: strPtrF19(integration.StatusFailed),
 			})
+			if deps.RecordCall != nil {
+				deps.RecordCall(c.Context(), automation.WebhookCallRecord{
+					CallID: row.ID, RuleID: boundConnIDOr(boundConnID, source), Source: source,
+					Outcome: "failed", SkipReason: "enqueue_failed", ReceivedAt: deps.Now().UTC(),
+				})
+			}
 			return f19Err(c, http.StatusServiceUnavailable, "enqueue_failed")
 		}
+	}
+	if deps.RecordCall != nil {
+		deps.RecordCall(c.Context(), automation.WebhookCallRecord{
+			CallID: row.ID, RuleID: boundConnIDOr(boundConnID, source), Source: source,
+			Outcome: "accepted", ReceivedAt: deps.Now().UTC(),
+		})
 	}
 	return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
 		"status": "accepted", "delivery_id": row.ID, "external_delivery_id": extID,
 	})
+}
+
+func boundConnIDOr(connID, source string) string {
+	if connID != "" {
+		return connID
+	}
+	return source
 }
 
 func f19ResolveBindingSecret(resolver *integration.SecretResolver, b integration.WebhookBinding, source, defaultSecretName string) integration.SecretConfig {
@@ -305,6 +423,13 @@ func f19RecordRejected(c fiber.Ctx, deps *WebhookDeps, source, wsID, facID, conn
 	if deps.Ledger != nil {
 		_, _ = deps.Ledger.Append(c.Context(), audit.Event{
 			WorkspaceID: wsID, PrincipalID: "usr_webhook", Action: "integration.webhook.received", Outcome: "rejected",
+		})
+	}
+	if deps.RecordCall != nil {
+		deps.RecordCall(c.Context(), automation.WebhookCallRecord{
+			CallID: "rej_" + payloadSHA[:16] + "_" + source + "_" + time.Now().UTC().Format("150405.000000"),
+			RuleID: boundConnIDOr(connID, source), Source: source,
+			Outcome: "failed", SkipReason: "signature_rejected", ReceivedAt: deps.Now().UTC(),
 		})
 	}
 }

@@ -17,11 +17,15 @@
 // container runs `node /app/agent-run.mjs` once and exits. A new dispatch is
 // the restart.
 
-import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync, chmodSync, accessSync, constants as fsConstants } from 'node:fs';
+import { readFileSync, mkdirSync, existsSync, statSync, chmodSync, accessSync, constants as fsConstants } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { planDispatch } from './interceptors/select.mjs';
 import { dockerMountList } from './docker_path.mjs';
+import { worktreeEnvPaths } from './worktree.mjs';
+import { writeAtomicJson } from './atomic_json.mjs';
+import { windowsUserOnlyAclCommand } from './arch_p0_wave_k.mjs';
+import { hasToolRestriction, isNpxCommand, normalizeContainerCommand } from './mcp_adapter.mjs';
 
 /** Host Claude home (default ~/.claude); overridable for tests. */
 export function hostClaudeHome(env = process.env) {
@@ -35,20 +39,31 @@ export function hostClaudeJson(env = process.env) {
 
 /** Staging dir mounted read-only into the container. */
 export function stageDir(env = process.env) {
-  return env.AEGIS_CLAUDE_STAGE || '/tmp/aegis-claude';
+  if (env.AEGIS_CLAUDE_STAGE) return env.AEGIS_CLAUDE_STAGE;
+  if ((env.AEGIS_WORKTREE_ISOLATE === '1' || env.AEGIS_WORKTREE_ISOLATE === 'true') && env.AEGIS_WORKTREE_PATH) {
+    return worktreeEnvPaths({
+      worktreePath: env.AEGIS_WORKTREE_PATH,
+      nodeId: env.AEGIS_NODE_ID || 'default',
+      baseStateDir: env.AEGIS_WORKTREE_STATE_DIR,
+    }).stageDir;
+  }
+  return '/tmp/aegis-claude';
 }
 
 /**
- * Rewrite MCP commands so they resolve inside the container.`` Absolute host
- * paths (/opt/homebrew/...) do not exist in the worker image; the same MCP
- * servers are installed there on PATH.
+ * Rewrite MCP commands so they resolve inside the container. Absolute host
+ * paths (both POSIX `/opt/homebrew/...` and Windows `C:\...\foo.exe`) do not
+ * exist in the worker image; the same MCP servers are installed there on PATH.
+ * Disabled or tool-restricted servers are skipped (Orca #41).
  */
 export function containerizeMcpServers(mcpServers) {
   const out = {};
   for (const [name, cfg] of Object.entries(mcpServers || {})) {
+    if (!cfg || typeof cfg !== 'object') continue;
+    if (cfg.enabled === false || hasToolRestriction(cfg)) continue;
     const next = { ...cfg };
-    if (typeof next.command === 'string' && next.command.startsWith('/')) {
-      next.command = next.command.split('/').pop();
+    if (typeof next.command === 'string') {
+      next.command = normalizeContainerCommand(next.command);
     }
     out[name] = next;
   }
@@ -93,7 +108,7 @@ export function containerOnlyMcpServers(env = process.env) {
  * @returns the full mcpServers map for the container.
  */
 export function mergedMcpServers(hostMcpServers, extra = {}) {
-  return { ...containerizeMcpServers(hostMcpServers), ...extra };
+  return { ...containerizeMcpServers(hostMcpServers), ...containerizeMcpServers(extra) };
 }
 
 /**
@@ -126,14 +141,29 @@ export function syncClaudeStaging(opts = {}) {
 
   // Deployment-supplied container-only servers (never hard-coded in core code).
   const extra = opts.extraMcpServers ?? containerOnlyMcpServers(env);
+  const workspaceReadOnly = Boolean(opts.workspaceReadOnly);
+  const allowCodegraphRw = env.AEGIS_CODEGRAPH_RO_MOUNT === 'rw';
+  const filterReadOnly = (src) => {
+    if (!workspaceReadOnly || allowCodegraphRw || !src || typeof src !== 'object') return src || {};
+    const out = {};
+    for (const [k, v] of Object.entries(src)) {
+      const cmd = String(v?.command ?? '').toLowerCase();
+      if (k.toLowerCase() === 'codegraph' || cmd.endsWith('codegraph') || cmd.endsWith('codegraph.cmd')) {
+        log('aegis-node: skipping codegraph MCP in :ro workspace (avoids EROFS on .codegraph/writer.pid; set AEGIS_CODEGRAPH_RO_MOUNT=rw to opt in)');
+        continue;
+      }
+      out[k] = v;
+    }
+    return out;
+  };
 
   // 1. .claude.json — copy host doc, then containerize its MCP command paths.
   let mcpSource = {};
   if (existsSync(claudeJsonPath)) {
     const doc = JSON.parse(readFileSync(claudeJsonPath, 'utf8'));
     mcpSource = doc.mcpServers || {};
-    doc.mcpServers = mergedMcpServers(mcpSource, extra);
-    writeFileSync(join(stage, 'claude.json'), JSON.stringify(doc, null, 2), { mode: 0o644 });
+    doc.mcpServers = filterReadOnly(mergedMcpServers(mcpSource, extra));
+    writeAtomicJson(join(stage, 'claude.json'), doc, { mode: 0o644 });
   }
 
   // 2. settings.json — host settings + the full container MCP catalog, so
@@ -148,13 +178,14 @@ export function syncClaudeStaging(opts = {}) {
     ? JSON.parse(readFileSync(settingsPath, 'utf8'))
     : {};
   const hasOwnAttribution = 'attribution' in hostSettings || 'includeCoAuthoredBy' in hostSettings;
+  const stagedMcp = filterReadOnly(mergedMcpServers(mcpSource, extra));
   let staged = {
     // OpenBot-inspired headless defaults (never override explicit user settings).
     disableRemoteControl: true,
     switchModelsOnFlag: false,
     ...(hasOwnAttribution ? {} : { attribution: { commit: '', pr: '' } }),
     ...hostSettings,
-    mcpServers: mergedMcpServers(mcpSource, extra),
+    mcpServers: stagedMcp,
   };
   // The hook strategy is delivered through this file and nowhere else: without
   // the merge below, "strategy: hook" is a declaration the runtime ignores.
@@ -162,7 +193,7 @@ export function syncClaudeStaging(opts = {}) {
   if (hooksStaged) {
     staged = mergeClaudeHooks(staged, { cliPath: opts.hookCliPath });
   }
-  writeFileSync(join(stage, 'settings.json'), JSON.stringify(staged, null, 2), { mode: 0o644 });
+  writeAtomicJson(join(stage, 'settings.json'), staged, { mode: 0o644 });
 
   const mount = dockerMountList([
     `${home}:/home/agent/.claude:ro`,
@@ -170,7 +201,13 @@ export function syncClaudeStaging(opts = {}) {
     `${stage}/settings.json:/home/agent/.claude/settings.json:ro`,
   ].join('|'), { platform: env.AEGIS_DOCKER_PLATFORM || process.platform });
 
-  const mcpServers = Object.keys(mergedMcpServers(mcpSource, extra));
+  const npxWarnings = Object.entries(stagedMcp)
+    .filter(([, cfg]) => isNpxCommand(cfg))
+    .map(([name]) => name);
+  if (npxWarnings.length > 0) {
+    log(`aegis-node: WARNING claude MCP server(s) use npx under --read-only rootfs and may stall: ${npxWarnings.join(', ')}`);
+  }
+  const mcpServers = Object.keys(stagedMcp);
   log(`aegis-node: claude staging synced (${mcpServers.length} MCP servers: ${mcpServers.join(', ')}; strategy=${plan.strategy}${hooksStaged ? `, ${AEGIS_HOOK_EVENTS.length} hooks` : ''})`);
   return { mount, mcpServers, hooks: hooksStaged, strategy: plan.strategy, synced: true };
 }
@@ -210,7 +247,8 @@ export function verifyStagingReadability(opts = {}) {
         problems.push(`${what}: ${path} (mode ${(st.mode & 0o777).toString(8)})`);
       }
     } catch (err) {
-      problems.push(`${what}: ${path} — ${err.code ?? err.message}`);
+      const hint = platform === 'win32' ? ` (run: ${windowsUserOnlyAclCommand(path)})` : '';
+      problems.push(`${what}: ${path} — ${err.code ?? err.message}${hint}`);
     }
   };
 

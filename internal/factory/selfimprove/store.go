@@ -147,6 +147,18 @@ func (s *MemoryStore) ListProposals(_ context.Context, factoryID, status, worker
 	return out, next, nil
 }
 
+func (s *MemoryStore) ListUnfinished(_ context.Context, before time.Time) ([]Proposal, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Proposal
+	for _, p := range s.proposals {
+		if (p.Status == StatusQueued || p.Status == StatusRunning) && p.UpdatedAt.Before(before) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 func (s *MemoryStore) UpdateProposal(_ context.Context, p Proposal) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -495,6 +507,24 @@ func (s *PostgresStore) UpdateProposal(ctx context.Context, p Proposal) error {
 func (s *PostgresStore) GetProposal(ctx context.Context, id string) (Proposal, error) {
 	row := s.pool.QueryRow(ctx, selectProposalBase+` WHERE id=$1`, id)
 	return scanProposal(row)
+}
+
+func (s *PostgresStore) ListUnfinished(ctx context.Context, before time.Time) ([]Proposal, error) {
+	rows, err := s.pool.Query(ctx, selectProposalBase+` WHERE status IN ('queued','running') AND updated_at < $1
+		ORDER BY updated_at LIMIT 100`, before)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Proposal
+	for rows.Next() {
+		p, err := scanProposal(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 func (s *PostgresStore) ActiveProposal(ctx context.Context, factoryID, worker string) (Proposal, error) {

@@ -4,6 +4,7 @@ package cluster
 import (
 	"context"
 	"errors"
+	"log"
 	"regexp"
 	"sort"
 	"strings"
@@ -13,6 +14,14 @@ import (
 
 // MaxRunnerLabels bounds a node's advertised label set (F17 §8.1 / W13).
 const MaxRunnerLabels = 64
+
+var (
+	defaultCapTracer  = NewCapabilityFallbackTracer()
+	defaultRouteCache = NewRouteCache()
+)
+
+// DefaultRouteCache returns the hot-path node->gateway route cache (#155).
+func DefaultRouteCache() *RouteCache { return defaultRouteCache }
 
 // MaxNodeModels bounds a node's advertised model list (F17-Δ3 ACP discovery).
 const MaxNodeModels = 128
@@ -346,8 +355,46 @@ var ErrNoMatchingNode = errors.New("no node matches runner labels")
 // superset of labels (F17 §8.1). An empty label list behaves like PickNode.
 // Nodes that do not match are skipped, never used as a fallback: silently
 // downgrading isolation/labels is forbidden (W13).
-func (d *Dispatcher) PickNodeFor(_ context.Context, labels []string) (string, error) {
+func (d *Dispatcher) PickNodeFor(ctx context.Context, labels []string) (string, error) {
+	return d.PickNodeForEngine(ctx, labels, "")
+}
+
+// nodeDeclaresEngineLabel reports whether a sanitized label set explicitly
+// restricts the node to specific engine(s) via `engine:*`.
+func nodeDeclaresEngineLabel(labels []string) bool {
+	for _, l := range labels {
+		if strings.HasPrefix(l, "engine:") {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeSupportsEngine reports whether a node with sanitized labels can execute
+// `engine`. Nodes declaring no `engine:*` label are treated as generic
+// (preserving single-node / test setups). Nodes declaring `engine:*` must
+// match `engine:<engine>` (or the bare engine label for `acp`).
+func nodeSupportsEngine(labels []string, engine string) bool {
+	eng := strings.ToLower(strings.TrimSpace(engine))
+	if eng == "" || !nodeDeclaresEngineLabel(labels) {
+		return true
+	}
+	wantEngine := "engine:" + eng
+	for _, l := range labels {
+		if l == wantEngine || (eng == "acp" && l == "acp") {
+			return true
+		}
+	}
+	return false
+}
+
+// PickNodeForEngine returns the least-loaded online, active node whose Labels
+// are a superset of labels AND support `engine`. If any online node restricts
+// itself via `engine:*`, a task targeting `claude` will never be routed to a
+// node advertising only `engine:agy` or `engine:opencode`.
+func (d *Dispatcher) PickNodeForEngine(_ context.Context, labels []string, engine string) (string, error) {
 	wanted := SanitizeLabels(labels)
+	eng := strings.ToLower(strings.TrimSpace(engine))
 	nodes := d.reg.Online()
 	// Deterministic least-loaded selection: node_id breaks ties instead of
 	// map iteration order.
@@ -360,7 +407,17 @@ func (d *Dispatcher) PickNodeFor(_ context.Context, labels []string) (string, er
 			continue
 		}
 		activeSeen = true
-		if !hasAllLabels(SanitizeLabels(s.Labels), wanted) {
+		nodeLabels := SanitizeLabels(s.Labels)
+		if !hasAllLabels(nodeLabels, wanted) {
+			if len(wanted) > 0 && defaultCapTracer.ShouldLog(s.NodeID, strings.Join(wanted, ",")) {
+				log.Printf("cluster: node %s missing required capability labels %v", s.NodeID, wanted)
+			}
+			continue
+		}
+		if !nodeSupportsEngine(nodeLabels, eng) {
+			if eng != "" && defaultCapTracer.ShouldLog(s.NodeID, "engine:"+eng) {
+				log.Printf("cluster: node %s does not support engine %q (labels=%v)", s.NodeID, eng, nodeLabels)
+			}
 			continue
 		}
 		if bestLoad < 0 || s.ActiveLoad < bestLoad {
@@ -374,6 +431,7 @@ func (d *Dispatcher) PickNodeFor(_ context.Context, labels []string) (string, er
 		}
 		return "", ErrNoMatchingNode
 	}
+	defaultRouteCache.Set(best, "gateway-primary")
 	return best, nil
 }
 

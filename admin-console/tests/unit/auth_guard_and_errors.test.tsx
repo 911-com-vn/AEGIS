@@ -57,6 +57,9 @@ describe('Admin console auth guard, OIDC error UI, 401 banner, and 404', () => {
   it('shows visible error alert and expands dev token form when OIDC sign-in fails', async () => {
     vi.spyOn(userManager, 'getUser').mockResolvedValue(null);
     vi.spyOn(userManager, 'signinRedirect').mockRejectedValue(new Error('404 Not Found'));
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response('', { status: 404 }));
 
     render(
       <MemoryRouter initialEntries={['/admin/login']}>
@@ -71,6 +74,50 @@ describe('Admin console auth guard, OIDC error UI, 401 banner, and 404', () => {
       expect(screen.getByRole('alert')).toHaveTextContent(/OIDC sign-in failed/i),
     );
     expect(screen.getByPlaceholderText('Paste bearer token')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Dev sign-in/i })).not.toBeInTheDocument();
+    fetchSpy.mockRestore();
+  });
+
+  it('shows Dev sign-in button when /api/dev-auth/status is enabled and logs in on click', async () => {
+    vi.spyOn(userManager, 'getUser').mockResolvedValue(null);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/dev-auth/status')) {
+        return new Response(JSON.stringify({ enabled: true, mode: 'dev-mock' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('/api/dev-auth/token')) {
+        return new Response(
+          JSON.stringify({ token: 'dev_tok_xyz', email: 'dev@local' }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        );
+      }
+      return new Response('', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/login']}>
+        <Routes>
+          <Route path="/admin/login" element={<Login />} />
+          <Route path="/admin/approvals" element={<div>Approvals Home</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const devBtn = await screen.findByRole('button', { name: /Dev sign-in/i });
+    fireEvent.click(devBtn);
+
+    await waitFor(() =>
+      expect(screen.getByText('Approvals Home')).toBeInTheDocument(),
+    );
+    expect(useAuthStore.getState().token).toBe('dev_tok_xyz');
+    expect(window.sessionStorage.getItem('aegis.dev.token')).toBe('dev_tok_xyz');
+    fetchSpy.mockRestore();
   });
 
   it('renders 401 error banner instead of misleading empty state on Runs', async () => {

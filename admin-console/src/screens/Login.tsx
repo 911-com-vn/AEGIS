@@ -15,12 +15,33 @@ export default function Login() {
   const [oidcError, setOidcError] = useState<string | null>(null);
   const [oidcLoading, setOidcLoading] = useState(false);
   const [devOpen, setDevOpen] = useState(false);
+  const [devAuthEnabled, setDevAuthEnabled] = useState(false);
+  const [devLoading, setDevLoading] = useState(false);
 
   const fromState = (location.state as { from?: string } | null)?.from;
   const targetPath =
     fromState && fromState.startsWith('/admin/') && !fromState.startsWith('/admin/login')
       ? fromState
       : '/admin/approvals';
+
+  useEffect(() => {
+    let cancelled = false;
+    if (typeof fetch === 'function') {
+      fetch('/api/dev-auth/status', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { enabled?: boolean } | null) => {
+          if (!cancelled && data?.enabled === true) {
+            setDevAuthEnabled(true);
+          }
+        })
+        .catch(() => {
+          // Dev auth probe is best-effort; stay hidden when unavailable.
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (useAuthStore.getState().token) {
@@ -61,6 +82,35 @@ export default function Login() {
     }
   }
 
+  async function handleDevSignIn() {
+    setOidcError(null);
+    setDevLoading(true);
+    try {
+      const res = await fetch('/api/dev-auth/token', {
+        method: 'POST',
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new Error(`HTTP ${res.status}${text ? `: ${text}` : ''}`);
+      }
+      const data = (await res.json()) as { token?: string; email?: string };
+      const tok = (data.token ?? '').trim();
+      if (!tok) {
+        throw new Error('empty token returned by /api/dev-auth/token');
+      }
+      window.sessionStorage.setItem('aegis.dev.token', tok);
+      useAuthStore.getState().setToken(tok, data.email ?? 'dev@local');
+      navigate(targetPath, { replace: true });
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
+      setOidcError(`Dev sign-in failed (${detail}).`);
+      setDevOpen(true);
+    } finally {
+      setDevLoading(false);
+    }
+  }
+
   function applyDevToken(e: React.FormEvent) {
     e.preventDefault();
     const tok = devToken.trim();
@@ -78,9 +128,26 @@ export default function Login() {
           Sign in with your AEGIS identity to manage approvals, principals,
           workspaces, nodes, and audit.
         </p>
-        <Button onClick={startLogin} disabled={oidcLoading} className="w-full">
-          {oidcLoading ? 'Redirecting…' : 'Sign in'}
-        </Button>
+        <div className="space-y-2">
+          <Button
+            onClick={startLogin}
+            disabled={oidcLoading || devLoading}
+            className="w-full"
+          >
+            {oidcLoading ? 'Redirecting…' : 'Sign in'}
+          </Button>
+          {devAuthEnabled ? (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={handleDevSignIn}
+              disabled={devLoading || oidcLoading}
+              className="w-full"
+            >
+              {devLoading ? 'Signing in…' : 'Dev sign-in (local)'}
+            </Button>
+          ) : null}
+        </div>
         {oidcError ? (
           <div
             role="alert"

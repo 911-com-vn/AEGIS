@@ -155,9 +155,27 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(fiber.StatusBadRequest).SendString(`{"error":"invalid body"}`)
 		}
-		// F17-Δ4 #2: reject suspended callers (or target principals) at intake.
+		// Before the idempotency lookup, which would otherwise return a run ID
+		// from the other workspace.
+		if !canAccessWorkspace(c, body.WorkspaceID) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "workspace_access_denied"})
+		}
+		if body.TaskID != "" && runs != nil {
+			recs, err := runs.ListByTask(body.TaskID)
+			if err != nil {
+				log.Printf("router: task %s lookup failed: %v", body.TaskID, err)
+				return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "run store unavailable"})
+			}
+			if !canAccessRuns(c, recs) {
+				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + body.TaskID})
+			}
+		}
+		// F17-Δ4 #2 + Δ7 #38: reject suspended callers and revoked sessions at intake.
 		if p, ok := auth.PrincipalFrom(c); ok && IsPrincipalSuspended(p.ID) {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "principal_suspended"})
+		}
+		if sid := strings.TrimSpace(c.Get("X-Session-Id")); sid != "" && IsSessionRevoked(sid) {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "session_revoked"})
 		}
 		if body.PrincipalID != "" && IsPrincipalSuspended(body.PrincipalID) {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "principal_suspended"})
@@ -283,6 +301,41 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 			if task.DeptID == "" {
 				task.DeptID = auth.DeptFromGroups(p.Groups)
 			}
+			if task.Context == nil {
+				task.Context = map[string]any{}
+			}
+			if _, exists := task.Context["origin_kind"]; !exists {
+				task.Context["origin_kind"] = string(p.Kind)
+			}
+			// F17-Δ20 #288 + Δ24 #397: record write attribution & structured title.
+			attr := cluster.WriteAttribution{
+				PrincipalID: p.ID,
+				ClientID:    c.Get("X-Client-Id"),
+				Action:      "run.dispatch",
+				At:          time.Now().UTC(),
+			}
+			task.Context["write_attribution"] = attr.PrincipalID + ":" + attr.Action
+			if title := cluster.SuggestStructuredTitle(body.Prompt, 48); title != "" {
+				task.Context["structured_title"] = title
+			}
+		}
+		mcpAgentID := body.PrincipalID
+		if p, ok := auth.PrincipalFrom(c); ok && p.ID != "" {
+			mcpAgentID = p.ID
+		}
+		var injectedMCP map[string]MCPServerSpec
+		if DispatchMCPServersForAgentHook != nil {
+			injectedMCP = DispatchMCPServersForAgentHook(body.Engine, mcpAgentID)
+		} else if DispatchMCPServersHook != nil {
+			injectedMCP = DispatchMCPServersHook(body.Engine)
+		}
+		if len(injectedMCP) > 0 {
+			if task.Context == nil {
+				task.Context = map[string]any{}
+			}
+			if _, exists := task.Context["mcp_servers"]; !exists {
+				task.Context["mcp_servers"] = injectedMCP
+			}
 		}
 		if sched == nil {
 			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"scheduler not configured"}`)
@@ -300,13 +353,88 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 	})
 
 	// GET /api/v1/runs — list every run the gateway knows about, newest first.
-	// Used by the admin console Runs screen. Fields returned match the SPA's
-	// RunSummary type: id, workspace_id, status (mapped to the SPA enum),
-	// lane, prompt_preview, created_at. The NATS consumer keeps the
-	// RunStore current as run events arrive, so this endpoint reflects the
-	// latest state of every run the gateway has dispatched or observed.
+	// Used by the admin console Runs screen. Supports optional ?limit=&offset=
+	// or ?cursor= pagination (F17-Δ10 #75) while preserving default full list.
 	api.Get("/runs", func(c fiber.Ctx) error {
-		return c.JSON(fiber.Map{"items": listRunSummaries(runs, approvalDeps)})
+		limitRaw := strings.TrimSpace(c.Query("limit"))
+		offsetRaw := strings.TrimSpace(c.Query("offset"))
+		cursorRaw := strings.TrimSpace(c.Query("cursor"))
+		if limitRaw == "" && offsetRaw == "" && cursorRaw == "" {
+			return c.JSON(fiber.Map{"items": listRunSummaries(c, runs, approvalDeps)})
+		}
+		store := runs
+		if approvalDeps != nil && approvalDeps.RunStore != nil {
+			store = approvalDeps.RunStore
+		}
+		var all []cluster.RunRecord
+		if store != nil {
+			all, _ = store.ListAll()
+			all = accessibleRuns(c, all)
+		}
+		offset := 0
+		if offsetRaw != "" {
+			offset, _ = strconv.Atoi(offsetRaw)
+		} else if cursorRaw != "" {
+			offset, _ = strconv.Atoi(cursorRaw)
+		}
+		limit, _ := strconv.Atoi(limitRaw)
+		page := cluster.PageRunRecords(all, offset, limit)
+		items := make([]fiber.Map, 0, len(page.Items))
+		for _, rec := range page.Items {
+			items = append(items, runSummaryMap(rec))
+		}
+		resp := fiber.Map{
+			"items":  items,
+			"total":  page.Total,
+			"offset": page.Offset,
+			"limit":  page.Limit,
+		}
+		if page.Offset+len(page.Items) < page.Total {
+			resp["next_cursor"] = strconv.Itoa(page.Offset + len(page.Items))
+		}
+		return c.JSON(resp)
+	})
+
+	// GET /api/v1/runs/search — bounded keyword search over runs (F17-Δ10 #74).
+	// Registered BEFORE /runs/:id so "search" is never shadowed by :id.
+	api.Get("/runs/search", func(c fiber.Ctx) error {
+		q := strings.TrimSpace(c.Query("q"))
+		limit, _ := strconv.Atoi(c.Query("limit", "20"))
+		offset, _ := strconv.Atoi(c.Query("offset", "0"))
+		if offset < 0 {
+			offset = 0
+		}
+		store := runs
+		if approvalDeps != nil && approvalDeps.RunStore != nil {
+			store = approvalDeps.RunStore
+		}
+		var all []cluster.RunRecord
+		if store != nil {
+			all, _ = store.ListAll()
+			all = accessibleRuns(c, all)
+		}
+		docs := make([]knowledge.SessionDoc, 0, len(all))
+		byID := make(map[string]cluster.RunRecord, len(all))
+		for _, rec := range all {
+			byID[rec.RunID] = rec
+			docs = append(docs, knowledge.SessionDoc{
+				SessionID: rec.RunID,
+				Title:     rec.RunID + " " + rec.WorkspaceID + " " + rec.Lane + " " + rec.Status,
+				Body:      rec.PromptPreview,
+			})
+		}
+		hits := knowledge.SearchSessionDocs(docs, q, offset, limit)
+		items := make([]fiber.Map, 0, len(hits))
+		for _, h := range hits {
+			if rec, ok := byID[h.SessionID]; ok {
+				items = append(items, runSummaryMap(rec))
+			}
+		}
+		return c.JSON(fiber.Map{
+			"items": items,
+			"query": q,
+			"total": len(hits),
+		})
 	})
 
 	api.Get("/audit", authz.RequireAdminFlag, func(c fiber.Ctx) error {
@@ -329,6 +457,9 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		}
 		if store != nil {
 			if rec, ok := store.Record(runID); ok {
+				if !canAccessWorkspace(c, rec.WorkspaceID) {
+					return c.JSON(resp) // same answer as an unknown run
+				}
 				resp["status"] = rec.Status
 				if rec.WorkspaceID != "" {
 					resp["workspace_id"] = rec.WorkspaceID
@@ -366,9 +497,77 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		return c.Status(fiber.StatusNotImplemented).SendString(`{"error":"interrupt not yet implemented"}`)
 	})
 
+	// POST /api/v1/runs/:id/cancel — stop a single live run via F7 NATS cancel channel.
+	api.Post("/runs/:id/cancel", func(c fiber.Ctx) error {
+		runID := strings.TrimSpace(c.Params("id"))
+		store := runs
+		if approvalDeps != nil && approvalDeps.RunStore != nil {
+			store = approvalDeps.RunStore
+		}
+		if store == nil {
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "run store not configured"})
+		}
+		rec, ok := store.Record(runID)
+		if !ok {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown run " + runID})
+		}
+		principal, _ := auth.PrincipalFrom(c)
+		if !canAccessWorkspace(c, rec.WorkspaceID) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown run " + runID})
+		}
+		if cluster.Terminal(rec.Status) {
+			return c.JSON(fiber.Map{
+				"run_id":           runID,
+				"status":           runStatusToSPA(rec.Status),
+				"cancelled":        false,
+				"already_terminal": true,
+				"cancelled_by":     principal.ID,
+			})
+		}
+		if err := EmitRunCancel(c.Context(), rec.WorkspaceID, runID); err != nil {
+			// The agent was not told to stop, so do not claim that it was.
+			log.Printf("router: run.cancel for %s failed: %v", runID, err)
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "cancel_not_delivered", "run_id": runID})
+		}
+		store.SetRecord(cluster.RunRecord{
+			RunID:       runID,
+			TaskID:      rec.TaskID,
+			WorkspaceID: rec.WorkspaceID,
+			Status:      cluster.RunCancelled,
+		})
+		if RunCancelledHook != nil {
+			RunCancelledHook(c.Context(), runID, principal.ID)
+		}
+		if ledger != nil {
+			_, _ = ledger.Append(c.Context(), audit.Event{
+				OccurredAt:  time.Now().UTC(),
+				WorkspaceID: rec.WorkspaceID,
+				TaskID:      rec.TaskID,
+				RunID:       runID,
+				PrincipalID: principal.ID,
+				Action:      "run.cancel",
+				Outcome:     "ok",
+			})
+		}
+		return c.JSON(fiber.Map{
+			"run_id":           runID,
+			"status":           "CANCELLED",
+			"cancelled":        true,
+			"already_terminal": false,
+			"cancelled_by":     principal.ID,
+		})
+	})
+
 	// GET /api/v1/runs/:id/events — SSE stream
 	api.Get("/runs/:id/events", func(c fiber.Ctx) error {
 		runID := c.Params("id")
+		store := runs
+		if approvalDeps != nil && approvalDeps.RunStore != nil {
+			store = approvalDeps.RunStore
+		}
+		if !canAccessRun(c, store, runID) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown run " + runID})
+		}
 		lastEventID := c.Get("Last-Event-ID")
 		h := stream.NewHandler(hub)
 		// Bridge fiber.Ctx to net/http via adaptor.HTTPHandler so we can
@@ -407,20 +606,18 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + taskID})
 		}
 
-		// Every run of a task shares a workspace, so authorisation is a single
-		// check. A caller who cannot see that workspace must not learn the task
-		// exists, so this is a 404 rather than a 403.
+		// A caller who cannot see the task's workspace must not learn the task
+		// exists, so this is a 404 rather than a 403. A task with a ceiling but
+		// no runs has no known workspace: admins only.
+		principal, _ := auth.PrincipalFrom(c)
+		if !canAccessRuns(c, records) || (len(records) == 0 && !authz.HasAdminFlag(principal)) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + taskID})
+		}
 		ws := ""
 		for _, r := range records {
 			if r.WorkspaceID != "" {
 				ws = r.WorkspaceID
 				break
-			}
-		}
-		if ws != "" {
-			principal, _ := auth.PrincipalFrom(c)
-			if !principal.HasWorkspaceAccess(ws) {
-				return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + taskID})
 			}
 		}
 
@@ -481,20 +678,22 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 			}
 		}
 		principal, _ := auth.PrincipalFrom(c)
-		if ws != "" && !principal.HasWorkspaceAccess(ws) {
+		if !canAccessRuns(c, records) {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown task " + taskID})
 		}
 
 		// Only live runs are cancelled and counted. A run that already
 		// completed is not "killed" by a later cancel, and re-publishing a
 		// cancel for it would be noise on the wire.
-		killed := 0
+		killed, undelivered := 0, 0
 		for _, r := range records {
 			if cluster.Terminal(r.Status) {
 				continue
 			}
 			if err := EmitRunCancel(c.Context(), ws, r.RunID); err != nil {
 				log.Printf("router: task %s run.cancel for %s failed: %v", taskID, r.RunID, err)
+				undelivered++
+				continue
 			}
 			runs.SetRecord(cluster.RunRecord{RunID: r.RunID, Status: cluster.RunCancelled})
 			killed++
@@ -502,8 +701,13 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		if err := EmitTaskCancelled(c.Context(), ws, taskID, principal.ID, killed); err != nil {
 			log.Printf("router: task %s cancelled event failed: %v", taskID, err)
 		}
-		return c.JSON(fiber.Map{
+		status := fiber.StatusOK
+		if undelivered > 0 {
+			status = fiber.StatusServiceUnavailable
+		}
+		return c.Status(status).JSON(fiber.Map{
 			"task_id":      taskID,
+			"runs_failed":  undelivered,
 			"cancelled_by": principal.ID,
 			"runs_killed":  killed,
 			"runs_total":   len(records),
@@ -516,13 +720,6 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		RegisterApprovalRoutesWithDeps(api, approvalDeps.Store, approvalDeps.Idem, approvalDeps.Notifier, approvalDeps.Routing, ledger)
 	}
 
-	// F5: webhook receiver (POST /api/v1/webhooks/approvals) for external
-	// deciders — HMAC verify + Idempotency-Key cache + dispatch to the
-	// approval state machine. Nil-tolerant.
-	if approvalDeps != nil && approvalDeps.WebhookVerifier != nil {
-		approval.RegisterWebhookReceiver(app, approvalDeps.WebhookVerifier, approvalDeps.Idem, ledger, approvalDeps.WebhookDispatch)
-	}
-
 	// F5b: Admin Console SPA. The P0-C2 fix changed the auth gate
 	// to require a verified principal (HMAC + agent.admin.console
 	// claim). The P2-F5b fix splits the gate so the SPA entry point
@@ -532,7 +729,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 	// or SSO gateway per the existing F4 design D3.
 	apiV1 := app.Group("/admin/api", auth.RequireBearerHandler(idp), authz.RequireAdminFlag)
 	apiV1.Get("/runs", func(c fiber.Ctx) error {
-		return c.JSON(fiber.Map{"items": listRunSummaries(runs, approvalDeps)})
+		return c.JSON(fiber.Map{"items": listRunSummaries(c, runs, approvalDeps)})
 	})
 	apiV1.Get("/principals", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": []any{}}) })
 	apiV1.Post("/principals/:id/suspend", func(c fiber.Ctx) error { return c.Status(fiber.StatusNoContent).SendString("") })
@@ -545,7 +742,22 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 	console.Mount(app, "/admin")
 }
 
-func listRunSummaries(runs cluster.RunStore, approvalDeps *ApprovalDeps) []fiber.Map {
+func runSummaryMap(rec cluster.RunRecord) fiber.Map {
+	ts := rec.UpdatedAt
+	if ts.IsZero() {
+		ts = rec.CreatedAt
+	}
+	return fiber.Map{
+		"id":             rec.RunID,
+		"workspace_id":   rec.WorkspaceID,
+		"status":         runStatusToSPA(rec.Status),
+		"lane":           rec.Lane,
+		"prompt_preview": rec.PromptPreview,
+		"created_at":     ts.UTC().Format(time.RFC3339Nano),
+	}
+}
+
+func listRunSummaries(c fiber.Ctx, runs cluster.RunStore, approvalDeps *ApprovalDeps) []fiber.Map {
 	items := []fiber.Map{}
 	store := runs
 	if approvalDeps != nil && approvalDeps.RunStore != nil {
@@ -555,15 +767,8 @@ func listRunSummaries(runs cluster.RunStore, approvalDeps *ApprovalDeps) []fiber
 		return items
 	}
 	if recs, err := store.ListAll(); err == nil {
-		for _, rec := range recs {
-			items = append(items, fiber.Map{
-				"id":             rec.RunID,
-				"workspace_id":   rec.WorkspaceID,
-				"status":         runStatusToSPA(rec.Status),
-				"lane":           rec.Lane,
-				"prompt_preview": rec.PromptPreview,
-				"created_at":     rec.UpdatedAt.UTC().Format(time.RFC3339Nano),
-			})
+		for _, rec := range accessibleRuns(c, recs) {
+			items = append(items, runSummaryMap(rec))
 		}
 	}
 	return items
@@ -669,8 +874,6 @@ type ApprovalDeps struct {
 	// Webhook receiver: when configured, also mounts
 	// POST /api/v1/webhooks/approvals. Verifier required; Dispatch/Idem
 	// optional.
-	WebhookVerifier *approval.WebhookVerifier
-	WebhookDispatch func(ctx context.Context, body []byte) error
 
 	// Codegraph (F12 D2): optional codebase-graph provider. When set, the
 	// Step-0 grounding block appends a "Sources:" section with precise

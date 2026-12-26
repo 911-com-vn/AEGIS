@@ -17,14 +17,16 @@
 //
 // CLI flags: --node-id, --gateway-url, --workspace-mount, --nats-url.
 
+import { redactNatsUrl } from './nats_url.mjs';
 import minimist from 'minimist';
-import { createTunnel } from './tunnel.mjs';
+import { createTunnel, takeNodeToken } from './tunnel.mjs';
 import { createNatsClient } from './nats_client.mjs';
 import { createEventBuffer } from './event_buffer.mjs';
 import { runCodingAgent } from './executors/coding_agent.mjs';
 import { runDeepSeek } from './executors/deepseek.mjs';
 import { runMockEngine } from './executors/mock_engine.mjs';
-import { runACPAgent, checkACPAgent, resolveACPPreset, buildOpenCodeConfigEnv } from './executors/acp.mjs';
+import { runACPAgent, checkACPAgentCached, createNatsPermissionRequester, resolveACPPreset, buildOpenCodeConfigEnv } from './executors/acp.mjs';
+import { createSubagentTracker, shouldDeferDoneForSubagent } from './executors/subagent_tracker.mjs';
 import { scrubAgyEnvironment } from './agy_env_sanitizer.mjs';
 import { createRunTemp, defaultTempRoot, sweepProviderTemp } from './provider_temp.mjs';
 import { classifyProviderError } from './diagnostics.mjs';
@@ -45,10 +47,21 @@ import { measureDirBytes } from './disk_analysis.mjs';
 import { reconcileSwarmChildren } from './swarm_kill.mjs';
 import { createBackpressureQueue } from './stream_backpressure.mjs';
 import { createRuntimeCircuitBreaker, windowsJobObjectConfig } from './arch_p0_wave_k.mjs';
-import { checkEarlySafety, checkListenerBudget } from './arch_p1_wave_m.mjs';
+import { checkEarlySafety, checkListenerBudget, mergeLivePolicyFlags, sanitizeSubagentId, selectPrunableVersions } from './arch_p1_wave_m.mjs';
 import { formatDaemonProcessTitle } from './arch_p2_wave_n.mjs';
 import { detectSystemCaBundle, createBusyDbThrottle, createPhysicalExitTracker, shouldIgnoreWatchPath } from './concurrency_wave_h.mjs';
-import { shouldEnableCompileCache } from './system_wave_j.mjs';
+import { shouldEnableCompileCache, timelineLanePriority } from './system_wave_j.mjs';
+import { buildStallStackReport } from './stall_stack.mjs';
+import { shouldIdleRestart } from './idle_restart.mjs';
+import { checkCliUpdateAvailable } from './cli_update_check.mjs';
+import { createCoalescedPass } from './coalesced_passes.mjs';
+import { buildHandoffPacket } from './handoff.mjs';
+import { appendWorkStep } from './work_steps.mjs';
+import { shouldPrepareCompaction, createCacheExpiryCompactor } from './compaction.mjs';
+import { resolveCompactWindow } from './compaction_prefs.mjs';
+import { writeAtomicJson } from './atomic_json.mjs';
+import { isPathInsideWorkspace } from './workspace_sandbox_guard.mjs';
+import { runToolHookFailOpen } from './interceptors/tool_hook_gate.mjs';
 import {
   buildAgentRunArgs,
   buildSandboxExecArgs,
@@ -58,22 +71,28 @@ import {
   resolveContainerEnv,
   parseRunnerLabels,
   spawnContainer,
+  stopContainer,
   warmPoolSize,
 } from './container.mjs';
 import { streamWrapperEvents, watchChild, parseClaudeStreamLine } from './interceptors/wrapper.mjs';
-import { runWithRecovery, retryPolicyFromEnv } from './run_recovery.mjs';
-import { syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
+import { createRunCancelRegistry } from './run_cancel.mjs';
+import { createLoopGuard, killProcessGroup } from './executors/acp_flavors.mjs';
+import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './run_recovery.mjs';
+import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
+import { syncCodexStaging } from './codex_staging.mjs';
+import { formatAcpMcpServers } from './mcp_adapter.mjs';
+import { prepareWorkspace } from './executors/workitem_workspace.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
-import { pickEngineEnv } from './env_allowlist.mjs';
+import { buildSafeChildEnv, pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
-import { preflightDispatch } from './preflight.mjs';
-import { hasAuthProbe, probeAuthStatus } from './auth_probe.mjs';
+import { preflightDispatch, probeRepoToolRequirements } from './preflight.mjs';
+import { hasAuthProbe, loadAuthCredentialEnvelope, probeAuthStatus } from './auth_probe.mjs';
 import { buildSelfImprovePrompt } from './executors/self_improve.mjs';
-import { handleHookEventLine, startHookEventTail } from './hook_events.mjs';
+import { appendHookSpool, flushHookSpool, handleHookEventLine, startHookEventTail } from './hook_events.mjs';
 import { policyForProfile, resolveEnginePolicy } from './tool_policy.mjs';
 import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.mjs';
 import { parseStandbyPayload, shouldSpawn, standbySubject } from './standby_gate.mjs';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -110,13 +129,16 @@ function makeUlid() {
 // engine's authEnv in engine_matrix.mjs, so the credential set is declared once
 // and auditable (arch §11.2.2).
 
+// Taken at startup, before anything can spawn a child process.
+const nodeToken = takeNodeToken();
+
 const argv = minimist(process.argv.slice(2), {
   string: ['gateway-url', 'node-id', 'workspace-mount', 'nats-url'],
   boolean: ['help'],
   alias: { h: 'help', u: 'gateway-url', n: 'node-id' },
   default: {
     'node-id': 'node_local_01',
-    'gateway-url': 'ws://localhost:8443/aegis/v1/tunnel',
+    'gateway-url': process.env.AEGIS_GATEWAY_WSS_URL || 'ws://localhost:8443/aegis/v1/tunnel',
     // The workspace source must be a directory that actually exists. The old
     // hard-coded /var/data/workspaces does not exist on macOS, so Docker
     // created an empty root-owned dir and every agent ran with an empty
@@ -126,7 +148,7 @@ const argv = minimist(process.argv.slice(2), {
     'workspace-mount': process.env.AEGIS_WORKSPACE_SRC
       ? `${process.env.AEGIS_WORKSPACE_SRC}:/app/workspaces`
       : `${process.cwd()}:/app/workspaces`,
-    'nats-url': 'nats://localhost:4222',
+    'nats-url': process.env.AEGIS_NATS_URL || 'nats://localhost:4222',
   },
 });
 
@@ -148,7 +170,7 @@ console.log(`aegis-node starting
   node-id:        ${argv['node-id']}
   gateway-url:    ${argv['gateway-url']}
   workspace-mount: ${argv['workspace-mount']}
-  nats-url:       ${argv['nats-url']}`);
+  nats-url:       ${redactNatsUrl(argv['nats-url'])}`);
 
 // F17 §8.1 / W13: node runner labels (advertised over the tunnel so the
 // gateway's PickNodeFor can match runnerLabels + isolation:*) and the optional
@@ -209,6 +231,7 @@ let tunnel;
 let nats;
 let active = true;
 const activeAcpRuns = new Map();
+const runCancels = createRunCancelRegistry({ log: (m) => console.warn(m) });
 const initPromise = (async () => {
   const removedTmp = sweepProviderTemp(defaultTempRoot());
   if (removedTmp.length > 0) {
@@ -245,8 +268,58 @@ const initPromise = (async () => {
   const busyThrottle = createBusyDbThrottle();
   const exitTracker = createPhysicalExitTracker();
   const jobPolicy = windowsJobObjectConfig();
+  const sessionsRoot = process.env.AEGIS_AGENT_SESSIONS || tmpdir();
+  const spoolPath = join(sessionsRoot, `hook-spool-${argv['node-id']}.ndjson`);
+  const workspaceRoot = process.env.AEGIS_WORKSPACE_SRC || process.cwd();
+  let activeRunsCount = 0;
+  let lastRunEndedAt = Date.now();
+  let livePolicyFlags = {};
+
   try { process.title = formatDaemonProcessTitle(argv['node-id']); } catch {}
-  daemonLog.write(`[${new Date().toISOString()}] startup node=${argv['node-id']} workspace=${wsInfo.kind} sessionsBytes=${sessionsBytes} breakerOpen=${runtimeBreaker.isOpen()} bpItems=${eventBackpressure.size?.() ?? 0} safety=${safety.ok} listeners=${listenerCheck.count}/${listenerCheck.budget} compileCache=${shouldEnableCompileCache()} ca=${caBundle ? 'set' : 'default'} jobKill=${jobPolicy.killOnJobClose} ignoreNm=${shouldIgnoreWatchPath('node_modules/a.js')} busyReady=${typeof busyThrottle === 'function'} exitReady=${typeof exitTracker.canCleanWorkspace === 'function'}`);
+  daemonLog.write(`[${new Date().toISOString()}] startup node=${argv['node-id']} workspace=${wsInfo.kind} sessionsBytes=${sessionsBytes} breakerOpen=${runtimeBreaker.isOpen()} bpItems=${eventBackpressure.stats().buffered} safety=${safety.ok} listeners=${listenerCheck.count}/${listenerCheck.budget} compileCache=${shouldEnableCompileCache()} ca=${caBundle ? 'set' : 'default'} jobKill=${jobPolicy.killOnJobClose} ignoreNm=${shouldIgnoreWatchPath('node_modules/a.js')} busyReady=${typeof busyThrottle === 'function'} exitReady=${typeof exitTracker.canCleanWorkspace === 'function'}`);
+
+  // #306/#309/#163: record non-blocking bootstrap/CLI marker atomically.
+  try {
+    const markerPath = join(sessionsRoot, `bootstrap-marker-${argv['node-id']}.json`);
+    const firstRun = !existsSync(markerPath);
+    writeAtomicJson(markerPath, {
+      node_id: argv['node-id'],
+      first_run: firstRun,
+      engine: process.env.AEGIS_ENGINE || 'claude',
+      seen_at: new Date().toISOString(),
+    }, { mode: 0o600 });
+  } catch (err) {
+    daemonLog.write(`[${new Date().toISOString()}] bootstrap_marker_warn=${err?.message ?? err}`);
+  }
+
+  // Δ5 #16 / #42: check credential envelope + keyring/DPAPI posture without failing open/closed on absent file.
+  const credStatus = loadAuthCredentialEnvelope(process.env);
+  if (credStatus.keyring && !credStatus.keyring.ok) {
+    console.warn(`aegis-node: ${credStatus.keyring.warning}`);
+  }
+  if (credStatus.dpapi && !credStatus.dpapi.ok) {
+    console.warn(`aegis-node: ${credStatus.dpapi.error}`);
+  }
+
+  // #305: prune stale versioned runtime directories when AEGIS_RUNTIME_VERSIONS_DIR is configured.
+  if (process.env.AEGIS_RUNTIME_VERSIONS_DIR && existsSync(process.env.AEGIS_RUNTIME_VERSIONS_DIR)) {
+    try {
+      const dirs = readdirSync(process.env.AEGIS_RUNTIME_VERSIONS_DIR).sort();
+      const activeSet = new Set(process.env.AEGIS_ACTIVE_RUNTIME_VERSION ? [process.env.AEGIS_ACTIVE_RUNTIME_VERSION] : []);
+      for (const oldVer of selectPrunableVersions(dirs, activeSet, 2)) {
+        rmSync(join(process.env.AEGIS_RUNTIME_VERSIONS_DIR, oldVer), { recursive: true, force: true });
+      }
+    } catch { /* best effort */ }
+  }
+
+  // #81: non-blocking workspace repo tool requirements check.
+  void probeRepoToolRequirements({ workspaceDir: workspaceRoot })
+    .then((repoRes) => {
+      if (repoRes.missing.length > 0) {
+        daemonLog.write(`[${new Date().toISOString()}] repo_tools_missing=${repoRes.missing.join(',')}`);
+      }
+    })
+    .catch(() => {});
   const asyncIoProbe = createDaemonAsyncIoProbe({
     targetPath: process.execPath,
     deadlineMs: 5_000,
@@ -292,11 +365,32 @@ const initPromise = (async () => {
   const lagTimer = setInterval(() => {
     const s = lagProbe.sample(5000);
     if (s.stalled) {
+      const stallReport = buildStallStackReport({ lagMs: s.lagMs });
       breadcrumbs.add('lag', `event-loop lag ${s.lagMs}ms`);
+      daemonLog.write(`[${stallReport.ts}] stall lagMs=${stallReport.lagMs} frames=${JSON.stringify(stallReport.frames.slice(0, 5))}`);
       console.warn(`aegis-node: event-loop lag ${s.lagMs}ms (stalls=${s.stallCount})`);
     }
   }, 5000);
   if (typeof lagTimer.unref === 'function') lagTimer.unref();
+
+  const maxIdleRssMb = Number(process.env.AEGIS_IDLE_RESTART_MAX_RSS_MB || 0);
+  if (Number.isFinite(maxIdleRssMb) && maxIdleRssMb > 0) {
+    const idleRestartTimer = setInterval(() => {
+      const rssBytes = process.memoryUsage().rss;
+      if (shouldIdleRestart({
+        activeRuns: activeRunsCount + activeAcpRuns.size,
+        idleMs: Date.now() - lastRunEndedAt,
+        rssBytes,
+        maxRssBytes: maxIdleRssMb * 1024 * 1024,
+      })) {
+        daemonLog.write(`[${new Date().toISOString()}] idle_restart rss=${rssBytes}`);
+        cleanupLock();
+        process.exit(0);
+      }
+    }, 60_000);
+    if (typeof idleRestartTimer.unref === 'function') idleRestartTimer.unref();
+    ownedResources.register('idle-restart-timer', () => clearInterval(idleRestartTimer));
+  }
   process.on('uncaughtException', (err) => {
     breadcrumbs.add('crash', err?.message ?? String(err));
     console.error('aegis-node: uncaughtException breadcrumbs:', JSON.stringify(breadcrumbs.snapshot()));
@@ -312,12 +406,37 @@ const initPromise = (async () => {
     : [];
   const initialDefaultModel = process.env.AEGIS_ACP_MODEL || process.env.AEGIS_MODEL || (defaultNodeEngine === 'claude' ? 'sonnet' : '');
 
+  let pendingIdentityPatch = null;
+  const identityPass = createCoalescedPass(async () => {
+    if (pendingIdentityPatch && tunnel?.updateIdentity) {
+      const patch = pendingIdentityPatch;
+      pendingIdentityPatch = null;
+      tunnel.updateIdentity(patch);
+    }
+  });
+  const cacheCompactor = createCacheExpiryCompactor({
+    usedTokens: () => 0,
+    onCompact: (sessionId) => {
+      daemonLog.write(`[${new Date().toISOString()}] cache_expiry_compaction session=${sessionId}`);
+    },
+  });
+  ownedResources.register('cache-compactor', () => cacheCompactor.dispose());
+
   tunnel = createTunnel({
     url: argv['gateway-url'],
     nodeId: argv['node-id'],
+    nodeToken,
     labels: runnerLabels,
     models: initialModels,
     defaultModel: initialDefaultModel,
+    getMachineMetrics: () => {
+      const m = sampleMachineMetrics();
+      return {
+        cpu_pct: m.load1m,
+        ram_used_pct: m.ramUsedPct,
+        disk_free_bytes: m.freeBytes,
+      };
+    },
     onEvent: (e) => {
       if (e.kind === 'error') {
         console.warn('aegis-node: tunnel:', e.error);
@@ -327,13 +446,23 @@ const initPromise = (async () => {
     },
     onEnvelope: (envelope) => {
       const tagged = attachTransportMarker(envelope, 'ws');
+      eventBackpressure.push(JSON.stringify(tagged));
+      void ackBatcher.ack({ subject: tagged.subject, event_id: tagged.event_id });
       // Persist to local ring buffer FIRST (offline survival, §11.1.4).
-      buffer.publish(tagged);
+      Promise.resolve(buffer).then((b) => b?.append?.(tagged)).catch(() => {});
       // Forward to NATS for the rest of the cluster.
-      if (nats?.publish) {
-        nats.publish(tagged.subject, tagged).catch((err) => {
-          console.warn('aegis-node: nats publish failed:', err.message);
-        });
+      for (const raw of eventBackpressure.drain()) {
+        try {
+          const item = JSON.parse(raw);
+          if (nats?.publish) {
+            nats.publish(item.subject, JSON.stringify(item)).catch((err) => {
+              appendHookSpool(spoolPath, item);
+              console.warn('aegis-node: nats publish failed:', err.message);
+            });
+          } else {
+            appendHookSpool(spoolPath, item);
+          }
+        } catch { /* ignore */ }
       }
     },
   });
@@ -353,7 +482,7 @@ const initPromise = (async () => {
       ? scrubAgyEnvironment(rawProbeEnv, { inherited: process.env }).env
       : rawProbeEnv;
     const probeDir = mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'aegis-acp-probe-'));
-    checkACPAgent({ command: probeCmd, args: probeArgs, env: probeEnv, cwd: probeDir, listModels: true, timeoutMs: 20_000 })
+    checkACPAgentCached({ command: probeCmd, args: probeArgs, env: probeEnv, cwd: probeDir, listModels: true, timeoutMs: 20_000 })
       .then((res) => {
         if (res.ok && res.agentInfo?.version) {
           const ver = res.agentInfo.version;
@@ -365,11 +494,19 @@ const initPromise = (async () => {
           if (!min.ok && min.minimum) {
             console.warn(`aegis-node: ${eng} version ${ver} below minimum ${min.minimum}`);
           }
+          const latest = process.env.AEGIS_LATEST_CLI_VERSION;
+          if (latest) {
+            const upd = checkCliUpdateAvailable({ engine: eng, currentVersion: ver, latestVersion: latest });
+            if (upd.updateAvailable) {
+              console.log(`aegis-node: CLI update available for ${eng}: ${ver} -> ${latest}`);
+            }
+          }
         }
         if (res.ok && Array.isArray(res.models) && res.models.length > 0) {
           const def = process.env.AEGIS_ACP_MODEL || res.defaultModel || '';
           console.log(`aegis-node: discovered ${res.models.length} ACP model(s) from ${probeCmd} (default=${def || '—'})`);
-          tunnel.updateIdentity({ models: res.models, defaultModel: def });
+          pendingIdentityPatch = { models: res.models, defaultModel: def };
+          void identityPass.trigger();
         } else if (res.ok) {
           console.warn(`aegis-node: ACP probe succeeded for ${probeCmd} but returned 0 models`);
         } else {
@@ -425,22 +562,36 @@ const initPromise = (async () => {
         await child.steer(String(msg.text ?? ''));
         console.log(`aegis-node: steered active ACP run ${msg.run_id}`);
       },
+      onCancel: (runId) => {
+        const outcome = runCancels.cancel(runId);
+        if (outcome === 'stopping') console.log(`aegis-node: cancelling run ${runId}`);
+      },
       onMessage: async (subject, payload) => {
         // Subject MUST be aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch
         // (F1 D1 schema: aegis.v1.<ws>.<domain>.<node_id>.<run_id>.<type>).
         const match = /^aegis\.v1\.[a-z0-9_-]+\.run\.([a-zA-Z0-9_-]+)\.[a-zA-Z0-9_-]+\.dispatch$/.exec(subject);
         if (!match) return;
         if (match[1] !== argv['node-id']) return;
+        if (!lifecycle.canAccept()) {
+          console.warn('aegis-node: dropping dispatch (draining/stopped) subject=' + subject);
+          return;
+        }
         if (!shouldSpawn(active)) {
           console.warn('aegis-node: dropping dispatch (standby) subject=' + subject);
           return;
         }
         const d = JSON.parse(payload.toString());
         const { workspace_id, run_id } = d;
+        const runCancel = runCancels.begin(run_id);
+        if (d.context?.policy_flags && typeof d.context.policy_flags === 'object') {
+          livePolicyFlags = mergeLivePolicyFlags(livePolicyFlags, d.context.policy_flags);
+        }
         // F20 self-improvement runs: render the follow-up prompt from claimed
         // failures + guidance (data only, escaped). No apply/merge path exists.
         const contextKind = d.context?.kind || '';
-        const prompt = contextKind === 'self_improvement'
+        // The gateway sends the rendered prompt, evidence included; rebuild it
+        // only for a dispatch that carries the parts instead.
+        const basePrompt = contextKind === 'self_improvement' && !d.prompt
           ? buildSelfImprovePrompt({
               failures: d.context.failures || [],
               guidance: d.context.guidance || '',
@@ -448,9 +599,29 @@ const initPromise = (async () => {
               proposalID: d.context.proposal_id || '',
             })
           : d.prompt || '';
+        const engine = d.engine || process.env.AEGIS_ENGINE || 'claude';
+        let prompt = basePrompt;
+        if (Array.isArray(d.context?.previous_messages) && d.context.previous_messages.length > 0) {
+          const handoff = buildHandoffPacket({
+            fromEngine: d.context?.from_engine,
+            toEngine: engine,
+            sessionId: d.session_id,
+            messages: d.context.previous_messages,
+            workSteps: d.context?.work_steps,
+            instructions: d.context?.handoff_instructions,
+            references: d.context?.references,
+          });
+          if (handoff.text) prompt = `${handoff.text}\n\n${basePrompt}`;
+        } else if (typeof d.context?.handoff === 'string' && d.context.handoff.trim()) {
+          const handoff = buildHandoffPacket({
+            toEngine: engine,
+            sessionId: d.session_id,
+            instructions: d.context.handoff,
+          });
+          if (handoff.text) prompt = `${handoff.text}\n\n${basePrompt}`;
+        }
         const taskId = d.task_id || ('tsk_' + makeUlid());
         const tenantId = d.tenant_id || 'tnt_default';
-        const engine = d.engine || process.env.AEGIS_ENGINE || 'claude';
         const nodeId = argv['node-id'];
         // F17 §8.1: per-run selectors + W13-W14 runtime controls. Read only
         // from the dispatch payload — process.env is NEVER mutated, because
@@ -492,17 +663,35 @@ const initPromise = (async () => {
           collectSecrets({ ...process.env, ...pickEngineEnv(engine), AEGIS_WORKLOAD_TOKEN: workloadToken }),
         );
         let seq = 0;
-        const emitEnv = (type, extra = {}) => {
+        const subagentTracker = createSubagentTracker(run_id);
+        let compactionNotified = false;
+        let ended = false;
+        const emitEnv = (rawType, extra = {}) => {
+          let type = rawType;
+          if (type === 'completed' || type === 'failed' || type === 'cancelled') {
+            // Engines report a stopped process as an exit or an error. This is
+            // the one place every engine passes through, so the outcome of a
+            // cancelled run is decided here and emitted once.
+            if (runCancel.cancelled) {
+              if (ended) return;
+              type = 'cancelled';
+              extra = { ...extra, status: 'CANCELLED' };
+            }
+            ended = true;
+            runCancel.end();
+          }
           seq += 1;
           let payload = type === 'stdout' ? scrubDeep(extra, scrub) : extra;
           if (type === 'failed' && payload?.error && !payload.diagnostic) {
             payload = { ...payload, diagnostic: classifyProviderError(payload.error) };
           }
           const evSubject = `aegis.v1.${workspace_id}.run.${nodeId}.${run_id}.${type}`;
+          const lanePriority = timelineLanePriority(type);
           const envelope = {
             schema_version: '1.0',
             event_id: 'evt_' + makeUlid(),
             seq,
+            lane_priority: lanePriority,
             occurred_at: new Date().toISOString(),
             tenant_id: tenantId,
             workspace_id,
@@ -511,9 +700,51 @@ const initPromise = (async () => {
             type,
             ...payload,
           };
-          nats?.publish(evSubject, JSON.stringify(envelope)).catch((err) => {
-            console.warn('aegis-node: event publish failed:', err?.message ?? err);
-          });
+          eventBackpressure.push(JSON.stringify(envelope));
+          for (const raw of eventBackpressure.drain()) {
+            if (nats?.publish) {
+              nats.publish(evSubject, raw).catch((err) => {
+                appendHookSpool(spoolPath, { subject: evSubject, raw });
+                console.warn('aegis-node: event publish failed:', err?.message ?? err);
+              });
+            } else {
+              appendHookSpool(spoolPath, { subject: evSubject, raw });
+            }
+          }
+        };
+
+        const recordRunStep = (kind, summary, detail) => {
+          if (!d.session_id) return;
+          try {
+            appendWorkStep({
+              baseDir: sessionsRoot,
+              aegisSessionId: d.session_id,
+              engine,
+              turnId: d.turn_id || run_id,
+              kind,
+              summary,
+              detail,
+            });
+          } catch { /* best effort */ }
+        };
+
+        const checkCompactionThreshold = (usage) => {
+          if (!usage || typeof usage !== 'object') return;
+          const usedTokens = Number(usage.inputTokens ?? usage.input_tokens ?? usage.total_tokens ?? 0);
+          if (!Number.isFinite(usedTokens) || usedTokens <= 0) return;
+          const compactAtTokens = resolveCompactWindow(engine, d.context?.compaction_windows);
+          if (!compactionNotified && shouldPrepareCompaction({ usedTokens, compactAtTokens })) {
+            compactionNotified = true;
+            emitEnv('run.note', {
+              kind: 'compaction_recommended',
+              detail: `context usage ${usedTokens}/${compactAtTokens} tokens (>=65%); pre-compaction recommended`,
+              used_tokens: usedTokens,
+              compact_at_tokens: compactAtTokens,
+            });
+          }
+          if (d.session_id && Number(d.context?.cache_ttl_ms) > 0) {
+            cacheCompactor.idle(d.session_id, Number(d.context.cache_ttl_ms));
+          }
         };
 
         // agy + engines not in the Linux image (MacOS binary) -> host CLI;
@@ -527,11 +758,50 @@ const initPromise = (async () => {
             const evType = typeof ev?.type === 'string' && ev.type.startsWith('run.')
               ? ev.type
               : 'stdout';
+            if (ev?.kind === 'subagent_update') {
+              const sid = sanitizeSubagentId(ev.session_id || ev.detail || 'child');
+              if (ev.status === 'completed' || ev.status === 'failed') subagentTracker.finishBackground(sid);
+              else subagentTracker.startBackground(sid);
+            }
+            if (ev?.usage) {
+              subagentTracker.recordUsage(ev.session_id || 'main', ev.usage);
+              checkCompactionThreshold(ev.usage);
+            }
+            if (evType === 'run.tool.invoked') {
+              recordRunStep('tool_use', ev.tool_name || ev.tool || 'tool', ev.command || ev.args_digest);
+            }
             emitEnv(evType, ev);
           } else if (kind === 'eof') {
-            emitEnv('completed', { status: 'COMPLETED', exit_code: e.code ?? 0 });
-            console.log(`aegis-node: run ${run_id} completed (engine=${engine}, seq=${seq})`);
+            if (e.usage) {
+              subagentTracker.recordUsage('main', e.usage);
+              checkCompactionThreshold(e.usage);
+            }
+            const defer = shouldDeferDoneForSubagent({
+              engine,
+              activeBackgroundCount: subagentTracker.activeBackgroundIds().length,
+            });
+            const rollup = subagentTracker.rollup();
+            if (defer.defer) {
+              emitEnv('run.note', {
+                kind: 'subagent_rollup',
+                detail: `completed with ${subagentTracker.activeBackgroundIds().length} background subagent(s) tracked`,
+                subagent_rollup: rollup,
+              });
+            }
+            recordRunStep('completed', `exit=${e.code ?? 0}`, JSON.stringify(rollup));
+            runtimeBreaker.recordSuccess();
+            lastRunEndedAt = Date.now();
+            emitEnv('completed', {
+              status: 'COMPLETED',
+              exit_code: e.code ?? 0,
+              ...(e.usage ? { usage: e.usage } : {}),
+              ...(rollup.inputTokens > 0 || rollup.outputTokens > 0 || Object.keys(rollup.bySubagent).length > 0 ? { subagent_rollup: rollup } : {}),
+            });
+            console.log(`aegis-node: run ${run_id} ${runCancel.cancelled ? 'cancelled' : 'completed'} (engine=${engine}, seq=${seq})`);
           } else if (kind === 'failed' || kind === 'error') {
+            recordRunStep('failed', e.error || 'failed');
+            if (kind === 'error' && !runCancel.cancelled) runtimeBreaker.recordFailure();
+            lastRunEndedAt = Date.now();
             emitEnv('failed', { status: 'FAILED', error: e.error || '' });
           }
         };
@@ -541,13 +811,36 @@ const initPromise = (async () => {
         // as the host/API paths do, would report a killed container as success.
         let sawStopTurn = false;
         let sawDelta = false;
+        const runProfile = d.profile || process.env.AEGIS_PROFILE || '';
+        const maxToolCallsRaw = Number(process.env.AEGIS_MAX_TOOL_CALLS);
+        const maxToolCalls = Number.isFinite(maxToolCallsRaw) && maxToolCallsRaw > 0
+          ? maxToolCallsRaw
+          : (runProfile === 'readonly' ? 40 : 0);
+        const containerLoopGuard = createLoopGuard({ maxToolFailures: 5, maxRepeatedSteps: 8, cycleLen: 3 });
+        let containerToolCalls = 0;
+        let loopGuardTripped = false;
         const onAgentStreamEvent = (e) => {
           if (e.kind === 'raw_stdout' && engine === 'claude' && typeof e.line === 'string') {
             const parsed = parseClaudeStreamLine(e.line);
             if (parsed !== null) {
               for (const item of parsed) {
                 if (item.kind === 'tool_use') {
+                  containerToolCalls += 1;
+                  const inputStr = String(item.input ?? '');
                   emitEnv('run.tool.invoked', { engine, tool: item.tool, input: item.input });
+                  if (!loopGuardTripped) {
+                    const lg = containerLoopGuard.recordTool({ key: `${item.tool}:${inputStr.slice(0, 160)}` });
+                    const overBudget = maxToolCalls > 0 && containerToolCalls > maxToolCalls;
+                    if (lg.tripped || overBudget) {
+                      loopGuardTripped = true;
+                      const reason = lg.tripped
+                        ? lg.reason
+                        : `tool call budget exceeded (${containerToolCalls} > ${maxToolCalls})`;
+                      console.warn(`aegis-node: loop guard tripped for ${run_id}: ${reason}`);
+                      emitEnv('run.note', { kind: 'loop_guard', engine, detail: reason, tool_calls: containerToolCalls });
+                      runCancels.cancel(run_id);
+                    }
+                  }
                 } else if (item.kind === 'delta') {
                   sawDelta = true;
                   emitEnv('run.output.delta', { engine, text: item.text });
@@ -591,6 +884,21 @@ const initPromise = (async () => {
         if (!preflight.ok) {
           emitEnv('failed', { status: 'FAILED', error: preflight.error, preflight: preflight.checks });
           console.warn(`aegis-node: ${preflight.error} (run ${run_id})`);
+          return;
+        }
+        const requestedCwd = typeof d.context?.cwd === 'string' && d.context.cwd.trim()
+          ? d.context.cwd.trim()
+          : workspaceRoot;
+        if (!isPathInsideWorkspace(workspaceRoot, requestedCwd)) {
+          const msg = `workspace_sandbox_guard: cwd escapes workspace root: ${requestedCwd}`;
+          emitEnv('failed', { status: 'FAILED', error: msg });
+          console.warn(`aegis-node: ${msg} (run ${run_id})`);
+          return;
+        }
+        if (engine !== 'mock' && !runtimeBreaker.canAttempt()) {
+          const msg = `runtime_circuit_breaker_open: skipping spawn for ${engine} during cooldown`;
+          emitEnv('failed', { status: 'FAILED', error: msg });
+          console.warn(`aegis-node: ${msg} (run ${run_id})`);
           return;
         }
         // F-learnings Task 9: engine auth probe is a HINT, not a gate - an
@@ -663,6 +971,30 @@ const initPromise = (async () => {
           console.warn(`aegis-node: ${msg} (run ${run_id})`);
           return;
         }
+        // A factory run works in its own checkout of the repository.
+        const workspaceSpec = d.context?.workspace;
+        const checkout = engine === 'mock' ? null : await prepareWorkspace({
+          mount: argv['workspace-mount'],
+          spec: workspaceSpec,
+          baseDir: process.env.AEGIS_WORKITEM_DIR,
+        });
+        if (checkout?.error) {
+          emitEnv('failed', { status: 'FAILED', error: checkout.error });
+          console.warn(`aegis-node: ${checkout.error} (run ${run_id})`);
+          return;
+        }
+        if (checkout?.note) emitEnv('run.note', { kind: 'workspace', detail: checkout.note });
+        const setupCommands = checkout?.dir ? (workspaceSpec.setup_commands ?? []) : [];
+        if (setupCommands.length && !runsInContainer(engine)) {
+          emitEnv('run.note', { kind: 'workspace', detail: `setupCommands skipped: engine ${engine} runs on the host` });
+        }
+        const runCwd = checkout?.dir && !d.context?.cwd ? checkout.dir : requestedCwd;
+        // Last point before anything is started for this run.
+        if (runCancel.cancelled) {
+          emitEnv('cancelled');
+          console.log(`aegis-node: run ${run_id} cancelled before start`);
+          return;
+        }
         // F-learnings Task 10: the mock engine is the keyless test path -
         // deterministic scripted events through the SAME onAgentEvent contract
         // the real engines use, so integration tests exercise the dispatch
@@ -689,45 +1021,144 @@ const initPromise = (async () => {
         if (engine === 'acp') {
           const runTmp = acquireRunTemp();
           if (!runTmp) return;
+          activeRunsCount += 1;
           const acpPreset = d.acp_preset || d.context?.acp_preset || process.env.AEGIS_ACP_PRESET || '';
           const acpFlavor = d.acp_flavor || d.context?.acp_flavor || process.env.AEGIS_ACP_FLAVOR || '';
           const acpModel = model || d.context?.model || process.env.AEGIS_ACP_MODEL || process.env.AEGIS_MODEL || '';
           const acpEnv = {
+            ...buildSafeChildEnv('acp', process.env),
+            ...(caBundle && !process.env.NODE_EXTRA_CA_CERTS ? { NODE_EXTRA_CA_CERTS: caBundle } : {}),
             ...(acpPreset === 'opencode' ? buildOpenCodeConfigEnv({ readonly: toolProfile === 'readonly' }) : {}),
             ...runTmp.env,
           };
-          console.log(`aegis-node: run ${run_id} engine=acp (JSON-RPC${acpPreset ? ' preset=' + acpPreset : ''}${acpFlavor ? ' flavor=' + acpFlavor : ''}${acpModel ? ' model=' + acpModel : ''})`);
-          const acpHandle = runACPAgent(prompt, (e) => {
+          const onPermission = createNatsPermissionRequester({
+            nats,
+            workspaceId: workspace_id,
+            runId: run_id,
+            nodeId,
+            principalId: d.principal_id || '',
+            log: (m) => console.warn(m),
+          });
+          const acpMcpServers = formatAcpMcpServers(d.context?.mcp_servers);
+          if (acpMcpServers.length > 0) {
+            const mcpNames = acpMcpServers.map((s) => s.name).filter(Boolean).sort();
+            emitEnv('run.note', { kind: 'mcp', detail: `injected ${mcpNames.length} MCP server(s): ${mcpNames.join(', ')}`, mcp_servers: mcpNames });
+          }
+          console.log(`aegis-node: run ${run_id} engine=acp (JSON-RPC${acpPreset ? ' preset=' + acpPreset : ''}${acpFlavor ? ' flavor=' + acpFlavor : ''}${acpModel ? ' model=' + acpModel : ''}${acpMcpServers.length ? ' mcp=' + acpMcpServers.length : ''})`);
+          let acpHandle = null;
+          acpHandle = runACPAgent(prompt, (e) => {
             onAgentEvent(e);
             if (e.kind === 'eof' || e.kind === 'failed' || e.kind === 'error') {
+              activeRunsCount = Math.max(0, activeRunsCount - 1);
               activeAcpRuns.delete(run_id);
+              if (acpHandle?.pid) {
+                trackedChildPids.delete(acpHandle.pid);
+                exitTracker.markExited(acpHandle.pid, e.code ?? (e.kind === 'eof' ? 0 : 1));
+              }
               runTmp.cleanup();
             }
           }, {
-            cwd: process.env.AEGIS_WORKSPACE_SRC || process.cwd(),
+            cwd: runCwd,
             sessionId: d.session_id || undefined,
             preset: acpPreset || undefined,
             flavor: acpFlavor || undefined,
             model: acpModel || undefined,
+            mcpServers: acpMcpServers,
             env: acpEnv,
+            skipOversized: true,
+            onPermission,
+            onToolHook: (u) => handleHookEventLine(JSON.stringify({ name: 'ACPUpdate', payload: u }), {
+              engine, runId: run_id, taskId, workspaceId: workspace_id, emitTurn: () => {},
+            }),
           });
+          if (acpHandle?.pid) trackedChildPids.add(acpHandle.pid);
           activeAcpRuns.set(run_id, acpHandle);
+          runCancel.onStop(() => {
+            // Ask first (ACP session/cancel), then stop the process group: an
+            // agent that ignores the request must not keep running.
+            acpHandle?.cancel?.();
+            setTimeout(() => killProcessGroup(acpHandle, 1_000), 3_000);
+          });
           return;
         }
         // DeepSeek V4.1 Flash -> direct OpenAI-compatible chat-completions API.
         if (engine === 'deepseek') {
           console.log(`aegis-node: run ${run_id} engine=deepseek (API)`);
-          runDeepSeek(prompt, onAgentEvent, { sessionId: d.session_id, model });
+          activeRunsCount += 1;
+          void runTransientWithRetry({
+            fn: () => new Promise((resolve, reject) => {
+              if (runCancel.cancelled) {
+                reject(new Error('run cancelled'));
+                return;
+              }
+              let emittedOutput = false;
+              let settledDs = false;
+              void runDeepSeek(prompt, (ev) => {
+                if (ev.kind === 'stdout') {
+                  emittedOutput = true;
+                  onAgentEvent(ev);
+                  return;
+                }
+                if (ev.kind === 'eof') {
+                  if (!settledDs) {
+                    settledDs = true;
+                    onAgentEvent(ev);
+                    resolve();
+                  }
+                  return;
+                }
+                if (ev.kind === 'error' || ev.kind === 'failed') {
+                  const err = new Error(ev.error || 'deepseek_error');
+                  if (!emittedOutput && !settledDs) {
+                    settledDs = true;
+                    reject(err);
+                  } else if (!settledDs) {
+                    settledDs = true;
+                    onAgentEvent(ev);
+                    resolve();
+                  }
+                }
+              }, { sessionId: d.session_id, model, signal: runCancel.signal });
+            }),
+            onRetryUpdate: (u) => {
+              emitEnv('run.note', { kind: 'retry', detail: `${u.tag} attempt ${u.attempt}/${u.max_attempts}`, ...u });
+            },
+          }).catch((err) => {
+            onAgentEvent({ kind: 'error', error: err?.message ?? String(err) });
+          }).finally(() => {
+            activeRunsCount = Math.max(0, activeRunsCount - 1);
+          });
           return;
         }
         if (!runsInContainer(engine)) {
           const runTmp = acquireRunTemp();
           if (!runTmp) return;
+          activeRunsCount += 1;
           console.log(`aegis-node: run ${run_id} engine=${engine} (host CLI)`);
-          runCodingAgent(engine, prompt, (e) => {
+          let hostChild = null;
+          hostChild = runCodingAgent(engine, prompt, (e) => {
             onAgentEvent(e);
-            if (e.kind === 'eof' || e.kind === 'failed' || e.kind === 'error') runTmp.cleanup();
-          }, { sessionId: d.session_id, toolArgs: toolPlan.args, model, reasoningLevel, env: runTmp.env });
+            if (e.kind === 'eof' || e.kind === 'failed' || e.kind === 'error') {
+              activeRunsCount = Math.max(0, activeRunsCount - 1);
+              if (hostChild?.pid) {
+                trackedChildPids.delete(hostChild.pid);
+                exitTracker.markExited(hostChild.pid, e.code ?? (e.kind === 'eof' ? 0 : 1));
+              }
+              runTmp.cleanup();
+            }
+          }, {
+            cwd: runCwd,
+            sessionId: d.session_id,
+            toolArgs: toolPlan.args,
+            model, reasoningLevel,
+            env: {
+              ...buildSafeChildEnv(engine, process.env),
+              ...(caBundle && !process.env.NODE_EXTRA_CA_CERTS ? { NODE_EXTRA_CA_CERTS: caBundle } : {}),
+              ...runTmp.env,
+            },
+          });
+          if (hostChild?.pid) trackedChildPids.add(hostChild.pid);
+          runCancel.onStop(() => hostChild?.stop?.());
         } else {
           // W14: resolve the container credential env BEFORE staging/spawning.
           // With egressBroker=true this returns ONLY AEGIS_BROKER_URL +
@@ -753,11 +1184,46 @@ const initPromise = (async () => {
           // there is no long-lived Claude Code to "restart" (arch §15.3).
           let claudeConfigMount = process.env.AEGIS_CLAUDE_CONFIG_MOUNT || '';
           try {
-            // Pass the PLAN, so staging installs the hooks only when the
-            // strategy that needs them is the one being run.
-            claudeConfigMount = syncClaudeStaging({ engine, plan, log: (m) => console.log(m) }).mount;
+            const dispatchMcp = d.context?.mcp_servers && typeof d.context.mcp_servers === 'object' && Object.keys(d.context.mcp_servers).length > 0
+              ? d.context.mcp_servers
+              : null;
+            if (engine === 'codex') {
+              const codexSync = syncCodexStaging({
+                log: (m) => console.log(m),
+                ...(dispatchMcp ? { extraMcpServers: dispatchMcp } : {}),
+              });
+              claudeConfigMount = codexSync.mount;
+              if (codexSync.mcpServers.length > 0 || codexSync.skillsMounted.length > 0) {
+                emitEnv('run.note', {
+                  kind: 'mcp',
+                  detail: `codex staged (${codexSync.mcpServers.length} MCP: ${codexSync.mcpServers.join(', ') || 'none'}; skills: ${codexSync.skillsMounted.join(', ') || 'none'})`,
+                  mcp_servers: codexSync.mcpServers,
+                  skills: codexSync.skillsMounted,
+                });
+              }
+            } else {
+              // Pass the PLAN, so staging installs the hooks only when the
+              // strategy that needs them is the one being run.
+              const wsMountSpec = String(argv['workspace-mount'] || '');
+              const workspaceReadOnly = wsMountSpec.endsWith(':ro');
+              const claudeSync = syncClaudeStaging({
+                engine,
+                plan,
+                workspaceReadOnly,
+                log: (m) => console.log(m),
+                ...(dispatchMcp ? { extraMcpServers: { ...containerOnlyMcpServers(process.env), ...dispatchMcp } } : {}),
+              });
+              claudeConfigMount = claudeSync.mount;
+              if (claudeSync.mcpServers.length > 0) {
+                emitEnv('run.note', {
+                  kind: 'mcp',
+                  detail: `claude staged (${claudeSync.mcpServers.length} MCP: ${claudeSync.mcpServers.join(', ')})`,
+                  mcp_servers: claudeSync.mcpServers,
+                });
+              }
+            }
           } catch (err) {
-            console.warn('aegis-node: claude staging sync failed:', err?.message ?? err);
+            console.warn(`aegis-node: ${engine} staging sync failed:`, err?.message ?? err);
           }
           // One attempt = one fresh container. The daemon does NOT reuse a
           // container across attempts, and it passes the SAME session id every
@@ -774,15 +1240,26 @@ const initPromise = (async () => {
             const effectiveToolArgs = engine === 'claude'
               ? ['--output-format', 'stream-json', '--verbose', ...toolPlan.args]
               : toolPlan.args;
+            // Claude CLI `--resume` requires an RFC 4122 UUID of an existing
+            // Claude session; synthetic AEGIS session keys (`sess_*` from F17
+            // WorkItem dispatch) fail immediately on turn 0 if passed to --resume.
+            const isClaudeUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+            const containerSessionId =
+              engine === 'claude' && d.session_id && !isClaudeUuid.test(String(d.session_id))
+                ? ''
+                : (d.session_id || '');
             const baseEnv = {
               AEGIS_ENGINE: engine,
               AEGIS_PROMPT: prompt,
-              AEGIS_SESSION_ID: d.session_id || '',
+              AEGIS_SESSION_ID: containerSessionId,
               ...(effectiveToolArgs.length ? { AEGIS_TOOL_ARGS: JSON.stringify(effectiveToolArgs) } : {}),
               // F17 §8.1: per-run selectors; empty means engine default.
               ...(model ? { AEGIS_MODEL: model } : {}),
               ...(reasoningLevel ? { AEGIS_REASONING_LEVEL: reasoningLevel } : {}),
               ...(practiceDBURL ? { AEGIS_PRACTICE_DB_URL: practiceDBURL } : {}),
+              // The clone belongs to the node's user, not the container's.
+              ...(checkout?.dir ? { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*' } : {}),
+              ...(setupCommands.length ? { AEGIS_SETUP_COMMANDS: JSON.stringify(setupCommands) } : {}),
               // Hook-originated events (hook strategy) are written to a
               // per-attempt JSONL feed inside the sessions volume, which the
               // daemon tails on the host side (see runAttempt below).
@@ -799,7 +1276,7 @@ const initPromise = (async () => {
             let claimed = null;
             let hookTail = null;
             try {
-              claimed = isolation === 'container' && warmPool ? await warmPool.claim() : null;
+              claimed = isolation === 'container' && warmPool && !checkout?.dir ? await warmPool.claim() : null;
               let child;
               if (claimed) {
                 child = await spawnContainer(buildSandboxExecArgs({ name: claimed.name, env: agentEnv }));
@@ -810,7 +1287,7 @@ const initPromise = (async () => {
                 const agentArgs = buildAgentRunArgs({
                   name: `aegis-${run_id}-a${attempt}`,
                   image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0',
-                  workspaceMount: argv['workspace-mount'],
+                  workspaceMount: checkout?.mount ?? argv['workspace-mount'],
                   agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
                   claudeConfigMount,
                   network: 'bridge',
@@ -821,6 +1298,13 @@ const initPromise = (async () => {
               }
               console.log(`aegis-node: container attempt ${attempt}/${policy.maxAttempts} for ${run_id} engine=${engine} isolation=${isolation}${claimed ? ' sandbox=warm' : ''}`);
               const watched = watchChild(child);
+              const containerName = claimed ? claimed.name : `aegis-${run_id}-a${attempt}`;
+              runCancel.onStop(async () => {
+                const stopped = await stopContainer(containerName, {
+                  isAlive: () => child.exitCode === null && child.signalCode === null,
+                });
+                if (!stopped) console.error(`aegis-node: could NOT stop container ${containerName} of cancelled run ${run_id}`);
+              });
               streamWrapperEvents(child, onAgentStreamEvent);
               // Tail the hook-event feed the container is writing (one file per
               // attempt) and fold each recognized hook event into the envelope via
@@ -831,10 +1315,12 @@ const initPromise = (async () => {
                 'hooks', run_id + '.a' + attempt + '.ndjson');
               hookTail = engine === 'claude'
                 ? startHookEventTail(hostHooks, {
-                    onLine: (line) => handleHookEventLine(line, {
-                      engine, runId: run_id, taskId, workspaceId: workspace_id,
-                      emitTurn: (ev) => onAgentStreamEvent({ kind: 'turn_event', event: ev }),
-                    }),
+                    onLine: (line) => {
+                      void runToolHookFailOpen(() => handleHookEventLine(line, {
+                        engine, runId: run_id, taskId, workspaceId: workspace_id, spoolPath,
+                        emitTurn: (ev) => onAgentStreamEvent({ kind: 'turn_event', event: ev }),
+                      }));
+                    },
                   })
                 : null;
               return await watched;
@@ -854,6 +1340,7 @@ const initPromise = (async () => {
           const result = await runWithRecovery({
             attempt: runAttempt,
             policy,
+            isCancelled: () => runCancel.cancelled,
             onEvent: ({ type, ...rest }) => emitEnv(type, rest),
           });
           if (result.ok) {
@@ -866,7 +1353,7 @@ const initPromise = (async () => {
               exit_code: result.last?.code ?? null,
               attempts: result.attempts,
             });
-            console.log(`aegis-node: run ${run_id} failed (engine=${engine}, reason=${result.reason}, attempts=${result.attempts})`);
+            console.log(`aegis-node: run ${run_id} ${runCancel.cancelled ? 'cancelled' : 'failed'} (engine=${engine}, reason=${result.reason}, attempts=${result.attempts})`);
           }
         }
       },
@@ -878,6 +1365,16 @@ const initPromise = (async () => {
         if (parsed) active = parsed.active;
       },
     });
+    const flushed = flushHookSpool(spoolPath, (ev) => {
+      if (ev?.subject && ev?.raw) {
+        void nats.publish(ev.subject, ev.raw);
+      } else if (ev?.subject) {
+        void nats.publish(ev.subject, JSON.stringify(ev));
+      }
+    });
+    if (flushed > 0) {
+      console.log(`aegis-node: flushed ${flushed} spooled event(s) on NATS connect`);
+    }
   } catch (err) {
     console.warn('aegis-node: nats init failed:', err?.message ?? err);
   }

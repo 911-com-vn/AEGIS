@@ -3,6 +3,8 @@
 # Usage:  ansible-playbook -i <host>, deploy/ansible/node-setup.yml \
 #           --extra-vars "aegis_node_id=node_sg_01 aegis_workspace=/var/data/workspaces aegis_gateway_wss=wss://gateway.internal/aegis/v1/tunnel"
 #
+# Also pass aegis_node_token (same value as AEGIS_NODE_TOKEN on the gateway), from Ansible Vault.
+#
 # Requires: Ansible 2.14+, target host with sudo, Docker engine pre-installed.
 
 - name: Provision AEGIS Node
@@ -58,6 +60,17 @@
         chdir: "{{ aegis_install_dir }}/repo/node-daemon"
       become_user: "{{ aegis_user }}"
 
+    # The unit file is world-readable, so the secret lives in its own 0600 file.
+    - name: Install node token
+      ansible.builtin.copy:
+        dest: /etc/aegis-node.env
+        owner: root
+        group: root
+        mode: '0600'
+        content: |
+          AEGIS_NODE_TOKEN={{ aegis_node_token | mandatory }}
+      no_log: true
+
     - name: Install systemd unit for aegis-node
       ansible.builtin.copy:
         dest: /etc/systemd/system/aegis-node.service
@@ -75,6 +88,7 @@
           User={{ aegis_user }}
           Environment=AEGIS_NATS_URL={{ aegis_nats_url }}
           Environment=AEGIS_GATEWAY_WSS_URL={{ aegis_gateway_wss }}
+          EnvironmentFile=/etc/aegis-node.env
           Environment=AEGIS_NODE_ID={{ aegis_node_id | default('node_local_01') }}
           WorkingDirectory={{ aegis_install_dir }}/repo
           ExecStart=/usr/bin/node node-daemon/daemon.mjs

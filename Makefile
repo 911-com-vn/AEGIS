@@ -1,7 +1,7 @@
 # AEGIS Makefile — single entry point for test/lint/schema-gen
 # Spec: docs/superpowers/specs/2026-09-06-aegis-implementation-spec.md §F0
 
-.PHONY: help test test-unit test-integration lint lint-no-org-names lint-no-dangerous-flags lint-no-direct-broker schema-gen verify-mcp-bins healthcheck all clean
+.PHONY: e2e help test test-unit test-integration lint lint-no-org-names lint-no-dangerous-flags lint-no-direct-broker schema-gen verify-mcp-bins healthcheck all clean
 
 GO            ?= go
 SCHEMAS_DIR   := schemas
@@ -34,6 +34,9 @@ lint-no-direct-broker:  ## R14: node-daemon boundary lint (docker/engines/secret
 
 schema-gen:  ## (Placeholder for F+) Regenerate Go/TS/Dart types from JSON Schemas
 	@echo "schema-gen deferred to F+ per ADR-0001"
+
+e2e:  ## Factory end to end; needs E2E_PG_ADMIN_DSN, redis-server, nats-server
+	node --test tests/e2e/factory.e2e.mjs
 
 healthcheck:  ## Preflight the node execution path (staging permissions, workspace source)
 	@AEGIS_NATS_URL="$${AEGIS_NATS_URL:-$$(node -p "require('./config/defaults.json').nats_url_default")}" AEGIS_WORKSPACE_SRC="$${AEGIS_WORKSPACE_SRC:-$$(pwd)}" node node-daemon/healthcheck.mjs

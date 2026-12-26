@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { compareFlexibleVersions } from './version_compare.mjs';
 
 const DEFAULT_PATH = join(dirname(fileURLToPath(import.meta.url)), 'provider-runtime-blocklist.json');
 
@@ -38,15 +39,7 @@ export const ACP_MINIMUM_VERSIONS = Object.freeze({
 });
 
 export function compareSemver(a, b) {
-  const pa = normalizeCliVersion(a).split('-')[0].split('.').map((n) => Number.parseInt(n, 10) || 0);
-  const pb = normalizeCliVersion(b).split('-')[0].split('.').map((n) => Number.parseInt(n, 10) || 0);
-  const len = Math.max(pa.length, pb.length, 3);
-  for (let i = 0; i < len; i += 1) {
-    const da = pa[i] ?? 0;
-    const db = pb[i] ?? 0;
-    if (da !== db) return da < db ? -1 : 1;
-  }
-  return 0;
+  return compareFlexibleVersions(normalizeCliVersion(a), normalizeCliVersion(b));
 }
 
 export function cursorMinimumVersion(version) {

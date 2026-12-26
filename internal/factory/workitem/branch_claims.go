@@ -34,6 +34,17 @@ func (r *BranchClaimRegistry) Claim(repo, branch, runID string) error {
 	return nil
 }
 
+// ReleaseAll drops every branch the owner holds.
+func (r *BranchClaimRegistry) ReleaseAll(owner string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for k, cur := range r.claims {
+		if cur == owner {
+			delete(r.claims, k)
+		}
+	}
+}
+
 func (r *BranchClaimRegistry) Release(repo, branch, runID string) {
 	k := claimKey(repo, branch)
 	r.mu.Lock()

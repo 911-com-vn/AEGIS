@@ -2,11 +2,14 @@ package router
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
 	"log"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/aegis/aegis/internal/approval"
@@ -31,8 +34,76 @@ type CreateApprovalRequest struct {
 
 // DecisionRequest is the body of POST /api/v1/approvals/:id/decision.
 type DecisionRequest struct {
-	Decision string `json:"decision"` // "approve" | "deny"
-	Reason   string `json:"reason,omitempty"`
+	Decision    string `json:"decision"` // "approve" | "deny"
+	Reason      string `json:"reason,omitempty"`
+	OptionID    string `json:"option_id,omitempty"`
+	CommandHash string `json:"command_hash,omitempty"`
+	Nonce       string `json:"nonce,omitempty"`
+	ConfirmText string `json:"confirm_text,omitempty"`
+}
+
+// ExpectedDestructiveConfirmText returns the confirmation phrase required by
+// S4 / §9.1 before approving a destructive approval.
+func ExpectedDestructiveConfirmText(approvalID string) string {
+	return "APPROVE " + approvalID
+}
+
+// verifyDecisionBinding validates optional/strict A2 command_hash, A3 nonce,
+// and S4 destructive typed confirmation before recording a decision.
+func verifyDecisionBinding(a capability.Approval, req DecisionRequest) *DecisionAuthError {
+	strict := os.Getenv("AEGIS_APPROVAL_STRICT_BINDING") == "1"
+	expectedHash := a.CommandHash
+	if expectedHash == "" {
+		expectedHash = capability.ComputeCommandHash(a)
+	}
+	if req.CommandHash != "" {
+		if subtle.ConstantTimeCompare([]byte(req.CommandHash), []byte(expectedHash)) != 1 {
+			return &DecisionAuthError{StatusCode: fiber.StatusConflict, Code: "approval.hash_mismatch", Message: "command_hash does not match approval payload"}
+		}
+	} else if strict {
+		return &DecisionAuthError{StatusCode: fiber.StatusConflict, Code: "approval.hash_required", Message: "command_hash is required (strict binding enabled)"}
+	}
+	if req.Nonce != "" {
+		if a.Nonce != "" && subtle.ConstantTimeCompare([]byte(req.Nonce), []byte(a.Nonce)) != 1 {
+			return &DecisionAuthError{StatusCode: fiber.StatusConflict, Code: "approval.nonce_mismatch", Message: "nonce does not match approval record"}
+		}
+	} else if strict && a.Nonce != "" {
+		return &DecisionAuthError{StatusCode: fiber.StatusConflict, Code: "approval.nonce_required", Message: "nonce is required (strict binding enabled)"}
+	}
+	if req.Decision == "approve" && a.RiskClass == capability.RiskDestructive {
+		expected := ExpectedDestructiveConfirmText(a.ID)
+		if req.ConfirmText != "" {
+			if strings.TrimSpace(req.ConfirmText) != expected {
+				return &DecisionAuthError{StatusCode: fiber.StatusConflict, Code: "approval.confirm_mismatch", Message: fmt.Sprintf("confirm_text must equal %q", expected)}
+			}
+		} else if strict {
+			return &DecisionAuthError{StatusCode: fiber.StatusConflict, Code: "approval.confirm_required", Message: fmt.Sprintf("confirm_text (%q) is required to approve destructive actions", expected)}
+		}
+	}
+	return nil
+}
+
+// registerGetApprovalByID mounts GET /api/v1/approvals/:id with workspace
+// scoping (returning 404 when missing or inaccessible).
+func registerGetApprovalByID(api fiber.Router, store ApprovalStore) {
+	api.Get("/approvals/:id", func(c fiber.Ctx) error {
+		id := c.Params("id")
+		a, err := store.Get(c.Context(), id)
+		if err != nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error(), "code": "approval.not_found"})
+		}
+		if len(accessibleApprovals(c, []capability.Approval{a})) == 0 {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "approval not found", "code": "approval.not_found"})
+		}
+		a.MarkExpiredIfDue()
+		if a.CommandHash == "" {
+			a.CommandHash = capability.ComputeCommandHash(a)
+		}
+		if len(a.AuthorityChain) == 0 && a.PrincipalID != "" {
+			a.AuthorityChain = []string{a.PrincipalID}
+		}
+		return c.JSON(a)
+	})
 }
 
 // F20ApprovalDeps is set by the gateway when F20 is wired. It enables the
@@ -56,6 +127,7 @@ type ApprovalStore interface {
 }
 
 func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.Ledger) {
+	registerMeRoute(api)
 	api.Post("/approvals", func(c fiber.Ctx) error {
 		var req CreateApprovalRequest
 		if err := json.Unmarshal(c.Body(), &req); err != nil {
@@ -94,12 +166,11 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 			ExpiresAt:   time.Now().Add(ttl),
 			CreatedAt:   time.Now(),
 		}
+		a.EnsureBinding()
 		if err := store.Create(c.Context(), a); err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		if ledger != nil {
-			_, _ = ledger.Append(c.Context(), auditEventFor(a, "approval.create", a.PrincipalID))
-		}
+		maybeAutoApproveAndNotifyCard(c.Context(), store, ledger, &a)
 		return c.Status(fiber.StatusCreated).JSON(a)
 	})
 
@@ -137,6 +208,9 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
+		if be := verifyDecisionBinding(a, req); be != nil {
+			return c.Status(be.StatusCode).JSON(fiber.Map{"error": be.Message, "code": be.Code})
+		}
 		var action string
 		decidedBy := principal.ID
 		switch req.Decision {
@@ -153,27 +227,8 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 		default:
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "decision must be approve|deny"})
 		}
-		// Audit BEFORE persisting, and fail closed — same contract as the F5
-		// variant below. See that block for the full rationale and the residual
-		// window. In short: migration 0008 removed the approvals triggers, so the
-		// ledger is the only record of the decision, and a decision it cannot
-		// record must not be reported as successful.
-		if ledger != nil {
-			if _, err := ledger.Append(c.Context(), auditEventFor(a, action, decidedBy)); err != nil {
-				return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
-					"error": "audit ledger unavailable; decision not recorded",
-					"code":  "audit.unavailable",
-				})
-			}
-		}
-		// P1-C4: persist the state transition. Without this the decision existed
-		// only in the local copy `a` and was discarded at function return.
-		if err := applyApprovalUpdate(c, store, a, before, F20ApprovalDeps); err != nil {
-			return approvalUpdateErr(c, err)
-		}
-		// F4 design D4: rejection propagates as run.cancel via F7 NATS subject.
-		if action == "approval.deny" && a.RunID != "" {
-			_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
+		if ok, err := commitDecision(c, store, ledger, a, before, action, decidedBy, req.OptionID); !ok {
+			return err
 		}
 		return c.JSON(a)
 	})
@@ -185,8 +240,57 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		return c.JSON(fiber.Map{"items": items})
+		return c.JSON(fiber.Map{"items": accessibleApprovals(c, items)})
 	})
+	registerGetApprovalByID(api, store)
+}
+
+// commitDecision records a decision that is already authorized and applied to
+// a. The console and the decision webhook both end here. ok=false means the
+// error response has been written.
+//
+// The audit entry comes BEFORE persisting, and fails closed. Migration
+// db/migrations/0008_drop_immutable_triggers.sql dropped the BEFORE
+// UPDATE/DELETE triggers on approvals, so the tamper-evident ledger is the only
+// record of who decided what. A decision the ledger cannot record must neither
+// be reported as successful nor persisted.
+//
+// Residual window (deliberate, and the safer direction): if the append succeeds
+// but the persist fails, the ledger holds an intent record for a decision that
+// did not land, and the caller still receives an error. A nil ledger (dev
+// wiring) skips the append; production injects PostgresLedger.
+func commitDecision(c fiber.Ctx, store ApprovalStore, ledger audit.Ledger, a, before capability.Approval, action, decidedBy, optionID string) (bool, error) {
+	if ledger != nil {
+		if _, err := ledger.Append(c.Context(), auditEventFor(a, action, decidedBy)); err != nil {
+			return false, c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+				"error": "audit ledger unavailable; decision not recorded",
+				"code":  "audit.unavailable",
+			})
+		}
+	}
+	// P1-C4: persist the state transition.
+	if err := applyApprovalUpdate(c, store, a, before, F20ApprovalDeps); err != nil {
+		return false, approvalUpdateErr(c, err)
+	}
+	if ApprovalCardHook != nil {
+		ApprovalCardHook(c.Context(), a, "resolved")
+	}
+	acp := strings.HasPrefix(a.Action, "acp.permission:")
+	if PermissionReplyHook != nil && acp {
+		decision := "approve"
+		if action == "approval.deny" {
+			decision = "deny"
+		}
+		if perr := PermissionReplyHook(c.Context(), a, decision, optionID, decidedBy); perr != nil {
+			log.Printf("router: permission reply %s: %v", a.ID, perr)
+		}
+	}
+	// F4 design D4: rejection propagates as run.cancel via F7 NATS subject
+	// (except acp.permission:* where the daemon handles option outcome).
+	if action == "approval.deny" && a.RunID != "" && !acp {
+		_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
+	}
+	return true, nil
 }
 
 // approvalUpdateWithHook is implemented by stores that can run the F20
@@ -197,6 +301,14 @@ type approvalUpdateWithHook interface {
 }
 
 var errF20HookFailed = errors.New("f20 decision hook failed")
+
+// ApprovalCardHook is notified when an approval is created ("open") or decided
+// ("resolved") so persistent approval card state tracks real broker events.
+var ApprovalCardHook func(ctx context.Context, a capability.Approval, state string)
+
+// PermissionReplyHook publishes cross-process ACP onPermission decisions back
+// to the waiting node daemon over NATS (§4.3).
+var PermissionReplyHook func(ctx context.Context, a capability.Approval, decision, optionID, decidedBy string) error
 
 // applyApprovalUpdate persists the decision and runs the F20 improvement hook
 // fail-closed (F20-F3). Stores implementing UpdateWithHook run the CAS update
@@ -263,6 +375,45 @@ func auditEventFor(a capability.Approval, action, principalID string) audit.Even
 	}
 }
 
+// RiskRank returns an ordinal severity rank for RiskClass, failing closed (99)
+// on unknown values so lexicographical string ordering never inverts risk gates.
+func RiskRank(rc capability.RiskClass) int {
+	switch rc {
+	case capability.RiskRead:
+		return 1
+	case capability.RiskWriteLocal:
+		return 2
+	case capability.RiskWriteShared, capability.RiskEgress:
+		return 3
+	case capability.RiskDestructive:
+		return 4
+	default:
+		return 99
+	}
+}
+
+func maybeAutoApproveAndNotifyCard(ctx context.Context, store ApprovalStore, ledger audit.Ledger, a *capability.Approval) {
+	if a == nil {
+		return
+	}
+	cardState := "open"
+	auditAction := "approval.create"
+	if ApprovalAutoPolicyHook != nil && RiskRank(a.RiskClass) < RiskRank(capability.RiskWriteShared) && ApprovalAutoPolicyHook(ctx, a.PrincipalID, a.RiskClass) {
+		if err := a.Approve("system:auto-policy", "agent auto-approve policy", ctx); err == nil {
+			if err := store.Update(ctx, *a); err == nil {
+				cardState = "resolved"
+				auditAction = "approval.auto_approve"
+			}
+		}
+	}
+	if ledger != nil {
+		_, _ = ledger.Append(ctx, auditEventFor(*a, auditAction, a.PrincipalID))
+	}
+	if ApprovalCardHook != nil {
+		ApprovalCardHook(ctx, *a, cardState)
+	}
+}
+
 // authorizeApprovalRequester returns the requester ID to store on a new
 // approval. AuthorizeDecision rejects self-approval by comparing the decider
 // with this ID, so a client-chosen value would let a caller file a request
@@ -298,6 +449,7 @@ func decisionAuthErr(c fiber.Ctx, err error) error {
 //
 // idem/notifier/routing may all be nil for dev mode (no-op side effects).
 func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem approval.IdempotencyStore, notifier approval.Notifier, routing *approval.RoutingConfig, ledger audit.Ledger) {
+	registerMeRoute(api)
 	api.Post("/approvals", func(c fiber.Ctx) error {
 		key := c.Get("Idempotency-Key")
 		if key != "" && idem != nil {
@@ -361,12 +513,11 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 			}
 			a.Payload["approver"] = approver
 		}
+		a.EnsureBinding()
 		if err := store.Create(c.Context(), a); err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		if ledger != nil {
-			_, _ = ledger.Append(c.Context(), auditEventFor(a, "approval.create", a.PrincipalID))
-		}
+		maybeAutoApproveAndNotifyCard(c.Context(), store, ledger, &a)
 		// F5: fan-out notification (non-blocking — failure is logged).
 		if notifier != nil {
 			evtBody, _ := json.Marshal(map[string]any{
@@ -421,6 +572,9 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
+		if be := verifyDecisionBinding(a, req); be != nil {
+			return c.Status(be.StatusCode).JSON(fiber.Map{"error": be.Message, "code": be.Code})
+		}
 		var action string
 		decidedBy := principal.ID
 		switch req.Decision {
@@ -437,36 +591,8 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 		default:
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "decision must be approve|deny"})
 		}
-		// Audit BEFORE persisting, and fail closed.
-		//
-		// Migration db/migrations/0008_drop_immutable_triggers.sql dropped the
-		// BEFORE UPDATE/DELETE triggers on approvals, so the tamper-evident ledger
-		// is the only record of who decided what. A decision the ledger cannot
-		// record must not be reported as successful — and must not be persisted
-		// either. Appending first gives exactly that: an append failure leaves the
-		// approval untouched.
-		//
-		// Residual window (deliberate, and the safer direction): if the append
-		// succeeds but the persist below fails, the ledger holds an intent record
-		// for a decision that did not land, and the caller still receives 500.
-		// Over-recording beats an un-audited approval; closing it fully needs
-		// ApprovalStore.Update and audit.Ledger to share one transaction.
-		//
-		// A nil ledger (dev wiring) skips the append; production injects
-		// PostgresLedger.
-		if ledger != nil {
-			if _, err := ledger.Append(c.Context(), auditEventFor(a, action, decidedBy)); err != nil {
-				return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
-					"error": "audit ledger unavailable; decision not recorded",
-					"code":  "audit.unavailable",
-				})
-			}
-		}
-		if err := applyApprovalUpdate(c, store, a, before, F20ApprovalDeps); err != nil {
-			return approvalUpdateErr(c, err)
-		}
-		if action == "approval.deny" && a.RunID != "" {
-			_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
+		if ok, err := commitDecision(c, store, ledger, a, before, action, decidedBy, req.OptionID); !ok {
+			return err
 		}
 		return c.JSON(a)
 	})
@@ -479,8 +605,9 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		return c.JSON(fiber.Map{"items": items})
+		return c.JSON(fiber.Map{"items": accessibleApprovals(c, items)})
 	})
+	registerGetApprovalByID(api, store)
 }
 
 // approvalListTmpl renders the /admin/approvals page using html/template
@@ -559,10 +686,6 @@ func RegisterApprovalRoutesUI(app *fiber.App, store ApprovalStore) {
 			_ = a.Approve(principal.ID, reason, c.Context())
 		} else {
 			_ = a.Deny(principal.ID, reason, c.Context())
-			// F4 design D4: rejection propagates as run.cancel via F7 NATS subject.
-			if a.RunID != "" {
-				_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
-			}
 		}
 		// P1-C4: persist the UI-side decision too (fail-closed on conflict).
 		if err := store.Update(c.Context(), a); err != nil {
@@ -570,6 +693,19 @@ func RegisterApprovalRoutesUI(app *fiber.App, store ApprovalStore) {
 				return c.Redirect().To("/admin/approvals?err=conflict")
 			}
 			return c.Redirect().To("/admin/approvals?err=persist")
+		}
+		if ApprovalCardHook != nil {
+			ApprovalCardHook(c.Context(), a, "resolved")
+		}
+		if PermissionReplyHook != nil && strings.HasPrefix(a.Action, "acp.permission:") {
+			if perr := PermissionReplyHook(c.Context(), a, decision, "", principal.ID); perr != nil {
+				log.Printf("router: permission reply %s: %v", a.ID, perr)
+			}
+		}
+		// F4 design D4: rejection propagates as run.cancel via F7 NATS subject
+		// (except acp.permission:* where the daemon handles option outcome).
+		if decision != "approve" && a.RunID != "" && !strings.HasPrefix(a.Action, "acp.permission:") {
+			_ = emitRunCancel(c.Context(), a.WorkspaceID, a.RunID)
 		}
 		return c.Redirect().To("/admin/approvals")
 	})

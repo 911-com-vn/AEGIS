@@ -75,8 +75,8 @@ func handleSupportBundle(c fiber.Ctx, d SystemWiringDeps) error {
 		bundle.SessionFiles = nil
 		raw, _ = json.Marshal(bundle)
 	}
-	// F17-Δ13 #173: Always pass diagnostic bundle through payment-card scrubber.
-	clean := redact.ScrubPaymentCards(string(raw))
+	// F17-Δ13 #173 + Δ7 #45: Always pass diagnostic bundle through card & provider secret scrubbers.
+	clean := redact.ScrubProviderSecrets(redact.ScrubPaymentCards(string(raw)))
 	if d.OpsDB != nil {
 		p, _ := auth.PrincipalFrom(c)
 		actor := p.ID

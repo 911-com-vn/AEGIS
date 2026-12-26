@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -45,13 +46,23 @@ type EngineMCPConfig struct {
 
 // MCPServerRegistry stores workspace MCP server definitions as SSOT.
 type MCPServerRegistry struct {
-	mu      sync.RWMutex
-	servers map[string]MCPServerSpec
+	mu       sync.RWMutex
+	servers  map[string]MCPServerSpec
+	onUpsert func(MCPServerSpec) error
+	onDelete func(string) error
 }
 
 // NewMCPServerRegistry creates an empty registry.
 func NewMCPServerRegistry() *MCPServerRegistry {
 	return &MCPServerRegistry{servers: map[string]MCPServerSpec{}}
+}
+
+// SetPersistence attaches optional persistence callbacks (e.g. Postgres 0024).
+func (r *MCPServerRegistry) SetPersistence(onUpsert func(MCPServerSpec) error, onDelete func(string) error) {
+	r.mu.Lock()
+	r.onUpsert = onUpsert
+	r.onDelete = onDelete
+	r.mu.Unlock()
 }
 
 // Upsert validates and stores an MCP server specification.
@@ -87,18 +98,27 @@ func (r *MCPServerRegistry) Upsert(spec MCPServerSpec) error {
 
 	r.mu.Lock()
 	r.servers[name] = spec
+	cb := r.onUpsert
 	r.mu.Unlock()
+	if cb != nil {
+		return cb(spec)
+	}
 	return nil
 }
 
 // Delete removes a server by name.
 func (r *MCPServerRegistry) Delete(name string) bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if _, ok := r.servers[name]; !ok {
+		r.mu.Unlock()
 		return false
 	}
 	delete(r.servers, name)
+	cb := r.onDelete
+	r.mu.Unlock()
+	if cb != nil {
+		_ = cb(name)
+	}
 	return true
 }
 
@@ -118,6 +138,27 @@ func (r *MCPServerRegistry) List(canManage bool) []MCPServerSpec {
 // RenderEngineConfig returns only enabled servers formatted for dynamic
 // injection into the target engine ("claude", "codex", "opencode", "agy").
 func (r *MCPServerRegistry) RenderEngineConfig(engine string) EngineMCPConfig {
+	return r.RenderEngineConfigForAgent(engine, "", nil)
+}
+
+// RenderEngineConfigForAgent returns enabled, unrestricted MCP servers filtered
+// by per-agent explicit access grants. Unconfigured agents retain access by
+// default; an explicit allowed=false entry blocks injection.
+func (r *MCPServerRegistry) RenderEngineConfigForAgent(engine, agentID string, access *MCPAccessStore) EngineMCPConfig {
+	return r.RenderEngineConfigWithCheck(engine, agentID, func(aID, serverName string) bool {
+		if access == nil || aID == "" {
+			return true
+		}
+		if allowed, configured := access.CheckExplicit(aID, serverName); configured {
+			return allowed
+		}
+		return true
+	})
+}
+
+// RenderEngineConfigWithCheck filters enabled, unrestricted MCP servers using a
+// custom allow predicate (e.g. Postgres-backed mcp_agent_grants lookup).
+func (r *MCPServerRegistry) RenderEngineConfigWithCheck(engine, agentID string, allowFn func(agentID, serverName string) bool) EngineMCPConfig {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	cfg := EngineMCPConfig{
@@ -126,6 +167,9 @@ func (r *MCPServerRegistry) RenderEngineConfig(engine string) EngineMCPConfig {
 	}
 	for name, s := range r.servers {
 		if !s.Enabled || s.HasToolRestriction() {
+			continue
+		}
+		if allowFn != nil && agentID != "" && !allowFn(agentID, name) {
 			continue
 		}
 		cfg.MCPServers[name] = copyMCPServer(s, true)
@@ -171,17 +215,12 @@ func RegisterMCPRegistryRoutes(app *fiber.App, idp auth.IdentityProvider, reg *M
 	})
 }
 
+// callerCanManageMCP reports whether the caller may edit MCP servers and read
+// their unmasked secrets. Registered servers are injected into every agent run,
+// so this is an admin permission; no verified principal means no.
 func callerCanManageMCP(c fiber.Ctx) bool {
-	role, _ := c.Locals("principal_role").(string)
-	if role == "" {
-		return true // dev-auth / tests without explicit restricted role
-	}
-	switch strings.ToLower(role) {
-	case "admin", "owner", "operator":
-		return true
-	default:
-		return false
-	}
+	p, ok := auth.PrincipalFrom(c)
+	return ok && authz.HasAdminFlag(p)
 }
 
 func copyMCPServer(s MCPServerSpec, revealSecrets bool) MCPServerSpec {

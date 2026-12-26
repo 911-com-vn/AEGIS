@@ -1,6 +1,9 @@
 package router
 
-import "time"
+import (
+	"sync"
+	"time"
+)
 
 // F17-Δ6 #33 & #34: Blue/Green WebSocket handoff guard and wave-paced drain
 // (adapted from OpenBot `docs/architecture/signal-restart.md`).
@@ -99,7 +102,7 @@ func (q *BoundedIngressQueue) Drain() []string {
 	return out
 }
 
-// F17-Δ21 #364: Batch reconnect IDs to avoid post-restart reconnect storms.
+// BatchResumeIDs batches reconnect IDs to avoid post-restart reconnect storms.
 func BatchResumeIDs(ids []string, batchSize int) [][]string {
 	if len(ids) == 0 {
 		return nil
@@ -117,3 +120,95 @@ func BatchResumeIDs(ids []string, batchSize int) [][]string {
 	}
 	return out
 }
+
+// DrainStatusSnapshot represents the live state of AdminGoAwayState + wave drain.
+type DrainStatusSnapshot struct {
+	Phase         string    `json:"phase"`
+	Draining      bool      `json:"draining"`
+	Reason        string    `json:"reason,omitempty"`
+	StartedAt     time.Time `json:"started_at,omitempty"`
+	ActiveTunnels int       `json:"active_tunnels"`
+	WaveSize      int       `json:"wave_size"`
+	Waves         int       `json:"waves"`
+	IngressPerSec int       `json:"ingress_per_sec"`
+	HostWindowSec int       `json:"host_window_sec"`
+	WSCloseCode   int       `json:"ws_close_code"`
+}
+
+// DrainController tracks live gateway Go-Away / drain state (#33, #34, #361-#364).
+type DrainController struct {
+	mu      sync.RWMutex
+	state   AdminGoAwayState
+	phase   string
+	ingress *BoundedIngressQueue
+}
+
+func NewDrainController() *DrainController {
+	return &DrainController{
+		phase:   HandoffIdle,
+		ingress: NewBoundedIngressQueue(64),
+	}
+}
+
+func (d *DrainController) Start(reason string, now time.Time) AdminGoAwayState {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.state.Draining {
+		d.state = AdminGoAwayState{Draining: true, Reason: reason, StartedAt: now}
+	} else if reason != "" {
+		d.state.Reason = reason
+	}
+	d.phase = HandoffDraining
+	return d.state
+}
+
+func (d *DrainController) MarkComplete() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.state.Draining {
+		d.phase = HandoffComplete
+	}
+}
+
+func (d *DrainController) Reset() AdminGoAwayState {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.state = AdminGoAwayState{Draining: false}
+	d.phase = HandoffIdle
+	return d.state
+}
+
+func (d *DrainController) State() AdminGoAwayState {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.state
+}
+
+func (d *DrainController) Snapshot(activeTunnels int) DrainStatusSnapshot {
+	d.mu.RLock()
+	st := d.state
+	phase := d.phase
+	d.mu.RUnlock()
+	if phase == "" {
+		phase = HandoffIdle
+	}
+	waveSize, waves := ComputeDrainWaves(activeTunnels, DefaultIngressDrainPerSec)
+	return DrainStatusSnapshot{
+		Phase:         phase,
+		Draining:      st.Draining,
+		Reason:        st.Reason,
+		StartedAt:     st.StartedAt,
+		ActiveTunnels: activeTunnels,
+		WaveSize:      waveSize,
+		Waves:         waves,
+		IngressPerSec: DefaultIngressDrainPerSec,
+		HostWindowSec: int(DefaultHostDrainWindow.Seconds()),
+		WSCloseCode:   WSCloseServiceRestart,
+	}
+}
+
+// DefaultDrainController is the process-wide Go-Away drain coordinator.
+var DefaultDrainController = NewDrainController()

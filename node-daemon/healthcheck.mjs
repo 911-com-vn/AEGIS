@@ -42,7 +42,7 @@ function tcpProbe(host, port, send, match, timeoutMs = 1500) {
     sock.setTimeout(timeoutMs);
     sock.on('connect', () => {
       if (send) sock.write(send);
-      else done(null); // a bare connect is itself the probe (e.g. Postgres)
+      else if (!match) done(null); // a bare connect is itself the probe (e.g. Postgres)
     });
     sock.on('data', (d) => {
       buf += d.toString('utf8');
@@ -71,10 +71,13 @@ await run('workspace-source-exists', () => {
 await run('nats-reachable', async () => {
   const u = new URL(process.env.AEGIS_NATS_URL || 'nats://127.0.0.1:4222');
   const host = u.hostname; const port = u.port || '4222';
-  const err = await tcpProbe(host, port, 'PING' + CRLF, /PONG/);
+  // A TLS server sends INFO in the clear and then expects a handshake, so a
+  // plaintext PING never gets its PONG.
+  const tls = u.protocol === 'tls:';
+  const err = await tcpProbe(host, port, tls ? null : 'PING' + CRLF, tls ? /^INFO / : /PONG/);
   return err
     ? { problems: ['NATS at ' + host + ':' + port + ' did not answer PING (' + err + ')'] }
-    : { detail: ['NATS at ' + host + ':' + port + ' answered PING'] };
+    : { detail: ['NATS at ' + host + ':' + port + (tls ? ' sent INFO (TLS)' : ' answered PING')] };
 });
 
 // 4. Redis, when configured, must answer PING.

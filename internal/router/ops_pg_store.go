@@ -39,7 +39,10 @@ func (s *OpsPGStore) GetNotificationLevel(ctx context.Context, agentID string) (
 }
 
 func (s *OpsPGStore) SetNotificationLevel(ctx context.Context, agentID, level string) (string, error) {
-	n := normalizeNotificationLevel(level)
+	n, ok := ParseNotificationLevel(level)
+	if !ok {
+		return "", ErrInvalidNotificationLevel
+	}
 	_, err := s.pool.Exec(ctx,
 		`INSERT INTO agent_notification_levels (agent_id, level, updated_at)
 		 VALUES ($1, $2, NOW())
@@ -145,6 +148,14 @@ var retentionColumn = map[string]string{
 	"webhook_call_history":       "received_at",
 	"non_secret_state_snapshots": "written_at",
 	"node_machine_metrics":       "recorded_at",
+	"auth_event_journal":         "created_at",
+	"diagnostic_bundle_records":  "created_at",
+}
+
+// IsAllowedRetentionTable reports whether tableName is in the hardcoded retention allowlist.
+func IsAllowedRetentionTable(tableName string) bool {
+	_, ok := retentionColumn[tableName]
+	return ok
 }
 
 // retentionStatement builds the prune statement for one allow-listed table.
@@ -176,27 +187,51 @@ func (s *OpsPGStore) pruneTable(ctx context.Context, deleted map[string]int64, t
 	return nil
 }
 
-// RunRetentionPrune executes cluster.DefaultRetentionRules plus 0026/0027 TTL
-// cleanups against Postgres using hardcoded allow-listed statements.
+// RunRetentionPrune executes configured retention_policies (0025) overlaid on
+// cluster.DefaultRetentionRules plus 0024/0026/0027 TTL cleanups against
+// Postgres using hardcoded allow-listed statements.
 func (s *OpsPGStore) RunRetentionPrune(ctx context.Context, now time.Time) (map[string]int64, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
 	deleted := make(map[string]int64)
-	for _, r := range cluster.DefaultRetentionRules {
-		column, ok := retentionColumn[r.Table]
-		if !ok {
-			continue
+	overrides := make(map[string]time.Duration)
+	if policies, err := s.ListRetentionPolicies(ctx); err == nil {
+		for _, pol := range policies {
+			if pol.Enabled && pol.TTLHours > 0 {
+				overrides[pol.TableName] = time.Duration(pol.TTLHours) * time.Hour
+			}
 		}
-		if err := s.pruneTable(ctx, deleted, r.Table, column, cluster.CutoffForRule(r, now)); err != nil {
+	}
+	defaultTTLs := map[string]time.Duration{
+		"auth_event_journal":        90 * 24 * time.Hour,
+		"diagnostic_bundle_records": 90 * 24 * time.Hour,
+	}
+	for _, r := range cluster.DefaultRetentionRules {
+		defaultTTLs[r.Table] = r.TTL
+	}
+	for table, column := range retentionColumn {
+		ttl := defaultTTLs[table]
+		if ov, ok := overrides[table]; ok && ov > 0 {
+			ttl = ov
+		}
+		if ttl <= 0 {
+			ttl = 30 * 24 * time.Hour
+		}
+		cutoff := cluster.CutoffForRule(cluster.RetentionRule{Table: table, TTL: ttl}, now)
+		if err := s.pruneTable(ctx, deleted, table, column, cutoff); err != nil {
 			return nil, err
 		}
 	}
-	cutoff90 := now.UTC().Add(-90 * 24 * time.Hour)
-	for _, t := range []struct{ table, column string }{
-		{"auth_event_journal", "created_at"},
-		{"diagnostic_bundle_records", "created_at"},
-	} {
-		if err := s.pruneTable(ctx, deleted, t.table, t.column, cutoff90); err != nil {
-			return nil, err
-		}
+	if n, err := s.PruneExpiredOAuthRelaySessions(ctx, now); err == nil {
+		deleted["oauth_relay_sessions"] = n
+	} else if !isUndefinedTable(err) {
+		return nil, err
+	}
+	if n, err := s.PruneMessagingIdempotencyKeys(ctx, now); err == nil {
+		deleted["messaging_idempotency_keys"] = n
+	} else if !isUndefinedTable(err) {
+		return nil, err
 	}
 	return deleted, nil
 }
@@ -305,6 +340,30 @@ func (s *OpsPGStore) ListOpenApprovalCards(ctx context.Context, runID string) ([
 	return out, rows.Err()
 }
 
+func (s *OpsPGStore) UpsertApprovalCard(ctx context.Context, c PGApprovalCard) error {
+	if c.ApprovalID == "" {
+		return nil
+	}
+	if c.State == "" {
+		c.State = "open"
+	}
+	if c.UpdatedAt.IsZero() {
+		c.UpdatedAt = time.Now().UTC()
+	}
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO approval_cards (approval_id, run_id, action, summary, state, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6)
+		 ON CONFLICT (approval_id) DO UPDATE SET
+		   run_id = EXCLUDED.run_id,
+		   action = EXCLUDED.action,
+		   summary = EXCLUDED.summary,
+		   state = EXCLUDED.state,
+		   updated_at = EXCLUDED.updated_at`,
+		c.ApprovalID, c.RunID, c.Action, c.Summary, c.State, c.UpdatedAt,
+	)
+	return err
+}
+
 func (s *OpsPGStore) GetMCPAgentGrant(ctx context.Context, agentID, server string) (bool, error) {
 	var allowed bool
 	err := s.pool.QueryRow(ctx,
@@ -375,6 +434,29 @@ func (s *OpsPGStore) ListWebhookCalls(ctx context.Context, ruleID string, limit 
 	return out, rows.Err()
 }
 
+func (s *OpsPGStore) RecordWebhookCall(ctx context.Context, w PGWebhookCall) error {
+	if w.CallID == "" {
+		return nil
+	}
+	if w.Outcome != "accepted" && w.Outcome != "skipped" && w.Outcome != "failed" {
+		w.Outcome = "failed"
+	}
+	if w.ReceivedAt.IsZero() {
+		w.ReceivedAt = time.Now().UTC()
+	}
+	var skip *string
+	if w.SkipReason != "" {
+		skip = &w.SkipReason
+	}
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO webhook_call_history (call_id, rule_id, source, outcome, skip_reason, received_at)
+		 VALUES ($1, $2, $3, $4, $5, $6)
+		 ON CONFLICT (call_id) DO NOTHING`,
+		w.CallID, w.RuleID, w.Source, w.Outcome, skip, w.ReceivedAt,
+	)
+	return err
+}
+
 // AcquireRelayFence atomically increments the monotonic fence_token in Postgres 0025 relay_fences.
 func (s *OpsPGStore) AcquireRelayFence(ctx context.Context, nodeID, gatewayID string) (int64, error) {
 	var token int64
@@ -394,16 +476,24 @@ func (s *OpsPGStore) AcquireRelayFence(ctx context.Context, nodeID, gatewayID st
 func (s *OpsPGStore) CountOpsTables(ctx context.Context) map[string]int64 {
 	counts := map[string]int64{}
 	queries := map[string]string{
-		"agent_notification_levels": `SELECT COUNT(*) FROM agent_notification_levels`,
-		"diagnostic_bundle_records": `SELECT COUNT(*) FROM diagnostic_bundle_records`,
-		"auth_event_journal":        `SELECT COUNT(*) FROM auth_event_journal`,
-		"node_machine_metrics":      `SELECT COUNT(*) FROM node_machine_metrics`,
-		"run_followup_queue":        `SELECT COUNT(*) FROM run_followup_queue`,
-		"approval_cards":            `SELECT COUNT(*) FROM approval_cards`,
-		"mcp_servers":               `SELECT COUNT(*) FROM mcp_servers`,
-		"mcp_agent_grants":          `SELECT COUNT(*) FROM mcp_agent_grants`,
-		"webhook_call_history":      `SELECT COUNT(*) FROM webhook_call_history`,
-		"relay_fences":              `SELECT COUNT(*) FROM relay_fences`,
+		"agent_notification_levels":  `SELECT COUNT(*) FROM agent_notification_levels`,
+		"diagnostic_bundle_records":  `SELECT COUNT(*) FROM diagnostic_bundle_records`,
+		"auth_event_journal":         `SELECT COUNT(*) FROM auth_event_journal`,
+		"node_machine_metrics":       `SELECT COUNT(*) FROM node_machine_metrics`,
+		"run_followup_queue":         `SELECT COUNT(*) FROM run_followup_queue`,
+		"approval_cards":             `SELECT COUNT(*) FROM approval_cards`,
+		"mcp_servers":                `SELECT COUNT(*) FROM mcp_servers`,
+		"mcp_agent_grants":           `SELECT COUNT(*) FROM mcp_agent_grants`,
+		"webhook_call_history":       `SELECT COUNT(*) FROM webhook_call_history`,
+		"relay_fences":               `SELECT COUNT(*) FROM relay_fences`,
+		"oauth_relay_sessions":       `SELECT COUNT(*) FROM oauth_relay_sessions`,
+		"local_skill_revisions":      `SELECT COUNT(*) FROM local_skill_revisions`,
+		"local_skill_installs":       `SELECT COUNT(*) FROM local_skill_installs`,
+		"branch_claims":              `SELECT COUNT(*) FROM branch_claims`,
+		"non_secret_state_snapshots": `SELECT COUNT(*) FROM non_secret_state_snapshots`,
+		"retention_policies":         `SELECT COUNT(*) FROM retention_policies`,
+		"messaging_idempotency_keys": `SELECT COUNT(*) FROM messaging_idempotency_keys`,
+		"operator_presence_sessions": `SELECT COUNT(*) FROM operator_presence_sessions`,
 	}
 	for name, q := range queries {
 		var n int64

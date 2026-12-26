@@ -20,8 +20,10 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -36,8 +38,10 @@ import (
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/config"
 	"github.com/aegis/aegis/internal/factory/definition"
+	"github.com/aegis/aegis/internal/factory/selfimprove"
 	"github.com/aegis/aegis/internal/factory/worker"
 	"github.com/aegis/aegis/internal/factory/workitem"
+	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/aegis/aegis/internal/metrics"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/router"
@@ -85,6 +89,70 @@ func (approvalStoreAdapter) PendingIDs(_ context.Context) ([]string, error) {
 	return nil, nil
 }
 
+// cardHookedApprovalStore ensures every approval persisted through
+// ApprovalStore.Create / Update (including F16 factory.gate and F20
+// factory.improvement, not only HTTP/policy-gate/ACP paths) updates
+// approval_cards via router.ApprovalCardHook.
+type cardHookedApprovalStore struct {
+	approvalStoreWithPending
+}
+
+func (s *cardHookedApprovalStore) Create(ctx context.Context, a capability.Approval) error {
+	if err := s.approvalStoreWithPending.Create(ctx, a); err != nil {
+		return err
+	}
+	if router.ApprovalCardHook != nil {
+		state := "open"
+		if a.State == capability.ApprovalExpired {
+			state = "expired"
+		} else if a.State.Terminal() {
+			state = "resolved"
+		}
+		router.ApprovalCardHook(ctx, a, state)
+	}
+	return nil
+}
+
+func (s *cardHookedApprovalStore) Update(ctx context.Context, a capability.Approval) error {
+	if err := s.approvalStoreWithPending.Update(ctx, a); err != nil {
+		return err
+	}
+	s.notifyTerminal(ctx, a)
+	return nil
+}
+
+func (s *cardHookedApprovalStore) UpdateWithHook(ctx context.Context, a capability.Approval, hook func(context.Context) error) error {
+	if uh, ok := s.approvalStoreWithPending.(interface {
+		UpdateWithHook(ctx context.Context, a capability.Approval, hook func(context.Context) error) error
+	}); ok {
+		if err := uh.UpdateWithHook(ctx, a, hook); err != nil {
+			return err
+		}
+		s.notifyTerminal(ctx, a)
+		return nil
+	}
+	if err := s.approvalStoreWithPending.Update(ctx, a); err != nil {
+		return err
+	}
+	if hook != nil {
+		if err := hook(ctx); err != nil {
+			return err
+		}
+	}
+	s.notifyTerminal(ctx, a)
+	return nil
+}
+
+func (s *cardHookedApprovalStore) notifyTerminal(ctx context.Context, a capability.Approval) {
+	if router.ApprovalCardHook != nil && a.State.Terminal() {
+		state := "resolved"
+		if a.State == capability.ApprovalExpired {
+			state = "expired"
+		}
+		router.ApprovalCardHook(ctx, a, state)
+	}
+}
+
 // gateHookedApprovalStore bridges F16's gate hook to the F5 approval broker.
 // router.ApprovalDeps does not expose a GateHook field yet, so the hook rides
 // the persistence call instead: every successful Update (the human decision
@@ -127,6 +195,78 @@ type fanOutNotifier struct {
 
 func newFanOutNotifier(email, webhook approval.Notifier) approval.Notifier {
 	return &fanOutNotifier{email: email, webhook: webhook}
+}
+
+// levelAwareNotifier gates outbound approval/system notifications through
+// agent_notification_levels (0026: 'all'|'mentions'|'muted'), operator presence
+// away-state (0027), and NotificationRegistry deduplication (#94, #300, #374).
+type levelAwareNotifier struct {
+	inner       approval.Notifier
+	opsDB       *router.OpsPGStore
+	reg         *approval.NotificationRegistry
+	getLevel    func(ctx context.Context, agentID string) (string, error)
+	getPresence func(ctx context.Context, operatorID string) (string, bool, error)
+}
+
+func (n *levelAwareNotifier) Send(ctx context.Context, wsID, event string, body []byte) error {
+	if n == nil || n.inner == nil {
+		return nil
+	}
+	var parsed struct {
+		ApprovalID string `json:"approval_id"`
+		Approver   string `json:"approver"`
+		RiskClass  string `json:"risk_class"`
+		Emergency  bool   `json:"emergency"`
+	}
+	_ = json.Unmarshal(body, &parsed)
+	targetAgent := parsed.Approver
+	if targetAgent == "" {
+		targetAgent = wsID
+	}
+	evLower := strings.ToLower(event)
+	levelLookup := n.getLevel
+	if levelLookup == nil && n.opsDB != nil {
+		levelLookup = n.opsDB.GetNotificationLevel
+	}
+	if levelLookup != nil && targetAgent != "" {
+		if lvl, err := levelLookup(ctx, targetAgent); err == nil {
+			switch strings.ToLower(strings.TrimSpace(lvl)) {
+			case "muted":
+				if !parsed.Emergency && !strings.Contains(evLower, "escalat") {
+					return nil
+				}
+			case "mentions":
+				isHighPriority := strings.Contains(evLower, "error") ||
+					strings.Contains(evLower, "fail") ||
+					strings.Contains(evLower, "deny") ||
+					strings.Contains(evLower, "question") ||
+					strings.Contains(evLower, "mention") ||
+					strings.Contains(evLower, "escalat") ||
+					parsed.RiskClass == string(capability.RiskWriteShared) ||
+					parsed.RiskClass == string(capability.RiskDestructive) ||
+					len(automation.ExtractMentionsOutsideCode(string(body))) > 0
+				if !isHighPriority {
+					return nil
+				}
+			}
+		}
+	}
+	userAway := true
+	if n.getPresence != nil && targetAgent != "" {
+		if st, found, err := n.getPresence(ctx, targetAgent); err == nil && found {
+			userAway = st != "online"
+		}
+	} else if n.opsDB != nil && targetAgent != "" {
+		if pres, found, err := n.opsDB.GetOperatorPresence(ctx, targetAgent); err == nil && found {
+			userAway = pres.State != "online"
+		}
+	}
+	if n.reg != nil && parsed.ApprovalID != "" {
+		if !n.reg.ShouldNotify(event+":"+parsed.ApprovalID, userAway) {
+			return nil
+		}
+	}
+	return n.inner.Send(ctx, wsID, event, body)
 }
 
 func (c *fanOutNotifier) Send(ctx context.Context, wsID, event string, body []byte) error {
@@ -205,6 +345,99 @@ func workloadTokenIssuer(stageTimeout time.Duration) func(string, string, string
 	return worker.NewWorkloadTokenIssuer(priv, ttl, "aegis-gateway", "aegis-egress-broker")
 }
 
+func loadConfiguredAccountCandidates() []budget.AccountCandidate {
+	raw := strings.TrimSpace(os.Getenv("AEGIS_PROVIDER_ACCOUNTS_JSON"))
+	if raw == "" {
+		return nil
+	}
+	var out []budget.AccountCandidate
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		log.Printf("gatewayd: ignoring invalid AEGIS_PROVIDER_ACCOUNTS_JSON: %v", err)
+		return nil
+	}
+	return out
+}
+
+func handleACPPermissionRequest(
+	ctx context.Context,
+	store router.ApprovalStore,
+	notifier approval.Notifier,
+	replyFn func(ctx context.Context, replySubject, requestID, approvalID, decision, optionID, decidedBy string) error,
+	req gateway.PermissionRequestPayload,
+) {
+	if store == nil || req.RequestID == "" {
+		return
+	}
+	rc := capability.RiskWriteShared
+	switch strings.ToLower(strings.TrimSpace(req.RiskClass)) {
+	case string(capability.RiskRead):
+		rc = capability.RiskRead
+	case string(capability.RiskWriteLocal), "write.isolated":
+		rc = capability.RiskWriteLocal
+	case string(capability.RiskDestructive):
+		rc = capability.RiskDestructive
+	}
+	// migration 0007_approvals CHECK constraint only permits ('write.local','write.shared','destructive').
+	// Map RiskRead (or invalid) -> RiskWriteLocal while preserving original_risk_class in Payload.
+	persistedRC := rc
+	if persistedRC == capability.RiskRead || !persistedRC.Valid() {
+		persistedRC = capability.RiskWriteLocal
+	}
+	timeout := time.Duration(req.TimeoutMS) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 120 * time.Second
+	}
+	principal := req.PrincipalID
+	if principal == "" {
+		principal = "node:" + req.NodeID
+	}
+	ap := capability.Approval{
+		ID:          "apr_" + req.RequestID,
+		RunID:       req.RunID,
+		PrincipalID: principal,
+		WorkspaceID: req.WorkspaceID,
+		Action:      "acp.permission:" + req.ToolTitle,
+		RiskClass:   persistedRC,
+		Payload: map[string]any{
+			"request_id":          req.RequestID,
+			"node_id":             req.NodeID,
+			"tool_title":          req.ToolTitle,
+			"tool_kind":           req.ToolKind,
+			"original_risk_class": req.RiskClass,
+			"options":             req.Options,
+			"question":            req.Question,
+			"reply_subject":       req.ReplySubject,
+		},
+		State:     capability.ApprovalPending,
+		CreatedAt: time.Now().UTC(),
+		ExpiresAt: time.Now().UTC().Add(timeout),
+	}
+	if err := store.Create(ctx, ap); err != nil {
+		lowerErr := strings.ToLower(err.Error())
+		if errors.Is(err, approval.ErrApprovalConflict) || strings.Contains(lowerErr, "duplicate") || strings.Contains(lowerErr, "23505") {
+			return
+		}
+		log.Printf("gatewayd: ACP permission approval create failed for %s (%s): %v — failing closed", req.RequestID, ap.ID, err)
+		if replyFn != nil && req.ReplySubject != "" {
+			_ = replyFn(ctx, req.ReplySubject, req.RequestID, ap.ID, "deny", "", "system:fail_closed")
+		}
+		return
+	}
+	if router.ApprovalCardHook != nil {
+		router.ApprovalCardHook(ctx, ap, "open")
+	}
+	if notifier != nil {
+		evtBody, _ := json.Marshal(map[string]any{
+			"approval_id":  ap.ID,
+			"workspace_id": ap.WorkspaceID,
+			"action":       ap.Action,
+			"risk_class":   ap.RiskClass,
+			"event":        "approval.pending",
+		})
+		_ = notifier.Send(ctx, ap.WorkspaceID, "approval.pending", evtBody)
+	}
+}
+
 func redactAddrURL(raw string) string {
 	if !strings.Contains(raw, "://") {
 		return raw
@@ -221,8 +454,8 @@ func main() {
 
 	// F4 Task 11: wire the F7 NATS run.cancel subject. Per F4 design D4,
 	// when an approval is denied the gateway publishes a run.cancel event
-	// to aegis.v1.<workspace_id>.run.cancel so existing F7 interceptors
-	// stop the running agent. Failure is non-fatal — without NATS the
+	// to aegis.v1.<workspace_id>.run.cancel so the node holding the run
+	// stops the agent. Failure is non-fatal — without NATS the
 	// cancel hook degrades to a no-op (dev mode).
 	if cfg.NATSURL != "" {
 		if err := router.WireNATSCancel(cfg.NATSURL); err != nil {
@@ -270,22 +503,10 @@ func main() {
 	// F5: build the notifier (Email dev-mode no-op + Webhook HMAC).
 	emailNotifier := approval.NewEmailNotifier(os.Getenv("AEGIS_SMTP_URL"))
 	var webhookNotifier approval.Notifier
-	var webhookVerifier *approval.WebhookVerifier
 	if routingCfg != nil {
 		webhookNotifier = approval.NewWebhookNotifier(sharedSecret("AEGIS_WEBHOOK_SECRET"), routingCfg.WebhookURLs())
-		// The receiver uses the FIRST workspace's signing key for dev-mode
-		// (one shared secret); production uses per-workspace keys.
-		keys := routingCfg.SigningKeys()
-		var firstKey []byte
-		for _, k := range keys {
-			firstKey = k
-			break
-		}
-		if firstKey == nil {
-			firstKey = sharedSecret("AEGIS_WEBHOOK_SECRET")
-		}
-		webhookVerifier = approval.NewWebhookVerifier(firstKey)
 	}
+	deciders := loadApprovalDeciders(routingCfg)
 
 	// Audit ledger (F3 S6). The append-only hash-chained ledger IS the chain
 	// of trust, so it must never degrade silently.
@@ -337,13 +558,17 @@ func main() {
 		if err != nil {
 			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the approval store failed to open: %v", err)
 		}
-		approvalStore = st
+		approvalStore = &cardHookedApprovalStore{approvalStoreWithPending: st}
 		defer st.Close()
 		log.Printf("gatewayd: approval store -> postgres")
 	} else {
 		approvalStore = approvalStoreAdapter{}
 		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - approval decisions are acknowledged but NOT persisted")
 	}
+	closePrincipals := wirePrincipals(context.Background(), dsn)
+	defer closePrincipals()
+	closeWorkspaces := wireWorkspaces(context.Background(), dsn)
+	defer closeWorkspaces()
 
 	// Task budget + run accounting (F6 D8). The budget engine, its schema and
 	// its tests all existed, and NOTHING in a running gateway ever charged a
@@ -441,6 +666,9 @@ func main() {
 		automationStore = automation.NewInMemoryAutomationStore()
 		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - automation schedules are LOST on restart")
 	}
+	var followupDisp *router.FollowupDispatcher
+	var reviewTurnCounter atomic.Int64
+
 	// F16: work item runtime (blueprint driver + gates + evidence). Wired only
 	// with Postgres, matching the other durable stores above; F16-L1 keeps every
 	// stage dispatch on the existing queue.Enqueue path (no second run system).
@@ -498,6 +726,10 @@ func main() {
 			}
 		}
 
+		var scoring *factoryScoring
+		spend := newFactorySpend(pool, taskBudget)
+		runObserver = spend.observe(runObserver)
+
 		// F17: worker runtime resolver (config/skills/router/prompt + snapshots).
 		workerSvc = &worker.Service{
 			Store:                worker.NewPostgresStore(pool),
@@ -512,12 +744,34 @@ func main() {
 		workItemSvc = workitem.NewService(workitem.Config{
 			Store:          workitem.NewPostgresStore(pool),
 			Factory:        defStore,
-			Enqueuer:       wiEnq,
+			Enqueuer:       spend.gate(wiEnq),
 			Budget:         taskBudget,
-			Approvals:      approvalStore,
+			Approvals:      notifyGates(approvalStore, newFanOutNotifier(emailNotifier, webhookNotifier)),
 			Ledger:         auditLedger,
 			Resolver:       workerSvc,
-			ReplySink:      nil, // F19 reply sink seam
+			ReplySink:      nil, // replies are relayed from the event log (wire_replies.go)
+			CancelRun:      router.EmitRunCancel,
+			RunRecorder: func(runID, taskID, workspaceID, lane, promptPreview string) {
+				if runStore == nil || runID == "" {
+					return
+				}
+				now := time.Now().UTC()
+				runStore.SetRecord(cluster.RunRecord{
+					RunID:         runID,
+					TaskID:        taskID,
+					WorkspaceID:   workspaceID,
+					Status:        cluster.RunQueued,
+					Lane:          lane,
+					PromptPreview: promptPreview,
+					CreatedAt:     now,
+					UpdatedAt:     now,
+				})
+			},
+			OnTerminal: func(wi workitem.WorkItem) {
+				if scoring != nil {
+					go scoring.scoreItem(wi.ID)
+				}
+			},
 			GateTTLSeconds: gateTTL,
 			StageTimeout:   stageTimeout,
 		})
@@ -537,6 +791,11 @@ func main() {
 			log.Printf("gatewayd: F20 improvement/metrics/artifacts routes + 2 MCP tools wired -> postgres")
 		}
 
+		if evalDeps != nil && evalDeps.Service != nil {
+			scoring = newScoring(pool, evalDeps.Service, wiStore, workItemSvc, taskBudget)
+			go scoring.run(context.Background())
+		}
+
 		// Hook the approval broker's persisted decisions to the gate driver.
 		// The decision endpoint persists through ApprovalStore.Update, so the
 		// wrapper chains the hook after a successful write for factory.gate.
@@ -545,11 +804,51 @@ func main() {
 			hook:                     workItemSvc.OnGateApproval,
 		}
 
+		router.RunCancelledHook = func(ctx context.Context, runID, cancelledBy string) {
+			if workItemSvc == nil || !strings.HasPrefix(runID, "run_") {
+				return
+			}
+			hctx, hcancel := context.WithTimeout(ctx, 15*time.Second)
+			defer hcancel()
+			if err := workItemSvc.OnRunTerminal(hctx, runID, "CANCELLED", "", nil, "run_cancelled", "cancelled by "+cancelledBy); err != nil && !errors.Is(err, workitem.ErrNotFound) {
+				log.Printf("gatewayd: F16 run cancel hook %s: %v", runID, err)
+			}
+		}
+
 		// F16-F5: the NATS tap drives OnRunTerminal only for terminal run
 		// events. nats_consumer delivers the tap exclusively when the bus URL
 		// has TLS + credentials; a plaintext bus disables the tap loudly and
 		// the reconcile tick remains the safety net.
-		gateway.SetRunEventListener(func(ev gateway.RunEvent) {
+		// Every consumer of finished runs registers its own hook, so adding one
+		// does not mean editing the others.
+		var runHooks runEventHooks
+		runHooks.add(func(ev gateway.RunEvent) {
+			if ev.Terminal && strings.HasPrefix(ev.TaskID, "auto:") {
+				dec := automation.CheckRoutineQuietOutput(ev.OutputText, "side")
+				if dec.Suppress {
+					log.Printf("gatewayd: quiet routine exit suppressed for %s (%s, scope=%s)", ev.RunID, dec.Reason, dec.ThreadScope)
+				}
+			}
+		})
+		runHooks.add(func(ev gateway.RunEvent) {
+			if ev.Terminal {
+				turns := int(reviewTurnCounter.Add(1))
+				if should, reason := knowledge.ShouldTriggerMemoryReview(knowledge.ReviewInput{TurnsSinceReview: turns}); should {
+					reviewTurnCounter.Store(0)
+					log.Printf("gatewayd: memory review threshold reached (%s, turns=%d)", reason, turns)
+				}
+			}
+		})
+		runHooks.add(func(ev gateway.RunEvent) {
+			if ev.Terminal && strings.HasPrefix(ev.RunID, "run_") && followupDisp != nil {
+				fctx, fcancel := context.WithTimeout(context.Background(), 15*time.Second)
+				if _, _, ferr := followupDisp.DrainCompletedRun(fctx, ev.RunID); ferr != nil {
+					log.Printf("gatewayd: follow-up drain %s: %v", ev.RunID, ferr)
+				}
+				fcancel()
+			}
+		})
+		runHooks.add(func(ev gateway.RunEvent) {
 			if workItemSvc == nil || !ev.Terminal || !strings.HasPrefix(ev.RunID, "run_") {
 				return
 			}
@@ -559,10 +858,223 @@ func main() {
 				log.Printf("gatewayd: F16 run terminal hook %s: %v", ev.RunID, err)
 			}
 		})
+		// Registered after F16 so the run's output is already stored.
+		if scoring != nil {
+			runHooks.add(func(ev gateway.RunEvent) {
+				if ev.Terminal && strings.HasPrefix(ev.RunID, "run_") {
+					go scoring.scoreRun(ev.RunID)
+				}
+			})
+		}
+		if f20Deps != nil && f20Deps.SelfImprove != nil {
+			f20Deps.SelfImprove.Approval = approvalStore
+			runHooks.add(improvementResultHook(f20Deps.SelfImprove))
+			sweepImprovements(f20Deps.SelfImprove, stageTimeout)
+		}
+		gateway.SetRunEventListener(runHooks.dispatch)
 		log.Printf("gatewayd: F16 work item service -> postgres (tick every 10s; run-event tap requires trusted NATS bus)")
 	} else {
 		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - F16 work items, gates and blueprint runtime are NOT mounted")
 	}
+	// F17-Δ5..Δ10 live stores initialized before NewApp so approval, auth,
+	// notification & webhook hooks write straight into Postgres 0024–0027.
+	cardStore := approval.NewCardStateStore()
+	webhookHist := automation.NewWebhookCallHistory(500)
+	followups, _ := queue.NewFollowupQueue("data/followup_queue.json")
+	autoPolicy := approval.NewAutomationPolicyStore("data/approval_automation_policy.json")
+	mcpAccess := router.NewMCPAccessStore()
+	notifyReg := approval.NewNotificationRegistry()
+	authJournal := audit.NewAuthEventJournal(256)
+	worker.SetPersonaDir(filepath.Join("data", "personas"))
+	skillLib := worker.NewLocalSkillLibrary(filepath.Join("data", "skills"))
+	var opsDB *router.OpsPGStore
+	if opsPool != nil {
+		opsDB = router.NewOpsPGStore(opsPool)
+		if ver, _, serr := opsDB.SchemaVersionStatus(context.Background()); serr == nil {
+			if ok, msg := cluster.CheckSchemaVersionRange(ver, 24); !ok {
+				log.Printf("gatewayd: WARNING schema version check (version=%d): %s", ver, msg)
+			}
+		}
+		if webhookDeps != nil {
+			webhookDeps.OpsDB = opsDB
+			webhookDeps.MsgIdem = cluster.NewIdempotencyStore()
+		}
+		if revs, rerr := opsDB.ListSkillRevisions(context.Background()); rerr == nil {
+			for _, rev := range revs {
+				skillLib.HydrateRevision(rev)
+			}
+			if len(revs) > 0 {
+				log.Printf("aegis-gateway: loaded %d local skill revision(s) from postgres", len(revs))
+			}
+		}
+		if insts, ierr := opsDB.ListSkillInstalls(context.Background()); ierr == nil {
+			for _, inst := range insts {
+				skillLib.HydrateInstall(inst)
+			}
+		}
+	}
+	selfimprove.SkillDraftHook = func(ctx context.Context, p selfimprove.Proposal) {
+		draft := worker.ProposeSkillDraft("si_"+p.ID, p.RunID, p.Title, time.Now().UTC())
+		bundle := []byte("# " + draft.Name + "\n\n" + p.Title + "\n\n" + p.SummaryMD)
+		rev, err := skillLib.Publish(draft.Name, bundle)
+		if err != nil {
+			log.Printf("gatewayd: persist skill draft %q failed: %v", draft.Name, err)
+			return
+		}
+		if opsDB != nil {
+			if _, perr := opsDB.InsertSkillRevision(ctx, rev.SkillID, rev.SHA256, rev.Path); perr != nil {
+				log.Printf("gatewayd: postgres persist skill draft %q failed: %v", draft.Name, perr)
+				return
+			}
+		}
+		log.Printf("gatewayd: persisted skill draft %q rev=%d from self-improvement %s", rev.SkillID, rev.Revision, p.ID)
+	}
+	var permNotifier approval.Notifier
+	permNotifier = &levelAwareNotifier{
+		inner: newFanOutNotifier(emailNotifier, webhookNotifier),
+		opsDB: opsDB,
+		reg:   notifyReg,
+	}
+	// Wire cross-process ACP onPermission NATS request-reply handler (§4.3).
+	gateway.SetPermissionRequestHandler(func(ctx context.Context, req gateway.PermissionRequestPayload) {
+		handleACPPermissionRequest(ctx, approvalStore, permNotifier, router.PublishPermissionReply, req)
+	})
+	router.PermissionReplyHook = func(ctx context.Context, a capability.Approval, decision, optionID, decidedBy string) error {
+		replySubj, _ := a.Payload["reply_subject"].(string)
+		reqID, _ := a.Payload["request_id"].(string)
+		if replySubj == "" {
+			return nil
+		}
+		return router.PublishPermissionReply(ctx, replySubj, reqID, a.ID, decision, optionID, decidedBy)
+	}
+	authCh := make(chan audit.AuthEvent, 256)
+	authWorkerDone := make(chan struct{})
+	go func() {
+		defer close(authWorkerDone)
+		for ev := range authCh {
+			authJournal.Record(ev)
+			if opsDB != nil {
+				actx, acancel := context.WithTimeout(context.Background(), 3*time.Second)
+				_ = opsDB.RecordAuthEvent(actx, ev)
+				acancel()
+			}
+		}
+	}()
+	defer func() {
+		auth.SetAuthEventHook(nil)
+		close(authCh)
+		<-authWorkerDone
+	}()
+	auth.SetAuthEventHook(func(_ context.Context, eventType, principalID, outcome, reason string) {
+		ev := audit.AuthEvent{
+			EventType:   eventType,
+			PrincipalID: principalID,
+			Outcome:     outcome,
+			Reason:      reason,
+			At:          time.Now().UTC(),
+		}
+		select {
+		case authCh <- ev:
+		default:
+		}
+	})
+	router.ApprovalAutoPolicyHook = func(ctx context.Context, principalID string, risk capability.RiskClass) bool {
+		if router.RiskRank(risk) >= router.RiskRank(capability.RiskWriteShared) {
+			return false
+		}
+		if opsDB != nil {
+			if allow, err := opsDB.GetApprovalAutoPolicy(ctx, principalID); err == nil {
+				if allow {
+					return true
+				}
+			}
+		}
+		return autoPolicy != nil && autoPolicy.AutoApproves(principalID)
+	}
+	router.MCPAccessCheckHook = func(ctx context.Context, principalID, toolName string) bool {
+		if opsDB != nil {
+			if allowed, configured, err := opsDB.CheckMCPAgentGrant(ctx, principalID, toolName); err == nil && configured {
+				return allowed
+			}
+			if allowed, configured, err := opsDB.CheckMCPAgentGrant(ctx, principalID, "aegis"); err == nil && configured {
+				return allowed
+			}
+		}
+		if mcpAccess != nil {
+			if allowed, configured := mcpAccess.CheckExplicit(principalID, toolName); configured {
+				return allowed
+			}
+			if allowed, configured := mcpAccess.CheckExplicit(principalID, "aegis"); configured {
+				return allowed
+			}
+		}
+		return true
+	}
+	router.TunnelOpsHooks = &router.TunnelLifecycleHooks{
+		OnIdentity: func(ctx context.Context, nodeID string) {
+			if opsDB != nil {
+				if tok, ferr := opsDB.AcquireRelayFence(ctx, nodeID, "gateway-primary"); ferr == nil {
+					log.Printf("aegis-gateway: node %s relay fence token=%d", nodeID, tok)
+				}
+			}
+		},
+		OnMetrics: func(ctx context.Context, rec router.NodeMetricRecord) {
+			if opsDB != nil {
+				_ = opsDB.RecordNodeMetrics(ctx, rec)
+			}
+		},
+	}
+	router.ApprovalCardHook = func(ctx context.Context, a capability.Approval, state string) {
+		card := approval.ApprovalCard{
+			ApprovalID: a.ID,
+			RunID:      a.RunID,
+			Action:     a.Action,
+			Summary:    string(a.RiskClass) + " approval for " + a.Action,
+			State:      state,
+			UpdatedAt:  time.Now().UTC(),
+		}
+		if state == "open" {
+			cardStore.Open(card, card.UpdatedAt)
+		} else {
+			cardStore.Resolve(card.ApprovalID, state, card.UpdatedAt)
+		}
+		if opsDB != nil {
+			_ = opsDB.UpsertApprovalCard(ctx, router.PGApprovalCard{
+				ApprovalID: card.ApprovalID,
+				RunID:      card.RunID,
+				Action:     card.Action,
+				Summary:    card.Summary,
+				State:      card.State,
+				UpdatedAt:  card.UpdatedAt,
+			})
+		}
+	}
+	// Reconcile any pre-existing pending approvals (including factory.gate)
+	// into approval_cards on boot so /api/v1/approvals/cards is never missing
+	// open items created before a restart or prior to hook wiring.
+	if approvalStore != nil && router.ApprovalCardHook != nil {
+		if pending, perr := approvalStore.List(context.Background(), capability.ApprovalPending, ""); perr == nil {
+			for _, ap := range pending {
+				router.ApprovalCardHook(context.Background(), ap, "open")
+			}
+		}
+	}
+	if webhookDeps != nil {
+		webhookDeps.RecordCall = func(ctx context.Context, rec automation.WebhookCallRecord) {
+			webhookHist.Record(rec)
+			if opsDB != nil {
+				_ = opsDB.RecordWebhookCall(ctx, router.PGWebhookCall{
+					CallID:     rec.CallID,
+					RuleID:     rec.RuleID,
+					Source:     rec.Source,
+					Outcome:    rec.Outcome,
+					SkipReason: rec.SkipReason,
+					ReceivedAt: rec.ReceivedAt,
+				})
+			}
+		}
+	}
+
 	app := gateway.NewApp(gateway.Config{
 		HTTPAddr:        cfg.HTTPAddr,
 		NATSURL:         cfg.NATSURL,
@@ -577,7 +1089,7 @@ func main() {
 		OIDCAudience: os.Getenv("AEGIS_OIDC_AUDIENCE"),
 		// F5 approval deps — when ApprovalStore is non-nil, the F5
 		// variant of the approval endpoints is mounted.
-		ApprovalNotifier: newFanOutNotifier(emailNotifier, webhookNotifier),
+		ApprovalNotifier: permNotifier,
 		ApprovalIdem:     idem,
 		ApprovalRouting:  routingCfg,
 		ApprovalStore:    approvalStore,
@@ -585,7 +1097,7 @@ func main() {
 		TaskBudget:       taskBudget,
 		RunObserver:      runObserver,
 		RunStore:         runStore,
-		ApprovalWebhook:  webhookVerifier,
+		ApprovalDeciders: deciders,
 		MCPPolicy:        mcpPolicy,
 		// F13 v1: in-process automation store - schedules are LOST on
 		// restart until the Postgres store lands (spec 2026-09-15 sec 2).
@@ -597,20 +1109,34 @@ func main() {
 		FactoryGit:             factoryGit,
 		WorkItemService:        workItemSvc,
 		WorkerService:          workerSvc,
+		FactoryPlanner:         newFactoryPlanner(workerSvc, reg),
 		EvalDeps:               evalDeps,
 		IntegrationWebhookDeps: webhookDeps,
 		IntegrationDeps:        integrationDeps,
 		F20Deps:                f20Deps,
 		F21Deps:                f21Deps,
 	})
+	var statusWebhookNotifier *approval.WebhookNotifier
+	if statusURL := strings.TrimSpace(os.Getenv("AEGIS_STATUS_WEBHOOK_URL")); statusURL != "" {
+		statusWebhookNotifier = approval.NewWebhookNotifier(sharedSecret("AEGIS_WEBHOOK_SECRET"), map[string]string{"cluster": statusURL})
+		go func() {
+			sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer scancel()
+			_ = statusWebhookNotifier.SendStatusWebhook(sctx, "cluster", "gatewayd", "up", "gateway booted")
+		}()
+	}
 
 	// F1 Task 3 / F2 Task 7: node registry shared by the tunnel endpoint (node
 	// registration + heartbeat) and the dispatch worker (PickNode).
-	router.RegisterTunnelRoute(app.App, reg)
+	nodeToken := strings.TrimSpace(os.Getenv(router.NodeTokenEnv))
+	if nodeToken == "" {
+		log.Printf("gatewayd: WARNING %s is unset - node tunnels are REFUSED (only loopback nodes are accepted, and only with AEGIS_DEV_AUTH=1)", router.NodeTokenEnv)
+	}
+	router.RegisterTunnelRoute(app.App, reg, nodeToken)
 
 	// F17-Δ4 #7 & #10: unified Attention Queue + compact MCP tool discovery.
 	router.RegisterAttentionRoutes(app.API, approvalStore, runStore)
-	router.RegisterMCPDiscoveryRoutes(app.App, app.IDP, nil, auditLedger)
+	router.RegisterMCPDiscoveryRoutes(app.App, app.IDP, app.MCPRegistry, auditLedger)
 
 	// Admin Console /api/v1/nodes backed by live tunnel registry.
 	app.App.Get("/api/v1/nodes", auth.RequireBearerHandler(app.IDP), authz.RequireAdminFlag, func(c fiber.Ctx) error {
@@ -656,30 +1182,39 @@ func main() {
 			nc.Close()
 		}
 		nodes := reg.Online()
+		ready := cluster.ReadinessState{
+			PortOpen:     true,
+			TunnelReady:  natsUp,
+			PairingReady: len(nodes) > 0,
+		}
 		return c.JSON(fiber.Map{
-			"gateway": "up",
-			"nats":    natsUp,
-			"redis":   redisUp,
-			"nodes":   len(nodes),
+			"gateway":   "up",
+			"nats":      natsUp,
+			"redis":     redisUp,
+			"nodes":     len(nodes),
+			"readiness": ready,
 		})
 	})
 
 	// F13 full pass: automation tick every minute (interval triggers). The
 	// tick rides the same enqueue choke point as every other dispatch.
 	if autoQ, qerr := queue.New(cfg.RedisAddr); qerr == nil {
+		var autoTickGuard automation.TickGuard
 		go func() {
 			t := time.NewTicker(time.Minute)
 			defer t.Stop()
 			rid := func() string { return time.Now().Format("20060102150405.000000000") }
 			for now := range t.C {
-				if _, terr := automation.Tick(context.Background(), automationStore, autoQ, automationLocker, rid, now); terr != nil {
-					log.Printf("gatewayd: automation tick: %v", terr)
-				}
-				if cronStore != nil && workItemSvc != nil {
-					if _, terr := automation.CronTick(context.Background(), cronStore, f20CronCreate(workItemSvc), automationLocker, now); terr != nil {
-						log.Printf("gatewayd: F19 cron tick: %v", terr)
+				autoTickGuard.Run(func() {
+					if _, terr := automation.Tick(context.Background(), automationStore, autoQ, automationLocker, rid, now); terr != nil {
+						log.Printf("gatewayd: automation tick: %v", terr)
 					}
-				}
+					if cronStore != nil && workItemSvc != nil {
+						if _, terr := automation.CronTick(context.Background(), cronStore, f20CronCreate(workItemSvc), automationLocker, now, automation.WithCronSpread(15*time.Second)); terr != nil {
+							log.Printf("gatewayd: F19 cron tick: %v", terr)
+						}
+					}
+				})
 			}
 		}()
 	} else {
@@ -723,6 +1258,9 @@ func main() {
 		// context-aware validation in cap.Approval.Deny).
 		_ = ap.Deny("system:escalation", "24h auto-deny (F5 escalation chain)", ctx)
 		_ = storeAdapter.Update(ctx, ap)
+		if router.ApprovalCardHook != nil {
+			router.ApprovalCardHook(ctx, ap, "expired")
+		}
 		if ap.RunID != "" {
 			_ = router.EmitRunCancel(ctx, ap.WorkspaceID, ap.RunID)
 		}
@@ -782,7 +1320,9 @@ func main() {
 	// Disabled when Redis or NATS is unavailable (dev mode).
 	var dispatchSrv *asynq.Server
 	var dispatchPub *queue.NatsDispatchPublisher
+	var lastQueueDepth atomic.Int64
 	var redisConnOpt asynq.RedisConnOpt
+	workerUtilityMounted := false
 	if cfg.RedisAddr != "" {
 		opt, rerr := queue.ParseRedisConnOpt(cfg.RedisAddr)
 		if rerr != nil {
@@ -800,20 +1340,138 @@ func main() {
 			dispatchPub = pub
 			router.RegisterRunSteerRoutes(app.API, runStore, pub)
 			mcpReg := router.NewMCPServerRegistry()
+			if opsDB != nil {
+				if specs, lerr := opsDB.ListMCPServers(context.Background()); lerr == nil {
+					for _, sp := range specs {
+						_ = mcpReg.Upsert(sp)
+					}
+					if len(specs) > 0 {
+						log.Printf("aegis-gateway: loaded %d MCP server(s) from postgres", len(specs))
+					}
+				}
+				if grants, gerr := opsDB.ListMCPAgentGrants(context.Background()); gerr == nil {
+					for _, g := range grants {
+						mcpAccess.Hydrate(g.AgentID, g.ServerName, g.Allowed)
+					}
+					if len(grants) > 0 {
+						log.Printf("aegis-gateway: loaded %d MCP agent grant(s) from postgres", len(grants))
+					}
+				}
+				mcpReg.SetPersistence(
+					func(sp router.MCPServerSpec) error {
+						pctx, pcancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer pcancel()
+						return opsDB.UpsertMCPServer(pctx, sp)
+					},
+					func(name string) error {
+						pctx, pcancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer pcancel()
+						_, err := opsDB.DeleteMCPServer(pctx, name)
+						return err
+					},
+				)
+				mcpAccess.SetPersistence(func(agentID, serverName string, allowed bool) error {
+					pctx, pcancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer pcancel()
+					return opsDB.SetMCPAgentGrant(pctx, agentID, serverName, allowed)
+				})
+			}
+			allowMCPForAgent := func(ctx context.Context, agentID, serverName string) bool {
+				if agentID == "" {
+					return true
+				}
+				if opsDB != nil {
+					if allowed, configured, err := opsDB.CheckMCPAgentGrant(ctx, agentID, serverName); err == nil && configured {
+						return allowed
+					}
+				}
+				if mcpAccess != nil {
+					if allowed, configured := mcpAccess.CheckExplicit(agentID, serverName); configured {
+						return allowed
+					}
+				}
+				return true
+			}
+			router.DispatchMCPServersHook = func(engine string) map[string]router.MCPServerSpec {
+				cfg := mcpReg.RenderEngineConfig(engine)
+				if len(cfg.MCPServers) == 0 {
+					return nil
+				}
+				return cfg.MCPServers
+			}
+			router.DispatchMCPServersForAgentHook = func(engine, agentID string) map[string]router.MCPServerSpec {
+				cfg := mcpReg.RenderEngineConfigWithCheck(engine, agentID, func(aID, serverName string) bool {
+					return allowMCPForAgent(context.Background(), aID, serverName)
+				})
+				if len(cfg.MCPServers) == 0 {
+					return nil
+				}
+				return cfg.MCPServers
+			}
+			if workItemSvc != nil {
+				workItemSvc.SetMCPResolver(func(ctx context.Context, engine, workerName string, factoryDefs map[string]any) map[string]any {
+					merged := map[string]any{}
+					cfg := mcpReg.RenderEngineConfigWithCheck(engine, workerName, func(aID, serverName string) bool {
+						return allowMCPForAgent(ctx, aID, serverName)
+					})
+					for name, spec := range cfg.MCPServers {
+						merged[name] = spec
+					}
+					// Factory definitions override Gateway SSOT on same name
+					// (worker.md > workerDefaults > factory.yaml > Gateway SSOT),
+					// still respecting per-agent ACL and Orca #41 tool-restriction guard.
+					for name, raw := range factoryDefs {
+						if !allowMCPForAgent(ctx, workerName, name) {
+							continue
+						}
+						if m, ok := raw.(map[string]any); ok {
+							if hasMCPToolRestriction(m) {
+								continue
+							}
+						}
+						merged[name] = raw
+					}
+					if len(merged) == 0 {
+						return nil
+					}
+					return merged
+				})
+			}
 			router.RegisterMCPRegistryRoutes(app.App, app.IDP, mcpReg)
 			oauthRelay := router.NewOAuthRelayBroker(5 * time.Minute)
+			if opsDB != nil {
+				oauthRelay.SetStore(opsDB)
+			}
 			router.RegisterOAuthRelayRoutes(app.App, app.IDP, oauthRelay)
-			followups, _ := queue.NewFollowupQueue("data/followup_queue.json")
-			autoPolicy := approval.NewAutomationPolicyStore("data/approval_automation_policy.json")
-			cardStore := approval.NewCardStateStore()
-			mcpAccess := router.NewMCPAccessStore()
+			var fuEnq queue.Enqueuer
+			if q, qerr := queue.New(cfg.RedisAddr); qerr == nil {
+				fuEnq = q
+			}
+			followupDisp = &router.FollowupDispatcher{
+				OpsDB:     opsDB,
+				Followups: followups,
+				Runs:      runStore,
+				Enqueuer:  fuEnq,
+				SteerPub:  pub,
+			}
+			router.FollowupSteerHook = followupDisp.SteerIfActive
+			go func() {
+				t := time.NewTicker(5 * time.Second)
+				defer t.Stop()
+				for {
+					select {
+					case <-mainCtx.Done():
+						return
+					case <-t.C:
+						dctx, dcancel := context.WithTimeout(mainCtx, 15*time.Second)
+						followupDisp.DrainPendingTick(dctx)
+						dcancel()
+					}
+				}
+			}()
 			oauthProxy := router.NewOAuthProxyStore()
-			webhookHist := automation.NewWebhookCallHistory(500)
 			releasePolicy := config.NewReleaseAssetPolicy()
 			pluginConsent := router.NewPluginConsentStore()
-			notifyReg := approval.NewNotificationRegistry()
-			opsDB := router.NewOpsPGStore(opsPool)
-			authJournal := audit.NewAuthEventJournal(256)
 			bootEv := audit.AuthEvent{EventType: "gateway.boot", PrincipalID: "system", Outcome: "ok", Reason: "gatewayd started"}
 			authJournal.Record(bootEv)
 			if opsDB != nil {
@@ -839,28 +1497,77 @@ func main() {
 				}()
 			}
 			router.RegisterSystemWiringRoutes(app.API, router.SystemWiringDeps{
-				Followups:      followups,
-				ApprovalCards:  cardStore,
-				AutoPolicy:     autoPolicy,
-				MCPAccess:      mcpAccess,
-				OAuthProxy:     oauthProxy,
-				WebhookHistory: webhookHist,
-				ReleasePolicy:  releasePolicy,
-				PluginConsent:  pluginConsent,
-				Notifications:  notifyReg,
-				OpsDB:          opsDB,
-				AuthJournal:    authJournal,
+				Followups:         followups,
+				Runs:              runStore,
+				ApprovalCards:     cardStore,
+				AutoPolicy:        autoPolicy,
+				MCPAccess:         mcpAccess,
+				OAuthProxy:        oauthProxy,
+				WebhookHistory:    webhookHist,
+				ReleasePolicy:     releasePolicy,
+				PluginConsent:     pluginConsent,
+				Notifications:     notifyReg,
+				OpsDB:             opsDB,
+				AuthJournal:       authJournal,
+				SkillLibrary:      skillLib,
+				Drain:             router.DefaultDrainController,
+				NodeRegistry:      reg,
+				RouteCache:        cluster.DefaultRouteCache(),
+				Ed25519Configured: strings.TrimSpace(os.Getenv("AEGIS_WORKLOAD_JWT_KEY")) != "",
+				AccountCandidates: loadConfiguredAccountCandidates(),
+				PersonaDir:        filepath.Join("data", "personas"),
+				QueueDepthFn:      func() int { return int(lastQueueDepth.Load()) },
+				WebhookSecret:     string(sharedSecret("AEGIS_WEBHOOK_SECRET")),
 			})
+			workerUtilityMounted = true
+			applySnapshot := func(snap cluster.NonSecretStateSnapshot) {
+				for _, sid := range snap.RevokedSessions {
+					router.RevokeSessionID(sid)
+				}
+				for _, pid := range snap.RevokedPrincipals {
+					router.SetPrincipalSuspended(pid, true)
+				}
+			}
+			if opsDB != nil {
+				if snap, ok, serr := opsDB.LatestStateSnapshot(context.Background()); serr == nil && ok {
+					applySnapshot(snap)
+					log.Printf("aegis-gateway: loaded non-secret state snapshot from postgres (%d revoked sessions, %d revoked principals)", len(snap.RevokedSessions), len(snap.RevokedPrincipals))
+				}
+			}
 			if snap, serr := cluster.ReadStateSnapshot("data/state_snapshot.json"); serr == nil {
+				applySnapshot(snap)
 				log.Printf("aegis-gateway: loaded non-secret state snapshot (%d revoked sessions, cutoff=%d)", len(snap.RevokedSessions), snap.CutoffUnix)
 			}
 			log.Printf("aegis-gateway: telemetry enabled=%v (respects DO_NOT_TRACK)", metrics.TelemetryEnabled(os.Getenv))
+			var quitCoord cluster.QuitCoordinator
 			defer func() {
-				_ = cluster.WriteStateSnapshot("data/state_snapshot.json", cluster.NonSecretStateSnapshot{CutoffUnix: time.Now().Unix()})
-				waveSize, waves := router.ComputeDrainWaves(len(reg.Online()), router.DefaultIngressDrainPerSec)
+				if !quitCoord.Begin() {
+					return
+				}
+				router.DefaultDrainController.Start("gateway_shutdown", time.Now().UTC())
+				sessions, principals := router.SnapshotRevokedIDs()
+				snap := cluster.NonSecretStateSnapshot{
+					WrittenAt:         time.Now().UTC(),
+					RevokedSessions:   sessions,
+					RevokedPrincipals: principals,
+					CutoffUnix:        time.Now().Unix(),
+				}
+				_ = cluster.WriteStateSnapshot("data/state_snapshot.json", snap)
+				if opsDB != nil {
+					sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
+					_ = opsDB.SaveStateSnapshot(sctx, snap)
+					scancel()
+				}
+				waveSize, waves := router.DrainActiveTunnelsWave(router.DefaultIngressDrainPerSec)
 				if waves > 0 {
 					log.Printf("aegis-gateway: shutdown drain plan: waveSize=%d waves=%d (close=%d)", waveSize, waves, router.WSCloseServiceRestart)
 				}
+				if statusWebhookNotifier != nil {
+					wctx, wcancel := context.WithTimeout(context.Background(), 3*time.Second)
+					_ = statusWebhookNotifier.SendStatusWebhook(wctx, "cluster", "gatewayd", "draining", "gateway shutdown")
+					wcancel()
+				}
+				router.DefaultDrainController.MarkComplete()
 			}()
 			if orphaned, oerr := cluster.SweepOrphanedRuns(runStore, nil, 30*time.Minute, time.Now()); oerr != nil {
 				log.Printf("aegis-gateway: boot orphan sweep failed: %v", oerr)
@@ -872,6 +1579,9 @@ func main() {
 					return queue.ErrPrincipalSuspended
 				}
 				return nil
+			}).WithCancelCheck(func(runID string) bool {
+				status, ok := runStore.Get(runID)
+				return ok && status == cluster.RunCancelled
 			})
 			depts := queue.ParseDeptRoster(os.Getenv("AEGIS_FAIRSHARE_DEPTS"))
 			weights := queue.ParseDeptWeights(os.Getenv("AEGIS_FAIRSHARE_WEIGHTS"))
@@ -888,9 +1598,15 @@ func main() {
 				log.Printf("aegis-gateway: dispatch worker start failed: %v", err)
 				dispatchSrv = nil
 			} else {
-				log.Printf("aegis-gateway: dispatch worker started (NATS=%s)", cfg.NATSURL)
+				log.Printf("aegis-gateway: dispatch worker started (NATS=%s)", redactAddrURL(cfg.NATSURL))
 			}
 		}
+	} else {
+		router.RegisterWorkerUtilityRoutes(app.API, filepath.Join("data", "personas"))
+		workerUtilityMounted = true
+	}
+	if !workerUtilityMounted {
+		router.RegisterWorkerUtilityRoutes(app.API, filepath.Join("data", "personas"))
 	}
 	defer func() {
 		if dispatchSrv != nil {
@@ -924,6 +1640,7 @@ func main() {
 						stats = append(stats, cluster.QueueStats{Name: name, Pending: info.Pending, Retry: info.Retry})
 					}
 					depth := cluster.SlowQueueDepth(stats)
+					lastQueueDepth.Store(int64(depth))
 					sig := ctrl.Tick(depth, nil)
 					cluster.ApplyStandbyByLabel(reg, sig)
 					if sig.Event == "" || dispatchPub == nil {
@@ -1002,4 +1719,22 @@ func main() {
 	if err := app.Shutdown(); err != nil {
 		log.Printf("aegis-gateway: shutdown error: %v", err)
 	}
+}
+
+func hasMCPToolRestriction(m map[string]any) bool {
+	for _, key := range []string{"tool_allowlist", "tool_denylist", "toolAllowlist", "toolDenylist"} {
+		if raw, ok := m[key]; ok {
+			switch v := raw.(type) {
+			case []string:
+				if len(v) > 0 {
+					return true
+				}
+			case []any:
+				if len(v) > 0 {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

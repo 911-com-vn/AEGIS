@@ -117,6 +117,10 @@ type MaterializeStore interface {
 // snapshot, validates semantics, upserts one row per trigger and disables rows
 // that disappeared from the snapshot.
 func Materialize(ctx context.Context, store MaterializeStore, factoryID, snapshotID string, files []definition.File) (int, error) {
+	return materializeWithMeta(ctx, store, factoryID, snapshotID, "", "", files)
+}
+
+func materializeWithMeta(ctx context.Context, store MaterializeStore, factoryID, snapshotID, workspaceID, createdBy string, files []definition.File) (int, error) {
 	if store == nil {
 		return 0, errors.New("materialize: nil store")
 	}
@@ -160,6 +164,7 @@ func Materialize(ctx context.Context, store MaterializeStore, factoryID, snapsho
 				DisplayName:          def.DisplayName,
 				TriggerIndex:         i,
 				FactoryID:            factoryID,
+				WorkspaceID:          workspaceID,
 				Enabled:              def.IsEnabled(),
 				TriggerSpec:          spec,
 				TargetWorker:         def.Worker,
@@ -167,6 +172,7 @@ func Materialize(ctx context.Context, store MaterializeStore, factoryID, snapsho
 				TargetOverrides:      overrides,
 				DefinitionSnapshotID: snapshotID,
 				Prompt:               def.Prompt,
+				CreatedBy:            createdBy,
 			}
 			row.TriggerSpec["trigger_kind"] = integration.TriggerKindFromSpec(t.Provider, t.Event)
 			rows = append(rows, row)
@@ -188,7 +194,11 @@ func Materialize(ctx context.Context, store MaterializeStore, factoryID, snapsho
 
 // MaterializeSnapshot is Materialize over a full F15 definition.Snapshot.
 func MaterializeSnapshot(ctx context.Context, store MaterializeStore, snap definition.Snapshot) (int, error) {
-	return Materialize(ctx, store, snap.FactoryID, snap.ID, snap.Files)
+	createdBy := strings.TrimSpace(snap.AppliedBy)
+	if createdBy == "" {
+		createdBy = "system:factory"
+	}
+	return materializeWithMeta(ctx, store, snap.FactoryID, snap.ID, snap.WorkspaceID, createdBy, snap.Files)
 }
 
 // ValidateWebhook enforces webhooks/<name>.yaml semantics (§2.2).

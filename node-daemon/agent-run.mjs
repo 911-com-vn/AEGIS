@@ -14,6 +14,7 @@
 import { spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { buildCodingAgentCommand } from './executors/coding_agent.mjs';
+import { runSetupCommands } from './executors/setup_commands.mjs';
 
 const engine = process.env.AEGIS_ENGINE || 'claude';
 const prompt = process.env.AEGIS_PROMPT || '';
@@ -55,6 +56,18 @@ const { command, args } = buildCodingAgentCommand(engine, prompt, sessionId, {
   reasoningLevel,
 });
 console.error(`[agent-run] engine=${engine} session=${sessionId || '(new)'} cwd=${workdir} cmd=${command}${model ? ' model=' + model : ''}${reasoningLevel ? ' effort=' + reasoningLevel : ''}${toolArgs.length ? ' tools=' + JSON.stringify(toolArgs) : ''}`);
+
+let setup = [];
+try {
+  setup = process.env.AEGIS_SETUP_COMMANDS ? JSON.parse(process.env.AEGIS_SETUP_COMMANDS) : [];
+} catch {
+  setup = [];
+}
+const setupError = runSetupCommands(setup, workdir);
+if (setupError) {
+  console.error(`[agent-run] ${setupError}`);
+  process.exit(1);
+}
 
 const child = spawn(command, args, {
   stdio: ['ignore', 'inherit', 'inherit'],

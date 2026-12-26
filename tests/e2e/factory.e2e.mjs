@@ -1,0 +1,702 @@
+// End-to-end factory runs over the real path: gateway, Postgres, Redis, NATS
+// with TLS and a password, node daemon, the in-container entry point
+// (agent-run.mjs) and Claude's stream-json output. Only `docker` and `claude`
+// are stand-ins.
+//
+//   E2E_PG_ADMIN_DSN=postgres://postgres:aegis@127.0.0.1:5432/postgres \
+//     node --test tests/e2e/factory.e2e.mjs
+//
+// Needs psql, redis-server, openssl, go and nats-server (E2E_NATS_SERVER).
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, openSync, rmSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
+import { createServer as createHttpServer } from 'node:http';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const work = mkdtempSync(join(tmpdir(), 'aegis-e2e-'));
+const GATEWAY = 'http://127.0.0.1:8443';
+const children = [];
+let token;
+let factorySeq = 0;
+
+const freePort = () => new Promise((done) => {
+  const s = createServer().listen(0, '127.0.0.1', () => {
+    const { port } = s.address();
+    s.close(() => done(port));
+  });
+});
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function start(name, cmd, args, env = {}, cwd = work) {
+  const log = openSync(join(work, `${name}.log`), 'a');
+  const child = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, stdio: ['ignore', log, log], detached: true });
+  children.push(child);
+  return child;
+}
+
+async function waitFor(what, probe, timeoutMs = 60_000) {
+  const deadline = Date.now() + timeoutMs;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      const v = await probe();
+      if (v) return v;
+    } catch (err) {
+      last = err;
+    }
+    await sleep(250);
+  }
+  throw new Error(`timed out waiting for ${what}${last ? ': ' + last.message : ''}`);
+}
+
+function script(path, body) {
+  writeFileSync(path, body);
+  chmodSync(path, 0o755);
+}
+
+async function api(method, path, body) {
+  const res = await fetch(GATEWAY + path, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      'Idempotency-Key': `e2e-${Math.random().toString(36).slice(2)}`,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await res.text();
+  assert.ok(res.ok, `${method} ${path} -> ${res.status} ${text.slice(text.indexOf("diagnostics") > 0 ? text.indexOf("diagnostics") : 0, 2000 + Math.max(0, text.indexOf("diagnostics")))}`);
+  return text ? JSON.parse(text) : {};
+}
+
+const judged = [];
+const DECIDER_KEY = 'e2e-decider-key-not-a-real-secret';
+const notices = [];
+let external;
+
+// Stand-in for api.github.com: records the comments the gateway posts.
+const comments = [];
+let github;
+let dbURL;
+let judge;
+
+before(async () => {
+  const admin = process.env.E2E_PG_ADMIN_DSN;
+  assert.ok(admin, 'E2E_PG_ADMIN_DSN is required');
+  const db = `aegis_e2e_${process.pid}`;
+  execFileSync('psql', [admin, '-qc', `CREATE DATABASE ${db}`]);
+  const dsn = new URL(admin);
+  dsn.pathname = `/${db}`;
+  dbURL = dsn.href;
+  execFileSync(join(root, 'db/migrations/run.sh'), { env: { ...process.env, DATABASE_URL: dsn.href }, stdio: 'ignore' });
+
+  const redisPort = await freePort();
+  start('redis', 'redis-server', ['--port', String(redisPort), '--save', '', '--appendonly', 'no']);
+
+  // NATS exactly as deploy/nats ships it: TLS from a private CA, plus a password.
+  const tls = join(work, 'tls');
+  execFileSync(join(root, 'deploy/nats/gen-certs.sh'), [tls], { stdio: 'ignore' });
+  const natsPort = await freePort();
+  const conf = readFileSync(join(root, 'deploy/nats/nats-server.conf'), 'utf8')
+    .replace('port: 4222', `port: ${natsPort}`)
+    .replace('/var/lib/nats', join(work, 'jetstream'))
+    .replaceAll('/etc/nats/tls', tls);
+  writeFileSync(join(work, 'nats.conf'), conf);
+  start('nats', process.env.E2E_NATS_SERVER || 'nats-server', ['-c', join(work, 'nats.conf')], { NATS_PASSWORD: 'e2e-password' });
+  const natsURL = `tls://aegis:e2e-password@localhost:${natsPort}`;
+
+  const bin = join(work, 'bin');
+  mkdirSync(bin);
+  mkdirSync(join(work, 'sessions', 'hooks'), { recursive: true });
+  mkdirSync(join(work, 'workspace'));
+  // `docker run … -e=K=V … image node /app/agent-run.mjs` runs the same entry
+  // point on the host with that environment.
+  script(join(bin, 'docker'), `#!/usr/bin/env node
+const { spawnSync } = require('node:child_process');
+const args = process.argv.slice(2);
+if (args[0] !== 'run') process.exit(0);
+const mounted = args.find((a) => a.startsWith('-v=') && a.endsWith(':/app/workspaces'));
+const env = { ...process.env, AEGIS_WORKDIR: mounted.slice(3, -':/app/workspaces'.length) };
+for (const a of args) {
+  if (a.startsWith('-e=')) { const kv = a.slice(3); const i = kv.indexOf('='); env[kv.slice(0, i)] = kv.slice(i + 1); }
+}
+process.exit(spawnSync(process.execPath, [${JSON.stringify(join(root, 'node-daemon/agent-run.mjs'))}], { env, stdio: 'inherit' }).status ?? 1);
+`);
+  for (const cli of ['claude', 'codex', 'agy']) {
+    script(join(bin, cli), `#!/usr/bin/env node
+require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
+`);
+  }
+
+  // Stand-in for the judge model: passes whatever it is asked about.
+  judge = createHttpServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      const [system, user] = JSON.parse(body).messages.map((m) => m.content);
+      judged.push({ system, user });
+      const classification = system.includes('- "pass"') ? 'pass' : system.includes('Always refuse this.') ? 'block' : 'clean';
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ classification, reasoning: 'e2e' }) } }] }));
+    });
+  });
+  await new Promise((r) => judge.listen(0, '127.0.0.1', r));
+
+  github = createHttpServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      comments.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(body).body });
+      res.writeHead(201).end(JSON.stringify({ id: comments.length, html_url: `https://github.test/c/${comments.length}` }));
+    });
+  });
+  await new Promise((r) => github.listen(0, '127.0.0.1', r));
+
+  const gatewayBin = join(work, 'gatewayd');
+  execFileSync('go', ['build', '-o', gatewayBin, './cmd/gatewayd'], { cwd: root, stdio: 'inherit' });
+  // F5-Δ1: a system outside AEGIS that is told about gates and decides them.
+  external = createHttpServer((req, res) => {
+    let data = '';
+    req.on('data', (c) => { data += c; });
+    req.on('end', () => { notices.push(JSON.parse(data)); res.writeHead(200).end('{}'); });
+  });
+  await new Promise((r) => external.listen(0, '127.0.0.1', r));
+  writeFileSync(join(work, 'routing.yaml'), `routes:
+  - workspace_id: ws_default
+    webhook_url: http://127.0.0.1:${external.address().port}/
+    external_deciders:
+      - id: e2e
+        secret_env: AEGIS_E2E_DECIDER_KEY
+        actions: [factory.gate]
+        decisions: [approve, deny]
+`);
+  start('gateway', gatewayBin, [], {
+    AEGIS_ROUTING_CONFIG: join(work, 'routing.yaml'),
+    AEGIS_E2E_DECIDER_KEY: DECIDER_KEY,
+    AEGIS_DEV_AUTH: '1',
+    AEGIS_PG_DSN: dsn.href,
+    AEGIS_REDIS_ADDR: `127.0.0.1:${redisPort}`,
+    AEGIS_NATS_URL: natsURL,
+    AEGIS_NODE_TOKEN: 'e2e-node-token',
+    SSL_CERT_FILE: join(tls, 'ca.pem'),
+    AEGIS_EVAL_ALLOW_LOOPBACK_JUDGE: 'true',
+    AEGIS_EVAL_JUDGE_DEFAULT_ROUTE: 'judge-default',
+    AEGIS_EVAL_JUDGE_ROUTES: JSON.stringify({ 'judge-default': {
+      provider: 'anthropic', model: 'fake-judge', api_key_env: 'AEGIS_E2E_JUDGE_KEY',
+      base_url: `http://127.0.0.1:${judge.address().port}/v1/chat/completions`,
+    } }),
+    AEGIS_E2E_JUDGE_KEY: 'e2e-not-a-real-key',
+    AEGIS_INTEGRATION_API_BASE_URL: `http://127.0.0.1:${github.address().port}`,
+    AEGIS_GITHUB_WEBHOOK_SECRET: 'e2e-webhook-secret',
+    AEGIS_GITHUB_TOKEN: 'e2e-not-a-real-token',
+  });
+  await waitFor('the gateway', async () => (await fetch(`${GATEWAY}/healthz`)).ok);
+  token = (await (await fetch(`${GATEWAY}/api/dev-auth/token`, { method: 'POST' })).json()).token;
+
+  start('node', process.execPath, [join(root, 'node-daemon/daemon.mjs'), '--node-id=node_e2e',
+    `--workspace-mount=${join(work, 'workspace')}:/app/workspaces`], {
+    PATH: `${bin}:${process.env.PATH}`,
+    HOME: join(work, 'home'),
+    AEGIS_NATS_URL: natsURL,
+    AEGIS_NODE_TOKEN: 'e2e-node-token',
+    NODE_EXTRA_CA_CERTS: join(tls, 'ca.pem'),
+    AEGIS_AGENT_SESSIONS: join(work, 'sessions'),
+    // Improvement runs get only the broker and a short lived token.
+    AEGIS_BROKER_URL: 'http://127.0.0.1:1',
+    ANTHROPIC_API_KEY: 'e2e-not-a-real-key',
+    OPENAI_API_KEY: 'e2e-not-a-real-key',
+  });
+  await waitFor('the node to register', async () => (await api('GET', '/api/v1/nodes')).items?.some((n) => n.id === 'node_e2e'));
+}, { timeout: 180_000 });
+
+after(() => {
+  judge?.close();
+  github?.close();
+  external?.close();
+  for (const c of children.reverse()) {
+    try { process.kill(-c.pid, 'SIGKILL'); } catch { /* already gone */ }
+  }
+  if (process.env.E2E_KEEP) console.log('kept', work);
+  else rmSync(work, { recursive: true, force: true });
+});
+
+const workerFile = (role, text) => `---\nworkerRole: ${role}\n---\n\n${text}\n`;
+
+async function createFactory(blueprint, { workers = {}, files = [], repo = 'demo-app', x = '' } = {}) {
+  const name = `e2e-${++factorySeq}`;
+  const factory = await api('POST', '/api/v1/factories', {
+    workspace_id: 'ws_default', name, alias: name, source: 'managed',
+    definition: { files: [
+      { path: 'factory.yaml', content: `schemaVersion: "0.2.0"
+name: ${name}
+repositories:
+  - owner: acme
+    name: ${repo}
+workerDefaults:
+  model: demo-model
+x-aegis:
+  budget:
+    maxUsdPerTask: 5.0
+${x}${blueprint}` },
+      { path: 'workers/foreman/worker.md', content: workerFile('foreman', 'You are the foreman.') },
+      { path: 'workers/impl/worker.md', content: workerFile('custom', 'You are the implementer.') },
+      ...Object.entries(workers).map(([worker, engine]) => ({
+        path: `workers/${worker}/worker.md`,
+        content: `---\nworkerRole: custom\nx-aegis:\n  engine: ${engine}\n---\n\nYou are the ${worker}.\n`,
+      })),
+      ...files,
+    ] },
+  });
+  return factory.id ?? factory.factory?.id;
+}
+
+async function runWorkItem(blueprint, { body = 'Please build it.', decisions = [], workers = {}, factory } = {}) {
+  const pending = [...decisions];
+  const decided = new Set();
+  const factoryID = factory ?? await createFactory(blueprint, { workers });
+  const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Ship it', body, budget_usd: 5 });
+  const id = created.id ?? created.work_item?.id;
+  try {
+    return await waitFor('the work item to settle', async () => {
+      const got = await api('GET', `/api/v1/work-items/${id}`);
+      const item = got.work_item ?? got;
+      if (item.state === 'awaiting_gate' && pending.length) {
+        const list = await api('GET', '/api/v1/approvals');
+        const open = (list.items ?? list.approvals ?? []).find((a) =>
+          a.State === 'pending' && a.Payload?.work_item_id === id && !decided.has(a.ID));
+        if (open) {
+          decided.add(open.ID);
+          const d = pending.shift();
+          await api('POST', `/api/v1/approvals/${open.ID}/decision`, d);
+        }
+        return null;
+      }
+      if (!['done', 'failed', 'blocked', 'cancelled', 'awaiting_human'].includes(item.state)) return null;
+      const events = await api('GET', `/api/v1/work-items/${id}/events`);
+      return { item, events: events.items ?? events.events ?? [] };
+    }, 90_000);
+  } catch (err) {
+    for (const n of ['gateway', 'node']) console.log(`--- ${n}.log\n` + readFileSync(join(work, `${n}.log`), 'utf8').split('\n').slice(-40).join('\n'));
+    throw err;
+  }
+}
+
+const completedSummaries = (events) => events.filter((e) => e.type === 'stage.completed').map((e) => e.payload?.summary);
+
+test('a two-stage factory runs to done and records each stage result', { timeout: 120_000 }, async () => {
+  const { item, events } = await runWorkItem(`blueprint:
+  worker: foreman
+  start:
+    to: spec
+  stages:
+    spec:
+      worker: foreman
+      prompt: Write the specification.
+      to: implement
+    implement:
+      worker: impl
+      prompt: Implement the specification.
+      to: end
+`);
+  assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
+  assert.deepEqual(completedSummaries(events), ['did: Write the specification.', 'did: Implement the specification.']);
+});
+
+const spec = `blueprint:
+  worker: foreman
+  start:
+    to: spec
+  stages:
+    spec:
+      worker: foreman
+      prompt: Write the specification.
+`;
+
+test('a conditional edge goes where the foreman decided', { timeout: 120_000 }, async () => {
+  const { item, events } = await runWorkItem(spec + `      to:
+        - stage: implement
+          when: code is needed
+        - stage: review
+          when: it only needs a review
+    implement:
+      worker: impl
+      prompt: Implement the specification.
+      to: end
+    review:
+      worker: impl
+      prompt: Review the specification.
+      to: end
+`, { body: 'choose=review' });
+  assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
+  assert.deepEqual(completedSummaries(events), ['did: Write the specification.', 'did: Review the specification.']);
+});
+
+test('a rejected conditional gate reworks the stage, and approval moves on', { timeout: 120_000 }, async () => {
+  const { item, events } = await runWorkItem(spec + `      gates:
+        risk_gate:
+          when: the change is risky
+          prompt: Approve the specification?
+          outputs: approved, changes_requested
+      to: end
+`, { decisions: [{ decision: 'deny', reason: 'add the rollback plan' }, { decision: 'approve' }] });
+  assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
+  assert.equal(completedSummaries(events).length, 2);
+  assert.equal(events.filter((e) => e.type === 'gate.opened').length, 2);
+});
+
+test('every stage of a nested group runs', { timeout: 120_000 }, async () => {
+  const { item, events } = await runWorkItem(spec + `      to: build
+    build:
+      worker: impl
+      start:
+        to: code
+      stages:
+        code:
+          worker: impl
+          prompt: Code the change.
+          to: verify
+        verify:
+          worker: impl
+          prompt: Test the change.
+          to: end
+      to: end
+`);
+  assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
+  assert.deepEqual(completedSummaries(events), ['did: Write the specification.', 'did: Code the change.', 'did: Test the change.']);
+});
+
+test('codex in a container and agy on the node report their results too', { timeout: 120_000 }, async () => {
+  const { item, events } = await runWorkItem(spec + `      to: implement
+    implement:
+      worker: coder
+      prompt: Implement the specification.
+      to: review
+    review:
+      worker: reviewer
+      prompt: Review the specification.
+      to: end
+`, { workers: { coder: 'codex', reviewer: 'agy' } });
+  assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
+  assert.deepEqual(completedSummaries(events),
+    ['did: Write the specification.', 'codex did: Implement the specification.', 'agy did: Review the specification.']);
+});
+
+test('a stage whose agent crashes is run again', { timeout: 120_000 }, async () => {
+  const { item, events } = await runWorkItem(spec + `      to: implement
+    implement:
+      worker: impl
+      prompt: Implement the flaky part.
+      to: end
+`);
+  assert.equal(item.state, 'done', JSON.stringify(events.slice(-6)));
+  assert.equal(events.filter((e) => e.type === 'stage.retry').length, 1);
+  assert.equal(events.filter((e) => e.type === 'stage.failed').length, 1);
+});
+
+const evalFiles = [
+  { path: 'scorers/quality/scorer.md', content: `---
+name: Code Quality
+description: Judge the implementation
+stages:
+  - implement
+output: classification
+labels:
+  - value: clean
+    score: 1.0
+  - value: block
+    score: 0.0
+passingScore: 0.8
+samplingRate: 100
+---
+Is the implementation merge ready?
+` },
+  { path: 'benchmarks/basic/suite.yaml', content: `name: Basic
+worker: impl
+configurations:
+  - name: control
+    workers:
+      - worker: impl
+        model: model-a
+  - name: alt
+    workers:
+      - worker: impl
+        model: model-b
+tasks:
+  - hello
+` },
+  { path: 'benchmarks/basic/tasks/hello.yaml', content: `title: Say hello
+prompt: Say hello.
+successCriteria: The reply greets the user.
+startingRepoRefs:
+  - github.com:acme/demo-app@0123456789abcdef0123456789abcdef01234567
+` },
+];
+
+const evalBlueprint = spec + `      to: implement
+    implement:
+      worker: impl
+      prompt: Implement the specification.
+      to: end
+`;
+
+test('a finished stage is scored, and a benchmark runs its trials and grades them', { timeout: 150_000 }, async () => {
+  const factoryID = await createFactory(evalBlueprint, { files: evalFiles });
+
+  const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Ship it', body: 'Build it.', budget_usd: 5 });
+  const id = created.id ?? created.work_item?.id;
+  const scored = await waitFor('the automatic score', async () => {
+    const got = await api('GET', `/api/v1/scorers/quality/results?factory_id=${factoryID}`);
+    return got.items?.find((r) => r.status === 'succeeded' && r.work_item_id === id);
+  }, 60_000);
+  assert.equal(scored.classification, 'clean');
+  assert.equal(scored.stage, 'implement');
+
+  const run = await api('POST', `/api/v1/factories/${factoryID}/benchmarks/basic/runs`, { budget_usd: 4 });
+  const report = await waitFor('the benchmark to finish', async () => {
+    const got = await api('GET', `/api/v1/benchmarks/runs/${run.id}`);
+    return (got.status ?? got.run?.status) === 'completed' ? got : null;
+  }, 90_000);
+  const correctness = judged.filter((j) => j.system.includes('The reply greets the user.'));
+  assert.equal(correctness.length, 2, JSON.stringify(report));
+  assert.ok(correctness.every((j) => j.user.includes('did:')), 'the judge saw what each trial produced');
+  assert.match(JSON.stringify(report), /"pass_rate":1/);
+  // Each configuration's model reached the run it was meant for.
+  const models = execFileSync('psql', [dbURL, '-Atc',
+    `SELECT i.model FROM worker_invocations i JOIN work_items w ON w.id = i.work_item_id
+     WHERE w.source = 'benchmark' ORDER BY 1`], { encoding: 'utf8' }).trim().split('\n');
+  assert.deepEqual(models, ['model-a', 'model-b']);
+});
+
+const automation = `---
+displayName: Triage issues
+worker: foreman
+triggers:
+  - provider: github
+    event: issue_created
+---
+
+Triage the issue.
+`;
+
+async function openIssue(number) {
+  const body = JSON.stringify({
+    action: 'opened', issue: { number, title: 'It breaks' },
+    repository: { full_name: 'acme/demo-app' }, sender: { login: 'someone', type: 'User' },
+  });
+  const res = await fetch(`${GATEWAY}/api/v1/webhooks/github`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json', 'X-GitHub-Event': 'issues', 'X-GitHub-Delivery': `e2e-issue-${number}`,
+      'X-Hub-Signature-256': 'sha256=' + createHmac('sha256', 'e2e-webhook-secret').update(body).digest('hex'),
+    },
+    body,
+  });
+  assert.ok(res.ok, `webhook -> ${res.status} ${await res.text()}`);
+}
+
+const repliesTo = (number) => comments.filter((c) => c.path.endsWith(`/issues/${number}/comments`)).map((c) => c.body);
+
+test('a GitHub issue is answered on the issue, and the spend ceiling stops the next one', { timeout: 150_000 }, async () => {
+  await createFactory(evalBlueprint, { files: [{ path: 'automations/triage/automation.md', content: automation }] });
+
+  await openIssue(7);
+  await waitFor('the result comment', async () => repliesTo(7).some((b) => b.includes('is done')), 90_000);
+  const replies = repliesTo(7);
+  assert.equal(replies.filter((b) => b.includes('picked this up')).length, 1, replies.join('\n'));
+  assert.deepEqual(replies.filter((b) => b.startsWith('Stage')).map((b) => b.split('\n')[0]),
+    ['Stage `spec` finished.', 'Stage `implement` finished.']);
+  assert.ok(replies.every((b) => b.endsWith('<!-- aegis:reply -->') && !b.includes('did:')), replies.join('\n'));
+  assert.ok(comments.every((c) => c.auth === 'Bearer e2e-not-a-real-token'));
+
+  // What the runs cost was added to the creator's total, so a ceiling below it
+  // refuses the next dispatch.
+  await api('PUT', '/api/v1/workspaces/ws_default/spend-limits', { default_limit_usd: 100 });
+  await openIssue(8);
+  await waitFor('the second result comment', async () => repliesTo(8).some((b) => b.includes('is done')), 90_000);
+  const spent = () => Number(execFileSync('psql', [dbURL, '-Atc',
+    `SELECT COALESCE(SUM(spent_cents),0) FROM task_budget WHERE task_id LIKE 'spendlimit:ws_default:usr_webhook:%'`],
+    { encoding: 'utf8' }).trim());
+  await waitFor('the spend to be recorded', async () => spent() > 0, 20_000);
+
+  await api('PUT', '/api/v1/workspaces/ws_default/spend-limits', {
+    default_limit_usd: 100, overrides: { usr_webhook: { mode: 'custom_limit', limit_usd: 0 } },
+  });
+  await openIssue(9);
+  await waitFor('the refusal to be reported', async () => repliesTo(9).some((b) => /is (blocked|failed)/.test(b)), 60_000);
+});
+
+test('a work item runs in its own checkout of the repository', { timeout: 100_000 }, async () => {
+  const source = join(work, 'workspace', 'acme', 'widgets');
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, 'TRACE'), '');
+  const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args], { encoding: 'utf8' });
+  git(source, 'init', '-q');
+  git(source, 'add', 'TRACE');
+  git(source, 'commit', '-qm', 'init');
+
+  const factoryID = await createFactory(spec + `      to: implement
+    implement:
+      worker: coder
+      prompt: Implement the specification.
+      to: end
+`, { repo: 'widgets', files: [
+    { path: 'runners/dev.yaml', content: 'platform:\n  linux:\n    dockerImage: node:22\nsetupCommands:\n  - echo ran >> setup.log\n' },
+    { path: 'workers/coder/worker.md', content: '---\nworkerRole: custom\nrunner: dev\n---\n\nYou are the coder.\n' },
+  ] });
+  const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Ship it', body: 'Build it.', budget_usd: 5 });
+  const id = created.id ?? created.work_item?.id;
+  await waitFor('the work item to finish', async () => {
+    const got = await api('GET', `/api/v1/work-items/${id}`);
+    return (got.work_item ?? got).state === 'done';
+  }, 60_000);
+
+  const clone = join(work, '.aegis-workitems-workspace', id, 'widgets');
+  // Both stages worked in the one clone; setup ran once, for the worker whose
+  // runner asks for it.
+  assert.deepEqual(readFileSync(join(clone, 'stages.log'), 'utf8').trim().split('\n'),
+    ['Write the specification.', 'Implement the specification.']);
+  assert.equal(readFileSync(join(clone, 'setup.log'), 'utf8'), 'ran\n');
+  assert.equal(git(source, 'status', '--porcelain'), '');
+});
+
+test('failing scores become a proposal that waits for a reviewer', { timeout: 100_000 }, async () => {
+  const name = `e2e-${factorySeq + 1}`;
+  const factoryID = await createFactory(evalBlueprint, { files: [
+    { path: 'scorers/strict/scorer.md', content: `---
+name: Strict
+description: Judge the implementation
+stages:
+  - implement
+output: classification
+labels:
+  - value: clean
+    score: 1.0
+  - value: block
+    score: 0.0
+passingScore: 0.8
+samplingRate: 100
+x-aegis:
+  selfImprovement: true
+---
+Always refuse this.
+` },
+  ], x: '  selfImprovement:\n    mode: console_proposal\n    budgetUSD: 2\n' });
+  const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Ship it', body: 'Build it.', budget_usd: 5 });
+  const id = created.id ?? created.work_item?.id;
+  await waitFor(`a failing score in ${name}`, async () => {
+    const got = await api('GET', `/api/v1/scorers/strict/results?factory_id=${factoryID}`);
+    return got.items?.find((r) => r.status === 'succeeded' && r.work_item_id === id);
+  }, 60_000);
+
+  const started = await api('POST', `/api/v1/factories/${factoryID}/improvements`, { trigger: 'manual' });
+  assert.equal(started.proposals?.length, 1, JSON.stringify(started));
+  const proposal = await waitFor('the proposal', async () => {
+    const got = await api('GET', `/api/v1/improvements/${started.proposals[0].id}`);
+    const p = got.proposal ?? got;
+    assert.notEqual(p.status, 'failed', p.failure_reason);
+    return p.status === 'proposed' ? p : null;
+  }, 60_000);
+  assert.match(JSON.stringify(proposal), /Check the tests first/);
+  const approvals = await api('GET', '/api/v1/approvals');
+  assert.ok(JSON.stringify(approvals).includes(proposal.approval_id), 'the proposal is in the approval queue');
+});
+
+async function decideFromOutside(approvalID, decision, reason) {
+  const body = JSON.stringify({ approval_id: approvalID, decision, reason });
+  const ts = String(Math.floor(Date.now() / 1000));
+  const signature = createHmac('sha256', DECIDER_KEY).update(`in.v1\ne2e\n${ts}\n${body}`).digest('hex');
+  const res = await fetch(`${GATEWAY}/api/v1/webhooks/approvals/e2e`, {
+    method: 'POST', headers: { 'X-AEGIS-Timestamp': ts, 'X-AEGIS-Signature': `v1=${signature}` }, body,
+  });
+  return res.status;
+}
+
+test('a gate is announced outside and decided by a signed webhook', { timeout: 120_000 }, async () => {
+  const factoryID = await createFactory(spec + `      gates:
+        sign_off:
+          prompt: Approve the specification?
+          outputs: approved, changes_requested
+      to: end
+`);
+  const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Ship it', body: 'Build it.', budget_usd: 5 });
+  const id = created.id ?? created.work_item?.id;
+  const gates = () => notices.filter((n) => n.event === 'approval.pending' && n.work_item_id === id);
+
+  const first = (await waitFor('the gate notice', async () => gates()[0])).approval_id;
+  assert.equal(await decideFromOutside(first, 'deny', 'add the rollback plan'), 200);
+  const second = (await waitFor('the gate after the rework', async () => gates()[1])).approval_id;
+  assert.notEqual(second, first);
+  assert.equal(await decideFromOutside(second, 'approve', 'fine'), 200);
+  await waitFor('the work item to finish', async () => {
+    const got = await api('GET', `/api/v1/work-items/${id}`);
+    return (got.work_item ?? got).state === 'done';
+  }, 60_000);
+  assert.equal(await decideFromOutside(second, 'deny', 'too late'), 409);
+});
+
+test('stage outputs pick the next stage without a foreman turn', { timeout: 120_000 }, async () => {
+  const blueprint = spec + `      to:
+        - stage: implement
+          when: The change is risky.
+          x-aegis: { if: { output: risk, gte: 5 } }
+        - stage: end
+          when: The change is safe.
+          x-aegis: { if: { output: risk, lte: 4 } }
+    implement:
+      worker: impl
+      prompt: Implement the specification.
+      to: end
+`;
+  for (const [risk, stages] of [[2, 1], [7, 2]]) {
+    const { item, events } = await runWorkItem(blueprint, { body: `Build it.\nrisk=${risk}`, workers: { impl: 'claude' } });
+    assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
+    assert.equal(completedSummaries(events).length, stages, `risk=${risk}`);
+    // Ending the blueprint is the one transition whose evidence has an event.
+    // A foreman turn would have asked a human instead of finishing.
+    if (stages === 1) assert.match(JSON.stringify(events), /"method":"data"/);
+  }
+
+  // With a prose edge left, the foreman chooses, but not an edge the data ruled out.
+  const mixed = spec + `      to:
+        - stage: implement
+          when: The change is risky.
+          x-aegis: { if: { output: risk, gte: 5 } }
+        - stage: end
+          when: Anything else.
+    implement:
+      worker: impl
+      prompt: Implement the specification.
+      to: end
+`;
+  const { item } = await runWorkItem(mixed, { body: 'Build it.\nrisk=2\nchoose=implement', workers: { impl: 'claude' } });
+  assert.equal(item.state, 'awaiting_human');
+});
+
+test('each shipped template is dry run without a single run, then runs to done', { timeout: 240_000 }, async () => {
+  const { items } = await api('GET', '/api/v1/factory-templates');
+  assert.equal(items.length, 3);
+  for (const { id } of items) {
+    const alias = `tpl-${id}`.slice(0, 40);
+    const created = await api('POST', '/api/v1/factories', {
+      workspace_id: 'ws_default', name: alias, alias, source: 'managed', template: id, repository: 'acme/app',
+    });
+    const factory = created.factory.id;
+
+    const runsBefore = JSON.stringify(await api('GET', '/api/v1/runs'));
+    const { plan } = await api('POST', `/api/v1/factories/${factory}/dry-run`, {});
+    assert.equal(JSON.stringify(await api('GET', '/api/v1/runs')), runsBefore, `${id}: a dry run started a run`);
+    assert.deepEqual(plan.warnings, [], `${id}: ${plan.warnings}`);
+    assert.ok(plan.stages.length >= 2 && plan.stages.every((s) => s.agent.engine === 'claude'), JSON.stringify(plan));
+
+    const { item, events } = await runWorkItem('', { factory, decisions: [{ decision: 'approve' }] });
+    assert.equal(item.state, 'done', `${id}: ${JSON.stringify(events.slice(-4))}`);
+    assert.equal(completedSummaries(events).length, plan.stages.length, id);
+  }
+});

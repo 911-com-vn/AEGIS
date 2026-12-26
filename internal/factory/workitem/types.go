@@ -40,6 +40,7 @@ const (
 	EvidenceTransition  = "transition"
 	MethodDeterministic = "deterministic"
 	MethodForeman       = "foreman"
+	MethodData          = "data"
 
 	DecisionPending          = "pending"
 	DecisionApproved         = "approved"
@@ -92,26 +93,28 @@ func (w WorkItem) CurrentScopeNames() []string {
 // StageRun is one dispatched run (leaf stage or foreman turn). Every StageRun
 // carries a run_id from the existing run system (F16-L1).
 type StageRun struct {
-	ID           string         `json:"id"`
-	WorkItemID   string         `json:"work_item_id"`
-	Stage        string         `json:"stage"`
-	Kind         string         `json:"kind"`
-	Purpose      string         `json:"purpose,omitempty"`
-	Worker       string         `json:"worker"`
-	Attempt      int            `json:"attempt"`
-	RunID        string         `json:"run_id"`
-	TaskID       string         `json:"task_id"`
-	Lane         string         `json:"lane"`
-	SessionKey   string         `json:"session_key,omitempty"`
-	State        string         `json:"state"`
-	PromptSHA256 string         `json:"prompt_sha256,omitempty"`
-	StartedAt    *time.Time     `json:"started_at,omitempty"`
-	EndedAt      *time.Time     `json:"ended_at,omitempty"`
-	OutputJSON   map[string]any `json:"output_json,omitempty"`
-	OutputText   string         `json:"output_text,omitempty"`
-	ErrorCode    string         `json:"error_code,omitempty"`
-	ErrorMessage string         `json:"error_message,omitempty"`
-	CreatedAt    time.Time      `json:"created_at"`
+	ID         string `json:"id"`
+	WorkItemID string `json:"work_item_id"`
+	Stage      string `json:"stage"`
+	Kind       string `json:"kind"`
+	// SubjectStageRunID is the stage run a foreman turn is judging.
+	SubjectStageRunID string         `json:"subject_stage_run_id,omitempty"`
+	Purpose           string         `json:"purpose,omitempty"`
+	Worker            string         `json:"worker"`
+	Attempt           int            `json:"attempt"`
+	RunID             string         `json:"run_id"`
+	TaskID            string         `json:"task_id"`
+	Lane              string         `json:"lane"`
+	SessionKey        string         `json:"session_key,omitempty"`
+	State             string         `json:"state"`
+	PromptSHA256      string         `json:"prompt_sha256,omitempty"`
+	StartedAt         *time.Time     `json:"started_at,omitempty"`
+	EndedAt           *time.Time     `json:"ended_at,omitempty"`
+	OutputJSON        map[string]any `json:"output_json,omitempty"`
+	OutputText        string         `json:"output_text,omitempty"`
+	ErrorCode         string         `json:"error_code,omitempty"`
+	ErrorMessage      string         `json:"error_message,omitempty"`
+	CreatedAt         time.Time      `json:"created_at"`
 }
 
 // Event is one row of the canonical work item timeline.
@@ -238,6 +241,14 @@ type Store interface {
 	ActiveStageRun(ctx context.Context, wiID string) (*StageRun, error)
 	ClaimStageRunTerminal(ctx context.Context, id, state, outputText string, outputJSON map[string]any, errCode, errMsg string) (*StageRun, error)
 	StageRunCount(ctx context.Context, wiID string) (int, error)
+	// MarkStageRunRunning records that a queued run was sent to the queue. A
+	// run that already finished is left alone.
+	MarkStageRunRunning(ctx context.Context, id string) error
+	// ListStageRuns returns every run of the work item, oldest first.
+	ListStageRuns(ctx context.Context, wiID string) ([]StageRun, error)
+	// ClaimBranch reserves a repo branch for one work item until ReleaseBranches.
+	ClaimBranch(ctx context.Context, repo, branch, wiID string) error
+	ReleaseBranches(ctx context.Context, wiID string) error
 
 	AppendEvent(ctx context.Context, ev Event) (Event, error)
 	ListEvents(ctx context.Context, wiID string, afterSeq int64, limit int, typ string) ([]Event, int64, error)

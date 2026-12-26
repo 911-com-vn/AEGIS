@@ -15,7 +15,7 @@ import (
 func TestETagSupportBundleAndNotificationLevels(t *testing.T) {
 	app := fiber.New()
 	idp := auth.NewMockProvider([]byte("test-secret-0123456789"), "iss", "aud")
-	token, err := idp.Issue(auth.Principal{ID: "admin_1", Kind: auth.KindHuman})
+	token, err := idp.Issue(auth.Principal{ID: "admin_1", Kind: auth.KindHuman, Flags: []string{"agent.admin.console"}})
 	if err != nil {
 		t.Fatal(err)
 	}

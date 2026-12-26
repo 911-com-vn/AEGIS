@@ -1,31 +1,58 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Outlet, Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuthEmail, useToken, clearAuth } from '~/auth/useAuth';
 import { getAttention } from '~/api/runs';
 import { listNodes } from '~/api/nodes';
+import { updatePresence } from '~/api/system';
 import { fuzzyScore, composedCommandScore, type CommandCandidate } from '~/lib/quick_open';
 import { Button } from '~/components/ui/button';
 import { ErrorBoundary } from '~/components/ErrorBoundary';
 import { StatusBar } from '~/components/StatusBar';
 import { ShortcutKeyCombo } from '~/components/ShortcutKeyCombo';
 import { DynamicIsland } from '~/components/DynamicIsland';
-import { ToastHost, type ToastItem } from '~/components/ToastHost';
+import { ToastHost, subscribeToasts, type ToastItem } from '~/components/ToastHost';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { useStatusAnnouncement } from '~/hooks/useStatusAnnouncement';
 import { useSidebarResize } from '~/hooks/useSidebarResize';
 import { nextVimIndex } from '~/lib/wave_g_ui';
+import { nextModalMountState } from '~/lib/ui_ux_wave_b';
+import { nextRovingTabIndex } from '~/lib/wave_o_ui';
+import { resolveAttentionIconState } from '~/lib/wave_n_helpers';
+import { type IslandCandidate } from '~/lib/sync_wave_m';
+import { createChunkedStore } from '~/store/chunked';
+import { t, type Locale } from '~/i18n/messages';
 
-const NAV: CommandCandidate[] = [
-  { to: '/admin/approvals', label: 'Approvals', category: 'screen', aliases: ['approve', 'risk', 'pending'] },
-  { to: '/admin/runs', label: 'Runs', category: 'screen', aliases: ['dispatch', 'jobs', 'stream'] },
-  { to: '/admin/factories', label: 'Factories', category: 'screen', aliases: ['metrics', 'improvements'] },
-  { to: '/admin/principals', label: 'Principals', category: 'screen', aliases: ['users', 'agents', 'iam'] },
-  { to: '/admin/workspaces', label: 'Workspaces', category: 'screen', aliases: ['apps', 'projects'] },
-  { to: '/admin/nodes', label: 'Nodes', category: 'screen', aliases: ['workers', 'hosts', 'models'] },
-  { to: '/admin/audit', label: 'Audit', category: 'screen', aliases: ['ledger', 'history', 'logs'] },
-  { to: '/admin/system', label: 'System', category: 'screen', aliases: ['settings', 'pricing', 'telemetry', 'support'] },
+const NAV: Array<CommandCandidate & { i18nKey: string }> = [
+  { to: '/admin/approvals', label: 'Approvals', i18nKey: 'nav.approvals', category: 'screen', aliases: ['approve', 'risk', 'pending'] },
+  { to: '/admin/runs', label: 'Runs', i18nKey: 'nav.runs', category: 'screen', aliases: ['dispatch', 'jobs', 'stream'] },
+  { to: '/admin/factories', label: 'Factories', i18nKey: 'nav.factories', category: 'screen', aliases: ['metrics', 'improvements'] },
+  { to: '/admin/principals', label: 'Principals', i18nKey: 'nav.principals', category: 'screen', aliases: ['users', 'agents', 'iam'] },
+  { to: '/admin/workspaces', label: 'Workspaces', i18nKey: 'nav.workspaces', category: 'screen', aliases: ['apps', 'projects'] },
+  { to: '/admin/nodes', label: 'Nodes', i18nKey: 'nav.nodes', category: 'screen', aliases: ['workers', 'hosts', 'models'] },
+  { to: '/admin/audit', label: 'Audit', i18nKey: 'nav.audit', category: 'screen', aliases: ['ledger', 'history', 'logs'] },
+  { to: '/admin/system', label: 'System', i18nKey: 'nav.system', category: 'screen', aliases: ['settings', 'pricing', 'telemetry', 'support'] },
 ];
+
+const shellStore = createChunkedStore<{
+  attentionCount: number;
+  activeRuns: number;
+  online: boolean;
+  locale: Locale;
+}>({
+  attentionCount: 0,
+  activeRuns: 0,
+  online: true,
+  locale: 'en',
+});
+
+function readStoredLocale(): Locale {
+  try {
+    return window.localStorage.getItem('aegis:locale') === 'vi' ? 'vi' : 'en';
+  } catch {
+    return 'en';
+  }
+}
 
 function AttentionBadge({ count }: { count: number }) {
   if (count <= 0) return null;
@@ -41,10 +68,12 @@ function AttentionBadge({ count }: { count: number }) {
 
 function QuickOpenPalette({
   open,
+  visible = true,
   onClose,
   onNavigate,
 }: {
   open: boolean;
+  visible?: boolean;
   onClose: () => void;
   onNavigate?: (path: string, label: string) => void;
 }) {
@@ -62,7 +91,7 @@ function QuickOpenPalette({
   useEffect(() => {
     setActiveIdx(0);
   }, [query, open]);
-  if (!open) return null;
+  if (!open || !visible) return null;
   const pick = (m: CommandCandidate) => {
     setRecent((prev) => [m.to, ...prev.filter((p) => p !== m.to)].slice(0, 6));
     navigate(m.to);
@@ -170,14 +199,37 @@ function AuthenticatedShell({ token }: { token: string }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [quickOpen, setQuickOpen] = useState(false);
+  const [quickEverOpened, setQuickEverOpened] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [locale, setLocale] = useState<Locale>(() => readStoredLocale());
   const [isNarrow, setIsNarrow] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 960 : false,
   );
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const navRef = useRef<HTMLElement>(null);
   const { announce, liveRegion } = useStatusAnnouncement();
   const { width: sidebarWidth, startResize } = useSidebarResize();
+
+  useEffect(() => {
+    return subscribeToasts((toast) => {
+      setToasts((prev) => [...prev, toast].slice(-4));
+    });
+  }, []);
+
+  useEffect(() => {
+    const onLocale = () => {
+      const next = readStoredLocale();
+      setLocale(next);
+      shellStore.set('locale', next);
+    };
+    window.addEventListener('aegis:locale', onLocale);
+    window.addEventListener('storage', onLocale);
+    return () => {
+      window.removeEventListener('aegis:locale', onLocale);
+      window.removeEventListener('storage', onLocale);
+    };
+  }, []);
 
   const { data: attention, isError: attentionErr, refetch: refetchAttention } = useQuery({
     queryKey: ['attention'],
@@ -187,18 +239,8 @@ function AuthenticatedShell({ token }: { token: string }) {
     retry: false,
   });
   const totalAttention = attention?.counts?.total ?? 0;
-
-  // F17-Δ23 #354: Update browser tab title with live attention count.
-  useEffect(() => {
-    document.title = totalAttention > 0 ? `(${totalAttention}) AEGIS Admin` : 'AEGIS Admin';
-  }, [totalAttention]);
-
-  // F17-Δ22 #497: Responsive narrow-window collapse (< 960px).
-  useEffect(() => {
-    const onResize = () => setIsNarrow(window.innerWidth < 960);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
+  const failedRunsCount = attention?.counts?.failed_runs ?? 0;
+  const pendingApprovalsCount = attention?.counts?.approvals ?? 0;
 
   const { data: nodesData } = useQuery({
     queryKey: ['nodes'],
@@ -208,6 +250,67 @@ function AuthenticatedShell({ token }: { token: string }) {
     retry: false,
   });
   const activeRuns = (nodesData?.items ?? []).reduce((sum, n) => sum + (n.active_runs ?? 0), 0);
+
+  const attentionIconState = resolveAttentionIconState({
+    errors: failedRunsCount,
+    approvals: pendingApprovalsCount,
+    activeRuns,
+  });
+
+  useEffect(() => {
+    shellStore.set('attentionCount', totalAttention);
+    shellStore.set('activeRuns', activeRuns);
+    shellStore.set('online', !attentionErr);
+  }, [totalAttention, activeRuns, attentionErr]);
+
+  // F17-Δ23 #354 & #358: Update browser tab title with live attention count & icon state.
+  useEffect(() => {
+    const prefix =
+      attentionIconState === 'error'
+        ? `[!${totalAttention}] `
+        : totalAttention > 0
+          ? `(${totalAttention}) `
+          : '';
+    document.title = `${prefix}AEGIS Admin`;
+  }, [totalAttention, attentionIconState]);
+
+  // F17-Δ23 #374: Operator presence heartbeat (online/away).
+  useEffect(() => {
+    if (!token) return;
+    const sendPresence = (state: 'online' | 'away') => {
+      try {
+        void Promise.resolve(
+          updatePresence({
+            state,
+            client_kind: 'admin-console',
+          }),
+        ).catch(() => {});
+      } catch {
+        // ignore if unavailable in offline tests
+      }
+    };
+    sendPresence(document.visibilityState === 'hidden' ? 'away' : 'online');
+    const onVis = () => sendPresence(document.visibilityState === 'hidden' ? 'away' : 'online');
+    document.addEventListener('visibilitychange', onVis);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') sendPresence('online');
+    }, 30_000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.clearInterval(timer);
+    };
+  }, [token]);
+
+  // F17-Δ22 #497: Responsive narrow-window collapse (< 960px).
+  useEffect(() => {
+    const onResize = () => setIsNarrow(window.innerWidth < 960);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    if (quickOpen) setQuickEverOpened(true);
+  }, [quickOpen]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -221,6 +324,18 @@ function AuthenticatedShell({ token }: { token: string }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  const islandCandidates: IslandCandidate[] = [];
+  if (failedRunsCount > 0) {
+    islandCandidates.push({ id: 'err', priority: 'error', label: `${failedRunsCount} failed run(s)` });
+  }
+  if (pendingApprovalsCount > 0) {
+    islandCandidates.push({ id: 'apr', priority: 'approval', label: `${pendingApprovalsCount} approval(s) pending` });
+  }
+  if (activeRuns > 0) {
+    islandCandidates.push({ id: 'run', priority: 'running', label: `${activeRuns} run(s) active` });
+  }
+  const quickMount = nextModalMountState(quickEverOpened, quickOpen);
 
   return (
     <div className="h-screen overflow-hidden flex flex-col" style={{ backgroundColor: 'var(--shell-frame)' }}>
@@ -257,17 +372,32 @@ function AuthenticatedShell({ token }: { token: string }) {
             <span>Quick open…</span>
             <ShortcutKeyCombo keys={['Mod', 'K']} />
           </button>
-          {NAV.map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              className={({ isActive }) =>
-                `block rounded-md px-3 py-2 text-sm hover:bg-muted ${isActive ? 'bg-muted font-medium' : ''}`
-              }
-            >
-              {n.label}
-            </NavLink>
-          ))}
+          <nav
+            ref={navRef}
+            aria-label="Primary navigation"
+            className="space-y-1"
+            onKeyDown={(e) => {
+              if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+              const links = Array.from(navRef.current?.querySelectorAll('a') ?? []);
+              const cur = links.indexOf(document.activeElement as HTMLAnchorElement);
+              if (cur < 0 || links.length === 0) return;
+              e.preventDefault();
+              const next = nextRovingTabIndex(cur, links.length, e.key);
+              links[next]?.focus();
+            }}
+          >
+            {NAV.map((n) => (
+              <NavLink
+                key={n.to}
+                to={n.to}
+                className={({ isActive }) =>
+                  `block rounded-md px-3 py-2 text-sm hover:bg-muted ${isActive ? 'bg-muted font-medium' : ''}`
+                }
+              >
+                {t(locale, n.i18nKey)}
+              </NavLink>
+            ))}
+          </nav>
           <div className="pt-4 mt-4 border-t border-border space-y-2">
             <div className="text-xs text-muted-foreground truncate">{email ?? 'Signed in'}</div>
             <Button
@@ -315,20 +445,28 @@ function AuthenticatedShell({ token }: { token: string }) {
           </div>
         </main>
       </div>
-      <DynamicIsland activeRuns={activeRuns} onClick={() => navigate('/admin/runs')} />
+      <DynamicIsland
+        activeRuns={activeRuns}
+        candidates={islandCandidates}
+        onClick={() => navigate(failedRunsCount > 0 || activeRuns > 0 ? '/admin/runs' : '/admin/approvals')}
+      />
       <ToastHost
         items={toasts}
+        promotedOverModal={quickOpen || confirmSignOut}
         onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
       />
-      <StatusBar attentionCount={totalAttention} route={location.pathname} online={!attentionErr} />
-      <QuickOpenPalette
-        open={quickOpen}
-        onClose={() => setQuickOpen(false)}
-        onNavigate={(_path, label) => {
-          announce(`Navigated to ${label}`);
-          setDrawerOpen(false);
-        }}
-      />
+      <StatusBar attentionCount={totalAttention} route={location.pathname} online={!attentionErr} locale={locale} />
+      {quickMount.mounted ? (
+        <QuickOpenPalette
+          open={quickOpen}
+          visible={quickMount.visible}
+          onClose={() => setQuickOpen(false)}
+          onNavigate={(_path, label) => {
+            announce(`Navigated to ${label}`);
+            setDrawerOpen(false);
+          }}
+        />
+      ) : null}
       <ConfirmDialog
         open={confirmSignOut}
         title="Sign out of AEGIS Admin?"

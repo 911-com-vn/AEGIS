@@ -100,6 +100,15 @@ func RegisterAutomationRoutes(g fiber.Router, ledger audit.Ledger, store automat
 				scoped = append(scoped, a)
 			}
 		}
+		if c.Query("view") == "compact" {
+			projected := make([]automation.AutomationProjection, 0, len(scoped))
+			for _, a := range scoped {
+				projected = append(projected, automation.ProjectAutomation(automation.FactoryAutomation{
+					ID: a.ID, WorkspaceID: a.WorkspaceID, Enabled: a.Enabled, Name: a.Template.Prompt, LastStatus: a.LastRunID,
+				}))
+			}
+			return c.JSON(fiber.Map{"items": projected})
+		}
 		return c.JSON(fiber.Map{"items": scoped})
 	})
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/factory/blueprint"
+	"github.com/aegis/aegis/internal/factory/definition"
 )
 
 func (s *Service) svcEvidence(ctx context.Context, wi *WorkItem, kind, method, stage string, candidates []blueprint.Edge, chosen map[string]any, rationale string, confidence *float64, judgeRunID, worker, model string) (Evidence, error) {
@@ -96,6 +97,10 @@ func (s *Service) svcReply(ctx context.Context, wi WorkItem, kind, body string, 
 }
 
 func (s *Service) svcComplete(ctx context.Context, wi *WorkItem, reason, actorID, decisionID string) error {
+	if wi.State == StateDone {
+		return nil
+	}
+	wi.ActiveStageRunID = ""
 	if err := s.svcTransition(ctx, wi, "", StateDone, reason, wi.CurrentStage, decisionID, "system", actorID, map[string]any{
 		"reason": reason, "pr_url": wi.Result["pr_url"], "merge_commit_sha": wi.Result["merge_commit_sha"],
 	}); err != nil {
@@ -176,7 +181,27 @@ func (s *Service) followup(ctx context.Context, id, body, replyToMessageID strin
 		if err != nil {
 			return Message{}, WorkItem{}, err
 		}
-		if err := s.svcDispatchForeman(ctx, &wi, snap, "followup", compiled.Worker, PurposeFollowup, nil, "", actorID, 1); err != nil {
+		stageName := wi.CurrentStage
+		var candidates []blueprint.Edge
+		if st, ok := compiled.Stages[stageName]; ok {
+			// Offer the current stage first (to re-run it after a block/answer),
+			// followed by its outgoing blueprint edges.
+			candidates = make([]blueprint.Edge, 0, len(st.To)+1)
+			candidates = append(candidates, blueprint.Edge{Index: 0, Target: stageName, When: "re-run " + stageName})
+			for _, e := range st.To {
+				if e.Target == stageName {
+					continue
+				}
+				e.Index = len(candidates)
+				candidates = append(candidates, e)
+			}
+		} else {
+			candidates = compiled.Start
+			if stageName == "" {
+				stageName = "followup"
+			}
+		}
+		if err := s.svcDispatchForeman(ctx, &wi, snap, stageName, compiled.Worker, PurposeFollowup, candidates, "", wi.ActiveStageRunID, actorID, 1); err != nil {
 			return Message{}, WorkItem{}, err
 		}
 		return msg, wi, nil
@@ -231,7 +256,7 @@ func (s *Service) handBack(ctx context.Context, id, note, branch, prURL, headSHA
 	if err != nil {
 		return WorkItem{}, 0, 0, err
 	}
-	if err := s.svcDispatchForeman(ctx, &wi, snap, "hand_back", compiled.Worker, PurposeHandBack, nil, "", actorID, 1); err != nil {
+	if err := s.svcResumeForeman(ctx, &wi, compiled, snap, PurposeHandBack, actorID); err != nil {
 		return WorkItem{}, 0, 0, err
 	}
 	s.svcAudit(ctx, wi, actorID, "work_item.handoff", "", "ok", "note_len="+fmt.Sprint(len(note)))
@@ -315,6 +340,9 @@ func (s *Service) onRunTerminal(ctx context.Context, runID, state, outputText st
 	if state == "completed" || strings.EqualFold(state, "DONE") {
 		terminal = "completed"
 	}
+	if strings.EqualFold(state, "cancelled") && errCode == "" {
+		errCode = errRunCancelled
+	}
 	if terminal == "completed" && outputJSON == nil {
 		if env, ok := ParseOutputEnvelope(outputText); ok {
 			outputJSON = env
@@ -329,6 +357,10 @@ func (s *Service) onRunTerminal(ctx context.Context, runID, state, outputText st
 	if len(outputText) > 65536 {
 		outputText = outputText[len(outputText)-65536:]
 	}
+	// Cutting by bytes can split a rune, and Postgres refuses invalid UTF-8:
+	// the run would never be recorded as finished.
+	outputText = strings.ToValidUTF8(outputText, "")
+	errMsg = strings.ToValidUTF8(errMsg, "")
 	claimed, err := s.cfg.Store.ClaimStageRunTerminal(ctx, sr.ID, terminal, outputText, outputJSON, errCode, errMsg)
 	if err != nil || claimed == nil {
 		return err
@@ -346,18 +378,20 @@ func (s *Service) onGateApproval(ctx context.Context, a capability.Approval) err
 	if wiID == "" || stageRunID == "" || gateName == "" {
 		return nil
 	}
-	gd, err := s.cfg.Store.LatestGateDecision(ctx, stageRunID, gateName)
-	if err != nil || gd == nil || gd.ApprovalID != a.ID || gd.Decision != DecisionPending {
-		return nil
-	}
-	wi, err := s.cfg.Store.Lock(ctx, wiID)
-	if err != nil {
-		return err
-	}
-	if wi.State == StateCancelled || wi.State == StateDone || wi.State == StateFailed {
-		return nil
-	}
-	return s.svcApplyGateApproval(ctx, &wi, *gd, a)
+	return s.withWorkItemTx(ctx, func(ctx context.Context) error {
+		wi, err := s.cfg.Store.Lock(ctx, wiID)
+		if err != nil {
+			return err
+		}
+		if wi.State == StateCancelled || wi.State == StateDone || wi.State == StateFailed {
+			return nil
+		}
+		gd, err := s.cfg.Store.LatestGateDecision(ctx, stageRunID, gateName)
+		if err != nil || gd == nil || gd.ApprovalID != a.ID || gd.Decision != DecisionPending {
+			return nil
+		}
+		return s.svcApplyGateApproval(ctx, &wi, *gd, a)
+	})
 }
 
 func (s *Service) svcApplyGateApproval(ctx context.Context, wi *WorkItem, gd GateDecision, a capability.Approval) error {
@@ -388,7 +422,7 @@ func (s *Service) svcApplyGateApproval(ctx context.Context, wi *WorkItem, gd Gat
 		if err != nil {
 			return err
 		}
-		st := compiled.Stages[wi.CurrentStage]
+		st := svcScope(compiled, *wi).Stages[gd.Stage]
 		for i := range st.Gates {
 			if st.Gates[i].Name == gd.Gate {
 				return s.svcOpenGate(ctx, wi, &StageRun{ID: gd.StageRunID, Stage: gd.Stage, Kind: KindStage}, st.Gates[i], gd.Attempt+1, "", "system")
@@ -416,4 +450,14 @@ func (s *Service) tick(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// svcResumeForeman asks the foreman where to go after a person stepped in.
+func (s *Service) svcResumeForeman(ctx context.Context, wi *WorkItem, c *blueprint.Compiled, snap definition.Snapshot, purpose, actorID string) error {
+	sc := svcScope(c, *wi)
+	stage := wi.CurrentStage
+	if stage == "" {
+		stage = purpose
+	}
+	return s.svcDispatchForeman(ctx, wi, snap, stage, sc.Worker, purpose, svcResumeEdges(sc, wi.CurrentStage), "", "", actorID, 1)
 }

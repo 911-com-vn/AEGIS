@@ -43,7 +43,10 @@ func RegisterRunSteerRoutes(api fiber.Router, runs cluster.RunStore, pub SteerPu
 		if text == "" {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "text is required"})
 		}
-		wsID := "ws_default"
+		if !canAccessRun(c, runs, runID) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "run_not_found"})
+		}
+		wsID := defaultWorkspaceID
 		if runs != nil {
 			rec, ok := runs.Record(runID)
 			if !ok {

@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -59,7 +60,37 @@ type wireRunEvent struct {
 	Line        string `json:"line"`
 	Text        string `json:"text"`
 	Delta       string `json:"delta"`
-	Content     string `json:"content"`
+	// Content and Messages stay raw: their shape varies by engine, and an
+	// unexpected one must not get the whole event rejected.
+	Content json.RawMessage `json:"content"`
+	// Messages is how turn events (wrappers, hooks, Claude's final-result
+	// fallback) carry the reply.
+	Messages json.RawMessage `json:"messages"`
+}
+
+func (e wireRunEvent) contentText() string {
+	var s string
+	_ = json.Unmarshal(e.Content, &s)
+	return s
+}
+
+// assistantText joins the agent's own words. Other roles are left out: a prompt
+// quotes the decision format and must never be read as a decision.
+func (e wireRunEvent) assistantText() string {
+	var msgs []struct {
+		Role    string `json:"role"`
+		Content any    `json:"content"`
+	}
+	if json.Unmarshal(e.Messages, &msgs) != nil {
+		return ""
+	}
+	var parts []string
+	for _, m := range msgs {
+		if s, ok := m.Content.(string); ok && m.Role == "assistant" && s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 // RunEvent is the normalized view of one run event consumed from NATS and
@@ -72,7 +103,7 @@ type RunEvent struct {
 	Type        string
 	Seq         int64
 	Terminal    bool
-	State       string // "completed" | "failed" when Terminal is true
+	State       string // "completed" | "failed" | "cancelled" when Terminal is true
 	OutputText  string
 	ErrCode     string
 	ErrMsg      string
@@ -83,10 +114,45 @@ type RunEvent struct {
 // registered with SetRunEventListener before StartNatsConsumer.
 type RunEventListener func(ev RunEvent)
 
+// PermissionRequestPayload is the ACP onPermission NATS request contract (§4.3).
+type PermissionRequestPayload struct {
+	RequestID    string           `json:"request_id"`
+	RunID        string           `json:"run_id"`
+	WorkspaceID  string           `json:"workspace_id"`
+	NodeID       string           `json:"node_id"`
+	PrincipalID  string           `json:"principal_id"`
+	ToolTitle    string           `json:"tool_title"`
+	ToolKind     string           `json:"tool_kind"`
+	RiskClass    string           `json:"risk_class"`
+	Question     map[string]any   `json:"question,omitempty"`
+	Options      []map[string]any `json:"options,omitempty"`
+	ReplySubject string           `json:"reply_subject"`
+	TimeoutMS    int              `json:"timeout_ms,omitempty"`
+}
+
+// PermissionRequestHandler handles inbound ACP permission requests from nodes.
+type PermissionRequestHandler func(ctx context.Context, req PermissionRequestPayload)
+
 var (
 	runEventListenerMu sync.RWMutex
 	runEventListener   RunEventListener
+
+	permHandlerMu sync.RWMutex
+	permHandler   PermissionRequestHandler
 )
+
+// SetPermissionRequestHandler installs the handler for aegis.v1.*.run.*.permission.request.
+func SetPermissionRequestHandler(fn PermissionRequestHandler) {
+	permHandlerMu.Lock()
+	permHandler = fn
+	permHandlerMu.Unlock()
+}
+
+func currentPermissionRequestHandler() PermissionRequestHandler {
+	permHandlerMu.RLock()
+	defer permHandlerMu.RUnlock()
+	return permHandler
+}
 
 // SetRunEventListener installs a process-wide tap that STARTNatsConsumer feeds
 // run events to. It must be called before StartNatsConsumer/gateway.NewApp.
@@ -185,7 +251,10 @@ func (c *NatsConsumer) deliverTap(ev wireRunEvent, data []byte) {
 			chunk = ev.Delta
 		}
 		if chunk == "" {
-			chunk = ev.Content
+			chunk = ev.contentText()
+		}
+		if chunk == "" {
+			chunk = ev.assistantText()
 		}
 		if chunk != "" {
 			if !raw && !strings.HasSuffix(chunk, "\n") {
@@ -201,6 +270,8 @@ func (c *NatsConsumer) deliverTap(ev wireRunEvent, data []byte) {
 		state = "completed"
 	case "failed", "orphaned":
 		state = "failed"
+	case "cancelled":
+		state = "cancelled"
 	default:
 		return
 	}
@@ -215,9 +286,12 @@ func (c *NatsConsumer) deliverTap(ev wireRunEvent, data []byte) {
 	if state == "failed" {
 		code = "run_failed"
 	}
+	if state == "cancelled" {
+		code = "run_cancelled"
+	}
 	errMsg := ev.Error
 	if len(errMsg) > 2048 {
-		errMsg = errMsg[:2048]
+		errMsg = strings.ToValidUTF8(errMsg[:2048], "")
 	}
 	c.tap(RunEvent{
 		RunID: ev.RunID, TaskID: ev.TaskID, WorkspaceID: ev.WorkspaceID,
@@ -240,9 +314,87 @@ type NatsConsumer struct {
 	observer budget.RunObserver
 	// tap is the optional F16 run-event listener. It is only invoked when
 	// tapTrusted is true (TLS + credentials in the NATS URL).
-	tap        RunEventListener
-	tapTrusted bool
-	stdout     runStdoutBuffer
+	tap           RunEventListener
+	tapTrusted    bool
+	stdout        runStdoutBuffer
+	fenceMu       sync.Mutex
+	writeFence    *cluster.ClosedRunWriteFence
+	statusHistory map[string][]string
+}
+
+func (c *NatsConsumer) fence() *cluster.ClosedRunWriteFence {
+	c.fenceMu.Lock()
+	defer c.fenceMu.Unlock()
+	if c.writeFence == nil {
+		c.writeFence = cluster.NewClosedRunWriteFence()
+	}
+	return c.writeFence
+}
+
+func (c *NatsConsumer) recordAndFoldStatus(runID, typ string) string {
+	var evName string
+	switch typ {
+	case "queued":
+		evName = "queued"
+	case "started", "stdout", "turn", "auth_probe", "tool.invoked", "note", "turn_event", "output.delta", "output.chunk":
+		evName = "started"
+	case "completed", "finished":
+		evName = "completed"
+	case "failed":
+		evName = "failed"
+	case "cancelled":
+		evName = "cancelled"
+	case "orphaned":
+		evName = "orphaned"
+	default:
+		return ""
+	}
+	c.fenceMu.Lock()
+	if c.statusHistory == nil {
+		c.statusHistory = make(map[string][]string)
+	}
+	if _, ok := c.statusHistory[runID]; !ok && len(c.statusHistory) >= tapMaxBufferedRuns {
+		for k := range c.statusHistory {
+			delete(c.statusHistory, k)
+			break
+		}
+	}
+	hist := append(c.statusHistory[runID], evName)
+	if len(hist) > 64 {
+		hist = hist[len(hist)-64:]
+	}
+	c.statusHistory[runID] = hist
+	folded := cluster.FoldRunStatusEvents(hist)
+	c.fenceMu.Unlock()
+
+	switch folded {
+	case "DONE":
+		return cluster.RunCompleted
+	case "ERROR":
+		return cluster.RunFailed
+	case "RUNNING":
+		return cluster.RunRunning
+	case "QUEUED":
+		return cluster.RunQueued
+	case "CANCELLED":
+		return cluster.RunCancelled
+	case "ORPHANED":
+		return cluster.RunOrphaned
+	default:
+		return ""
+	}
+}
+
+func isValidPermissionToken(s string) bool {
+	return s != "" && !strings.ContainsAny(s, "*>. \t\r\n")
+}
+
+func isValidPermissionReplySubject(req PermissionRequestPayload) bool {
+	if !isValidPermissionToken(req.WorkspaceID) || !isValidPermissionToken(req.RunID) || !isValidPermissionToken(req.RequestID) {
+		return false
+	}
+	expected := fmt.Sprintf("aegis.v1.%s.run.%s.permission.reply.%s", req.WorkspaceID, req.RunID, req.RequestID)
+	return req.ReplySubject == expected
 }
 
 // StartNatsConsumer connects to NATS at url and starts consuming
@@ -258,7 +410,12 @@ func StartNatsConsumer(url string, hub *stream.Hub, runStore cluster.RunStore, o
 		var reason string
 		trusted, reason = IsTrustedNatsBus(url)
 		if !trusted {
-			log.Printf("nats_consumer: F16 run-event tap DISABLED — NATS bus is untrusted (%s); require tls:// with credentials", reason)
+			if os.Getenv("AEGIS_DEV_AUTH") == "1" && os.Getenv("AEGIS_DEV_ALLOW_PLAINTEXT_TAP") == "1" {
+				trusted = true
+				log.Printf("nats_consumer: AEGIS_DEV_ALLOW_PLAINTEXT_TAP=1 — enabling F16 run-event tap on plaintext NATS (dev only; do NOT use in production)")
+			} else {
+				log.Printf("nats_consumer: WARNING F16 run-event tap DISABLED — NATS bus is untrusted (%s). Factory stages will never be seen to finish and will block on timeout. Use tls://user:password@host (deploy/nats), or for local development set AEGIS_DEV_AUTH=1 and AEGIS_DEV_ALLOW_PLAINTEXT_TAP=1", reason)
+			}
 		} else {
 			log.Printf("nats_consumer: F16 run-event tap enabled (TLS + credentials present in NATS URL)")
 		}
@@ -271,7 +428,16 @@ func StartNatsConsumer(url string, hub *stream.Hub, runStore cluster.RunStore, o
 		return nil, fmt.Errorf("nats connect: %w", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &NatsConsumer{ctx: ctx, cancel: cancel, hub: hub, runStore: runStore, observer: observer, tap: listener, tapTrusted: trusted}
+	c := &NatsConsumer{
+		ctx:        ctx,
+		cancel:     cancel,
+		hub:        hub,
+		runStore:   runStore,
+		observer:   observer,
+		tap:        listener,
+		tapTrusted: trusted,
+		writeFence: cluster.NewClosedRunWriteFence(),
+	}
 	go c.run(nc)
 	return c, nil
 }
@@ -288,32 +454,49 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 		log.Printf("nats_consumer: bad payload: %v", err)
 		return
 	}
+	if ev.Type == "" {
+		var permReq PermissionRequestPayload
+		if json.Unmarshal(data, &permReq) == nil && permReq.RequestID != "" && permReq.ReplySubject != "" {
+			if !isValidPermissionReplySubject(permReq) {
+				log.Printf("nats_consumer: rejecting forged permission reply_subject=%q request_id=%q", permReq.ReplySubject, permReq.RequestID)
+				return
+			}
+			if fn := currentPermissionRequestHandler(); fn != nil {
+				parentCtx := c.ctx
+				if parentCtx == nil {
+					parentCtx = context.Background()
+				}
+				permCtx, cancel := context.WithTimeout(parentCtx, 5*time.Second)
+				fn(permCtx, permReq)
+				cancel()
+			}
+			return
+		}
+	}
 	if ev.RunID == "" {
 		return
 	}
-	// Update run state from terminal/transition events (run.completed /
-	// run.failed / run.started). Consumed by GET /runs/:id.
-	if c.runStore != nil {
-		status := ""
-		switch ev.Type {
-		case "completed":
-			status = cluster.RunCompleted
-		case "failed":
-			status = cluster.RunFailed
-		case "stdout", "turn":
-			status = cluster.RunRunning
-		}
-		if status != "" {
-			// Record task and workspace alongside the status: the task tree is
-			// built from this, and an event can arrive before the dispatch
-			// handler has seen the run at all.
-			c.runStore.SetRecord(cluster.RunRecord{
-				RunID:       ev.RunID,
-				TaskID:      ev.TaskID,
-				WorkspaceID: ev.WorkspaceID,
-				Status:      status,
-			})
-		}
+	// F17-Δ21 #312 + F17-Δ19 #267: Reject stale non-terminal writes after a run
+	// closes, and fold real accumulated status history per run.
+	typ := normalizeRunEventType(ev.Type)
+	f := c.fence()
+	if !f.AllowWrite(ev.RunID) {
+		return
+	}
+	status := c.recordAndFoldStatus(ev.RunID, typ)
+	if c.runStore != nil && status != "" {
+		c.runStore.SetRecord(cluster.RunRecord{
+			RunID:       ev.RunID,
+			TaskID:      ev.TaskID,
+			WorkspaceID: ev.WorkspaceID,
+			Status:      status,
+		})
+	}
+	if cluster.Terminal(status) {
+		f.Close(ev.RunID)
+		c.fenceMu.Lock()
+		delete(c.statusHistory, ev.RunID)
+		c.fenceMu.Unlock()
 	}
 	// Budget accounting rides the same event stream. It is called before the
 	// hub publish so a slow subscriber cannot delay a charge, and Observe

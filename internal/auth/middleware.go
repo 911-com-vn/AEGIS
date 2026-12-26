@@ -9,10 +9,38 @@
 package auth
 
 import (
+	"context"
 	"strings"
+	"sync/atomic"
 
 	"github.com/gofiber/fiber/v3"
 )
+
+// AuthEventHook receives real authentication outcomes (missing/invalid/verified)
+// so gatewayd can persist them into auth_event_journal without coupling auth
+// middleware to Postgres.
+type AuthEventHook func(ctx context.Context, eventType, principalID, outcome, reason string)
+
+var authEventHook atomic.Value // stores AuthEventHook
+
+// SetAuthEventHook registers a global hook for authentication events.
+func SetAuthEventHook(fn AuthEventHook) {
+	if fn == nil {
+		authEventHook.Store(AuthEventHook(nil))
+		return
+	}
+	authEventHook.Store(fn)
+}
+
+func emitAuthEvent(ctx context.Context, eventType, principalID, outcome, reason string) {
+	v := authEventHook.Load()
+	if v == nil {
+		return
+	}
+	if fn, ok := v.(AuthEventHook); ok && fn != nil {
+		fn(ctx, eventType, principalID, outcome, reason)
+	}
+}
 
 // RequireBearerHandler returns a Fiber handler that validates the
 // Authorization: Bearer header against idp and stores the resulting
@@ -34,12 +62,15 @@ func RequireBearerHandler(idp IdentityProvider) fiber.Handler {
 			raw = qp
 		}
 		if raw == "" {
+			emitAuthEvent(c.Context(), "auth.missing_token", "", "denied", c.Method()+" "+c.Path())
 			return c.Status(fiber.StatusUnauthorized).SendString(`{"error":"missing bearer token"}`)
 		}
 		p, err := idp.Verify(c.Context(), raw)
 		if err != nil {
+			emitAuthEvent(c.Context(), "auth.invalid_token", "", "denied", c.Method()+" "+c.Path())
 			return c.Status(fiber.StatusUnauthorized).SendString(`{"error":"invalid token"}`)
 		}
+		emitAuthEvent(c.Context(), "auth.verified", p.ID, "ok", c.Method()+" "+c.Path())
 		c.Locals(principalKey, p)
 		return c.Next()
 	}

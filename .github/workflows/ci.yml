@@ -17,6 +17,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # A service container cannot be given arguments, and the node's stream
+      # needs JetStream (-js).
+      - name: Start NATS with JetStream
+        run: docker run -d --name nats -p 4222:4222 nats:2.10-alpine -js
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
@@ -37,6 +42,22 @@ jobs:
       - name: R14 lint (node-daemon boundary single homes)
         run: make lint-no-direct-broker
 
+      - name: Check duplicate migration prefixes
+        # Legacy 0015_automations.sql and 0015_run_state_card.sql shipped before
+        # this gate existed; block any new collision (0016+) across Cloud/Local.
+        run: |
+          set -euo pipefail
+          dups=$(find db/migrations -maxdepth 1 -type f -name '[0-9][0-9][0-9][0-9]_*.sql' -printf '%f\n' \
+            | cut -c1-4 | sort | uniq -d | grep -v '^0015$' || true)
+          if [ -n "$dups" ]; then
+            echo "ERROR: duplicate migration prefix(es) found:"
+            for p in $dups; do
+              ls -1 "db/migrations/${p}_"*.sql
+            done
+            exit 1
+          fi
+          echo "OK: no new duplicate migration prefixes."
+
       - name: Go tests
         run: go test -race -count=1 ./...
 
@@ -51,8 +72,16 @@ jobs:
           node --test node-daemon/test-fixtures/*_test.mjs
           node --test tests/integration/prompt_cache_invariant_test.mjs tests/integration/interceptor_matrix_test.mjs tests/integration/engine_matrix_test.mjs tests/integration/live_claude_hook_test.mjs tests/integration/policy_wired_test.mjs tests/integration/load_bearing_rules_test.mjs tests/integration/auth_probe_test.mjs tests/integration/mock_dispatch_e2e_test.mjs
 
-      - name: Node preflight (staging permissions, workspace source)
-        run: make healthcheck
+      # A hosted runner has no Claude login, so give the preflight the files it
+      # checks the permissions of.
+      - name: Node preflight (staging permissions, workspace source, NATS)
+        run: |
+          mkdir -p "$HOME/.claude" /tmp/aegis-claude
+          chmod 755 "$HOME/.claude" /tmp/aegis-claude
+          for f in "$HOME/.claude/settings.json" /tmp/aegis-claude/claude.json /tmp/aegis-claude/settings.json; do
+            echo '{}' > "$f"; chmod 644 "$f"
+          done
+          make healthcheck
 
   graph-gate:
     name: Knowledge graph gates (zero import cycles, R15)
@@ -144,6 +173,7 @@ jobs:
           go test -count=1 -race -v ./internal/budget/ \
             -run 'TestPostgresTaskBudget'
           go test -count=1 -v ./tests/integration/ -run 'TestAudit'
+          go test -count=1 -v ./internal/factory/workitem/ -run 'TestPostgres'
 
       # Nobody should be able to edit an applied migration unnoticed.
       - name: Reject an edited (already-applied) migration
@@ -158,6 +188,47 @@ jobs:
           fi
           git checkout -- db/migrations/0007_approvals.sql
           echo "drift correctly refused"
+
+  factory-e2e:
+    name: Factory end to end (gateway + NATS TLS + node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_PASSWORD: aegis
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install psql, redis-server and nats-server
+        run: |
+          sudo apt-get update && sudo apt-get install -y postgresql-client redis-server
+          go install github.com/nats-io/nats-server/v2@v2.14.6
+
+      - name: Factory workflow reaches done
+        env:
+          E2E_PG_ADMIN_DSN: postgres://postgres:aegis@localhost:5432/postgres?sslmode=disable
+        run: |
+          npm ci --no-audit --no-fund --prefix node-daemon
+          E2E_NATS_SERVER="$(go env GOPATH)/bin/nats-server" make e2e
 
   container-tests:
     name: Container isolation tests (docker:dind)

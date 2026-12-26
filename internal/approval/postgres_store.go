@@ -63,8 +63,8 @@ func (s *PostgresApprovalStore) Close() error { return s.db.Close() }
 
 // approvalColumns is shared by Get and List so the two can never drift apart.
 const approvalColumns = `approval_id, task_id, run_id, principal_id, workspace_id,
-	action, risk_class, payload, state, decision_by, decision_at, decision_reason,
-	expires_at, created_at`
+	action, risk_class, payload, state, command_hash, nonce, authority_chain,
+	decision_by, decision_at, decision_reason, expires_at, created_at`
 
 // Create persists a new approval request.
 //
@@ -73,9 +73,17 @@ const approvalColumns = `approval_id, task_id, run_id, principal_id, workspace_i
 // not need a human decision - so a caller that passes RiskRead gets a constraint
 // violation from the database rather than a row nothing will ever look at.
 func (s *PostgresApprovalStore) Create(ctx context.Context, a capability.Approval) error {
+	a.EnsureBinding()
 	payload, err := json.Marshal(orEmptyPayload(a.Payload))
 	if err != nil {
 		return fmt.Errorf("approval/pg: marshal payload: %w", err)
+	}
+	chainBytes, err := json.Marshal(a.EffectiveAuthorityChain())
+	if err != nil {
+		return fmt.Errorf("approval/pg: marshal authority_chain: %w", err)
+	}
+	if len(chainBytes) == 0 || string(chainBytes) == "null" {
+		chainBytes = []byte("[]")
 	}
 	expiresAt := a.ExpiresAt
 	if expiresAt.IsZero() {
@@ -85,12 +93,19 @@ func (s *PostgresApprovalStore) Create(ctx context.Context, a capability.Approva
 	if createdAt.IsZero() {
 		createdAt = time.Now()
 	}
+	state := a.State
+	if state == "" {
+		state = capability.ApprovalPending
+	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO approvals (approval_id, task_id, run_id, principal_id, workspace_id,
-		                       action, risk_class, payload, state, expires_at, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		                       action, risk_class, payload, state, command_hash, nonce,
+		                       authority_chain, expires_at, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
 		a.ID, nullIfEmpty(a.TaskID), nullIfEmpty(a.RunID), a.PrincipalID, a.WorkspaceID,
-		a.Action, string(a.RiskClass), payload, string(a.State), expiresAt, createdAt)
+		a.Action, string(a.RiskClass), payload, string(state),
+		nullIfEmpty(a.CommandHash), nullIfEmpty(a.Nonce), chainBytes,
+		expiresAt, createdAt)
 	if err != nil {
 		return fmt.Errorf("approval/pg: create %s: %w", a.ID, err)
 	}
@@ -240,19 +255,22 @@ type scanRow interface {
 
 func scanApproval(r scanRow) (capability.Approval, error) {
 	var (
-		a          capability.Approval
-		taskID     sql.NullString
-		runID      sql.NullString
-		rc         string
-		payload    []byte
-		state      string
-		decisionBy sql.NullString
-		decisionAt sql.NullTime
-		reason     sql.NullString
+		a           capability.Approval
+		taskID      sql.NullString
+		runID       sql.NullString
+		rc          string
+		payload     []byte
+		state       string
+		commandHash sql.NullString
+		nonce       sql.NullString
+		chainBytes  []byte
+		decisionBy  sql.NullString
+		decisionAt  sql.NullTime
+		reason      sql.NullString
 	)
 	err := r.Scan(&a.ID, &taskID, &runID, &a.PrincipalID, &a.WorkspaceID,
-		&a.Action, &rc, &payload, &state, &decisionBy, &decisionAt, &reason,
-		&a.ExpiresAt, &a.CreatedAt)
+		&a.Action, &rc, &payload, &state, &commandHash, &nonce, &chainBytes,
+		&decisionBy, &decisionAt, &reason, &a.ExpiresAt, &a.CreatedAt)
 	if err != nil {
 		return capability.Approval{}, err
 	}
@@ -260,10 +278,18 @@ func scanApproval(r scanRow) (capability.Approval, error) {
 	a.RunID = runID.String
 	a.RiskClass = capability.RiskClass(rc)
 	a.State = capability.ApprovalState(state)
+	a.CommandHash = commandHash.String
+	a.Nonce = nonce.String
 	a.DecisionBy = decisionBy.String
 	a.DecisionReason = reason.String
 	if decisionAt.Valid {
 		a.DecisionAt = decisionAt.Time
+	}
+	if len(chainBytes) > 0 {
+		var chain []string
+		if err := json.Unmarshal(chainBytes, &chain); err == nil {
+			a.AuthorityChain = chain
+		}
 	}
 	if len(payload) > 0 {
 		m := map[string]any{}
@@ -271,6 +297,12 @@ func scanApproval(r scanRow) (capability.Approval, error) {
 			return capability.Approval{}, fmt.Errorf("unmarshal payload: %w", err)
 		}
 		a.Payload = m
+	}
+	if a.CommandHash == "" {
+		a.CommandHash = capability.ComputeCommandHash(a)
+	}
+	if len(a.AuthorityChain) == 0 && a.PrincipalID != "" {
+		a.AuthorityChain = []string{a.PrincipalID}
 	}
 	return a, nil
 }

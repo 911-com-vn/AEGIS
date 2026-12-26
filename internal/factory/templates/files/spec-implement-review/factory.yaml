@@ -1,0 +1,36 @@
+schemaVersion: "0.2.0"
+name: spec-implement-review
+repositories:
+  - owner: {{repo_owner}}
+    name: {{repo_name}}
+workerDefaults:
+  x-aegis:
+    engine: claude
+blueprint:
+  worker: foreman
+  start:
+    to: spec
+  stages:
+    spec:
+      worker: spec
+      prompt: Write the specification for the work item. List the acceptance criteria.
+      gates:
+        sign_off:
+          prompt: Approve the specification?
+          outputs: approved, changes_requested
+      to: implement
+    implement:
+      worker: implement
+      prompt: Implement the specification and run the tests.
+      x-aegis: {maxEntries: 3}
+      to: review
+    review:
+      worker: review
+      prompt: Review the change against the acceptance criteria.
+      to:
+        - stage: end
+          when: The change meets the acceptance criteria.
+          x-aegis: {if: {output: approved, equals: true}}
+        - stage: implement
+          when: The change needs more work.
+          x-aegis: {if: {output: approved, equals: false}}
