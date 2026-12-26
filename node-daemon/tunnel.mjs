@@ -102,6 +102,8 @@ export function createTunnel(opts) {
       kind: 'identity',
       node_id: opts.nodeId,
       labels,
+      // Without it the gateway sends runs and does not wait for claimDispatch.
+      confirms_dispatch: true,
       ...(models.length > 0 ? { models } : {}),
       ...(defaultModel ? { default_model: defaultModel } : {}),
       ...(machine_metrics ? { machine_metrics } : {}),

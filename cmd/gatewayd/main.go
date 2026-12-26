@@ -1336,6 +1336,7 @@ func main() {
 			log.Printf("aegis-gateway: dispatch publisher failed (%v) — dispatch worker disabled", err)
 		} else {
 			dispatchPub = pub
+			pub.Confirms = confirmsDispatch(reg)
 			router.RegisterRunSteerRoutes(app.API, runStore, pub)
 			mcpReg := router.NewMCPServerRegistry()
 			if opsDB != nil {
@@ -1567,13 +1568,13 @@ func main() {
 				}
 				router.DefaultDrainController.MarkComplete()
 			}()
-			if orphaned, oerr := cluster.SweepOrphanedRuns(runStore, nil, 30*time.Minute, time.Now()); oerr != nil {
+			if orphaned, oerr := cluster.SweepOrphanedRuns(runStore, waitingRuns(runStore, time.Now()), 30*time.Minute, time.Now()); oerr != nil {
 				log.Printf("aegis-gateway: boot orphan sweep failed: %v", oerr)
 			} else if len(orphaned) > 0 {
 				metrics.Default.RunsFinished.WithLabelValues("orphaned").Add(float64(len(orphaned)))
 				log.Printf("aegis-gateway: boot orphan sweep marked %d stale run(s) orphaned", len(orphaned))
 			}
-			handler := queue.NewDispatchHandler(disp, watch.publisher(withRunTokens(pub, runTokens, runStore, mcpURL()))).WithAffinity(newNodeAffinity(opsPool), blockUnroutable(workItemSvc)).WithPrincipalGuard(func(_ context.Context, principalID string) error {
+			handler := queue.NewDispatchHandler(disp, watch.publisher(withRunTokens(pub, runTokens, runStore, mcpURL()))).WithAffinity(newNodeAffinity(opsPool), blockUnroutable(workItemSvc)).WithGiveUp(failUnplaced(pub.PublishRaw, runStore)).WithPrincipalGuard(func(_ context.Context, principalID string) error {
 				if router.IsPrincipalSuspended(principalID) {
 					return queue.ErrPrincipalSuspended
 				}
@@ -1599,6 +1600,7 @@ func main() {
 				asynq.Config{
 					Concurrency: 10,
 					Queues:      queue.BuildAsynqQueues(depts, weights),
+					IsFailure:   queue.CountsAsFailure,
 				},
 			)
 			mux := asynq.NewServeMux()

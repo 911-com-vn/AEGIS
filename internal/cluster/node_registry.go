@@ -4,6 +4,7 @@ package cluster
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"regexp"
 	"sort"
@@ -84,6 +85,9 @@ type NodeStatus struct {
 	Labels       []string    `json:"labels,omitempty"`
 	Models       []NodeModel `json:"models,omitempty"`
 	DefaultModel string      `json:"default_model,omitempty"`
+	// ConfirmsDispatch is set for nodes that ask for a run before starting it
+	// (internal/queue/confirm.go).
+	ConfirmsDispatch bool `json:"-"`
 }
 
 // SanitizeLabels trims, lowercases, dedupes and bounds runner labels. Invalid
@@ -222,6 +226,34 @@ func (r *Registry) SetLabels(nodeID string, labels []string) {
 	r.nodes[nodeID] = s
 }
 
+// RegisterNode is Register with what the node says about itself. It is one step,
+// so that no run is sent to a node before its labels are known.
+func (r *Registry) RegisterNode(nodeID string, now time.Time, labels []string, confirmsDispatch bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.nodes[nodeID]
+	if !ok {
+		s = NodeStatus{NodeID: nodeID, Active: true}
+	}
+	s.Online, s.LastHeartbeat = true, now
+	s.Labels, s.ConfirmsDispatch = SanitizeLabels(labels), confirmsDispatch
+	r.nodes[nodeID] = s
+}
+
+// awayNodeFits reports whether a known node that is offline or on standby could
+// run this.
+func (r *Registry) awayNodeFits(labels []string, engine string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, s := range r.nodes {
+		have := SanitizeLabels(s.Labels)
+		if (!s.Online || !s.Active) && hasAllLabels(have, labels) && nodeSupportsEngine(have, engine) {
+			return true
+		}
+	}
+	return false
+}
+
 // SetActive is the only production writer of Active. Unknown nodes are a no-op.
 func (r *Registry) SetActive(nodeID string, active bool) {
 	r.mu.Lock()
@@ -351,6 +383,10 @@ func (i *RunIndex) SweepOrphans(reg *Registry, heartbeatAge time.Duration, now t
 // callers can tell a capacity problem from a placement mismatch.
 var ErrNoMatchingNode = errors.New("no node matches runner labels")
 
+// ErrMatchingNodeAway is the ErrNoMatchingNode that can pass by itself: a node
+// that matches is known, but offline or on standby.
+var ErrMatchingNodeAway = fmt.Errorf("%w: the one that does is away", ErrNoMatchingNode)
+
 // PickNodeFor returns the least-loaded online, active node whose Labels are a
 // superset of labels (F17 §8.1). An empty label list behaves like PickNode.
 // Nodes that do not match are skipped, never used as a fallback: silently
@@ -392,7 +428,12 @@ func nodeSupportsEngine(labels []string, engine string) bool {
 // are a superset of labels AND support `engine`. If any online node restricts
 // itself via `engine:*`, a task targeting `claude` will never be routed to a
 // node advertising only `engine:agy` or `engine:opencode`.
-func (d *Dispatcher) PickNodeForEngine(_ context.Context, labels []string, engine string) (string, error) {
+func (d *Dispatcher) PickNodeForEngine(ctx context.Context, labels []string, engine string) (string, error) {
+	return d.PickNodeExcept(ctx, labels, engine, nil)
+}
+
+// PickNodeExcept is PickNodeForEngine without the nodes in except.
+func (d *Dispatcher) PickNodeExcept(_ context.Context, labels []string, engine string, except map[string]bool) (string, error) {
 	wanted := SanitizeLabels(labels)
 	eng := strings.ToLower(strings.TrimSpace(engine))
 	nodes := d.reg.Online()
@@ -403,7 +444,7 @@ func (d *Dispatcher) PickNodeForEngine(_ context.Context, labels []string, engin
 	bestLoad := -1
 	activeSeen := false
 	for _, s := range nodes {
-		if !s.Active {
+		if !s.Active || except[s.NodeID] {
 			continue
 		}
 		activeSeen = true
@@ -428,6 +469,9 @@ func (d *Dispatcher) PickNodeForEngine(_ context.Context, labels []string, engin
 	if best == "" {
 		if !activeSeen {
 			return "", ErrNoNodesAvailable
+		}
+		if d.reg.awayNodeFits(wanted, eng) {
+			return "", ErrMatchingNodeAway
 		}
 		return "", ErrNoMatchingNode
 	}

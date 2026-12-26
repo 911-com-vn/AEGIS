@@ -554,6 +554,9 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 			}
 			return
 		}
+		// Not an event. The subject also carries the dispatches, which hold the
+		// run's credentials and must not reach those who watch the run.
+		return
 	}
 	if ev.RunID == "" || !c.seenEvents.add(ev.EventID) {
 		return

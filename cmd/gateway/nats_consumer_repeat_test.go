@@ -38,3 +38,19 @@ func TestRecentIDsStaysBounded(t *testing.T) {
 		t.Fatal("recent IDs forgotten")
 	}
 }
+
+func TestDispatchIsNotShownToWatchers(t *testing.T) {
+	o := &countingObserver{}
+	c := &NatsConsumer{hub: stream.NewHub(), runStore: cluster.NewRunStateStore(), observer: o}
+	events, stop := c.hub.Subscribe("run_1", "", 4)
+	defer stop()
+	c.publishToHub([]byte(`{"run_id":"run_1","workspace_id":"ws","prompt":"p","run_token":"secret"}`))
+	select {
+	case ev := <-events:
+		t.Fatalf("watchers got %v", ev)
+	default:
+	}
+	if o.n != 0 {
+		t.Fatal("a dispatch counted as an event")
+	}
+}
