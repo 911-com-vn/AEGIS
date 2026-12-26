@@ -78,6 +78,9 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
   gọi lại đúng công cụ và tham số đó với header `X-Aegis-Approval-Id`; mỗi lần
   duyệt chỉ chạy một lần, trong 1 giờ kể từ lúc xin. Cần Postgres và migration
   `0036`.
+- `aegis_await` giữ kết nối tối đa 10 phút (`timeout_ms`) và không gửi gì trong
+  lúc chờ. Proxy đứng trước gateway phải cho phép kết nối im lặng lâu hơn thế,
+  hoặc agent phải đặt `timeout_ms` ngắn hơn.
 - Muốn công cụ nào chạy không cần duyệt: chép `deploy/aegis_permissions.yaml`,
   đổi `decision` của nó thành `allow`, rồi trỏ `AEGIS_PERMISSIONS_PATH` vào đó.
 - Đổi model embedding thì phải tạo lại vector đã lưu; vector của hai model

@@ -62,7 +62,7 @@ func TestF19HighEndToEndConfusedDeputyAndCrossWorkspaceMergeBlocked(t *testing.T
 	idp := auth.NewMockProvider([]byte("f19-high-e2e-secret-32-bytes!!!"), "test-issuer", "aegis-test")
 	app := fiber.New()
 	router.RegisterWorkItemRoutes(router.NewAPIGroup(app, idp, audit.NoopLedger{}), svc, nil)
-	mcpReg := router.NewF6MCPRegistry()
+	mcpReg := router.NewF6MCPRegistry(router.RunTools{})
 	router.RegisterWorkItemMCPTools(mcpReg, svc)
 	router.RegisterMCPToolRoutesWithPolicy(app, idp, mcpReg, nil)
 

@@ -20,7 +20,7 @@ import (
 func TestMCPDiscoverySearchesLiveF6Registry(t *testing.T) {
 	app := fiber.New()
 	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "iss", "aud")
-	reg := NewF6MCPRegistry()
+	reg := NewF6MCPRegistry(RunTools{})
 	RegisterMCPDiscoveryRoutes(app, idp, reg, audit.NoopLedger{})
 
 	tok, err := idp.Issue(auth.Principal{
