@@ -22,6 +22,11 @@ describe('Nodes screen', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(systemApi.getNodeMetrics).mockResolvedValue({ items: [] });
+    vi.mocked(nodesApi.listNodeRevocations).mockResolvedValue({
+      crl: { configured: false, count: 0, serials: [] },
+      items: [],
+      storage: 'memory',
+    });
   });
 
   it('renders EmptyState when no nodes are connected', async () => {
