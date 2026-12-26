@@ -14,8 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"time"
-
+	"github.com/aegis/aegis/internal/natsconn"
 	"github.com/nats-io/nats.go"
 )
 
@@ -41,14 +40,12 @@ func (a *natsConnAdapter) Publish(subject string, payload []byte) error {
 	return a.conn.Publish(subject, payload)
 }
 
-// WireNATSCancel connects to NATS at the given URL and installs the
-// package client for emitRunCancel. Called from cmd/gatewayd/main.go at
-// startup. On error, natsCancelClient is left unset and emitRunCancel
-// stays a no-op (safe dev-mode behavior).
+// WireNATSCancel installs the package client for emitRunCancel. Called from
+// cmd/gatewayd/main.go at startup. NATS may still be down: cancels are then
+// delivered once it is up. On error, which means a bad URL, natsCancelClient is
+// left unset and emitRunCancel stays a no-op.
 func WireNATSCancel(url string) error {
-	// Reconnect forever: the library default gives up after 60 attempts, after
-	// which no run could be cancelled until the gateway restarts.
-	conn, err := nats.Connect(url, nats.MaxReconnects(-1), nats.ReconnectWait(2*time.Second))
+	conn, err := natsconn.Connect(url, "cancel")
 	if err != nil {
 		return err
 	}
@@ -116,6 +113,21 @@ func EmitTaskCancelled(ctx context.Context, workspaceID, taskID, cancelledBy str
 func EmitRunCancel(ctx context.Context, workspaceID, runID string) error {
 	cancelCascade.dropQueued(runID)
 	return errors.Join(emitRunCancel(ctx, workspaceID, runID), StopChildRuns(ctx, runID))
+}
+
+// EmitRunInterruptWith publishes a run.interrupt signal (soft SIGINT, does
+// NOT latch the run as CANCELLED) onto NATS. No-op when c is nil.
+func EmitRunInterruptWith(_ context.Context, c NatsCancelClient, workspaceID, runID string) error {
+	if c == nil {
+		return nil
+	}
+	subject := "aegis.v1." + workspaceID + ".run.interrupt"
+	return c.Publish(subject, []byte(runID))
+}
+
+// EmitRunInterrupt publishes a run.interrupt on the package's NATS client.
+func EmitRunInterrupt(ctx context.Context, workspaceID, runID string) error {
+	return EmitRunInterruptWith(ctx, natsCancelClient, workspaceID, runID)
 }
 
 // PublishPermissionReplyWith publishes an ACP onPermission decision reply onto

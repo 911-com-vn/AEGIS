@@ -4,6 +4,8 @@ package router
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -322,14 +324,101 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 	// Admin Console /api/v1/principals & /api/v1/workspaces (gated by admin flag).
 	registerAdminConsoleDataRoutes(api, ledger)
 
-	// POST /api/v1/runs/:id/await — block until done
+	// POST /api/v1/runs/:id/await — block until terminal status or timeout_ms.
 	api.Post("/runs/:id/await", func(c fiber.Ctx) error {
-		return c.Status(fiber.StatusNotImplemented).SendString(`{"error":"await not yet implemented"}`)
+		runID := strings.Clone(strings.TrimSpace(c.Params("id")))
+		store := runs
+		if approvalDeps != nil && approvalDeps.RunStore != nil {
+			store = approvalDeps.RunStore
+		}
+		wait := mcpAwaitMax
+		if rawQ := strings.TrimSpace(c.Query("timeout_ms")); rawQ != "" {
+			ms, err := strconv.ParseInt(rawQ, 10, 64)
+			if err != nil || ms < 0 {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "timeout_ms must be a non-negative integer"})
+			}
+			wait = time.Duration(ms) * time.Millisecond
+		} else if len(c.Body()) > 0 {
+			var body struct {
+				TimeoutMS *int64 `json:"timeout_ms"`
+			}
+			if err := json.Unmarshal(c.Body(), &body); err != nil {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid json"})
+			}
+			if body.TimeoutMS != nil {
+				if *body.TimeoutMS < 0 {
+					return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "timeout_ms must be a non-negative integer"})
+				}
+				wait = time.Duration(*body.TimeoutMS) * time.Millisecond
+			}
+		}
+		p, _ := auth.PrincipalFrom(c)
+		rec, waiting, err := AwaitRun(c.Context(), store, hub, p, runID, wait)
+		if err != nil {
+			var toolErr *mcpToolError
+			if errors.As(err, &toolErr) {
+				return c.Status(toolErr.status).JSON(toolErr.body)
+			}
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown run " + runID})
+		}
+		if waiting {
+			return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
+				"id":      rec.RunID,
+				"run_id":  rec.RunID,
+				"task_id": rec.TaskID,
+				"status":  "still_running",
+			})
+		}
+		resp := runSummaryMap(rec)
+		resp["run_id"] = rec.RunID
+		resp["task_id"] = rec.TaskID
+		return c.Status(fiber.StatusOK).JSON(resp)
 	})
 
-	// POST /api/v1/runs/:id/interrupt — SIGINT
+	// POST /api/v1/runs/:id/interrupt — send soft SIGINT without cancelling.
 	api.Post("/runs/:id/interrupt", func(c fiber.Ctx) error {
-		return c.Status(fiber.StatusNotImplemented).SendString(`{"error":"interrupt not yet implemented"}`)
+		runID := strings.Clone(strings.TrimSpace(c.Params("id")))
+		store := runs
+		if approvalDeps != nil && approvalDeps.RunStore != nil {
+			store = approvalDeps.RunStore
+		}
+		if store == nil {
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "run store not configured"})
+		}
+		rec, ok := store.Record(runID)
+		p, _ := auth.PrincipalFrom(c)
+		if !ok || !principalCanAccess(p, rec.WorkspaceID) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "unknown run " + runID})
+		}
+		if !cluster.Stoppable(rec.Status) {
+			return c.Status(fiber.StatusOK).JSON(fiber.Map{
+				"run_id":           runID,
+				"status":           runStatusToSPA(rec.Status),
+				"interrupted":      false,
+				"already_terminal": true,
+			})
+		}
+		if err := EmitRunInterrupt(c.Context(), rec.WorkspaceID, runID); err != nil {
+			log.Printf("router: run.interrupt for %s failed: %v", runID, err)
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "interrupt_not_delivered", "run_id": runID})
+		}
+		if ledger != nil {
+			_, _ = ledger.Append(c.Context(), audit.Event{
+				OccurredAt:  time.Now().UTC(),
+				WorkspaceID: rec.WorkspaceID,
+				TaskID:      rec.TaskID,
+				RunID:       runID,
+				PrincipalID: p.ID,
+				Action:      "run.interrupt",
+				Outcome:     "ok",
+			})
+		}
+		return c.Status(fiber.StatusOK).JSON(fiber.Map{
+			"run_id":           runID,
+			"status":           runStatusToSPA(rec.Status),
+			"interrupted":      true,
+			"already_terminal": false,
+		})
 	})
 
 	// POST /api/v1/runs/:id/cancel — stop a single live run via F7 NATS cancel channel.

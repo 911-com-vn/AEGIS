@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/natsconn"
 	"github.com/hibiken/asynq"
 	"github.com/nats-io/nats.go"
 )
@@ -40,9 +41,10 @@ type NatsDispatchPublisher struct {
 	Confirms func(nodeID string) bool
 }
 
-// NewNatsDispatchPublisher connects to NATS and returns a publisher.
+// NewNatsDispatchPublisher returns a publisher. NATS may still be down: until it
+// is up, runs wait in the queue.
 func NewNatsDispatchPublisher(url string) (*NatsDispatchPublisher, error) {
-	nc, err := nats.Connect(url, nats.MaxReconnects(-1))
+	nc, err := natsconn.Connect(url, "dispatch")
 	if err != nil {
 		return nil, fmt.Errorf("nats connect: %w", err)
 	}
