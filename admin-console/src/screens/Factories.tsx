@@ -6,6 +6,7 @@ import {
   createFactory,
   getActiveDefinitionId,
   listFactories,
+  listFactoryTemplates,
   syncFactoryDefinition,
   type CreateFactoryInput,
   type Diagnostic,
@@ -31,9 +32,10 @@ import {
   type StarterPreset,
 } from '~/lib/factoryTemplates';
 
-type ManagedPresetChoice = StarterPreset | 'empty';
+type ManagedPresetChoice = StarterPreset | 'empty' | `server:${string}`;
 
 const GIT_REPO_REGEX = /^github\.com:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const TEMPLATE_REPO_REGEX = /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$/;
 
 interface ParsedFactoryError {
   headline: string;
@@ -137,6 +139,7 @@ export default function Factories() {
 
   // Managed definition state
   const [preset, setPreset] = useState<ManagedPresetChoice>('standard');
+  const [templateRepo, setTemplateRepo] = useState('');
   const [files, setFiles] = useState<FactoryFileInput[]>(() =>
     buildStarterFiles('standard', 'Starter Software Factory'),
   );
@@ -175,6 +178,15 @@ export default function Factories() {
       listFactories(workspaceFilter ? { workspace_id: workspaceFilter } : undefined),
   });
 
+  const serverTemplatesQuery = useQuery({
+    queryKey: ['factory-templates'],
+    queryFn: listFactoryTemplates,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const serverTemplates = serverTemplatesQuery.data?.items ?? [];
+  const isServerTemplate = preset.startsWith('server:');
+
   const selectedFile = useMemo(
     () => files.find((f) => f.path === selectedFilePath) ?? files[0] ?? null,
     [files, selectedFilePath],
@@ -198,15 +210,15 @@ export default function Factories() {
     if (!aliasEdited) {
       setAlias(nextName.trim() ? slugifyFactoryAlias(nextName) : '');
     }
-    if (source === 'managed' && preset !== 'empty' && !filesDirty) {
-      reloadStarterFiles(preset, nextName);
+    if (source === 'managed' && preset !== 'empty' && !preset.startsWith('server:') && !filesDirty) {
+      reloadStarterFiles(preset as StarterPreset, nextName);
     }
   }
 
   function handlePresetChange(nextPreset: ManagedPresetChoice) {
     setPreset(nextPreset);
-    if (nextPreset !== 'empty') {
-      reloadStarterFiles(nextPreset, name);
+    if (nextPreset !== 'empty' && !nextPreset.startsWith('server:')) {
+      reloadStarterFiles(nextPreset as StarterPreset, name);
     }
   }
 
@@ -253,7 +265,10 @@ export default function Factories() {
       };
 
       if (source === 'managed') {
-        if (preset !== 'empty') {
+        if (preset.startsWith('server:')) {
+          payload.template = preset.slice('server:'.length);
+          payload.repository = templateRepo.trim();
+        } else if (preset !== 'empty') {
           payload.definition = { files };
         }
       } else {
@@ -345,7 +360,14 @@ export default function Factories() {
       });
       return;
     }
-    if (source === 'managed' && preset !== 'empty' && files.length === 0) {
+    if (source === 'managed' && isServerTemplate && !TEMPLATE_REPO_REGEX.test(templateRepo.trim())) {
+      setFormError({
+        headline: 'Repository bắt buộc cho template server theo định dạng owner/name (ví dụ: acme/demo-app).',
+        diagnostics: [],
+      });
+      return;
+    }
+    if (source === 'managed' && preset !== 'empty' && !isServerTemplate && files.length === 0) {
       setFormError({
         headline: 'Bộ định nghĩa starter không được rỗng.',
         diagnostics: [],
@@ -548,23 +570,43 @@ export default function Factories() {
                       >
                         <option value="standard">Template Chuẩn (F15–F20)</option>
                         <option value="minimal">Template Tối giản</option>
+                        {serverTemplates.map((tpl) => (
+                          <option key={tpl.id} value={`server:${tpl.id}`}>
+                            [Server F16-Δ9] {tpl.name}
+                          </option>
+                        ))}
                         <option value="empty">Chưa áp dụng definition (Tạo trống)</option>
                       </select>
                     </div>
 
-                    {preset !== 'empty' ? (
+                    {preset !== 'empty' && !isServerTemplate ? (
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        onClick={() => reloadStarterFiles(preset, name)}
+                        onClick={() => reloadStarterFiles(preset as StarterPreset, name)}
                       >
                         Nạp lại template
                       </Button>
                     ) : null}
                   </div>
 
-                  {preset === 'empty' ? (
+                  {isServerTemplate ? (
+                    <div className="space-y-2 rounded-md border border-border bg-background p-3">
+                      <p className="text-xs text-muted-foreground">
+                        {serverTemplates.find((tpl) => `server:${tpl.id}` === preset)?.description}
+                      </p>
+                      <div className="space-y-1 max-w-md">
+                        <Label htmlFor="factory-template-repo">Repository (owner/name)</Label>
+                        <Input
+                          id="factory-template-repo"
+                          placeholder="acme/demo-app"
+                          value={templateRepo}
+                          onChange={(e) => setTemplateRepo(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  ) : preset === 'empty' ? (
                     <p className="text-xs text-muted-foreground">
                       Nhà máy sẽ được đăng ký ở trạng thái chưa có snapshot active. Bạn có thể Validate và Apply định nghĩa sau trong tab Định nghĩa.
                     </p>

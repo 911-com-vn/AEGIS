@@ -181,6 +181,23 @@ export function EvalTab({ factory }: EvalTabProps) {
     retry: false,
   });
 
+  // --- Candidate Diff Mode (F18) ---
+  const [diffRunA, setDiffRunA] = useState('');
+  const [diffRunB, setDiffRunB] = useState('');
+  const [diffFetchKey, setDiffFetchKey] = useState<{ a: string; b: string } | null>(null);
+  const diffQueryA = useQuery({
+    queryKey: ['benchmark-diff-a', diffFetchKey?.a ?? ''],
+    queryFn: () => getBenchmarkRun(diffFetchKey!.a),
+    enabled: Boolean(diffFetchKey?.a),
+    retry: false,
+  });
+  const diffQueryB = useQuery({
+    queryKey: ['benchmark-diff-b', diffFetchKey?.b ?? ''],
+    queryFn: () => getBenchmarkRun(diffFetchKey!.b),
+    enabled: Boolean(diffFetchKey?.b),
+    retry: false,
+  });
+
   // --- Broker traces per trial run_id ---
   const [traceRunId, setTraceRunId] = useState('');
   const brokerTracesQuery = useQuery({
@@ -1009,6 +1026,87 @@ export function EvalTab({ factory }: EvalTabProps) {
               </pre>
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      {/* Section 4: Candidate Diff Mode (F18) */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">So sánh 2 Benchmark Run (Candidate Diff — F18)</CardTitle>
+          <CardDescription>
+            Đối chiếu trạng thái, số trial và chi phí giữa 2 lần chạy benchmark bất kỳ.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="space-y-1">
+              <Label htmlFor="diff-run-a" className="text-xs">Run A (Baseline)</Label>
+              <Input
+                id="diff-run-a"
+                value={diffRunA}
+                onChange={(e) => setDiffRunA(e.target.value)}
+                placeholder="brun_…"
+                className="h-8 w-44 text-xs font-mono"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="diff-run-b" className="text-xs">Run B (Candidate)</Label>
+              <Input
+                id="diff-run-b"
+                value={diffRunB}
+                onChange={(e) => setDiffRunB(e.target.value)}
+                placeholder="brun_…"
+                className="h-8 w-44 text-xs font-mono"
+              />
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!diffRunA.trim() || !diffRunB.trim()}
+              onClick={() => setDiffFetchKey({ a: diffRunA.trim(), b: diffRunB.trim() })}
+            >
+              So sánh
+            </Button>
+          </div>
+          {diffQueryA.data && diffQueryB.data ? (
+            <div className="rounded-md border border-border overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-muted/50">
+                  <tr>
+                    <th className="text-left p-2">Chỉ số</th>
+                    <th className="text-left p-2 font-mono">{diffQueryA.data.id}</th>
+                    <th className="text-left p-2 font-mono">{diffQueryB.data.id}</th>
+                    <th className="text-left p-2">Delta (B − A)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr className="border-t border-border">
+                    <td className="p-2">Trạng thái</td>
+                    <td className="p-2">{diffQueryA.data.status}</td>
+                    <td className="p-2">{diffQueryB.data.status}</td>
+                    <td className="p-2">—</td>
+                  </tr>
+                  <tr className="border-t border-border">
+                    <td className="p-2">Tổng chi phí (tenths)</td>
+                    <td className="p-2 font-mono">{diffQueryA.data.cost.total_tenths}</td>
+                    <td className="p-2 font-mono">{diffQueryB.data.cost.total_tenths}</td>
+                    <td className="p-2 font-mono">
+                      {diffQueryB.data.cost.total_tenths - diffQueryA.data.cost.total_tenths}
+                    </td>
+                  </tr>
+                  <tr className="border-t border-border">
+                    <td className="p-2">Số trial đã pass</td>
+                    <td className="p-2 font-mono">{diffQueryA.data.counts?.passed ?? 0}</td>
+                    <td className="p-2 font-mono">{diffQueryB.data.counts?.passed ?? 0}</td>
+                    <td className="p-2 font-mono">
+                      {(diffQueryB.data.counts?.passed ?? 0) - (diffQueryA.data.counts?.passed ?? 0)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          ) : null}
         </CardContent>
       </Card>
     </div>
