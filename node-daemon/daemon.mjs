@@ -233,6 +233,7 @@ let tunnel;
 let nats;
 let active = true;
 const activeAcpRuns = new Map();
+const activeHostPids = new Map();
 const runCancels = createRunCancelRegistry({ log: (m) => console.warn(m) });
 const initPromise = (async () => {
   const removedTmp = sweepProviderTemp(defaultTempRoot());
@@ -563,6 +564,23 @@ const initPromise = (async () => {
       onCancel: (runId) => {
         const outcome = runCancels.cancel(runId);
         if (outcome === 'stopping') console.log(`aegis-node: cancelling run ${runId}`);
+      },
+      onInterrupt: (runId) => {
+        const acp = activeAcpRuns.get(runId);
+        if (acp) {
+          acp.cancel?.();
+          console.log(`aegis-node: interrupted active ACP run ${runId}`);
+          return;
+        }
+        const hostPid = activeHostPids.get(runId);
+        if (hostPid) {
+          try {
+            process.kill(hostPid, 'SIGINT');
+            console.log(`aegis-node: sent SIGINT to run ${runId} (pid=${hostPid})`);
+          } catch (e) {
+            console.warn(`aegis-node: SIGINT failed for ${runId} (pid=${hostPid}):`, e?.message ?? e);
+          }
+        }
       },
       onMessage: async (subject, payload, { nc, reply }) => {
         // Subject MUST be aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch
@@ -1148,6 +1166,7 @@ const initPromise = (async () => {
               activeRunsCount = Math.max(0, activeRunsCount - 1);
               if (hostChild?.pid) {
                 trackedChildPids.delete(hostChild.pid);
+                activeHostPids.delete(run_id);
                 exitTracker.markExited(hostChild.pid, e.code ?? (e.kind === 'eof' ? 0 : 1));
               }
               runTmp.cleanup();
@@ -1163,7 +1182,10 @@ const initPromise = (async () => {
               ...runTmp.env,
             },
           });
-          if (hostChild?.pid) trackedChildPids.add(hostChild.pid);
+          if (hostChild?.pid) {
+            trackedChildPids.add(hostChild.pid);
+            activeHostPids.set(run_id, hostChild.pid);
+          }
           runCancel.onStop(() => hostChild?.stop?.());
         } else {
           // W14: resolve the container credential env BEFORE staging/spawning.

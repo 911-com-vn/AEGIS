@@ -161,6 +161,21 @@ export async function createNatsClient(opts = {}) {
     }
   }
 
+  // Soft run interrupt (SIGINT / ACP cancel without terminal CANCELLED latch).
+  const onInterrupt = opts.onInterrupt;
+  if (typeof onInterrupt === 'function') {
+    nc.subscribe('aegis.v1.*.run.interrupt', {
+      callback: (err, msg) => {
+        if (err) return;
+        try {
+          onInterrupt(new TextDecoder().decode(msg.data).trim());
+        } catch (e) {
+          console.warn('aegis-node: interrupt handler error:', e?.message ?? e);
+        }
+      },
+    });
+  }
+
   return {
     nc,
     js,

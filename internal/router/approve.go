@@ -118,6 +118,21 @@ func EmitRunCancel(ctx context.Context, workspaceID, runID string) error {
 	return errors.Join(emitRunCancel(ctx, workspaceID, runID), StopChildRuns(ctx, runID))
 }
 
+// EmitRunInterruptWith publishes a run.interrupt signal (soft SIGINT, does
+// NOT latch the run as CANCELLED) onto NATS. No-op when c is nil.
+func EmitRunInterruptWith(_ context.Context, c NatsCancelClient, workspaceID, runID string) error {
+	if c == nil {
+		return nil
+	}
+	subject := "aegis.v1." + workspaceID + ".run.interrupt"
+	return c.Publish(subject, []byte(runID))
+}
+
+// EmitRunInterrupt publishes a run.interrupt on the package's NATS client.
+func EmitRunInterrupt(ctx context.Context, workspaceID, runID string) error {
+	return EmitRunInterruptWith(ctx, natsCancelClient, workspaceID, runID)
+}
+
 // PublishPermissionReplyWith publishes an ACP onPermission decision reply onto
 // replySubject (F17-Δ3 / Δ4 #6 §4.3). No-op when c is nil.
 func PublishPermissionReplyWith(_ context.Context, c NatsCancelClient, replySubject, requestID, approvalID, decision, optionID, decidedBy string) error {
