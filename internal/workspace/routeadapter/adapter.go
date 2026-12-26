@@ -287,6 +287,10 @@ func (b *Backend) CreateTable(ctx context.Context, in router.F21Table) (router.F
 			ID: f.ID, TableID: f.TableID, Name: f.Name, FieldType: f.FieldType,
 			Config: cfg, Required: f.Required,
 		}); err != nil {
+			// Do not leave a table with only some of its fields.
+			if derr := b.Data.DeleteTable(context.WithoutCancel(ctx), t.WorkspaceID, t.ID); derr != nil {
+				err = errors.Join(err, derr)
+			}
 			return router.F21Table{}, err
 		}
 	}

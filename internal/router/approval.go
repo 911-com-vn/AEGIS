@@ -90,6 +90,10 @@ func verifyDecisionBinding(a capability.Approval, req DecisionRequest) *Decision
 func registerGetApprovalByID(api fiber.Router, store ApprovalStore) {
 	api.Get("/approvals/:id", func(c fiber.Ctx) error {
 		id := c.Params("id")
+		// /approvals/cards is mounted later and would be shadowed by :id.
+		if id == "cards" {
+			return c.Next()
+		}
 		a, err := store.Get(c.Context(), id)
 		if err != nil {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": err.Error(), "code": "approval.not_found"})

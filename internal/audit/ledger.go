@@ -2,6 +2,7 @@
 package audit
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -48,7 +49,36 @@ type Ledger interface {
 
 // HashChain computes the SHA-256 hash of a single Event (used as row_hash
 // = SHA-256(prev_hash || canonical_json(event))).
+//
+// The time is hashed in UTC at microsecond precision, which is what a
+// timestamptz column gives back.
 func HashChain(prevHash []byte, ev Event) []byte {
+	ev.OccurredAt = ev.OccurredAt.UTC().Truncate(time.Microsecond)
+	return hashEvent(prevHash, ev)
+}
+
+// matchesLegacyHash reports whether rowHash was made the old way, from a time
+// with nanoseconds that the database has since dropped. It tries each value the
+// stored microsecond can have come from (cut off or rounded), in the zone the
+// row was read in and in UTC. Every other field is still covered by the hash.
+func matchesLegacyHash(prevHash []byte, ev Event, rowHash []byte) bool {
+	stored := ev.OccurredAt
+	zones := []time.Time{stored}
+	if stored.Location() != time.UTC {
+		zones = append(zones, stored.UTC())
+	}
+	for _, at := range zones {
+		for ns := -500; ns < 1000; ns++ {
+			ev.OccurredAt = at.Add(time.Duration(ns))
+			if bytes.Equal(hashEvent(prevHash, ev), rowHash) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hashEvent(prevHash []byte, ev Event) []byte {
 	payload, _ := json.Marshal(ev)
 	h := sha256.New()
 	h.Write(prevHash)

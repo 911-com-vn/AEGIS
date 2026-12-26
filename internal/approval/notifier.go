@@ -63,7 +63,7 @@ func (w *WebhookNotifier) Send(ctx context.Context, wsID, eventType string, body
         return err
     }
     req.Header.Set("Content-Type", "application/json")
-    req.Header.Set("X-AEGIS-Signature", "v1="+w.Sign(payloadBytes))
+    req.Header.Set("X-AEGIS-Signature", w.Sign(payloadBytes))
     req.Header.Set("X-AEGIS-Event", eventType)
     resp, err := w.client.Do(req)
     if err != nil {

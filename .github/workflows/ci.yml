@@ -174,6 +174,7 @@ jobs:
             -run 'TestPostgresTaskBudget'
           go test -count=1 -v ./tests/integration/ -run 'TestAudit'
           go test -count=1 -v ./internal/factory/workitem/ -run 'TestPostgres'
+          go test -count=1 -v ./internal/audit/ ./internal/automation/ -run 'TestPostgres'
 
       # Nobody should be able to edit an applied migration unnoticed.
       - name: Reject an edited (already-applied) migration
