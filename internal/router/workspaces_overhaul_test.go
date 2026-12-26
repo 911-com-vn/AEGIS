@@ -76,7 +76,7 @@ func TestWorkspacesCRUDArchiveLeasesAndAudit(t *testing.T) {
 
 	// Create valid workspace
 	st, created := doWsJSON(t, app, http.MethodPost, "/api/v1/workspaces", tokAdmin, map[string]any{
-		"id": "ws_super_app", "display_name": "Super App", "datasource_id": "pg-main", "llm_mode": "sovereign", "description": "Core",
+		"id": "ws_core_app", "display_name": "Core App", "datasource_id": "pg-main", "llm_mode": "sovereign", "description": "Core",
 	})
 	if st != http.StatusCreated || created["llm_mode"] != "sovereign" {
 		t.Fatalf("create = %d %+v", st, created)
@@ -84,39 +84,39 @@ func TestWorkspacesCRUDArchiveLeasesAndAudit(t *testing.T) {
 
 	// Duplicate returns 409
 	st, body = doWsJSON(t, app, http.MethodPost, "/api/v1/workspaces", tokAdmin, map[string]any{
-		"id": "ws_super_app", "display_name": "Dup", "llm_mode": "cloud",
+		"id": "ws_core_app", "display_name": "Dup", "llm_mode": "cloud",
 	})
 	if st != http.StatusConflict || body["code"] != "workspace.exists" {
 		t.Fatalf("expected 409 workspace.exists, got %d %+v", st, body)
 	}
 
 	// Patch updates fields
-	st, updated := doWsJSON(t, app, http.MethodPatch, "/api/v1/workspaces/ws_super_app", tokAdmin, map[string]any{
-		"display_name": "Super App v2", "llm_mode": "hybrid",
+	st, updated := doWsJSON(t, app, http.MethodPatch, "/api/v1/workspaces/ws_core_app", tokAdmin, map[string]any{
+		"display_name": "Core App v2", "llm_mode": "hybrid",
 	})
-	if st != http.StatusOK || updated["display_name"] != "Super App v2" || updated["llm_mode"] != "hybrid" {
+	if st != http.StatusOK || updated["display_name"] != "Core App v2" || updated["llm_mode"] != "hybrid" {
 		t.Fatalf("patch = %d %+v", st, updated)
 	}
 
 	// Archive / Unarchive
-	st, arch := doWsJSON(t, app, http.MethodPost, "/api/v1/workspaces/ws_super_app/archive", tokAdmin, nil)
+	st, arch := doWsJSON(t, app, http.MethodPost, "/api/v1/workspaces/ws_core_app/archive", tokAdmin, nil)
 	if st != http.StatusOK || arch["archived"] != true {
 		t.Fatalf("archive = %d %+v", st, arch)
 	}
-	st, unarch := doWsJSON(t, app, http.MethodPost, "/api/v1/workspaces/ws_super_app/unarchive", tokAdmin, nil)
+	st, unarch := doWsJSON(t, app, http.MethodPost, "/api/v1/workspaces/ws_core_app/unarchive", tokAdmin, nil)
 	if st != http.StatusOK || unarch["archived"] != false {
 		t.Fatalf("unarchive = %d %+v", st, unarch)
 	}
 
 	// Leases read-only unwired + live hook
-	st, leases := doWsJSON(t, app, http.MethodGet, "/api/v1/workspaces/ws_super_app/leases", tokAdmin, nil)
+	st, leases := doWsJSON(t, app, http.MethodGet, "/api/v1/workspaces/ws_core_app/leases", tokAdmin, nil)
 	if st != http.StatusOK || leases["source"] != "unwired" {
 		t.Fatalf("leases unwired = %d %+v", st, leases)
 	}
 	SetWorkspaceLeaseLister(func(_ context.Context, wsID string) ([]LeaseRecord, error) {
 		return []LeaseRecord{{Resource: "repo/main.go", Holder: "node_claude_01", ExpiresAt: time.Now().Add(time.Minute)}}, nil
 	})
-	st, leases = doWsJSON(t, app, http.MethodGet, "/api/v1/workspaces/ws_super_app/leases", tokAdmin, nil)
+	st, leases = doWsJSON(t, app, http.MethodGet, "/api/v1/workspaces/ws_core_app/leases", tokAdmin, nil)
 	if st != http.StatusOK || leases["source"] != "live" || len(leases["items"].([]any)) != 1 {
 		t.Fatalf("leases live = %d %+v", st, leases)
 	}
