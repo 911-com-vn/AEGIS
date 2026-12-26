@@ -17,6 +17,7 @@ import { CopyActionButton } from '~/components/CopyActionButton';
 import { Sparkline } from '~/components/Sparkline';
 import { RailPage } from '~/components/RailPage';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
+import { NodeCertRevocationsPanel } from '~/components/NodeCertRevocationsPanel';
 import { emitToast } from '~/components/ToastHost';
 import type { NodeInfo, NodeStatus } from '~/api/types';
 
@@ -68,6 +69,7 @@ export default function Nodes() {
   const [engineFilter, setEngineFilter] = useState('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [offlineTarget, setOfflineTarget] = useState<NodeInfo | null>(null);
+  const [revokePrefillNode, setRevokePrefillNode] = useState<string | undefined>(undefined);
 
   const toggleActiveMut = useMutation({
     mutationFn: ({ id, active }: { id: string; active: boolean }) => setNodeActive(id, active),
@@ -405,6 +407,17 @@ export default function Nodes() {
             </Button>
             <Button
               size="sm"
+              variant="outline"
+              onClick={() => {
+                setRevokePrefillNode(selected.id);
+                setSelectedId(null);
+                document.getElementById('node-cert-revocations')?.scrollIntoView({ behavior: 'smooth' });
+              }}
+            >
+              Revoke cert…
+            </Button>
+            <Button
+              size="sm"
               variant="destructive"
               disabled={offlineMut.isPending}
               onClick={() => setOfflineTarget(selected)}
@@ -509,6 +522,8 @@ export default function Nodes() {
           </section>
         </aside>
       ) : null}
+
+      <NodeCertRevocationsPanel prefillNodeId={revokePrefillNode} />
 
       <ConfirmDialog
         open={offlineTarget !== null}
