@@ -78,12 +78,12 @@ func (p *PostgresLedger) Append(ctx context.Context, ev Event) (int64, error) {
 		`INSERT INTO audit_ledger (
             tenant_id, dept_id, workspace_id, task_id, run_id,
             principal_id, authority_chain, action, feature_flag,
-            command, outcome, approval_id, occurred_at, prev_hash, row_hash
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+            command, outcome, approval_id, occurred_at, prev_hash, row_hash, run_started_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
          RETURNING ledger_seq`,
 		ev.TenantID, nullable(ev.DeptID), ev.WorkspaceID, nullable(ev.TaskID), nullable(ev.RunID),
 		ev.PrincipalID, chain, ev.Action, nullable(ev.FeatureFlag), nullable(ev.Command), ev.Outcome, nullable(ev.ApprovalID),
-		ev.OccurredAt, prev, rowHash,
+		ev.OccurredAt, prev, rowHash, nullable(ev.RunStartedBy),
 	).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("insert: %w", err)
@@ -158,12 +158,12 @@ func (p *PostgresLedger) AppendBatch(ctx context.Context, evs []Event) ([]int64,
 
 	prevs, hashes := chainHashes(prev, evs)
 
-	const cols = 15
+	const cols = 16
 	var sb strings.Builder
 	sb.WriteString(`INSERT INTO audit_ledger (
             tenant_id, dept_id, workspace_id, task_id, run_id,
             principal_id, authority_chain, action, feature_flag,
-            command, outcome, approval_id, occurred_at, prev_hash, row_hash
+            command, outcome, approval_id, occurred_at, prev_hash, row_hash, run_started_by
          ) VALUES `)
 	args := make([]any, 0, len(evs)*cols)
 	for i, ev := range evs {
@@ -183,7 +183,7 @@ func (p *PostgresLedger) AppendBatch(ctx context.Context, evs []Event) ([]int64,
 		args = append(args,
 			ev.TenantID, nullable(ev.DeptID), ev.WorkspaceID, nullable(ev.TaskID), nullable(ev.RunID),
 			ev.PrincipalID, chain, ev.Action, nullable(ev.FeatureFlag), nullable(ev.Command), ev.Outcome, nullable(ev.ApprovalID),
-			ev.OccurredAt, prevs[i], hashes[i])
+			ev.OccurredAt, prevs[i], hashes[i], nullable(ev.RunStartedBy))
 	}
 	sb.WriteString(" RETURNING ledger_seq")
 
@@ -254,7 +254,7 @@ func (p *PostgresLedger) Replay(ctx context.Context, afterSeq int64, limit int) 
 	}
 	rows, err := p.db.QueryContext(ctx,
 		`SELECT ledger_seq, occurred_at, tenant_id, COALESCE(dept_id,''), workspace_id, COALESCE(task_id,''), COALESCE(run_id,''),
-                principal_id, authority_chain, action, COALESCE(feature_flag,''), COALESCE(command,''), outcome, COALESCE(approval_id,'')
+                principal_id, authority_chain, action, COALESCE(feature_flag,''), COALESCE(command,''), outcome, COALESCE(approval_id,''), COALESCE(run_started_by,'')
          FROM audit_ledger WHERE ledger_seq > $1 ORDER BY ledger_seq ASC LIMIT $2`, afterSeq, limit)
 	if err != nil {
 		return nil, fmt.Errorf("query: %w", err)
@@ -265,7 +265,7 @@ func (p *PostgresLedger) Replay(ctx context.Context, afterSeq int64, limit int) 
 		var ev Event
 		var chainJSON []byte
 		var seq int64
-		if err := rows.Scan(&seq, &ev.OccurredAt, &ev.TenantID, &ev.DeptID, &ev.WorkspaceID, &ev.TaskID, &ev.RunID, &ev.PrincipalID, &chainJSON, &ev.Action, &ev.FeatureFlag, &ev.Command, &ev.Outcome, &ev.ApprovalID); err != nil {
+		if err := rows.Scan(&seq, &ev.OccurredAt, &ev.TenantID, &ev.DeptID, &ev.WorkspaceID, &ev.TaskID, &ev.RunID, &ev.PrincipalID, &chainJSON, &ev.Action, &ev.FeatureFlag, &ev.Command, &ev.Outcome, &ev.ApprovalID, &ev.RunStartedBy); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(chainJSON, &ev.AuthorityChain)
@@ -282,7 +282,7 @@ func (p *PostgresLedger) ReplayChain(ctx context.Context, afterSeq int64, limit 
 	}
 	rows, err := p.db.QueryContext(ctx,
 		`SELECT ledger_seq, occurred_at, tenant_id, COALESCE(dept_id,''), workspace_id, COALESCE(task_id,''), COALESCE(run_id,''),
-                principal_id, authority_chain, action, COALESCE(feature_flag,''), COALESCE(command,''), outcome, COALESCE(approval_id,''),
+                principal_id, authority_chain, action, COALESCE(feature_flag,''), COALESCE(command,''), outcome, COALESCE(approval_id,''), COALESCE(run_started_by,''),
                 prev_hash, row_hash
          FROM audit_ledger WHERE ledger_seq > $1 ORDER BY ledger_seq ASC LIMIT $2`, afterSeq, limit)
 	if err != nil {
@@ -298,7 +298,7 @@ func (p *PostgresLedger) ReplayChain(ctx context.Context, afterSeq int64, limit 
 			&row.Event.TenantID, &row.Event.DeptID, &row.Event.WorkspaceID,
 			&row.Event.TaskID, &row.Event.RunID, &row.Event.PrincipalID,
 			&chainJSON, &row.Event.Action, &row.Event.FeatureFlag, &row.Event.Command,
-			&row.Event.Outcome, &row.Event.ApprovalID,
+			&row.Event.Outcome, &row.Event.ApprovalID, &row.Event.RunStartedBy,
 			&row.PrevHash, &row.RowHash,
 		); err != nil {
 			return nil, err

@@ -57,6 +57,10 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
 - Bật chứng chỉ node: cấp chứng chỉ cho các node trước, rồi mới đặt
   `AEGIS_TLS_CLIENT_CA_FILE` trên gateway. Chưa có CRL: thu hồi một node bằng
   cách đổi CA.
+- Người khởi chạy một run được duyệt quyền mà chính run đó xin. Nhật ký audit
+  ghi lại: tìm dòng `approval.*` có `principal_id` bằng `run_started_by`.
+  Chạy migration `0035` trước khi khởi động gateway mới, vì thiếu cột này thì
+  mọi lần ghi audit đều lỗi.
 - Đổi model embedding thì phải tạo lại vector đã lưu; vector của hai model
   không so sánh được với nhau.
 - `POST /api/v1/runs` bắt buộc có `Idempotency-Key` (header hoặc

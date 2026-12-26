@@ -104,8 +104,8 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 		createdAt = rec.CreatedAt
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO run_state (run_id, task_id, workspace_id, status, lane, prompt_preview, created_at)
-		VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), NULLIF($6, ''), COALESCE($7, now()))
+		INSERT INTO run_state (run_id, task_id, workspace_id, status, lane, prompt_preview, created_at, started_by)
+		VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), NULLIF($6, ''), COALESCE($7, now()), NULLIF($8, ''))
 		ON CONFLICT (run_id) DO UPDATE
 		   -- cancelled is final: late events from a stopping agent must not reopen it
 		   SET status = CASE WHEN run_state.status = 'CANCELLED' THEN run_state.status ELSE EXCLUDED.status END,
@@ -114,12 +114,23 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 		       lane = COALESCE(EXCLUDED.lane, run_state.lane),
 		       prompt_preview = COALESCE(EXCLUDED.prompt_preview, run_state.prompt_preview),
 		       created_at = COALESCE(run_state.created_at, EXCLUDED.created_at, now()),
+		       started_by = COALESCE(run_state.started_by, EXCLUDED.started_by),
 		       updated_at = now()`,
-		rec.RunID, rec.TaskID, rec.WorkspaceID, rec.Status, rec.Lane, rec.PromptPreview, createdAt)
+		rec.RunID, rec.TaskID, rec.WorkspaceID, rec.Status, rec.Lane, rec.PromptPreview, createdAt, rec.StartedBy)
 	if err != nil {
 		return fmt.Errorf("upsert %s: %w", rec.RunID, err)
 	}
 	return nil
+}
+
+const runColumns = `run_id, COALESCE(task_id, ''), COALESCE(workspace_id, ''), status,
+		       COALESCE(lane, ''), COALESCE(prompt_preview, ''), COALESCE(started_by, ''), created_at, updated_at`
+
+// scanRun reads one row of runColumns.
+func scanRun(row interface{ Scan(...any) error }) (RunRecord, error) {
+	var rec RunRecord
+	err := row.Scan(&rec.RunID, &rec.TaskID, &rec.WorkspaceID, &rec.Status, &rec.Lane, &rec.PromptPreview, &rec.StartedBy, &rec.CreatedAt, &rec.UpdatedAt)
+	return rec, err
 }
 
 // Get returns the run status, or false when the run is unknown.
@@ -133,27 +144,15 @@ func (s *PostgresRunStore) Record(runID string) (RunRecord, bool) {
 	if runID == "" {
 		return RunRecord{}, false
 	}
-	var (
-		rec  RunRecord
-		task sql.NullString
-		ws   sql.NullString
-			lane   sql.NullString
-			preview   sql.NullString
-	)
-	err := s.db.QueryRowContext(context.Background(), `
-		SELECT run_id, task_id, workspace_id, status, lane, prompt_preview, created_at, updated_at
-		  FROM run_state WHERE run_id = $1`, runID).
-		Scan(&rec.RunID, &task, &ws, &rec.Status, &lane, &preview, &rec.CreatedAt, &rec.UpdatedAt)
+	rec, err := scanRun(s.db.QueryRowContext(context.Background(), `
+		SELECT `+runColumns+`
+		  FROM run_state WHERE run_id = $1`, runID))
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			log.Printf("cluster: run_state read %s failed: %v", runID, err)
 		}
 		return RunRecord{}, false
 	}
-	rec.TaskID = task.String
-	rec.WorkspaceID = ws.String
-			rec.Lane = lane.String
-			rec.PromptPreview = preview.String
 	return rec, true
 }
 
@@ -168,7 +167,7 @@ func (s *PostgresRunStore) ListByTask(taskID string) ([]RunRecord, error) {
 		return nil, nil
 	}
 	rows, err := s.db.QueryContext(context.Background(), `
-		SELECT run_id, task_id, workspace_id, status, lane, prompt_preview, created_at, updated_at
+		SELECT `+runColumns+`
 		  FROM run_state WHERE task_id = $1
 		 ORDER BY updated_at ASC, run_id ASC`, taskID)
 	if err != nil {
@@ -178,20 +177,10 @@ func (s *PostgresRunStore) ListByTask(taskID string) ([]RunRecord, error) {
 
 	out := make([]RunRecord, 0, 8)
 	for rows.Next() {
-		var (
-			rec  RunRecord
-			task sql.NullString
-			ws   sql.NullString
-			lane   sql.NullString
-			preview   sql.NullString
-		)
-		if err := rows.Scan(&rec.RunID, &task, &ws, &rec.Status, &lane, &preview, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+		rec, err := scanRun(rows)
+		if err != nil {
 			return nil, fmt.Errorf("cluster/pg: scan: %w", err)
 		}
-		rec.TaskID = task.String
-		rec.WorkspaceID = ws.String
-			rec.Lane = lane.String
-			rec.PromptPreview = preview.String
 		out = append(out, rec)
 	}
 	if err := rows.Err(); err != nil {
@@ -207,7 +196,7 @@ func (s *PostgresRunStore) ListByTask(taskID string) ([]RunRecord, error) {
 // "no runs" on an unreadable database would hide an outage.
 func (s *PostgresRunStore) ListAll() ([]RunRecord, error) {
 	rows, err := s.db.QueryContext(context.Background(), `
-		SELECT run_id, task_id, workspace_id, status, lane, prompt_preview, created_at, updated_at
+		SELECT `+runColumns+`
 		  FROM run_state
 		 ORDER BY updated_at DESC, run_id ASC`)
 	if err != nil {
@@ -217,20 +206,10 @@ func (s *PostgresRunStore) ListAll() ([]RunRecord, error) {
 
 	out := make([]RunRecord, 0, 16)
 	for rows.Next() {
-		var (
-			rec  RunRecord
-			task sql.NullString
-			ws   sql.NullString
-			lane   sql.NullString
-			preview   sql.NullString
-		)
-		if err := rows.Scan(&rec.RunID, &task, &ws, &rec.Status, &lane, &preview, &rec.CreatedAt, &rec.UpdatedAt); err != nil {
+		rec, err := scanRun(rows)
+		if err != nil {
 			return nil, fmt.Errorf("cluster/pg: scan: %w", err)
 		}
-		rec.TaskID = task.String
-		rec.WorkspaceID = ws.String
-			rec.Lane = lane.String
-			rec.PromptPreview = preview.String
 		out = append(out, rec)
 	}
 	if err := rows.Err(); err != nil {
