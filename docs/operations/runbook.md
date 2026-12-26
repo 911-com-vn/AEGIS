@@ -79,6 +79,11 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
   `$AEGIS_AGENT_SESSIONS/hook-spool-<node-id>.ndjson` và tự gửi đi, đúng thứ tự,
   khi có lại NATS. Đừng xóa file này khi còn dữ liệu. Quá 256 MB thì node chỉ giữ
   thêm sự kiện kết thúc run.
+- Gateway chỉ coi run đã giao khi node xác nhận nhận việc trong 5 giây. Nếu không,
+  run thử node khác, hoặc ở `QUEUED` và được giao lại khoảng mỗi 15–45 giây. Quá
+  hạn chờ thì run thành `FAILED` kèm lý do: 1 giờ với run thường, 15 phút với
+  stage của factory, 5 phút với run dùng egress broker. Tìm dòng log
+  `node did not take the run` và `failed before it started`.
 - Node khởi động trước NATS thì tự thử lại; tìm dòng log `cannot use NATS yet`.
 - Người khởi chạy một run được duyệt quyền mà chính run đó xin. Nhật ký audit
   ghi lại: tìm dòng `approval.*` có `principal_id` bằng `run_started_by`.

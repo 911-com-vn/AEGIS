@@ -19,11 +19,15 @@ const (
 	nodeLostAfter = 30 * time.Second
 	// forgetRunAfter drops runs whose end was never reported.
 	forgetRunAfter = 24 * time.Hour
+	// unheardAfter is how long a node has to report a first event of a run it
+	// took. By then it no longer asks for it (node-daemon/dispatch_claim.mjs).
+	unheardAfter = 65 * time.Minute
 )
 
 type watchedRun struct {
 	nodeID string
 	seen   time.Time // last event, or the dispatch
+	heard  bool      // the node reported something
 	lost   bool
 }
 
@@ -55,7 +59,7 @@ func (w *runWatch) Observe(ev budget.RunEvent) {
 		delete(w.runs, ev.RunID)
 		return
 	}
-	r.seen, r.lost = time.Now(), false
+	r.seen, r.heard, r.lost = time.Now(), true, false
 	w.runs[ev.RunID] = r
 }
 
@@ -65,8 +69,14 @@ func (w *runWatch) placed(runID, nodeID string, now time.Time) {
 	w.runs[runID] = watchedRun{nodeID: nodeID, seen: now}
 }
 
+func (w *runWatch) unplaced(runID string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.runs, runID)
+}
+
 // lost returns the runs that newly count as orphaned: their node is offline and
-// neither has been heard from for nodeLostAfter.
+// neither has been heard from for nodeLostAfter, or the node never began.
 func (w *runWatch) lost(reg *cluster.Registry, now time.Time) []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -74,6 +84,12 @@ func (w *runWatch) lost(reg *cluster.Registry, now time.Time) []string {
 	for id, r := range w.runs {
 		if now.Sub(r.seen) > forgetRunAfter {
 			delete(w.runs, id)
+			continue
+		}
+		if !r.lost && !r.heard && now.Sub(r.seen) > unheardAfter {
+			r.lost = true
+			w.runs[id] = r
+			out = append(out, id)
 			continue
 		}
 		n, ok := reg.Get(r.nodeID)
@@ -133,5 +149,10 @@ type watchedPublisher struct {
 func (p watchedPublisher) PublishDispatch(ctx context.Context, nodeID string, t queue.DispatchTask) error {
 	// Before the publish, so that a quick run cannot end first.
 	p.watch.placed(t.RunID, nodeID, time.Now())
-	return p.inner.PublishDispatch(ctx, nodeID, t)
+	err := p.inner.PublishDispatch(ctx, nodeID, t)
+	if err != nil {
+		// Still queued: it must not be orphaned along with a node it is not on.
+		p.watch.unplaced(t.RunID)
+	}
+	return err
 }

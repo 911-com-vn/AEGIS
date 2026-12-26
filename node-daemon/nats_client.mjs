@@ -121,7 +121,7 @@ export async function createNatsClient(opts = {}) {
     nc.subscribe(dispatchSub, {
       callback: (err, msg) => {
         if (err) return;
-        onMessage(msg.subject, asBuffer(msg.data)).catch((e) => {
+        onMessage(msg.subject, asBuffer(msg.data), { nc, reply: msg.reply }).catch((e) => {
           console.warn('aegis-node: dispatch handler error:', e?.message ?? e);
         });
       },

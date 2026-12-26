@@ -192,3 +192,21 @@ func TestWorkItemCancelStopsItsRun(t *testing.T) {
 		t.Fatalf("run status = %q, want CANCELLED", st)
 	}
 }
+
+func TestCancelOfAQueuedRunIsRecorded(t *testing.T) {
+	runs := cluster.NewRunStateStore()
+	runs.SetRecord(cluster.RunRecord{RunID: "run_waits", Status: cluster.RunQueued})
+	runs.SetRecord(cluster.RunRecord{RunID: "run_sent", Status: cluster.RunQueued, NodeID: "node_a"})
+	withCancelClient(t, &cancelRecorder{})
+	old := cancelCascade
+	WireRunCancelCascade(runs, nil)
+	t.Cleanup(func() { cancelCascade = old })
+	for id, want := range map[string]string{"run_waits": cluster.RunCancelled, "run_sent": cluster.RunQueued} {
+		if err := EmitRunCancel(t.Context(), "ws", id); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := runs.Get(id); got != want {
+			t.Errorf("%s is %s, want %s", id, got, want)
+		}
+	}
+}

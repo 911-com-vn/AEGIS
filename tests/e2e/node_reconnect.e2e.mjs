@@ -7,10 +7,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { connect as dial, createServer } from 'node:net';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
+import { startNetwork } from './network.mjs';
 import { createNatsClient } from '../../node-daemon/nats_client.mjs';
 
 // The NATS packages are installed for the node daemon, not for the repository.
@@ -59,25 +60,6 @@ async function startNats(t, dir, { port, url }) {
   return gateway;
 }
 
-/** The node's network: a proxy to NATS that can be cut. */
-async function startNetwork(port) {
-  let up = true;
-  const socks = new Set();
-  const proxy = createServer((a) => {
-    if (!up) { a.destroy(); return; }
-    const b = dial(port, '127.0.0.1');
-    for (const s of [a, b]) { socks.add(s); s.on('error', () => {}); s.on('close', () => { a.destroy(); b.destroy(); socks.delete(s); }); }
-    a.pipe(b).pipe(a);
-  });
-  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
-  return {
-    url: `nats://127.0.0.1:${proxy.address().port}`,
-    cut() { up = false; for (const s of socks) s.destroy(); },
-    restore() { up = true; },
-    close() { proxy.close(); for (const s of socks) s.destroy(); },
-  };
-}
-
 function tempDir(t) {
   const dir = mkdtempSync(join(tmpdir(), 'aegis-nats-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -92,7 +74,7 @@ test('a node hears the cancels sent while it was disconnected', { timeout: 90_00
   gateway = await startNats(t, tempDir(t), address);
   network = await startNetwork(address.port);
   const heard = [];
-  node = await createNatsClient({ url: network.url, onCancel: (id) => heard.push(id) });
+  node = await createNatsClient({ url: `nats://127.0.0.1:${network.port}`, onCancel: (id) => heard.push(id) });
   // As the gateway sends it: a plain message, not a JetStream publish.
   const cancel = async (id) => { gateway.publish('aegis.v1.ws_1.run.cancel', id); await gateway.flush(); };
 
@@ -134,7 +116,7 @@ echo after
   let log = '';
   daemon = spawn(process.execPath, [join(import.meta.dirname, '../../node-daemon/daemon.mjs'), '--node-id=node_1',
     '--gateway-url=ws://127.0.0.1:1', `--workspace-mount=${join(dir, 'workspace')}:/app/workspaces`], {
-    env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir, AEGIS_NATS_URL: network.url, AEGIS_AGENT_SESSIONS: join(dir, 'sessions') },
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir, AEGIS_NATS_URL: `nats://127.0.0.1:${network.port}`, AEGIS_AGENT_SESSIONS: join(dir, 'sessions') },
   });
   for (const out of [daemon.stdout, daemon.stderr]) out.on('data', (d) => { log += d; });
   t.after(() => { if (!t.passed) console.log(log); });

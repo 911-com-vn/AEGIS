@@ -81,6 +81,17 @@ func (c runCascade) stopBelow(ctx context.Context, runID, by string) ([]string, 
 	return stopped, errors.Join(errs...)
 }
 
+// dropQueued marks a run that no node has yet. A node reports the end of a run it
+// holds; this one is only stopped by the queue seeing that it was cancelled.
+func (c runCascade) dropQueued(runID string) {
+	if c.runs == nil {
+		return
+	}
+	if rec, ok := c.runs.Record(runID); ok && rec.Status == cluster.RunQueued && rec.NodeID == "" {
+		c.runs.SetRecord(cluster.RunRecord{RunID: runID, TaskID: rec.TaskID, WorkspaceID: rec.WorkspaceID, Status: cluster.RunCancelled})
+	}
+}
+
 // markCancelled records that a run was told to stop.
 func (c runCascade) markCancelled(ctx context.Context, rec cluster.RunRecord, by string) {
 	c.runs.SetRecord(cluster.RunRecord{

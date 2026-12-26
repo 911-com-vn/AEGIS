@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/aegis/aegis/internal/cluster"
 	"github.com/hibiken/asynq"
 )
 
@@ -36,7 +37,7 @@ func affinityKey(task DispatchTask) string {
 
 // pickNode chooses the node of one run; bind is set when it still has to be
 // recorded as the work item's node.
-func (h *DispatchHandler) pickNode(ctx context.Context, task DispatchTask, labels []string) (nodeID string, bind func(), err error) {
+func (h *DispatchHandler) pickNode(ctx context.Context, task DispatchTask, labels []string, tried map[string]bool) (nodeID string, bind func(), err error) {
 	key := affinityKey(task)
 	pinned := ""
 	if h.affinity != nil && key != "" {
@@ -45,7 +46,7 @@ func (h *DispatchHandler) pickNode(ctx context.Context, task DispatchTask, label
 		}
 	}
 	if pinned == "" {
-		nodeID, err = h.disp.PickNodeForEngine(ctx, labels, task.Engine)
+		nodeID, err = h.pickFree(ctx, task, labels, tried)
 		if err != nil || h.affinity == nil || key == "" {
 			return nodeID, nil, err
 		}
@@ -58,7 +59,7 @@ func (h *DispatchHandler) pickNode(ctx context.Context, task DispatchTask, label
 	online, capable := h.disp.NodeFit(pinned, labels, task.Engine)
 	switch {
 	case !online:
-		return "", nil, fmt.Errorf("node %s holds the clone of %s and is not available", pinned, key)
+		return "", nil, fmt.Errorf("node %s holds the clone of %s: %w", pinned, key, cluster.ErrNoNodesAvailable)
 	case !capable:
 		reason := fmt.Sprintf("node %s holds the clone of this work item and cannot run engine %q with labels %v", pinned, task.Engine, labels)
 		if h.unroutable != nil {

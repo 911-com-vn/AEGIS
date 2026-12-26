@@ -114,6 +114,7 @@ func EmitTaskCancelled(ctx context.Context, workspaceID, taskID, cancelledBy str
 //
 // The runs below runID are stopped too, see WireRunCancelCascade.
 func EmitRunCancel(ctx context.Context, workspaceID, runID string) error {
+	cancelCascade.dropQueued(runID)
 	return errors.Join(emitRunCancel(ctx, workspaceID, runID), StopChildRuns(ctx, runID))
 }
 
