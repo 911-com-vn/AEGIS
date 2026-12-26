@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   getAgentNotificationLevel,
+  getAuthJournal,
   getDrainStatus,
   getModelPricing,
   getOpsStatus,
@@ -10,14 +11,18 @@ import {
   getRetentionPolicies,
   getSupportBundle,
   getSystemCapabilities,
+  getWebhookHistory,
   runRetentionPrune,
   setAgentNotificationLevel,
+  setDrainState,
   updatePresence,
   updateRetentionPolicy,
   type NotificationLevel,
   type PresenceState,
 } from '~/api/system';
+import { getCurrentPrincipal } from '~/api/approvals';
 import { listNodes } from '~/api/nodes';
+import { t, type Locale } from '~/i18n/messages';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
@@ -30,12 +35,12 @@ import { AgentUsagePanel } from '~/components/AgentUsagePanel';
 import { ServerVaultPanel } from '~/components/ServerVaultPanel';
 import { McpServersPanel } from '~/components/McpServersPanel';
 import { UiBlockCard } from '~/components/UiBlockCard';
+import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { emitToast } from '~/components/ToastHost';
 import { formatUSD } from '~/lib/chart_format';
 import { createDismissibleTips } from '~/lib/ui_ux_wave_b';
 import { billingWordingFor } from '~/lib/wave_p_ui';
 import { computeRadialBarPercent, computeRingSlices } from '~/components/charts/WaveOCharts';
-import type { Locale } from '~/i18n/messages';
 
 const tipsStore = createDismissibleTips();
 
@@ -64,6 +69,12 @@ export default function System() {
     queryKey: ['nodes'],
     queryFn: listNodes,
     staleTime: 10_000,
+  });
+  const meQuery = useQuery({
+    queryKey: ['me'],
+    queryFn: getCurrentPrincipal,
+    staleTime: 60_000,
+    retry: false,
   });
   const drainQuery = useQuery({
     queryKey: ['system', 'drain-status'],
@@ -95,11 +106,30 @@ export default function System() {
     staleTime: 15_000,
     retry: false,
   });
+
+  const [showAuthJournal, setShowAuthJournal] = useState(false);
+  const authJournalQuery = useQuery({
+    queryKey: ['system', 'auth-journal'],
+    queryFn: () => getAuthJournal(50),
+    enabled: showAuthJournal,
+    staleTime: 15_000,
+    retry: false,
+  });
+  const [showWebhookHistory, setShowWebhookHistory] = useState(false);
+  const webhookHistoryQuery = useQuery({
+    queryKey: ['system', 'webhook-history'],
+    queryFn: () => getWebhookHistory(),
+    enabled: showWebhookHistory,
+    staleTime: 15_000,
+    retry: false,
+  });
+
   const [bundleBusy, setBundleBusy] = useState(false);
-  const [bundleMsg, setBundleMsg] = useState<string | null>(null);
-  const [pruneMsg, setPruneMsg] = useState<string | null>(null);
   const [policyTtlEdits, setPolicyTtlEdits] = useState<Record<string, string>>({});
   const [presenceState, setPresenceState] = useState<PresenceState>('online');
+  const [drainReason, setDrainReason] = useState('');
+  const [confirmDrainStart, setConfirmDrainStart] = useState(false);
+  const [confirmPrune, setConfirmPrune] = useState(false);
   const [locale, setLocale] = useState<Locale>(() => {
     try {
       return window.localStorage.getItem('aegis:locale') === 'vi' ? 'vi' : 'en';
@@ -108,6 +138,33 @@ export default function System() {
     }
   });
   const [tipVisible, setTipVisible] = useState(() => tipsStore.isVisible('ops-tip'));
+
+  // Sync operator presence dropdown with the live server session state.
+  useEffect(() => {
+    const items = presenceQuery.data?.items ?? [];
+    if (items.length === 0) return;
+    const myId = meQuery.data?.id;
+    const mine = myId ? items.find((i) => i.operator_id === myId) : items[0];
+    if (mine?.state) {
+      setPresenceState(mine.state);
+    }
+  }, [presenceQuery.data, meQuery.data]);
+
+  const drainMut = useMutation({
+    mutationFn: ({ draining, reason }: { draining: boolean; reason?: string }) =>
+      setDrainState(draining, reason),
+    onSuccess: (res) => {
+      setConfirmDrainStart(false);
+      setDrainReason('');
+      emitToast(res.draining ? 'Gateway drain started' : 'Gateway resumed', 'success');
+      void drainQuery.refetch();
+      void opsQuery.refetch();
+    },
+    onError: (e: unknown) => {
+      setConfirmDrainStart(false);
+      emitToast(e instanceof Error ? e.message : String(e), 'error');
+    },
+  });
 
   function onToggleLocale(next: Locale) {
     setLocale(next);
@@ -159,19 +216,18 @@ export default function System() {
   }
 
   async function onRunRetention() {
-    setPruneMsg(null);
+    setConfirmPrune(false);
     try {
       const res = await runRetentionPrune();
-      setPruneMsg(`Retention prune OK: ${JSON.stringify(res.deleted)}`);
+      emitToast(`Retention prune OK: ${JSON.stringify(res.deleted)}`, 'success');
       void opsQuery.refetch();
     } catch (e) {
-      setPruneMsg(e instanceof Error ? e.message : String(e));
+      emitToast(e instanceof Error ? e.message : String(e), 'error');
     }
   }
 
   async function onDownloadBundle() {
     setBundleBusy(true);
-    setBundleMsg(null);
     try {
       const bundle = await getSupportBundle();
       const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
@@ -181,35 +237,35 @@ export default function System() {
       a.download = `aegis-support-bundle-${Date.now()}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      setBundleMsg(`Bundle downloaded (${blob.size} bytes, redacted).`);
+      emitToast(`Bundle downloaded (${blob.size} bytes, redacted).`, 'success');
     } catch (e) {
-      setBundleMsg(e instanceof Error ? e.message : String(e));
+      emitToast(e instanceof Error ? e.message : String(e), 'error');
     } finally {
       setBundleBusy(false);
     }
   }
 
-  if (capsQuery.isLoading) return <p className="text-muted-foreground">Loading system status…</p>;
+  if (capsQuery.isLoading) return <p className="text-muted-foreground">{t(locale, 'system.loading')}</p>;
   if (capsQuery.error) return <QueryErrorBanner resource="system capabilities" error={capsQuery.error} />;
 
   const caps = capsQuery.data!;
   const pricing = pricingQuery.data;
   const pricingEntries = Object.entries(pricing?.models ?? {}).sort(([a], [b]) => a.localeCompare(b));
-
   const activeNodeCount = (nodesQuery.data?.items ?? []).filter((n) => n.status === 'active').length;
+  const isDraining = Boolean(drainQuery.data?.draining);
+  const schemaCheck = opsQuery.data?.schema_check;
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4 flex-wrap">
-        <h1 className="text-2xl font-semibold">System</h1>
+        <h1 className="text-2xl font-semibold">{t(locale, 'system.title')}</h1>
         <div className="flex items-center gap-2 flex-wrap">
           <Button size="sm" variant="outline" disabled={bundleBusy} onClick={() => void onDownloadBundle()}>
-            {bundleBusy ? 'Bundling…' : 'Support bundle'}
+            {bundleBusy ? t(locale, 'system.bundling') : t(locale, 'system.support_bundle')}
           </Button>
           <ErrorReference category="GATEWAY" code={`ws-restart-${caps.ws_close_restart}`} />
         </div>
       </div>
-      {bundleMsg ? <p className="text-xs text-muted-foreground">{bundleMsg}</p> : null}
 
       <SetupGuidePanel caps={caps} activeNodeCount={activeNodeCount} />
       {tipVisible ? (
@@ -230,15 +286,19 @@ export default function System() {
           </Button>
         </div>
       ) : null}
+
       {opsQuery.data ? (
         <UiBlockCard
-          title="Live Ops & Drain Status"
+          title={t(locale, 'system.ops.title')}
           detail={`drain: ${drainQuery.data?.phase ?? 'idle'} · same_secret: ${opsQuery.data.same_secret_ok ? 'ok' : 'fail'} · workflow_dag: ${opsQuery.data.workflow_dag_acyclic ? 'acyclic' : 'cycle'}${opsQuery.data.readiness?.ready !== undefined ? ` · ready: ${opsQuery.data.readiness.ready ? 'yes' : 'no'}` : ''}`}
         >
           <div className="pt-1 flex flex-wrap gap-1.5">
-            {opsQuery.data.schema_check ? (
-              <Badge variant={opsQuery.data.schema_check.ok ? 'success' : 'destructive'}>
-                schema: {opsQuery.data.schema_check.ok ? `ok (v${opsQuery.data.schema_check.current_version ?? '?'})` : 'mismatch'}
+            {schemaCheck ? (
+              <Badge variant={schemaCheck.ok ? 'success' : 'destructive'}>
+                schema:{' '}
+                {schemaCheck.ok
+                  ? `ok (v${schemaCheck.current_version ?? '?'})`
+                  : `mismatch (v${schemaCheck.current_version ?? '?'} / min v${schemaCheck.min_version ?? schemaCheck.expected_min ?? '?'})`}
               </Badge>
             ) : null}
             {opsQuery.data.ed25519_configured !== undefined ? (
@@ -260,6 +320,11 @@ export default function System() {
               </Badge>
             ) : null}
           </div>
+          {schemaCheck && !schemaCheck.ok && (schemaCheck.missing_or_stale?.length ?? 0) > 0 ? (
+            <p className="text-[11px] text-destructive pt-1">
+              Missing/stale: {schemaCheck.missing_or_stale!.join(', ')}
+            </p>
+          ) : null}
           {opsQuery.data.table_counts ? (
             <div className="pt-1 flex flex-wrap gap-1.5">
               {computeRingSlices(
@@ -277,20 +342,50 @@ export default function System() {
             </p>
           ) : null}
           <div className="pt-2 flex items-center gap-2 flex-wrap">
-            <Button size="sm" variant="outline" onClick={() => void onRunRetention()}>
-              Run retention prune
+            {isDraining ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={drainMut.isPending}
+                onClick={() => drainMut.mutate({ draining: false })}
+              >
+                {t(locale, 'system.ops.drain_stop')}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={drainMut.isPending}
+                onClick={() => setConfirmDrainStart(true)}
+              >
+                {t(locale, 'system.ops.drain_start')}
+              </Button>
+            )}
+            <Button size="sm" variant="outline" onClick={() => setConfirmPrune(true)}>
+              {t(locale, 'system.ops.prune')}
             </Button>
-            {pruneMsg ? <span className="text-[11px] text-muted-foreground">{pruneMsg}</span> : null}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={opsQuery.isFetching || drainQuery.isFetching}
+              onClick={() => {
+                void opsQuery.refetch();
+                void drainQuery.refetch();
+              }}
+            >
+              {t(locale, 'system.ops.refresh')}
+            </Button>
           </div>
         </UiBlockCard>
       ) : null}
+
       <AgentUsagePanel pricing={pricing} />
       <ServerVaultPanel />
 
-      <SettingsGroup title="Operator Preferences & Notifications">
+      <SettingsGroup title={t(locale, 'system.prefs.title')}>
         <SettingsRow
-          label="Console language"
-          help="Switches navigation & status bar copy (en / vi)"
+          label={t(locale, 'system.prefs.language')}
+          help="Switches navigation & screen copy (en / vi)"
           control={
             <div className="flex gap-1">
               {(['en', 'vi'] as const).map((lang) => (
@@ -308,7 +403,7 @@ export default function System() {
           }
         />
         <SettingsRow
-          label="Operator presence"
+          label={t(locale, 'system.prefs.presence')}
           help={`${presenceQuery.data?.items?.length ?? 0} active session(s)`}
           control={
             <select
@@ -324,7 +419,7 @@ export default function System() {
           }
         />
         <SettingsRow
-          label="Agent notification level"
+          label={t(locale, 'system.prefs.notif')}
           help="Postgres 0026 agent_notification_levels (all | mentions | muted)"
           control={
             <div className="flex items-center gap-1.5">
@@ -350,7 +445,7 @@ export default function System() {
       </SettingsGroup>
 
       {retentionQuery.data?.items && retentionQuery.data.items.length > 0 ? (
-        <SettingsGroup title="Retention Policies (TTL hours)">
+        <SettingsGroup title={t(locale, 'system.retention.title')}>
           {retentionQuery.data.items.map((pol) => {
             const val = policyTtlEdits[pol.table_name] ?? String(pol.ttl_hours);
             return (
@@ -386,7 +481,7 @@ export default function System() {
         </SettingsGroup>
       ) : null}
 
-      <SecuritySurface title="Security & Telemetry Policy" className="max-w-[720px]">
+      <SecuritySurface title={t(locale, 'system.security.title')} className="max-w-[720px]">
         <p className="text-xs text-muted-foreground">
           Theme-isolated runtime trust boundary. Telemetry honors <code>DO_NOT_TRACK</code> and local media validation enforces hard upload caps.
         </p>
@@ -401,9 +496,20 @@ export default function System() {
         </div>
       </SecuritySurface>
 
-      <SettingsGroup title="Runtime Wiring">
+      <SettingsGroup title={t(locale, 'system.wiring.title')}>
         <SettingsRow label="Follow-up FIFO queue" help="/api/v1/runs/:id/followups" control={<WiredBadge on={caps.followup_wired} />} />
-        <SettingsRow label="Approval cards store" help="/api/v1/approvals/cards" control={<WiredBadge on={caps.cards_wired} />} />
+        <SettingsRow
+          label="Approval cards store"
+          help="/api/v1/approvals/cards"
+          control={
+            <div className="flex items-center gap-2">
+              <WiredBadge on={caps.cards_wired} />
+              <Link className="text-xs underline text-muted-foreground hover:text-foreground" to="/admin/approvals">
+                {t(locale, 'system.wiring.manage')}
+              </Link>
+            </div>
+          }
+        />
         <SettingsRow
           label="Approval auto-policy"
           help="/api/v1/approvals/automation/:agentId"
@@ -411,20 +517,152 @@ export default function System() {
             <div className="flex items-center gap-2">
               <WiredBadge on={caps.auto_policy_wired} />
               <Link className="text-xs underline text-muted-foreground hover:text-foreground" to="/admin/approvals?tab=policies">
-                Manage
+                {t(locale, 'system.wiring.manage')}
               </Link>
             </div>
           }
         />
-        <SettingsRow label="Per-agent MCP access" help="/api/v1/mcp/access/:agentId/:server" control={<WiredBadge on={caps.mcp_access_wired} />} />
-        <SettingsRow label="OAuth callback relay" help="/api/v1/oauth/relay" control={<WiredBadge on={caps.oauth_proxy_wired} />} />
+        <SettingsRow
+          label="Per-agent MCP access"
+          help="/api/v1/mcp/access/:agentId/:server"
+          control={
+            <div className="flex items-center gap-2">
+              <WiredBadge on={caps.mcp_access_wired} />
+              <Link className="text-xs underline text-muted-foreground hover:text-foreground" to="/admin/principals">
+                {t(locale, 'system.wiring.manage')}
+              </Link>
+            </div>
+          }
+        />
+        <SettingsRow
+          label="OAuth callback relay"
+          help="/api/v1/oauth/relay/:state (one-time nonce consume)"
+          control={<WiredBadge on={caps.oauth_proxy_wired} />}
+        />
         <SettingsRow label="Webhook call history" help="/api/v1/webhooks/history" control={<WiredBadge on={caps.webhook_hist_wired} />} />
         <SettingsRow label="Ops Postgres persistence" help="0025–0027 (notifications, bundles, auth journal, metrics, TTL prune)" control={<WiredBadge on={Boolean(caps.ops_pg_wired)} />} />
       </SettingsGroup>
 
+      <section className="max-w-[720px] space-y-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            type="button"
+            size="sm"
+            variant={showAuthJournal ? 'default' : 'outline'}
+            onClick={() => setShowAuthJournal((v) => !v)}
+          >
+            {t(locale, 'system.journal.title')}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant={showWebhookHistory ? 'default' : 'outline'}
+            onClick={() => setShowWebhookHistory((v) => !v)}
+          >
+            {t(locale, 'system.webhooks.title')}
+          </Button>
+        </div>
+
+        {showAuthJournal ? (
+          <div className="rounded-xl border border-border bg-card p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">
+                {t(locale, 'system.journal.title')} ({authJournalQuery.data?.storage ?? '—'})
+              </h3>
+              <Button size="sm" variant="ghost" onClick={() => void authJournalQuery.refetch()}>
+                {t(locale, 'system.ops.refresh')}
+              </Button>
+            </div>
+            {authJournalQuery.isLoading ? (
+              <p className="text-xs text-muted-foreground">Loading…</p>
+            ) : (authJournalQuery.data?.items ?? []).length === 0 ? (
+              <p className="text-xs text-muted-foreground">No auth events recorded.</p>
+            ) : (
+              <div className="overflow-x-auto max-h-60 overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-muted/50 text-left">
+                    <tr>
+                      <th className="px-2 py-1">Time</th>
+                      <th className="px-2 py-1">Event</th>
+                      <th className="px-2 py-1">Principal</th>
+                      <th className="px-2 py-1">Detail</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(authJournalQuery.data?.items ?? []).map((row, idx) => (
+                      <tr key={row.id ?? idx} className="border-t">
+                        <td className="px-2 py-1 whitespace-nowrap text-muted-foreground">
+                          {row.occurred_at || row.ts
+                            ? new Date(row.occurred_at ?? row.ts!).toLocaleString()
+                            : '—'}
+                        </td>
+                        <td className="px-2 py-1 font-mono">{row.event ?? row.kind ?? row.outcome ?? '—'}</td>
+                        <td className="px-2 py-1 font-mono">{row.principal_id ?? row.actor ?? '—'}</td>
+                        <td className="px-2 py-1 text-muted-foreground">{row.reason ?? row.detail ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : null}
+
+        {showWebhookHistory ? (
+          <div className="rounded-xl border border-border bg-card p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold">
+                {t(locale, 'system.webhooks.title')} ({webhookHistoryQuery.data?.storage ?? '—'})
+              </h3>
+              <Button size="sm" variant="ghost" onClick={() => void webhookHistoryQuery.refetch()}>
+                {t(locale, 'system.ops.refresh')}
+              </Button>
+            </div>
+            {webhookHistoryQuery.isLoading ? (
+              <p className="text-xs text-muted-foreground">Loading…</p>
+            ) : (webhookHistoryQuery.data?.items ?? []).length === 0 ? (
+              <p className="text-xs text-muted-foreground">No webhook calls recorded.</p>
+            ) : (
+              <div className="overflow-x-auto max-h-60 overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-muted/50 text-left">
+                    <tr>
+                      <th className="px-2 py-1">Time</th>
+                      <th className="px-2 py-1">Rule</th>
+                      <th className="px-2 py-1">Status</th>
+                      <th className="px-2 py-1">Target</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(webhookHistoryQuery.data?.items ?? []).map((row, idx) => (
+                      <tr key={row.id ?? idx} className="border-t">
+                        <td className="px-2 py-1 whitespace-nowrap text-muted-foreground">
+                          {row.called_at || row.created_at
+                            ? new Date(row.called_at ?? row.created_at!).toLocaleString()
+                            : '—'}
+                        </td>
+                        <td className="px-2 py-1 font-mono">{row.rule_id ?? '—'}</td>
+                        <td className="px-2 py-1">
+                          <Badge variant={row.ok === false || (row.status_code ?? 200) >= 400 ? 'destructive' : 'success'}>
+                            {row.status_code ?? (row.ok ? 'ok' : 'err')}
+                          </Badge>
+                        </td>
+                        <td className="px-2 py-1 truncate max-w-xs text-muted-foreground">
+                          {row.error || row.url || row.target || '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : null}
+      </section>
+
       <McpServersPanel />
 
-      <SettingsGroup title="Drain & Busy Modes">
+      <SettingsGroup title={t(locale, 'system.drain.title')}>
         <SettingsRow
           label="Ingress drain rate"
           help="Default graceful shutdown cap per second"
@@ -466,7 +704,7 @@ export default function System() {
 
       {pricingEntries.length > 0 ? (
         <section className="space-y-2 max-w-[720px]">
-          <h3 className="text-[15px] font-semibold">Model Pricing Catalog</h3>
+          <h3 className="text-[15px] font-semibold">{t(locale, 'system.pricing.title')}</h3>
           <div className="rounded-xl border border-border overflow-x-auto bg-card">
             <table className="w-full text-sm">
               <thead className="bg-muted/50 text-left">
@@ -491,6 +729,37 @@ export default function System() {
           </div>
         </section>
       ) : null}
+
+      <ConfirmDialog
+        open={confirmDrainStart}
+        title={t(locale, 'system.ops.drain.confirm_start_title')}
+        description={t(locale, 'system.ops.drain.confirm_start_desc')}
+        confirmLabel={t(locale, 'system.ops.drain_start')}
+        cancelLabel="Cancel"
+        destructive
+        onConfirm={() => drainMut.mutate({ draining: true, reason: drainReason.trim() || undefined })}
+        onCancel={() => setConfirmDrainStart(false)}
+      >
+        <div className="pt-2">
+          <Input
+            aria-label={t(locale, 'system.ops.drain_reason')}
+            placeholder={t(locale, 'system.ops.drain_reason')}
+            value={drainReason}
+            onChange={(e) => setDrainReason(e.target.value)}
+          />
+        </div>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={confirmPrune}
+        title={t(locale, 'system.ops.prune.confirm_title')}
+        description={t(locale, 'system.ops.prune.confirm_desc')}
+        confirmLabel={t(locale, 'system.ops.prune')}
+        cancelLabel="Cancel"
+        destructive
+        onConfirm={() => void onRunRetention()}
+        onCancel={() => setConfirmPrune(false)}
+      />
     </div>
   );
 }

@@ -440,6 +440,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 	api.Get("/audit", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		return c.JSON(fiber.Map{"items": listAuditItems(c, ledger)})
 	})
+	registerAuditVerifyRoute(api, ledger)
 
 	// GET /api/v1/runs/:id — run state (run completion: reads the
 	// RunStore populated by the NATS consumer on run events).
@@ -793,6 +794,15 @@ func listAuditItems(c fiber.Ctx, ledger audit.Ledger) []fiber.Map {
 	qFilter := strings.ToLower(strings.TrimSpace(c.Query("q")))
 	actorFilter := strings.TrimSpace(c.Query("actor"))
 	wsFilter := strings.TrimSpace(c.Query("workspace"))
+	actionFilter := strings.ToLower(strings.TrimSpace(c.Query("action")))
+	outcomeFilter := strings.ToLower(strings.TrimSpace(c.Query("outcome")))
+	limit, _ := strconv.Atoi(c.Query("limit", "500"))
+	if limit <= 0 {
+		limit = 500
+	}
+	if limit > 2000 {
+		limit = 2000
+	}
 	var sinceTime, untilTime time.Time
 	if s := strings.TrimSpace(c.Query("since")); s != "" {
 		if t, err := time.Parse(time.RFC3339, s); err == nil {
@@ -810,15 +820,22 @@ func listAuditItems(c fiber.Ctx, ledger audit.Ledger) []fiber.Map {
 	}
 
 	type rowEntry struct {
-		id string
-		ev audit.Event
+		id       string
+		ev       audit.Event
+		prevHash string
+		rowHash  string
 	}
 	var rows []rowEntry
-	if chain, err := ledger.ReplayChain(c.Context(), 0, 500); err == nil && len(chain) > 0 {
+	if chain, err := ledger.ReplayChain(c.Context(), 0, limit); err == nil && len(chain) > 0 {
 		for _, r := range chain {
-			rows = append(rows, rowEntry{id: "aud_" + strconv.FormatInt(r.Seq, 10), ev: r.Event})
+			rows = append(rows, rowEntry{
+				id:       "aud_" + strconv.FormatInt(r.Seq, 10),
+				ev:       r.Event,
+				prevHash: audit.EncodeHash(r.PrevHash),
+				rowHash:  audit.EncodeHash(r.RowHash),
+			})
 		}
-	} else if evs, err := ledger.Replay(c.Context(), 0, 500); err == nil {
+	} else if evs, err := ledger.Replay(c.Context(), 0, limit); err == nil {
 		for i, ev := range evs {
 			rows = append(rows, rowEntry{id: fmt.Sprintf("aud_%d", i+1), ev: ev})
 		}
@@ -826,10 +843,17 @@ func listAuditItems(c fiber.Ctx, ledger audit.Ledger) []fiber.Map {
 
 	for i := len(rows) - 1; i >= 0; i-- {
 		ev := rows[i].ev
+		mappedOutcome := mapAuditOutcome(ev.Outcome)
 		if actorFilter != "" && ev.PrincipalID != actorFilter {
 			continue
 		}
 		if wsFilter != "" && ev.WorkspaceID != wsFilter {
+			continue
+		}
+		if actionFilter != "" && !strings.Contains(strings.ToLower(ev.Action), actionFilter) {
+			continue
+		}
+		if outcomeFilter != "" && outcomeFilter != "all" && mappedOutcome != outcomeFilter {
 			continue
 		}
 		if !sinceTime.IsZero() && ev.OccurredAt.Before(sinceTime) {
@@ -843,20 +867,48 @@ func listAuditItems(c fiber.Ctx, ledger audit.Ledger) []fiber.Map {
 			detail = ev.RunID
 		}
 		if qFilter != "" {
-			hay := strings.ToLower(ev.Action + " " + ev.PrincipalID + " " + ev.WorkspaceID + " " + detail + " " + ev.Outcome)
+			hay := strings.ToLower(ev.Action + " " + ev.PrincipalID + " " + ev.WorkspaceID + " " + detail + " " + ev.Outcome + " " + ev.RunID + " " + ev.TaskID + " " + ev.ApprovalID)
 			if !strings.Contains(hay, qFilter) {
 				continue
 			}
 		}
-		items = append(items, fiber.Map{
+		row := fiber.Map{
 			"id":           rows[i].id,
 			"ts":           ev.OccurredAt.UTC().Format(time.RFC3339Nano),
 			"principal_id": ev.PrincipalID,
 			"workspace_id": ev.WorkspaceID,
 			"action":       ev.Action,
-			"outcome":      mapAuditOutcome(ev.Outcome),
+			"outcome":      mappedOutcome,
 			"detail":       detail,
-		})
+		}
+		if len(ev.AuthorityChain) > 0 {
+			row["authority_chain"] = ev.AuthorityChain
+		}
+		if ev.RunID != "" {
+			row["run_id"] = ev.RunID
+		}
+		if ev.TaskID != "" {
+			row["task_id"] = ev.TaskID
+		}
+		if ev.ApprovalID != "" {
+			row["approval_id"] = ev.ApprovalID
+		}
+		if ev.DeptID != "" {
+			row["dept_id"] = ev.DeptID
+		}
+		if ev.TenantID != "" {
+			row["tenant_id"] = ev.TenantID
+		}
+		if ev.FeatureFlag != "" {
+			row["feature_flag"] = ev.FeatureFlag
+		}
+		if rows[i].prevHash != "" {
+			row["prev_hash"] = rows[i].prevHash
+		}
+		if rows[i].rowHash != "" {
+			row["row_hash"] = rows[i].rowHash
+		}
+		items = append(items, row)
 	}
 	return items
 }
