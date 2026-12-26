@@ -1,6 +1,8 @@
 package router
 
 import (
+	"context"
+	"errors"
 	"net/url"
 	"sort"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/authz"
+	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/identity"
 	"github.com/gofiber/fiber/v3"
 )
@@ -17,7 +20,73 @@ var (
 	suspendedMu         sync.RWMutex
 	suspendedPrincipals = map[string]bool{}
 	revokedSessions     = map[string]bool{}
+
+	adminStoreMu       sync.RWMutex
+	adminPrincipalSt   identity.PrincipalStore = identity.NewMemoryPrincipalStore()
+	adminTokenSt       capability.TokenStore   = capability.NewMemoryTokenStore()
+	adminPrincipalKind                         = "memory"
+	adminTokenKind                             = "memory"
 )
+
+// SetAdminPrincipalStore configures the backing store (Postgres 0031 in prod,
+// memory fallback otherwise) for /api/v1/principals routes.
+func SetAdminPrincipalStore(s identity.PrincipalStore) {
+	adminStoreMu.Lock()
+	defer adminStoreMu.Unlock()
+	if s == nil {
+		adminPrincipalSt = identity.NewMemoryPrincipalStore()
+		adminPrincipalKind = "memory"
+		return
+	}
+	adminPrincipalSt = s
+	if _, isMem := s.(*identity.MemoryPrincipalStore); isMem {
+		adminPrincipalKind = "memory"
+	} else {
+		adminPrincipalKind = "postgres"
+	}
+}
+
+func getAdminPrincipalStore() identity.PrincipalStore {
+	adminStoreMu.RLock()
+	defer adminStoreMu.RUnlock()
+	return adminPrincipalSt
+}
+
+func adminPrincipalStorageKind() string {
+	adminStoreMu.RLock()
+	defer adminStoreMu.RUnlock()
+	return adminPrincipalKind
+}
+
+// SetAdminTokenStore configures the backing store (Postgres 0006+0008 in prod,
+// memory fallback otherwise) for /api/v1/principals/:id/tokens routes.
+func SetAdminTokenStore(s capability.TokenStore) {
+	adminStoreMu.Lock()
+	defer adminStoreMu.Unlock()
+	if s == nil {
+		adminTokenSt = capability.NewMemoryTokenStore()
+		adminTokenKind = "memory"
+		return
+	}
+	adminTokenSt = s
+	if _, isMem := s.(*capability.MemoryTokenStore); isMem {
+		adminTokenKind = "memory"
+	} else {
+		adminTokenKind = "postgres"
+	}
+}
+
+func getAdminTokenStore() capability.TokenStore {
+	adminStoreMu.RLock()
+	defer adminStoreMu.RUnlock()
+	return adminTokenSt
+}
+
+func adminTokenStorageKind() string {
+	adminStoreMu.RLock()
+	defer adminStoreMu.RUnlock()
+	return adminTokenKind
+}
 
 // IsSessionRevoked reports whether sid was recorded as revoked in the
 // persisted non-secret state snapshot (#38).
@@ -84,18 +153,22 @@ func SetPrincipalSuspended(id string, suspended bool) {
 	}
 }
 
-type adminPrincipalRecord struct {
-	ID          string   `json:"id"`
-	Kind        string   `json:"kind"`
-	DisplayName string   `json:"display_name"`
-	Flags       []string `json:"flags"`
-	Suspended   bool     `json:"suspended"`
-}
-
 type adminWorkspaceRecord struct {
 	ID           string `json:"id"`
 	DisplayName  string `json:"display_name"`
 	DataSourceID string `json:"datasource_id"`
+}
+
+func appendPrincipalAudit(ctx context.Context, ledger audit.Ledger, actorID, action, wsID string) {
+	if ledger == nil {
+		return
+	}
+	_, _ = ledger.Append(ctx, audit.Event{
+		WorkspaceID: wsID,
+		PrincipalID: actorID,
+		Action:      action,
+		Outcome:     "ok",
+	})
 }
 
 // registerAdminConsoleDataRoutes mounts the /api/v1/principals and
@@ -103,8 +176,7 @@ type adminWorkspaceRecord struct {
 // All routes require a valid Bearer token (from the parent /api/v1 group)
 // plus the agent.admin.console flag.
 func registerAdminConsoleDataRoutes(api fiber.Router, ledger audit.Ledger) {
-	var mu sync.RWMutex
-	principals := map[string]*adminPrincipalRecord{}
+	var wsMu sync.RWMutex
 	workspaces := map[string]*adminWorkspaceRecord{}
 
 	ensureCaller := func(c fiber.Ctx) {
@@ -112,9 +184,8 @@ func registerAdminConsoleDataRoutes(api fiber.Router, ledger audit.Ledger) {
 		if !ok || p.ID == "" {
 			return
 		}
-		mu.Lock()
-		defer mu.Unlock()
-		if _, exists := principals[p.ID]; !exists {
+		store := getAdminPrincipalStore()
+		if _, err := store.Get(c.Context(), p.ID); errors.Is(err, identity.ErrPrincipalNotFound) {
 			name := p.DisplayName
 			if name == "" {
 				name = p.Email
@@ -122,15 +193,21 @@ func registerAdminConsoleDataRoutes(api fiber.Router, ledger audit.Ledger) {
 			if name == "" {
 				name = p.ID
 			}
-			flags := append([]string{}, p.Flags...)
-			principals[p.ID] = &adminPrincipalRecord{
-				ID:          p.ID,
-				Kind:        string(p.Kind),
-				DisplayName: name,
-				Flags:       flags,
-				Suspended:   false,
+			kind := string(p.Kind)
+			if kind == "" {
+				kind = "human"
 			}
+			_, _ = store.Upsert(c.Context(), identity.PrincipalRecord{
+				ID:          p.ID,
+				Kind:        kind,
+				DisplayName: name,
+				Email:       p.Email,
+				Workspaces:  append([]string{}, p.Workspaces...),
+				Flags:       append([]string{}, p.Flags...),
+				Suspended:   IsPrincipalSuspended(p.ID),
+			})
 		}
+		wsMu.Lock()
 		for _, wsID := range p.Workspaces {
 			wsID = strings.TrimSpace(wsID)
 			if wsID == "" {
@@ -144,53 +221,125 @@ func registerAdminConsoleDataRoutes(api fiber.Router, ledger audit.Ledger) {
 				}
 			}
 		}
+		wsMu.Unlock()
 	}
 
 	api.Get("/principals", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		ensureCaller(c)
-		mu.RLock()
-		items := make([]adminPrincipalRecord, 0, len(principals))
-		for _, rec := range principals {
-			cp := *rec
-			cp.Flags = append([]string{}, rec.Flags...)
-			items = append(items, cp)
+		store := getAdminPrincipalStore()
+		items, err := store.List(c.Context())
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		mu.RUnlock()
-		sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
-		return c.JSON(fiber.Map{"items": items})
+		for i := range items {
+			if IsPrincipalSuspended(items[i].ID) {
+				items[i].Suspended = true
+			}
+		}
+		return c.JSON(fiber.Map{"items": items, "storage": adminPrincipalStorageKind()})
+	})
+
+	api.Post("/principals", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		ensureCaller(c)
+		actor, _ := auth.PrincipalFrom(c)
+		var body struct {
+			ID          string   `json:"id"`
+			Kind        string   `json:"kind"`
+			DisplayName string   `json:"display_name"`
+			Email       string   `json:"email"`
+			DeptID      string   `json:"dept_id"`
+			Workspaces  []string `json:"workspaces"`
+			Flags       []string `json:"flags"`
+		}
+		if err := c.Bind().Body(&body); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid json"})
+		}
+		body.ID = strings.TrimSpace(body.ID)
+		body.Kind = strings.TrimSpace(body.Kind)
+		if body.Kind == "" {
+			if strings.HasPrefix(body.ID, "agt_") {
+				body.Kind = "agent"
+			} else {
+				body.Kind = "human"
+			}
+		}
+		if err := identity.ValidatePrincipalID(body.ID, body.Kind); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error(), "code": "principal.invalid_id"})
+		}
+		if strings.TrimSpace(body.DisplayName) == "" {
+			body.DisplayName = body.ID
+		}
+		store := getAdminPrincipalStore()
+		rec, err := store.Upsert(c.Context(), identity.PrincipalRecord{
+			ID:          body.ID,
+			Kind:        body.Kind,
+			DisplayName: strings.TrimSpace(body.DisplayName),
+			Email:       strings.TrimSpace(body.Email),
+			DeptID:      strings.TrimSpace(body.DeptID),
+			Workspaces:  body.Workspaces,
+			Flags:       body.Flags,
+			Suspended:   IsPrincipalSuspended(body.ID),
+		})
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		ws := ""
+		if len(rec.Workspaces) > 0 {
+			ws = rec.Workspaces[0]
+		}
+		appendPrincipalAudit(c.Context(), ledger, actor.ID, "principal.create", ws)
+		return c.Status(fiber.StatusCreated).JSON(rec)
 	})
 
 	api.Post("/principals/:id/suspend", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		ensureCaller(c)
-		id := c.Params("id")
+		actor, _ := auth.PrincipalFrom(c)
+		id := strings.TrimSpace(c.Params("id"))
+		if actor.ID != "" && actor.ID == id {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+				"error": "cannot suspend your own principal",
+				"code":  "principal.self_suspend",
+			})
+		}
 		var body struct {
 			Reason string `json:"reason"`
 		}
 		_ = c.Bind().Body(&body)
-		mu.Lock()
-		rec, ok := principals[id]
-		if !ok {
-			rec = &adminPrincipalRecord{ID: id, Kind: "agent", DisplayName: id, Flags: []string{}}
-			principals[id] = rec
+		reason := strings.TrimSpace(body.Reason)
+		if reason == "" {
+			reason = "admin console suspend"
 		}
-		rec.Suspended = true
+		store := getAdminPrincipalStore()
+		rec, err := store.SetSuspended(c.Context(), id, true, reason, actor.ID)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
 		SetPrincipalSuspended(id, true)
-		out := *rec
-		out.Flags = append([]string{}, rec.Flags...)
-		mu.Unlock()
-		if ledger != nil {
-			actor, _ := auth.PrincipalFrom(c)
-			_, _ = ledger.Append(c.Context(), audit.Event{
-				PrincipalID: actor.ID,
-				Action:      "principal.suspend",
-				Outcome:     "ok",
-			})
+		appendPrincipalAudit(c.Context(), ledger, actor.ID, "principal.suspend", "")
+		return c.JSON(rec)
+	})
+
+	api.Post("/principals/:id/unsuspend", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		ensureCaller(c)
+		actor, _ := auth.PrincipalFrom(c)
+		id := strings.TrimSpace(c.Params("id"))
+		var body struct {
+			Reason string `json:"reason"`
 		}
-		return c.JSON(out)
+		_ = c.Bind().Body(&body)
+		store := getAdminPrincipalStore()
+		rec, err := store.SetSuspended(c.Context(), id, false, body.Reason, actor.ID)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		SetPrincipalSuspended(id, false)
+		appendPrincipalAudit(c.Context(), ledger, actor.ID, "principal.unsuspend", "")
+		return c.JSON(rec)
 	})
 
 	api.Post("/principals/:id/flags", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		ensureCaller(c)
+		actor, _ := auth.PrincipalFrom(c)
 		id := c.Params("id")
 		var body struct {
 			Flag string `json:"flag"`
@@ -199,62 +348,52 @@ func registerAdminConsoleDataRoutes(api fiber.Router, ledger audit.Ledger) {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "flag is required"})
 		}
 		flag := strings.TrimSpace(body.Flag)
-		mu.Lock()
-		rec, ok := principals[id]
-		if !ok {
-			rec = &adminPrincipalRecord{ID: id, Kind: "agent", DisplayName: id, Flags: []string{}}
-			principals[id] = rec
+		store := getAdminPrincipalStore()
+		rec, err := store.GrantFlag(c.Context(), id, flag)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		has := false
-		for _, f := range rec.Flags {
-			if f == flag {
-				has = true
-				break
-			}
-		}
-		if !has {
-			rec.Flags = append(rec.Flags, flag)
-		}
-		out := *rec
-		out.Flags = append([]string{}, rec.Flags...)
-		mu.Unlock()
-		return c.JSON(out)
+		appendPrincipalAudit(c.Context(), ledger, actor.ID, "principal.flag.grant", "")
+		return c.JSON(rec)
 	})
 
 	api.Delete("/principals/:id/flags/:flag", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		ensureCaller(c)
+		actor, _ := auth.PrincipalFrom(c)
 		id := c.Params("id")
 		flag, err := url.PathUnescape(c.Params("flag"))
 		if err != nil {
 			flag = c.Params("flag")
 		}
-		mu.Lock()
-		rec, ok := principals[id]
-		if !ok {
-			mu.Unlock()
+		if actor.ID != "" && actor.ID == id && flag == "agent.admin.console" && c.Query("confirm") != "1" {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+				"error": "refusing to revoke your own agent.admin.console flag without ?confirm=1",
+				"code":  "principal.self_admin_revoke",
+			})
+		}
+		store := getAdminPrincipalStore()
+		rec, err := store.RevokeFlag(c.Context(), id, flag)
+		if errors.Is(err, identity.ErrPrincipalNotFound) {
 			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "principal not found"})
 		}
-		next := make([]string, 0, len(rec.Flags))
-		for _, f := range rec.Flags {
-			if f != flag {
-				next = append(next, f)
-			}
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		rec.Flags = next
-		out := *rec
-		out.Flags = append([]string{}, rec.Flags...)
-		mu.Unlock()
-		return c.JSON(out)
+		appendPrincipalAudit(c.Context(), ledger, actor.ID, "principal.flag.revoke", "")
+		return c.JSON(rec)
 	})
+
+	// Capability token listing, human-only delegation, and revocation (§4.2 / S9).
+	registerPrincipalTokenRoutes(api, ledger)
 
 	api.Get("/workspaces", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		ensureCaller(c)
-		mu.RLock()
+		wsMu.RLock()
 		items := make([]adminWorkspaceRecord, 0, len(workspaces))
 		for _, rec := range workspaces {
 			items = append(items, *rec)
 		}
-		mu.RUnlock()
+		wsMu.RUnlock()
 		sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
 		return c.JSON(fiber.Map{"items": items})
 	})
@@ -283,9 +422,9 @@ func registerAdminConsoleDataRoutes(api fiber.Router, ledger audit.Ledger) {
 			DisplayName:  body.DisplayName,
 			DataSourceID: body.DataSourceID,
 		}
-		mu.Lock()
+		wsMu.Lock()
 		workspaces[rec.ID] = rec
-		mu.Unlock()
+		wsMu.Unlock()
 		if ledger != nil {
 			actor, _ := auth.PrincipalFrom(c)
 			_, _ = ledger.Append(c.Context(), audit.Event{
