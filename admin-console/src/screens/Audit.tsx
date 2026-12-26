@@ -150,6 +150,7 @@ export default function Audit() {
       'run_id',
       'task_id',
       'approval_id',
+      'run_started_by',
       'authority_chain',
       'detail',
       'row_hash',
@@ -165,6 +166,7 @@ export default function Audit() {
         e.run_id ?? '',
         e.task_id ?? '',
         e.approval_id ?? '',
+        e.run_started_by ?? '',
         (e.authority_chain ?? []).join('>'),
         e.detail ?? '',
         e.row_hash ?? '',
@@ -447,6 +449,15 @@ export default function Audit() {
                   : '—'}
               </dd>
             </div>
+            {selected.run_started_by ? (
+              <div className="col-span-2">
+                <dt className="text-muted-foreground">Run started by</dt>
+                <dd className="font-mono">
+                  {selected.run_started_by}
+                  {selected.run_started_by === selected.principal_id ? ' (same person decided)' : ''}
+                </dd>
+              </div>
+            ) : null}
             <div className="col-span-2">
               <dt className="text-muted-foreground">prev_hash</dt>
               <dd className="font-mono break-all">{selected.prev_hash || '—'}</dd>

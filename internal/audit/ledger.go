@@ -28,6 +28,10 @@ type Event struct {
 	Command        string         `json:"command,omitempty"`
 	Outcome        string         `json:"outcome"`
 	ApprovalID     string         `json:"approval_id,omitempty"`
+	// RunStartedBy is set on approval decisions: who started the run the
+	// approval belongs to. Equal to PrincipalID when they decided on their own
+	// run. omitempty keeps the hashes of older rows valid.
+	RunStartedBy string `json:"run_started_by,omitempty"`
 }
 
 // Ledger is the interface for the audit log.

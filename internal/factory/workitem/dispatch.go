@@ -219,7 +219,7 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 		if len(preview) > 140 {
 			preview = preview[:140]
 		}
-		s.cfg.RunRecorder(sr.RunID, wi.BudgetTaskID, wi.WorkspaceID, sr.Lane, preview)
+		s.cfg.RunRecorder(sr.RunID, wi.BudgetTaskID, wi.WorkspaceID, sr.Lane, preview, wi.CreatedBy)
 	}
 	if linker, ok := s.cfg.Resolver.(interface {
 		LinkStageRun(ctx context.Context, runID, stageRunID string) error

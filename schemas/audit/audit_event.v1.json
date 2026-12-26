@@ -25,6 +25,7 @@
     "command":     {"type": "string"},
     "outcome":     {"type": "string", "enum": ["ok", "denied", "failed", "safe_abort"]},
     "approval_id": {"type": "string", "pattern": "^apr_[0-9A-HJKMNP-TV-Z]{26}$"},
+    "run_started_by": {"type": "string", "description": "Approval decisions: who started the run the approval belongs to."},
     "prev_hash":   {"type": "string"}
   }
 }
