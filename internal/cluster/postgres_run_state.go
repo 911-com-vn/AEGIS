@@ -104,8 +104,8 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 		createdAt = rec.CreatedAt
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO run_state (run_id, task_id, workspace_id, status, lane, prompt_preview, created_at, started_by)
-		VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), NULLIF($6, ''), COALESCE($7, now()), NULLIF($8, ''))
+		INSERT INTO run_state (run_id, task_id, workspace_id, status, lane, prompt_preview, created_at, started_by, parent_run_id)
+		VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), NULLIF($6, ''), COALESCE($7, now()), NULLIF($8, ''), NULLIF($9, ''))
 		ON CONFLICT (run_id) DO UPDATE
 		   -- cancelled is final: late events from a stopping agent must not reopen it
 		   SET status = CASE WHEN run_state.status = 'CANCELLED' THEN run_state.status ELSE EXCLUDED.status END,
@@ -115,8 +115,9 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 		       prompt_preview = COALESCE(EXCLUDED.prompt_preview, run_state.prompt_preview),
 		       created_at = COALESCE(run_state.created_at, EXCLUDED.created_at, now()),
 		       started_by = COALESCE(run_state.started_by, EXCLUDED.started_by),
+		       parent_run_id = COALESCE(run_state.parent_run_id, EXCLUDED.parent_run_id),
 		       updated_at = now()`,
-		rec.RunID, rec.TaskID, rec.WorkspaceID, rec.Status, rec.Lane, rec.PromptPreview, createdAt, rec.StartedBy)
+		rec.RunID, rec.TaskID, rec.WorkspaceID, rec.Status, rec.Lane, rec.PromptPreview, createdAt, rec.StartedBy, rec.ParentRunID)
 	if err != nil {
 		return fmt.Errorf("upsert %s: %w", rec.RunID, err)
 	}
@@ -124,12 +125,13 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 }
 
 const runColumns = `run_id, COALESCE(task_id, ''), COALESCE(workspace_id, ''), status,
-		       COALESCE(lane, ''), COALESCE(prompt_preview, ''), COALESCE(started_by, ''), created_at, updated_at`
+		       COALESCE(lane, ''), COALESCE(prompt_preview, ''), COALESCE(started_by, ''),
+		       COALESCE(parent_run_id, ''), created_at, updated_at`
 
 // scanRun reads one row of runColumns.
 func scanRun(row interface{ Scan(...any) error }) (RunRecord, error) {
 	var rec RunRecord
-	err := row.Scan(&rec.RunID, &rec.TaskID, &rec.WorkspaceID, &rec.Status, &rec.Lane, &rec.PromptPreview, &rec.StartedBy, &rec.CreatedAt, &rec.UpdatedAt)
+	err := row.Scan(&rec.RunID, &rec.TaskID, &rec.WorkspaceID, &rec.Status, &rec.Lane, &rec.PromptPreview, &rec.StartedBy, &rec.ParentRunID, &rec.CreatedAt, &rec.UpdatedAt)
 	return rec, err
 }
 

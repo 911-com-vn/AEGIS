@@ -6,6 +6,7 @@ import {
   hasToolRestriction,
   formatAcpMcpServers,
   renderCodexMcpToml,
+  gatewayMcpServer,
 } from '../mcp_adapter.mjs';
 
 test('normalizeContainerCommand handles POSIX and Windows paths', () => {
@@ -67,4 +68,22 @@ test('renderCodexMcpToml renders valid TOML and strips restricted servers', () =
   assert.match(toml, /args = \["serve"\]/);
   assert.match(toml, /\[mcp_servers\.git\.env\]/);
   assert.doesNotMatch(toml, /locked/);
+});
+
+test('gatewayMcpServer needs both the URL and the token, and hides the token unless inline', () => {
+  const d = { mcp_url: 'https://gw/mcp', run_token: 'art_run_1.abc' };
+  assert.equal(gatewayMcpServer({ mcp_url: d.mcp_url }), null);
+  assert.equal(gatewayMcpServer({ run_token: d.run_token }), null);
+  assert.equal(gatewayMcpServer(null), null);
+  assert.equal(gatewayMcpServer(d).aegis.headers.Authorization, 'Bearer ${AEGIS_RUN_TOKEN}');
+  assert.deepEqual(formatAcpMcpServers(gatewayMcpServer(d, { inline: true })), [{
+    type: 'http', name: 'aegis', url: 'https://gw/mcp', headers: [{ name: 'Authorization', value: 'Bearer art_run_1.abc' }],
+  }]);
+});
+
+test('codex gets the run token through its environment', () => {
+  const toml = renderCodexMcpToml(gatewayMcpServer({ mcp_url: 'https://gw/mcp', run_token: 'art_run_1.abc' }));
+  assert.match(toml, /bearer_token_env_var = "AEGIS_RUN_TOKEN"/);
+  assert.match(toml, /tool_timeout_sec = 300/);
+  assert.doesNotMatch(toml, /http_headers|art_run_1/);
 });

@@ -25,7 +25,7 @@ import { dockerMountList } from './docker_path.mjs';
 import { worktreeEnvPaths } from './worktree.mjs';
 import { writeAtomicJson } from './atomic_json.mjs';
 import { windowsUserOnlyAclCommand } from './arch_p0_wave_k.mjs';
-import { hasToolRestriction, isNpxCommand, normalizeContainerCommand } from './mcp_adapter.mjs';
+import { hasToolRestriction, isNpxCommand, normalizeContainerCommand, RUN_TOKEN_ENV } from './mcp_adapter.mjs';
 
 /** Host Claude home (default ~/.claude); overridable for tests. */
 export function hostClaudeHome(env = process.env) {
@@ -159,8 +159,9 @@ export function syncClaudeStaging(opts = {}) {
 
   // 1. .claude.json — copy host doc, then containerize its MCP command paths.
   let mcpSource = {};
-  if (existsSync(claudeJsonPath)) {
-    const doc = JSON.parse(readFileSync(claudeJsonPath, 'utf8'));
+  // Written even without a host file: Claude Code reads MCP servers only here.
+  {
+    const doc = existsSync(claudeJsonPath) ? JSON.parse(readFileSync(claudeJsonPath, 'utf8')) : {};
     mcpSource = doc.mcpServers || {};
     doc.mcpServers = filterReadOnly(mergedMcpServers(mcpSource, extra));
     writeAtomicJson(join(stage, 'claude.json'), doc, { mode: 0o644 });
@@ -187,6 +188,12 @@ export function syncClaudeStaging(opts = {}) {
     ...hostSettings,
     mcpServers: stagedMcp,
   };
+  if (stagedMcp.aegis?.headers?.Authorization === `Bearer \${${RUN_TOKEN_ENV}}`) {
+    // Nobody can answer a permission prompt in a headless run, and the gateway
+    // applies its own policy to every one of these calls.
+    const allow = Array.isArray(staged.permissions?.allow) ? staged.permissions.allow : [];
+    staged.permissions = { ...staged.permissions, allow: [...new Set([...allow, 'mcp__aegis'])] };
+  }
   // The hook strategy is delivered through this file and nowhere else: without
   // the merge below, "strategy: hook" is a declaration the runtime ignores.
   const hooksStaged = plan.strategy === 'hook';

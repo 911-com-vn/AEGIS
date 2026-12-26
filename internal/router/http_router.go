@@ -506,6 +506,7 @@ func runSummaryMap(rec cluster.RunRecord) fiber.Map {
 		"lane":           rec.Lane,
 		"prompt_preview": rec.PromptPreview,
 		"started_by":     rec.StartedBy,
+		"parent_run_id":  rec.ParentRunID,
 		"created_at":     ts.UTC().Format(time.RFC3339Nano),
 	}
 }
