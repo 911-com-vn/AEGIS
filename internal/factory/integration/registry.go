@@ -243,6 +243,11 @@ func NewRegistry(outbound *OutboundHTTP, customs map[string]CustomWebhookConfig)
 	r.builtin["github"] = &GitHubAdapter{outbound: outbound}
 	r.builtin["linear"] = &LinearAdapter{outbound: outbound}
 	r.builtin["slack"] = &SlackAdapter{outbound: outbound}
+	r.builtin["gitlab"] = &GitLabAdapter{outbound: outbound}
+	r.builtin["azure_devops"] = &ADOAdapter{outbound: outbound}
+	r.builtin["teams"] = &TeamsAdapter{outbound: outbound}
+	r.builtin["microsoft_teams"] = r.builtin["teams"]
+	r.builtin["jira"] = &JiraAdapter{outbound: outbound}
 	for name, cfg := range customs {
 		if cfg.Name == "" {
 			cfg.Name = name
@@ -286,10 +291,6 @@ func (r *Registry) CustomConfigs() map[string]CustomWebhookConfig {
 func (r *Registry) Get(source string) (Adapter, error) {
 	if a, ok := r.builtin[source]; ok {
 		return a, nil
-	}
-	switch source {
-	case "gitlab", "teams", "microsoft_teams", "jira", "azure_devops":
-		return nil, fmt.Errorf("%w: provider %s (v1.1)", ErrNotImplemented, source)
 	}
 	if cfg, ok := r.Custom(source); ok {
 		if !cfg.IsEnabled() {
