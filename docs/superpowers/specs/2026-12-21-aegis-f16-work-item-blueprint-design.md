@@ -3,7 +3,9 @@
 > **Ngày:** 2026-12-21 · **Phase:** F16 · **Phụ thuộc:** F15 · **Migration:** `0017_work_items.sql` · **Trạng thái:** Draft for review.
 > **Contract anchor:** [`2026-12-21-aegis-software-factory-spec-index.md`](./2026-12-21-aegis-software-factory-spec-index.md) §3.3–3.10 (normative). Direction: [`aegis-software-factory-direction.md`](../../architecture/aegis-software-factory-direction.md). Chuẩn: Open Factory Spec v0.2.0 (`SPEC.md` §5.3, `schemas/factory.schema.json#/$defs/blueprint*`), docs.warp.dev Factories/Blueprints/Gates/Factory MCP. Plan implement viết riêng sau khi duyệt.
 
-> **Spec-Rev:** 6 · **Impl-Rev:** 6 · **Pending Deltas:** không còn.
+> **Spec-Rev:** 7 · **Impl-Rev:** 7 · **Pending Deltas:** không còn.
+>
+> **F16-Δ9 (mẫu và chạy thử, 2026-12-26):** `GET /api/v1/factory-templates` liệt kê ba mẫu nhúng sẵn (`spec-implement-review`, `bug-fix`, `issue-triage`). `POST /api/v1/factories` nhận `template` và `repository` (`owner/name`) thay cho `definition`, chỉ với `source: managed`. `POST /api/v1/factories/:id/dry-run` trả từng bước của bản định nghĩa đang dùng với worker, engine, model, nhãn node, cổng và cạnh, cùng cảnh báo khi không node đang online nào đáp ứng; không gửi run, không ghi snapshot, không cấp token. Model và nhãn có thể đổi khi chạy thật nếu router phụ thuộc nội dung work item.
 >
 > **F16-Δ8 (rẽ nhánh theo dữ liệu, 2026-12-26):** cạnh có điều kiện nhận `x-aegis.if: {output: <khóa>, equals|gte|lte: <giá trị>}`, xét trên `outputs` của bước vừa xong theo thứ tự cạnh. Cạnh đúng đầu tiên được đi mà không gọi foreman (`evidence.method = data`), trừ khi một điều kiện đứng trước chưa quyết được (thiếu khóa hoặc sai kiểu). Điều kiện sai thì cạnh đó bị loại, kể cả khỏi lựa chọn của foreman; loại hết thì hỏi người. Muốn không bao giờ gọi foreman thì mọi cạnh đều phải có `if`. Cạnh của `start` không được có `if`. `x-aegis.maxEntries` (1–10) trên bước hạ giới hạn số run của bước đó. `outputs` do agent viết nên điều kiện chỉ đáng tin bằng agent; cổng duyệt không đọc `outputs`. Migration `0030`.
 >

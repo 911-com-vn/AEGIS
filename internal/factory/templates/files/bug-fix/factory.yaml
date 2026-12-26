@@ -1,0 +1,32 @@
+schemaVersion: "0.2.0"
+name: bug-fix
+repositories:
+  - owner: {{repo_owner}}
+    name: {{repo_name}}
+workerDefaults:
+  x-aegis:
+    engine: claude
+blueprint:
+  worker: foreman
+  start:
+    to: reproduce
+  stages:
+    reproduce:
+      worker: implement
+      prompt: Reproduce the bug with a failing test and describe its cause.
+      to: fix
+    fix:
+      worker: implement
+      prompt: Fix the cause of the bug and run the tests.
+      x-aegis: {maxEntries: 3}
+      to: verify
+    verify:
+      worker: review
+      prompt: Check that the failing test now passes and nothing else broke.
+      to:
+        - stage: end
+          when: All tests pass.
+          x-aegis: {if: {output: tests_passed, equals: true}}
+        - stage: fix
+          when: A test still fails.
+          x-aegis: {if: {output: tests_passed, equals: false}}

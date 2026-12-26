@@ -257,10 +257,10 @@ ${x}${blueprint}` },
   return factory.id ?? factory.factory?.id;
 }
 
-async function runWorkItem(blueprint, { body = 'Please build it.', decisions = [], workers = {} } = {}) {
+async function runWorkItem(blueprint, { body = 'Please build it.', decisions = [], workers = {}, factory } = {}) {
   const pending = [...decisions];
   const decided = new Set();
-  const factoryID = await createFactory(blueprint, { workers });
+  const factoryID = factory ?? await createFactory(blueprint, { workers });
   const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Ship it', body, budget_usd: 5 });
   const id = created.id ?? created.work_item?.id;
   try {
@@ -677,4 +677,26 @@ test('stage outputs pick the next stage without a foreman turn', { timeout: 120_
 `;
   const { item } = await runWorkItem(mixed, { body: 'Build it.\nrisk=2\nchoose=implement', workers: { impl: 'claude' } });
   assert.equal(item.state, 'awaiting_human');
+});
+
+test('each shipped template is dry run without a single run, then runs to done', { timeout: 240_000 }, async () => {
+  const { items } = await api('GET', '/api/v1/factory-templates');
+  assert.equal(items.length, 3);
+  for (const { id } of items) {
+    const alias = `tpl-${id}`.slice(0, 40);
+    const created = await api('POST', '/api/v1/factories', {
+      workspace_id: 'ws_default', name: alias, alias, source: 'managed', template: id, repository: 'acme/app',
+    });
+    const factory = created.factory.id;
+
+    const runsBefore = JSON.stringify(await api('GET', '/api/v1/runs'));
+    const { plan } = await api('POST', `/api/v1/factories/${factory}/dry-run`, {});
+    assert.equal(JSON.stringify(await api('GET', '/api/v1/runs')), runsBefore, `${id}: a dry run started a run`);
+    assert.deepEqual(plan.warnings, [], `${id}: ${plan.warnings}`);
+    assert.ok(plan.stages.length >= 2 && plan.stages.every((s) => s.agent.engine === 'claude'), JSON.stringify(plan));
+
+    const { item, events } = await runWorkItem('', { factory, decisions: [{ decision: 'approve' }] });
+    assert.equal(item.state, 'done', `${id}: ${JSON.stringify(events.slice(-4))}`);
+    assert.equal(completedSummaries(events).length, plan.stages.length, id);
+  }
 });

@@ -44,7 +44,11 @@ if (/^# Self-improvement task/.test(prompt)) {
   if (fs.existsSync(`${dir}/TRACE`)) fs.appendFileSync(`${dir}/stages.log`, `${stage}\n`);
   // A stage asked for outputs.risk reports the body's "risk=<n>".
   const risk = prompt.includes('Always report outputs.risk (number).') && (prompt.match(/risk=(\d+)/) || [])[1];
-  reply = fence('aegis-output', { summary: `did: ${stage}`, outputs: risk ? { risk: Number(risk) } : {} });
+  reply = fence('aegis-output', { summary: `did: ${stage}`, outputs: {
+    ...(risk ? { risk: Number(risk) } : {}),
+    // Any yes/no a stage is asked to report is a yes.
+    ...Object.fromEntries([...prompt.matchAll(/Always report outputs\.(\w+) \(boolean\)/g)].map((m) => [m[1], true])),
+  } });
 }
 
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');

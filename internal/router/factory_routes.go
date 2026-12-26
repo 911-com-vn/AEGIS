@@ -522,6 +522,10 @@ func factoryCreate(c fiber.Ctx, ledger audit.Ledger, store FactoryStore, git Fac
 		Definition *struct {
 			Files []factoryFileInput `json:"files"`
 		} `json:"definition"`
+		// Template and Repository start from a shipped template instead of
+		// Definition.
+		Template   string `json:"template"`
+		Repository string `json:"repository"`
 	}
 	if err := factoryDecode(c, &req); err != nil {
 		return err
@@ -560,6 +564,19 @@ func factoryCreate(c fiber.Ctx, ledger audit.Ledger, store FactoryStore, git Fac
 		}
 	} else if req.SyncMode != "manual" {
 		return factoryErr(c, http.StatusBadRequest, "bad_request")
+	}
+
+	if req.Template != "" {
+		if req.Definition != nil || req.Source != "managed" {
+			return factoryErr(c, http.StatusBadRequest, "bad_request")
+		}
+		files, err := factoryTemplateFiles(req.Template, req.Repository)
+		if err != nil {
+			return err
+		}
+		req.Definition = &struct {
+			Files []factoryFileInput `json:"files"`
+		}{Files: files}
 	}
 
 	// Validate attached definition BEFORE creating the factory (atomic on invalid).

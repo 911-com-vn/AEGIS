@@ -227,3 +227,9 @@ func (h *DispatchHandler) ProcessTask(ctx context.Context, t *asynq.Task) error 
 	}
 	return nil
 }
+
+// NodeSelector returns the labels a run with these settings is matched on, so
+// that a dry run can ask the same question as a dispatch.
+func NodeSelector(runnerLabels []string, isolation string) ([]string, error) {
+	return runnerLabelsFor(DispatchTask{RunnerLabels: runnerLabels, Isolation: isolation})
+}
