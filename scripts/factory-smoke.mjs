@@ -4,7 +4,7 @@
 //   node scripts/factory-smoke.mjs --repo owner/name            # dry run, costs nothing
 //   node scripts/factory-smoke.mjs --repo owner/name --run      # runs one work item
 //
-// Options: --gateway http://127.0.0.1:8080, --template issue-triage,
+// Options: --gateway http://127.0.0.1:8443, --template issue-triage, --engine (instead of the template's),
 // --workspace ws_default, --budget 1 (USD), --title, --body, --timeout 1800 (s).
 // AEGIS_TOKEN is the bearer token; without it the dev-auth endpoint is used
 // (gateway started with AEGIS_DEV_AUTH=1).
@@ -14,7 +14,8 @@ const { values: opt } = parseArgs({
   options: {
     repo: { type: 'string' },
     run: { type: 'boolean', default: false },
-    gateway: { type: 'string', default: 'http://127.0.0.1:8080' },
+    gateway: { type: 'string', default: 'http://127.0.0.1:8443' },
+    engine: { type: 'string' },
     template: { type: 'string', default: 'issue-triage' },
     workspace: { type: 'string', default: 'ws_default' },
     budget: { type: 'string', default: '1' },
@@ -56,6 +57,15 @@ const created = await api('POST', '/api/v1/factories', {
 });
 const factory = created.factory.id;
 console.log(`factory ${factory} from template ${opt.template}`);
+
+if (opt.engine) {
+  if (!/^[a-z0-9_-]+$/.test(opt.engine)) fail('--engine takes an engine name');
+  const defs = await api('GET', `/api/v1/factories/${factory}/definitions?include=files&limit=1`);
+  const files = defs.items[0].files.map((f) => ({
+    path: f.path, content: f.content.replace(/^(\s*engine:\s*)\S+$/gm, `$1${opt.engine}`),
+  }));
+  await api('POST', `/api/v1/factories/${factory}/definitions/apply`, { source: 'managed', files });
+}
 
 const { plan } = await api('POST', `/api/v1/factories/${factory}/dry-run`, {});
 for (const s of plan.stages.filter((s) => s.agent)) console.log(`  stage ${s.path}: ${s.agent.engine} ${s.agent.model ?? ''}`.trimEnd());

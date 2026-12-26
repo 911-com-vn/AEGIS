@@ -715,6 +715,9 @@ test('the smoke script drives a shipped template against this gateway', { timeou
   assert.doesNotMatch(dry, /^work item /m);
   assert.match(dry, /stage classify: claude/);
 
+  // --engine replaces the template's engine before anything runs.
+  assert.match(await smoke('--engine', 'codex'), /stage classify: codex/);
+
   const ran = await smoke('--run');
   assert.match(ran, /state: done\nstage runs: 2, all runs: 2\nok\n/);
 });

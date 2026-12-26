@@ -25,6 +25,10 @@ node scripts/factory-smoke.mjs --repo owner/name --run
 
 Mỗi lần chạy tạo một factory mới tên `smoke-…`.
 
+Gateway mặc định ở `http://127.0.0.1:8443`; đổi bằng `--gateway`. Các mẫu dùng engine `claude`;
+thêm `--engine <tên>` để chạy bằng engine khác. `deepseek` chỉ trả lời bằng văn bản, nên chỉ hợp
+với mẫu `issue-triage`.
+
 ## Đọc kết quả
 
 - `state: done` và `ok`: factory chạy hết với agent thật.
