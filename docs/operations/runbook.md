@@ -167,8 +167,10 @@ aegis_flags -> Principal.Flags, va norm ID "usr_" + subject (strip hyphen) de ho
 regex Principal.Validate. Co unit test TestPrincipalFromClaims.
 
 DIEU KHIEN QUA OIDC (da chung minh): /status, POST /api/v1/runs, GET /runs/{id}/events
-deu xanh voi token Keycloak that. UI browser: mo
-http://localhost:8443/admin/login?authority=http://localhost:8080/realms/aegis
+deu xanh voi token Keycloak that. UI browser: authority chi cau hinh luc build
+(tham so ?authority= da bi bo vi ly do bao mat):
+  VITE_OIDC_AUTHORITY=http://localhost:8080/realms/aegis pnpm --dir admin-console build:embed
+roi build lai gatewayd va mo http://localhost:8443/admin/login
 Runs/RunDetail la man hinh dieu khien + xem live event.
 Token TTL - OIDC access token 60 phut (truoc 5 phut, de UI khoi bi 401 sau vai phut):
 

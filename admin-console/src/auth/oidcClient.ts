@@ -1,21 +1,14 @@
 import { UserManager, WebStorageStateStore } from 'oidc-client-ts';
 
-// Resolve the OIDC authority the SAME way on every page load. The ?authority=
-// query param is only present on /admin/login, NOT on /admin/login/callback —
-// so a plain read would make the callback's UserManager use a different
-// authority than the one that started the redirect, and signinCallback()
-// fails with "authority mismatch on settings vs. signin state". Stick the
-// authority in localStorage on first sight and reuse it thereafter.
-const params = new URLSearchParams(window.location.search);
-const AUTHORITY_KEY = 'aegis.oidc.authority';
+// The authority decides which IdP receives the login, so it must never come
+// from the URL: a crafted /admin/login?authority=... link would send admins to
+// an attacker's IdP. Set VITE_OIDC_AUTHORITY at build time to override.
 const authority =
-  params.get('authority') ??
-  window.localStorage.getItem(AUTHORITY_KEY) ??
-  (import.meta.env.VITE_OIDC_AUTHORITY as string | undefined) ??
+  (import.meta.env.VITE_OIDC_AUTHORITY as string | undefined) ||
   `${window.location.origin}/realms/aegis`;
-if (params.get('authority')) {
-  window.localStorage.setItem(AUTHORITY_KEY, authority);
-}
+
+// Earlier builds persisted the ?authority= value here; drop it.
+window.localStorage.removeItem('aegis.oidc.authority');
 
 export const userManager = new UserManager({
   authority,

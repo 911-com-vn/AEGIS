@@ -19,8 +19,8 @@ import (
 )
 
 // RegisterWebhookReceiver mounts POST /api/v1/webhooks/approvals on the
-// supplied Fiber app. idem/dispatch/ledger may be nil — nil cases skip
-// their respective steps (dev mode).
+// supplied Fiber app. idem/ledger may be nil (step skipped, dev mode). With a
+// nil dispatch, correctly signed requests get 501.
 func RegisterWebhookReceiver(app *fiber.App, verifier *WebhookVerifier, idem IdempotencyStore, ledger audit.Ledger, dispatch func(ctx context.Context, body []byte) error) {
 	app.Post("/api/v1/webhooks/approvals", func(c fiber.Ctx) error {
 		sig := c.Get("X-AEGIS-Signature")
@@ -44,10 +44,16 @@ func RegisterWebhookReceiver(app *fiber.App, verifier *WebhookVerifier, idem Ide
 				return c.Status(status).Send(cached)
 			}
 		}
-		if dispatch != nil {
-			if err := dispatch(c.Context(), body); err != nil {
-				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "dispatch"})
-			}
+		// Never acknowledge a decision nothing will act on: a 202 here would tell
+		// the sender the approval was decided while it stays pending.
+		if dispatch == nil {
+			return c.Status(fiber.StatusNotImplemented).JSON(fiber.Map{
+				"error": "approval webhook decisions are not configured",
+				"code":  "approval.webhook_dispatch_unconfigured",
+			})
+		}
+		if err := dispatch(c.Context(), body); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "dispatch"})
 		}
 		resp := []byte(`{"status":"accepted"}`)
 		if idem != nil {

@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"context"
 	"bytes"
 	"net/http"
 	"net/http/httptest"
@@ -63,12 +64,36 @@ func TestWebhookReceiverRejectsMissingIdempotencyKey(t *testing.T) {
 	}
 }
 
+func acceptDispatch(context.Context, []byte) error { return nil }
+
+func TestWebhookReceiverNilDispatchIsNotAccepted(t *testing.T) {
+	v := NewWebhookVerifier([]byte("test-secret"))
+	idem := NewInMemoryStore(time.Hour)
+	app := fiber.New()
+	RegisterWebhookReceiver(app, v, idem, nil, nil)
+	body := []byte(`{"decision":"approve","id":"apr_1"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/approvals", bytes.NewReader(body))
+	req.Header.Set("X-AEGIS-Signature", v.Sign(body))
+	req.Header.Set("Idempotency-Key", "k-nil")
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotImplemented {
+		t.Errorf("nil dispatch: got %d want 501", resp.StatusCode)
+	}
+	if _, _, ok := idem.Get(context.Background(), "k-nil"); ok {
+		t.Error("undelivered decision was cached; a retry after wiring dispatch would be swallowed")
+	}
+}
+
 func TestWebhookReceiverValidSignature(t *testing.T) {
 	secret := []byte("test-secret")
 	v := NewWebhookVerifier(secret)
 	body := []byte(`{"decision":"approve","id":"apr_1"}`)
 	app := fiber.New()
-	RegisterWebhookReceiver(app, v, nil, nil, nil)
+	RegisterWebhookReceiver(app, v, nil, nil, acceptDispatch)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/approvals", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-AEGIS-Signature", v.Sign(body))
@@ -89,7 +114,7 @@ func TestWebhookReceiverIdempotencyReplay(t *testing.T) {
 	idem := NewInMemoryStore(1 * time.Hour)
 	body := []byte(`{"decision":"approve","id":"apr_2"}`)
 	app := fiber.New()
-	RegisterWebhookReceiver(app, v, idem, nil, nil)
+	RegisterWebhookReceiver(app, v, idem, nil, acceptDispatch)
 
 	// First call: cache miss → 202.
 	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/approvals", bytes.NewReader(body))
