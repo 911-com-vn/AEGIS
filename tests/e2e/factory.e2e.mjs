@@ -10,7 +10,8 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, openSync, rmSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
@@ -702,4 +703,18 @@ test('each shipped template is dry run without a single run, then runs to done',
     assert.equal(item.state, 'done', `${id}: ${JSON.stringify(events.slice(-4))}`);
     assert.equal(completedSummaries(events).length, plan.stages.length, id);
   }
+});
+
+test('the smoke script drives a shipped template against this gateway', { timeout: 180_000 }, async () => {
+  const smoke = async (...args) => (await promisify(execFile)(process.execPath,
+    [join(root, 'scripts/factory-smoke.mjs'), '--gateway', GATEWAY, '--repo', 'acme/app', ...args],
+    { env: { ...process.env, AEGIS_TOKEN: token } })).stdout;
+
+  const dry = await smoke();
+  assert.match(dry, /dry run ok/);
+  assert.doesNotMatch(dry, /^work item /m);
+  assert.match(dry, /stage classify: claude/);
+
+  const ran = await smoke('--run');
+  assert.match(ran, /state: done\nstage runs: 2, all runs: 2\nok\n/);
 });
