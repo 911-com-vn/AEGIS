@@ -686,7 +686,6 @@ const initPromise = (async () => {
           const lanePriority = timelineLanePriority(type);
           const envelope = {
             schema_version: '1.0',
-            event_id: 'evt_' + makeUlid(),
             seq,
             lane_priority: lanePriority,
             occurred_at: new Date().toISOString(),
@@ -699,6 +698,8 @@ const initPromise = (async () => {
             ...(model ? { model } : {}),
             type,
             ...payload,
+            // Last: repeats are recognized by it, so an engine must not set it.
+            event_id: 'evt_' + makeUlid(),
           };
           eventBackpressure.push(JSON.stringify(envelope));
           for (const raw of eventBackpressure.drain()) outbox.send(evSubject, raw);

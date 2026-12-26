@@ -7,12 +7,35 @@
 // reported when the outage is over, after its own output.
 //
 // An event can be sent twice, when NATS stored it but the reply was lost. Its
-// event_id is the message ID, so the stream keeps one copy.
+// event_id is the message ID, so the stream keeps one copy; after more than the
+// stream's two minutes, the gateway skips the second one.
+//
+// The gateway ignores what a run reports after its end, so the event that ends a
+// run is only sent once everything before it is confirmed.
 
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readSync, statSync, truncateSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 const FINAL = /\.(completed|failed|cancelled)$/;
+// The message ID travels as a header, which counts towards the size limit.
+const HEADER_BYTES = 512;
+// Sending again cannot help with these; anything else may pass.
+const REFUSED = new Set(['InvalidArgumentError', 'InvalidSubjectError']);
+
+/** The event with its long fields cut, so that it fits; undefined if it cannot. */
+function shorten(raw, maxBytes) {
+  let ev;
+  try { ev = JSON.parse(raw); } catch { return undefined; }
+  for (const keep of [64 * 1024, 4 * 1024, 200]) {
+    const short = JSON.stringify(ev, (key, v) => {
+      if (typeof v === 'string' && v.length > keep) return `${v.slice(0, keep)} [cut]`;
+      if (key && v && typeof v === 'object' && JSON.stringify(v).length > keep) return undefined;
+      return v;
+    });
+    if (Buffer.byteLength(short) <= maxBytes) return short;
+  }
+  return undefined;
+}
 
 function parseRecord(line) {
   let rec;
@@ -60,12 +83,13 @@ export function createEventOutbox({ path, client, retryMs = 2_000, maxBytes = 25
   let sending = false;
   let offset = 0; // what of the file was delivered
   let dropped = 0;
+  let torn = false; // the last write may have left half a line
   let timer = null;
 
   const size = () => (existsSync(path) ? statSync(path).size : 0);
 
   const store = (items) => {
-    let bytes = size();
+    let bytes = size() - offset;
     let out = '';
     for (const { subject, raw } of items) {
       const line = JSON.stringify({ subject, raw }) + '\n';
@@ -80,8 +104,10 @@ export function createEventOutbox({ path, client, retryMs = 2_000, maxBytes = 25
     if (!out) return;
     try {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-      appendFileSync(path, out, { encoding: 'utf8', mode: 0o600 });
+      appendFileSync(path, torn ? `\n${out}` : out, { encoding: 'utf8', mode: 0o600 });
+      torn = false;
     } catch (err) {
+      torn = true;
       log(`aegis-node: run events lost, cannot write ${path}: ${err?.message ?? err}`);
     }
   };
@@ -89,12 +115,36 @@ export function createEventOutbox({ path, client, retryMs = 2_000, maxBytes = 25
   const publish = async ({ subject, raw }) => {
     const c = client();
     if (!c?.connected()) throw new Error('not connected to NATS');
-    if (Buffer.byteLength(raw) > c.maxPayload()) {
-      // It would fail every time and hold up everything behind it.
-      log(`aegis-node: dropping an event larger than NATS accepts: ${subject}`);
-      return;
+    // What NATS will never take must not hold up everything behind it.
+    const max = c.maxPayload() - HEADER_BYTES;
+    let body = raw;
+    if (Buffer.byteLength(raw) > max) {
+      body = FINAL.test(subject) ? shorten(raw, max) : undefined;
+      log(`aegis-node: ${body ? 'shortening' : 'dropping'} an event larger than NATS accepts: ${subject}`);
+      if (!body) return;
     }
-    await c.publish(subject, raw, { msgID: eventID(raw) });
+    try {
+      await c.publish(subject, body, { msgID: eventID(raw) });
+    } catch (err) {
+      if (!REFUSED.has(err?.name)) throw err;
+      log(`aegis-node: dropping an event NATS refuses: ${subject}: ${err.message}`);
+    }
+  };
+
+  // Send in order, holding back each end of a run until all before it is confirmed.
+  const publishAll = async (items) => {
+    let batch = [];
+    const flush = async () => {
+      const results = await Promise.allSettled(batch.map(publish));
+      batch = [];
+      const failed = results.find((r) => r.status === 'rejected');
+      if (failed) throw failed.reason;
+    };
+    for (const item of items) {
+      if (FINAL.test(item.subject)) await flush();
+      batch.push(item);
+    }
+    await flush();
   };
 
   const later = () => {
@@ -112,9 +162,7 @@ export function createEventOutbox({ path, client, retryMs = 2_000, maxBytes = 25
       while (offset < size()) {
         const { lines, next } = readLines(path, offset, chunkBytes);
         const items = lines.map(parseRecord).filter(Boolean);
-        const results = await Promise.allSettled(items.map(publish));
-        const failed = results.find((r) => r.status === 'rejected');
-        if (failed) throw failed.reason;
+        await publishAll(items);
         sent += items.length;
         offset = next;
       }
@@ -150,7 +198,7 @@ export function createEventOutbox({ path, client, retryMs = 2_000, maxBytes = 25
 
   if (size() > 0) {
     // Left by an earlier daemon; its last line may be cut short.
-    appendFileSync(path, '\n');
+    torn = true;
     stalled = true;
     later();
   }
@@ -163,10 +211,17 @@ export function createEventOutbox({ path, client, retryMs = 2_000, maxBytes = 25
       if (stalled) { store([item]); return; }
       inFlight.add(item);
       if (!client()?.connected()) { stall('not connected to NATS'); return; }
-      publish(item).then(
-        () => { inFlight.delete(item); },
-        (err) => { stall(err?.message ?? err); },
-      );
+      const before = FINAL.test(subject) ? [...inFlight].map((i) => i.done).filter(Boolean) : [];
+      item.done = (async () => {
+        try {
+          if (before.length > 0) await Promise.all(before);
+          // Gone if something before it failed: then it is on disk.
+          if (inFlight.has(item)) await publish(item);
+          inFlight.delete(item);
+        } catch (err) {
+          if (inFlight.has(item)) stall(err?.message ?? err);
+        }
+      })();
     },
     /** Send what is on disk now instead of at the next retry. */
     drain,
