@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router-dom';
 import { Badge } from '~/components/ui/badge';
+import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { slidingTabOffset } from '~/lib/wave_f_primitives';
 import { slugifyWorkspaceName } from '~/lib/wave_p_ui';
 import * as wsApi from '~/api/workspace';
@@ -23,8 +24,17 @@ export default function WorkspaceApps() {
   // Tables state
   const [slug, setSlug] = useState('');
   const [tableName, setTableName] = useState('');
+  const [newFields, setNewFields] = useState<Array<{ name: string; field_type: string; required: boolean; configText: string }>>([]);
+  const [fieldDraftName, setFieldDraftName] = useState('');
+  const [fieldDraftType, setFieldDraftType] = useState('text');
+  const [fieldDraftConfig, setFieldDraftConfig] = useState('');
+  const [fieldDraftReq, setFieldDraftReq] = useState(false);
   const [selectedSlug, setSelectedSlug] = useState('');
   const [csv, setCsv] = useState('');
+  const [recordJson, setRecordJson] = useState('{}');
+  const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
+  const [editRecordJson, setEditRecordJson] = useState('{}');
+  const [deleteRecordTarget, setDeleteRecordTarget] = useState<string | null>(null);
   const [sampleResult, setSampleResult] = useState('');
   // Backups state
   const [snapshotName, setSnapshotName] = useState('');
@@ -84,9 +94,72 @@ export default function WorkspaceApps() {
     onError,
   });
   const createTable = useMutation({
-    mutationFn: () => wsApi.createTable(workspaceId, { slug, display_name: tableName || slug }),
-    onSuccess: (res) => { setSelectedSlug(res.table.slug); setMessage('Table created'); setError(''); invalidate('ws-tables'); },
+    mutationFn: () => {
+      const fields = newFields.map((f) => {
+        let cfg: Record<string, unknown> | undefined;
+        if (f.configText.trim()) {
+          cfg = JSON.parse(f.configText) as Record<string, unknown>;
+        }
+        return {
+          name: f.name,
+          field_type: f.field_type,
+          required: f.required,
+          ...(cfg ? { config: cfg } : {}),
+        };
+      });
+      return wsApi.createTable(workspaceId, {
+        slug,
+        display_name: tableName || slug,
+        ...(fields.length > 0 ? { fields } : {}),
+      });
+    },
+    onSuccess: (res) => {
+      setSelectedSlug(res.table.slug);
+      setNewFields([]);
+      setMessage('Table created');
+      setError('');
+      invalidate('ws-tables');
+    },
     onError,
+  });
+  const addRecord = useMutation({
+    mutationFn: () => wsApi.createRecord(workspaceId, selectedSlug, JSON.parse(recordJson) as Record<string, unknown>),
+    onSuccess: () => {
+      setRecordJson('{}');
+      setMessage('Record created');
+      setError('');
+      invalidate('ws-records');
+    },
+    onError,
+  });
+  const saveRecord = useMutation({
+    mutationFn: () =>
+      wsApi.patchRecord(
+        workspaceId,
+        selectedSlug,
+        editingRecordId ?? '',
+        JSON.parse(editRecordJson) as Record<string, unknown>,
+      ),
+    onSuccess: () => {
+      setEditingRecordId(null);
+      setMessage('Record updated');
+      setError('');
+      invalidate('ws-records');
+    },
+    onError,
+  });
+  const removeRecord = useMutation({
+    mutationFn: (recordId: string) => wsApi.deleteRecord(workspaceId, selectedSlug, recordId),
+    onSuccess: () => {
+      setDeleteRecordTarget(null);
+      setMessage('Record deleted');
+      setError('');
+      invalidate('ws-records');
+    },
+    onError: (e: Error) => {
+      setDeleteRecordTarget(null);
+      onError(e);
+    },
   });
   const importCsv = useMutation({
     mutationFn: () => wsApi.importTable(workspaceId, selectedSlug, { csv }),
@@ -251,6 +324,60 @@ export default function WorkspaceApps() {
             <input aria-label="Table name" className="rounded border border-border p-1 text-sm" placeholder="Contacts" value={tableName} onChange={(e) => setTableName(e.target.value)} />
             <button type="button" className="rounded-md border border-border px-3 py-1 text-sm" disabled={createTable.isPending} onClick={() => createTable.mutate()}>Create table</button>
           </div>
+          <div className="rounded-md border border-border bg-muted/20 p-3 space-y-2 text-xs">
+            <div className="font-semibold">Column / Field definitions (F21: text, number, boolean, formula, lookup, rollup, auto_id, ai_autofill)</div>
+            <div className="flex flex-wrap gap-2 items-center">
+              <input aria-label="Field name" className="rounded border border-border bg-background p-1 text-xs" placeholder="field_name" value={fieldDraftName} onChange={(e) => setFieldDraftName(e.target.value)} />
+              <select aria-label="Field type" className="rounded border border-border bg-background p-1 text-xs" value={fieldDraftType} onChange={(e) => setFieldDraftType(e.target.value)}>
+                <option value="text">text</option>
+                <option value="number">number</option>
+                <option value="boolean">boolean</option>
+                <option value="formula">formula</option>
+                <option value="lookup">lookup</option>
+                <option value="rollup">rollup</option>
+                <option value="auto_id">auto_id</option>
+                <option value="ai_autofill">ai_autofill</option>
+              </select>
+              <input aria-label="Field config JSON" className="rounded border border-border bg-background p-1 text-xs font-mono w-52" placeholder='{"expr":"a+b"} (optional)' value={fieldDraftConfig} onChange={(e) => setFieldDraftConfig(e.target.value)} />
+              <label className="inline-flex items-center gap-1">
+                <input type="checkbox" checked={fieldDraftReq} onChange={(e) => setFieldDraftReq(e.target.checked)} />
+                required
+              </label>
+              <button
+                type="button"
+                className="rounded-md border border-border bg-background px-2 py-1 text-xs"
+                onClick={() => {
+                  const trimmed = fieldDraftName.trim();
+                  if (!trimmed) return;
+                  if (fieldDraftConfig.trim()) {
+                    try {
+                      JSON.parse(fieldDraftConfig);
+                    } catch {
+                      setError('Invalid field config JSON');
+                      return;
+                    }
+                  }
+                  setNewFields((prev) => [...prev, { name: trimmed, field_type: fieldDraftType, required: fieldDraftReq, configText: fieldDraftConfig.trim() }]);
+                  setFieldDraftName('');
+                  setFieldDraftConfig('');
+                  setFieldDraftReq(false);
+                  setError('');
+                }}
+              >
+                + Add field
+              </button>
+            </div>
+            {newFields.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {newFields.map((f, idx) => (
+                  <Badge key={`${f.name}-${idx}`} variant="outline" className="font-mono gap-1">
+                    {f.name}:{f.field_type}{f.required ? '*' : ''}
+                    <button type="button" className="ml-1 text-muted-foreground hover:text-destructive" onClick={() => setNewFields((prev) => prev.filter((_, i) => i !== idx))}>×</button>
+                  </Badge>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="flex flex-wrap gap-2">
             {(tables.data?.items ?? []).map((t) => (
               <Badge key={t.id} variant={selectedSlug === t.slug ? 'default' : 'secondary'} className="cursor-pointer" onClick={() => setSelectedSlug(t.slug)}>
@@ -260,11 +387,116 @@ export default function WorkspaceApps() {
           </div>
           {selectedSlug && (
             <>
+              {(activeTable?.fields ?? []).length > 0 && (
+                <div className="flex flex-wrap gap-1.5 text-xs">
+                  {(activeTable?.fields ?? []).map((f) => (
+                    <Badge key={f.id} variant="outline" className="font-mono">
+                      {f.name}: {f.field_type}{f.required ? '*' : ''}
+                    </Badge>
+                  ))}
+                </div>
+              )}
               <div className="flex flex-wrap gap-2">
                 <input aria-label="CSV content" className="rounded border border-border p-1 text-sm" placeholder="email,name" value={csv} onChange={(e) => setCsv(e.target.value)} />
                 <button type="button" className="rounded-md border border-border px-3 py-1 text-sm" disabled={importCsv.isPending} onClick={() => importCsv.mutate()}>Import CSV</button>
               </div>
+              <div className="flex flex-wrap gap-2 items-center">
+                <input aria-label="New record JSON" className="rounded border border-border p-1 text-xs font-mono w-72" placeholder='{"email":"a@b.com"}' value={recordJson} onChange={(e) => setRecordJson(e.target.value)} />
+                <button
+                  type="button"
+                  className="rounded-md border border-border px-3 py-1 text-sm"
+                  disabled={addRecord.isPending}
+                  onClick={() => {
+                    try {
+                      JSON.parse(recordJson);
+                      addRecord.mutate();
+                    } catch {
+                      setError('Invalid record JSON');
+                    }
+                  }}
+                >
+                  Add record
+                </button>
+              </div>
               <p className="text-sm">{records.data?.items.length ?? 0} records</p>
+              {(records.data?.items ?? []).length > 0 && (
+                <div className="rounded-md border border-border overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-muted/50">
+                      <tr>
+                        <th className="text-left p-2">ID</th>
+                        <th className="text-left p-2">Data</th>
+                        <th className="text-left p-2">Ver</th>
+                        <th className="text-right p-2">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(records.data?.items ?? []).map((r) => (
+                        <tr key={r.id} className="border-t border-border">
+                          <td className="p-2 font-mono">{r.id}</td>
+                          <td className="p-2 font-mono">
+                            {editingRecordId === r.id ? (
+                              <input
+                                aria-label={`Edit record ${r.id}`}
+                                className="w-full rounded border border-border bg-background p-1 text-xs font-mono"
+                                value={editRecordJson}
+                                onChange={(e) => setEditRecordJson(e.target.value)}
+                              />
+                            ) : (
+                              <span className="break-all">{JSON.stringify(r.data)}</span>
+                            )}
+                          </td>
+                          <td className="p-2">v{r.version}</td>
+                          <td className="p-2 text-right space-x-2 whitespace-nowrap">
+                            {editingRecordId === r.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="underline"
+                                  disabled={saveRecord.isPending}
+                                  onClick={() => {
+                                    try {
+                                      JSON.parse(editRecordJson);
+                                      saveRecord.mutate();
+                                    } catch {
+                                      setError('Invalid edit record JSON');
+                                    }
+                                  }}
+                                >
+                                  Save
+                                </button>
+                                <button type="button" className="underline text-muted-foreground" onClick={() => setEditingRecordId(null)}>
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="underline"
+                                  onClick={() => {
+                                    setEditingRecordId(r.id);
+                                    setEditRecordJson(JSON.stringify(r.data));
+                                  }}
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="underline text-destructive"
+                                  onClick={() => setDeleteRecordTarget(r.id)}
+                                >
+                                  Delete
+                                </button>
+                              </>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               {aiFields.map((f) => (
                 <div key={f.id} className="flex items-center gap-2 text-sm">
                   <span>{f.name} ({f.field_type})</span>
@@ -279,6 +511,18 @@ export default function WorkspaceApps() {
                 </div>
               ))}
               {sampleResult && <p className="text-sm" role="status">{sampleResult}</p>}
+              <ConfirmDialog
+                open={deleteRecordTarget !== null}
+                title="Delete record?"
+                description={deleteRecordTarget ? `Permanently delete record ${deleteRecordTarget} from ${selectedSlug}?` : ''}
+                confirmLabel="Delete"
+                cancelLabel="Cancel"
+                destructive
+                onConfirm={() => {
+                  if (deleteRecordTarget) removeRecord.mutate(deleteRecordTarget);
+                }}
+                onCancel={() => setDeleteRecordTarget(null)}
+              />
             </>
           )}
         </div>

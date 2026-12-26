@@ -136,7 +136,19 @@ export function bindWorkspaceConnection(workspaceId: string, body: {
 export function listTables(workspaceId: string) {
   return apiFetch<{ items: WsTable[] }>(api(`${wsPath(workspaceId)}/tables`));
 }
-export function createTable(workspaceId: string, body: { slug: string; display_name: string }) {
+export function createTable(
+  workspaceId: string,
+  body: {
+    slug: string;
+    display_name: string;
+    fields?: Array<{
+      name: string;
+      field_type: string;
+      config?: Record<string, unknown>;
+      required?: boolean;
+    }>;
+  },
+) {
   return apiFetch<{ table: WsTable }>(api(`${wsPath(workspaceId)}/tables`), {
     method: 'POST', body: JSON.stringify(body),
   });
