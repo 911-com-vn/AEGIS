@@ -62,6 +62,7 @@
 | **F20-Δ4** | F20 | `2026-12-26` | ✅ | — | Đóng đề xuất không báo lại; `decision_blocked`; ngân sách task trừ chi phí giữa run | F20 `F20-Δ4` |
 | **F5-Δ1** | F5 | `2026-12-26` | ✅ | — | Webhook quyết định phê duyệt cho hệ thống ngoài; thông báo khi factory mở cổng | [thiết kế](./2026-12-26-aegis-approval-webhook-design.md) |
 | **F16-Δ8** | F16 | `2026-12-26` | ✅ | `0030` | Rẽ nhánh theo `outputs` (`x-aegis.if`); `maxEntries` cho từng bước | [spec F16](./2026-12-21-aegis-f16-work-item-blueprint-design.md) |
+| **F16-Δ9** | F16 | `2026-12-26` | ✅ | — | Ba mẫu factory; chạy thử không gửi run (console chưa làm) | [spec F16](./2026-12-21-aegis-f16-work-item-blueprint-design.md) |
 
 ## 2. Milestones
 

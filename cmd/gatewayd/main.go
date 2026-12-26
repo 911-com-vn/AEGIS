@@ -1105,6 +1105,7 @@ func main() {
 		FactoryGit:             factoryGit,
 		WorkItemService:        workItemSvc,
 		WorkerService:          workerSvc,
+		FactoryPlanner:         newFactoryPlanner(workerSvc, reg),
 		EvalDeps:               evalDeps,
 		IntegrationWebhookDeps: webhookDeps,
 		IntegrationDeps:        integrationDeps,

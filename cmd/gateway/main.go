@@ -124,6 +124,8 @@ type Config struct {
 	// WorkerService (F17) provides the WorkerResolver seam for F16 and
 	// GET /api/v1/workers when FactoryStore is also configured.
 	WorkerService *worker.Service
+	// FactoryPlanner serves factory dry runs; nil leaves the route unmounted.
+	FactoryPlanner router.FactoryPlanner
 	// F18–F20 route dependencies. All nil when the corresponding Postgres
 	// stores are unavailable, so nothing mounts in dev.
 	EvalDeps               *router.EvalDeps
@@ -291,6 +293,7 @@ func NewApp(cfg Config) *App {
 				}
 			}
 			router.RegisterFactoryRoutesWithMaterializer(api, ledger, cfg.FactoryStore, cfg.FactoryGit, materializer)
+			router.RegisterFactoryTemplateRoutes(api, cfg.FactoryStore, cfg.FactoryPlanner)
 		}
 		// F16: work item routes + state driver.
 		if cfg.WorkItemService != nil {

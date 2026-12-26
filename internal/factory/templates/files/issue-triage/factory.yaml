@@ -1,0 +1,27 @@
+schemaVersion: "0.2.0"
+name: issue-triage
+repositories:
+  - owner: {{repo_owner}}
+    name: {{repo_name}}
+workerDefaults:
+  x-aegis:
+    engine: claude
+blueprint:
+  worker: foreman
+  start:
+    to: classify
+  stages:
+    classify:
+      worker: triage
+      prompt: Classify the issue. Say what kind it is, how urgent it is and whether it can be acted on.
+      to:
+        - stage: propose
+          when: The issue can be acted on.
+          x-aegis: {if: {output: actionable, equals: true}}
+        - stage: end
+          when: The issue cannot be acted on yet.
+          x-aegis: {if: {output: actionable, equals: false}}
+    propose:
+      worker: triage
+      prompt: Propose the next step and the files that are probably involved. Do not change code.
+      to: end

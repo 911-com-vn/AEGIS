@@ -141,6 +141,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 |---|---|---|
 | F15: Định nghĩa factory có phiên bản, bất biến | ✅ | `imports` / `extends` chưa hỗ trợ |
 | F16: Work item đi qua các bước và cổng duyệt | 🟡 | Rẽ nhánh, cổng có `when`, nhóm lồng nhau và từ chối duyệt đã sửa, đã chạy trọn vòng với agent giả. Bước lỗi được chạy lại tối đa 2 lần, quá giờ thì agent bị dừng. Mỗi work item làm trên bản clone riêng của repo đã có trên node; `networkPolicy` chưa được áp dụng. Cổng khai trên một nhóm bước được mở khi nhóm xong; chưa thử với agent thật; xem [kế hoạch sửa](superpowers/plans/2026-12-25-aegis-factory-remediation.md). Rẽ nhánh được theo `outputs` của bước mà không gọi foreman |
+| Tạo factory từ ba mẫu và chạy thử không tốn tiền | 🟡 | Có API; console chưa có. Mẫu mới chạy với agent giả |
 | F17: Worker theo vai trò, chọn model theo bậc | 🟡 | Run mặc định đã tới được node; bậc `gvisor`/`microvm` cần node khai báo nhãn tương ứng. Chưa kiểm chứng việc chọn model theo bậc |
 | F18: Chấm điểm tự động và thủ công, LLM judge | ✅ | Run kết thúc thì tự chấm. Cần cấu hình `AEGIS_EVAL_JUDGE_ROUTES`; chưa thử judge thật |
 | F18: Benchmark | 🟡 | Mỗi lần thử là một work item, judge chấm theo `successCriteria`. Chưa checkout `startingRepoRefs`; chỉ đổi được model giữa các cấu hình |
