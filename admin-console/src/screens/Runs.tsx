@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { cancelRun, dispatchRun, listRuns, searchRuns } from '~/api/runs';
 import { listNodes } from '~/api/nodes';
+import { listWorkspaces } from '~/api/workspaces';
 import { validateAttachments } from '~/api/system';
+import { useLocale } from '~/hooks/useLocale';
+import { t } from '~/i18n/messages';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
@@ -32,7 +35,13 @@ const retainedRunsFilter = createRetainedViewStore<{ search: string; statusFilte
 function AttentionDot({ status }: { status: RunStatus }) {
   if (status !== 'FAILED' && status !== 'ERROR' && status !== 'ORPHANED') return null;
   const tone = status === 'ORPHANED' ? 'bg-amber-500' : 'bg-destructive';
-  return <span aria-hidden="true" data-slot="attention-dot" className={`inline-block h-2 w-2 rounded-full ${tone}`} />;
+  return (
+    <span
+      aria-hidden="true"
+      data-slot="attention-dot"
+      className={`inline-block h-2 w-2 rounded-full ${tone}`}
+    />
+  );
 }
 
 function StatusBadge({ status }: { status: RunStatus }) {
@@ -61,11 +70,33 @@ const SAMPLE_PROMPT =
   'Inspect /app/workspaces: read cmd/gatewayd/main.go and internal/router/http_router.go. Respond in Vietnamese with: (1) main /api/v1 route groups, (2) how auth & audit middleware work, and (3) 3 concrete security/reliability improvements.';
 
 const READONLY_CAPABLE_ENGINES = new Set(['claude', 'codex']);
+const ENGINE_LABEL_ENGINES = new Set(['claude', 'codex', 'agy', 'opencode']);
+const STATUS_TABS = ['ALL', 'PENDING', 'QUEUED', 'RUNNING', 'DONE', 'ERROR', 'FAILED', 'CANCELLED', 'ORPHANED'];
+
+async function readImageDimensions(file: File): Promise<{ width: number; height: number } | null> {
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function' || typeof Image === 'undefined') {
+    return null;
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    return await new Promise<{ width: number; height: number } | null>((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve(img.naturalWidth > 0 && img.naturalHeight > 0 ? { width: img.naturalWidth, height: img.naturalHeight } : null);
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 export default function Runs() {
+  const locale = useLocale();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const qc = useQueryClient();
-  const { data, isLoading, error } = useQuery({
+
+  const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: ['runs'],
     queryFn: listRuns,
     refetchInterval: 10_000,
@@ -75,9 +106,19 @@ export default function Runs() {
     queryFn: listNodes,
     refetchInterval: 15_000,
   });
+  const { data: workspacesData } = useQuery({
+    queryKey: ['workspaces'],
+    queryFn: listWorkspaces,
+    staleTime: 30_000,
+  });
 
   const retained = retainedRunsFilter.load('runs:filter');
-  const [workspaceId, setWorkspaceId] = useState('ws_default');
+  const paramWs = searchParams.get('workspace') ?? '';
+  const paramNode = searchParams.get('node') ?? '';
+  const paramQ = searchParams.get('q') ?? '';
+  const paramStatus = searchParams.get('status') ?? '';
+
+  const [workspaceId, setWorkspaceId] = useState(paramWs || 'ws_default');
   const [engine, setEngine] = useState('claude');
   const [model, setModel] = useState('');
   const [customModel, setCustomModel] = useState(false);
@@ -85,18 +126,37 @@ export default function Runs() {
   const [budgetUsd, setBudgetUsd] = useState('1.5');
   const [sessionId, setSessionId] = useState('');
   const [taskId, setTaskId] = useState('');
+  const [extraLabels, setExtraLabels] = useState(paramNode ? '' : '');
   const [prompt, setPrompt] = useState(() => loadDraftPrompt('runs:prompt'));
   const [formError, setFormError] = useState<string | null>(null);
-  const [search, setSearch] = useState(() => retained?.search ?? '');
-  const [statusFilter, setStatusFilter] = useState<string>(() => retained?.statusFilter ?? 'ALL');
+  const [search, setSearch] = useState(() => paramQ || paramNode || retained?.search || '');
+  const [statusFilter, setStatusFilter] = useState<string>(() => paramStatus || retained?.statusFilter || 'ALL');
+  const [wsFilter, setWsFilter] = useState<string>(paramWs || 'all');
+  const [laneFilter, setLaneFilter] = useState<string>('all');
   const [serverMatches, setServerMatches] = useState<RunSummary[] | null>(null);
   const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (paramWs) {
+      setWorkspaceId(paramWs);
+      setWsFilter(paramWs);
+    }
+    if (paramNode) {
+      setSearch(paramNode);
+    } else if (paramQ) {
+      setSearch(paramQ);
+    }
+    if (paramStatus) {
+      setStatusFilter(paramStatus.toUpperCase());
+    }
+  }, [paramWs, paramNode, paramQ, paramStatus]);
+
   const cancelMut = useMutation({
     mutationFn: (runId: string) => cancelRun(runId),
     onSuccess: (res) => {
       setCancelTargetId(null);
-      qc.invalidateQueries({ queryKey: ['runs'] });
-      qc.invalidateQueries({ queryKey: ['run', res.run_id] });
+      void qc.invalidateQueries({ queryKey: ['runs'] });
+      void qc.invalidateQueries({ queryKey: ['run', res.run_id] });
       if (res.cancelled) {
         emitToast(`Cancelled run ${res.run_id}`, 'success');
       } else {
@@ -108,6 +168,7 @@ export default function Runs() {
       emitToast(e instanceof Error ? e.message : String(e), 'error');
     },
   });
+
   const [attachmentMeta, setAttachmentMeta] = useState<{
     name: string;
     size_bytes: number;
@@ -128,7 +189,6 @@ export default function Runs() {
     retainedRunsFilter.save('runs:filter', { search, statusFilter });
   }, [search, statusFilter]);
 
-  // F17-Δ22 #412: Capture-phase `/` shortcut focuses filter input without inserting `/`.
   useEffect(() => {
     let resetTimer: number | null = null;
     const onKey = (e: KeyboardEvent) => {
@@ -169,7 +229,6 @@ export default function Runs() {
     };
   }, []);
 
-  // Native beforeinput guard on the mounted filter input (cancels native InputEvent('/') while suppressed).
   useEffect(() => {
     if (!searchEl) return;
     const onBeforeInput = (e: Event) => {
@@ -184,6 +243,14 @@ export default function Runs() {
     };
   }, [searchEl]);
 
+  const workspaces = workspacesData?.items ?? [];
+  const activeWorkspaces = useMemo(
+    () => workspaces.filter((w) => !w.archived),
+    [workspaces],
+  );
+  const selectedWorkspaceObj = workspaces.find((w) => w.id === workspaceId.trim());
+  const selectedWorkspaceArchived = Boolean(selectedWorkspaceObj?.archived);
+
   const matchedNode = (nodesData?.items ?? []).find((n) =>
     (n.labels ?? []).includes(`engine:${engine}`),
   );
@@ -192,7 +259,7 @@ export default function Runs() {
   const supportsReadonly = READONLY_CAPABLE_ENGINES.has(engine);
 
   const create = useMutation({
-    mutationFn: dispatchRun,
+    mutationFn: (input: Parameters<typeof dispatchRun>[0]) => dispatchRun(input),
     onSuccess: (res) => {
       setFormError(null);
       setPrompt('');
@@ -221,14 +288,19 @@ export default function Runs() {
   async function onAttachImage(file: File | undefined) {
     if (!file) return;
     try {
-      await validateAttachments([{ name: file.name, size_bytes: file.size, mime_type: file.type || 'image/png' }]);
-      const fitted = fitDimensionsForAgent(1920, 1080);
-      const crop = clampRect({ x: 0, y: 0, width: fitted.width, height: fitted.height }, fitted.width, fitted.height);
+      await validateAttachments([
+        { name: file.name, size_bytes: file.size, mime_type: file.type || 'image/png' },
+      ]);
+      const dims = await readImageDimensions(file);
+      const fitted = dims ? fitDimensionsForAgent(dims.width, dims.height) : undefined;
+      const crop = fitted
+        ? clampRect({ x: 0, y: 0, width: fitted.width, height: fitted.height }, fitted.width, fitted.height)
+        : undefined;
       setAttachmentMeta({
         name: file.name,
         size_bytes: file.size,
         mime_type: file.type || 'image/png',
-        fitted: { width: crop.width, height: crop.height },
+        ...(crop ? { fitted: { width: crop.width, height: crop.height } } : {}),
       });
       setFormError(null);
     } catch (e) {
@@ -246,10 +318,15 @@ export default function Runs() {
     const budget = parseFloat(budgetUsd);
     const isOpencode = engine === 'opencode';
     const wireEngine = isOpencode ? 'acp' : engine;
-    const runnerLabels =
-      engine === 'claude' || engine === 'agy' || engine === 'opencode'
-        ? [`engine:${engine}`]
-        : undefined;
+    const labels: string[] = [];
+    if (ENGINE_LABEL_ENGINES.has(engine)) {
+      labels.push(`engine:${engine}`);
+    }
+    for (const part of extraLabels.split(',')) {
+      const lbl = part.trim().toLowerCase();
+      if (lbl && !labels.includes(lbl)) labels.push(lbl);
+    }
+    const runnerLabels = labels.length > 0 ? labels : undefined;
     const m = model.trim();
     pushRecentInput(`${workspaceId.trim() || 'ws_default'}:${engine}`, p);
     const ctx: Record<string, unknown> = {
@@ -271,8 +348,20 @@ export default function Runs() {
   }
 
   const allItems = serverMatches ?? (data?.items ?? []);
+  const wsOptions = useMemo(() => {
+    const set = new Set<string>(allItems.map((r) => r.workspace_id).filter(Boolean));
+    for (const w of workspaces) set.add(w.id);
+    return Array.from(set).sort();
+  }, [allItems, workspaces]);
+  const laneOptions = useMemo(
+    () => Array.from(new Set(allItems.map((r) => r.lane).filter(Boolean))).sort(),
+    [allItems],
+  );
+
   const items = allItems.filter((r) => {
     if (statusFilter !== 'ALL' && r.status !== statusFilter) return false;
+    if (wsFilter !== 'all' && r.workspace_id !== wsFilter) return false;
+    if (laneFilter !== 'all' && r.lane !== laneFilter) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -285,21 +374,26 @@ export default function Runs() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">Runs</h1>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <h1 className="text-2xl font-semibold">{t(locale, 'runs.title')}</h1>
+        <Button size="sm" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
+          {t(locale, 'runs.refresh')}
+        </Button>
+      </div>
 
       <form
         onSubmit={onSubmit}
         className="rounded-md border border-border p-4 space-y-3 bg-muted/20"
       >
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold">Dispatch new run</h2>
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <h2 className="text-sm font-semibold">{t(locale, 'runs.dispatch.title')}</h2>
           <Button
             type="button"
             size="sm"
             variant="ghost"
             onClick={() => setPrompt(SAMPLE_PROMPT)}
           >
-            Fill sample analysis prompt
+            {t(locale, 'runs.dispatch.sample')}
           </Button>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-6 gap-2">
@@ -307,10 +401,23 @@ export default function Runs() {
             <Label htmlFor="run-ws" className="text-xs">Workspace</Label>
             <Input
               id="run-ws"
+              list="runs-workspace-list"
               value={workspaceId}
               onChange={(e) => setWorkspaceId(e.target.value)}
               placeholder="ws_default"
             />
+            <datalist id="runs-workspace-list">
+              {activeWorkspaces.map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.display_name}
+                </option>
+              ))}
+            </datalist>
+            {selectedWorkspaceArchived ? (
+              <p className="mt-0.5 text-[10px] text-amber-600 dark:text-amber-400">
+                {t(locale, 'runs.dispatch.workspace_archived_warn')}
+              </p>
+            ) : null}
           </div>
           <div>
             <Label htmlFor="run-engine" className="text-xs">Engine</Label>
@@ -432,6 +539,9 @@ export default function Runs() {
               value={budgetUsd}
               onChange={(e) => setBudgetUsd(e.target.value)}
             />
+            <p className="mt-0.5 text-[10px] text-muted-foreground">
+              {t(locale, 'runs.dispatch.budget_hint')}
+            </p>
           </div>
           <div>
             <Label htmlFor="run-session" className="text-xs">Session ID (optional)</Label>
@@ -473,14 +583,29 @@ export default function Runs() {
                   onChange={(e) => void onAttachImage(e.target.files?.[0])}
                 />
               </label>
+              <span>{t(locale, 'runs.dispatch.attach_hint')}</span>
               {attachmentMeta ? (
-                <span>
-                  {attachmentMeta.name} ({attachmentMeta.fitted?.width}×{attachmentMeta.fitted?.height})
+                <span className="text-foreground">
+                  {attachmentMeta.name}
+                  {attachmentMeta.fitted
+                    ? ` (${attachmentMeta.fitted.width}×${attachmentMeta.fitted.height})`
+                    : ` (${attachmentMeta.size_bytes} B)`}
                 </span>
               ) : null}
             </div>
           </div>
           <div className="space-y-2">
+            <div>
+              <Label htmlFor="run-labels" className="text-xs">
+                {t(locale, 'runs.dispatch.runner_labels')}
+              </Label>
+              <Input
+                id="run-labels"
+                value={extraLabels}
+                onChange={(e) => setExtraLabels(e.target.value)}
+                placeholder="docker,gpu:a100"
+              />
+            </div>
             <div>
               <Label htmlFor="run-task" className="text-xs">Task ID (optional)</Label>
               <Input
@@ -493,9 +618,9 @@ export default function Runs() {
             <Button type="submit" className="w-full min-w-[130px]" disabled={create.isPending}>
               {create.isPending
                 ? dispatchMode === 'stage'
-                  ? 'Still queuing…'
-                  : 'Dispatching…'
-                : 'Dispatch run'}
+                  ? t(locale, 'runs.dispatch.queuing')
+                  : t(locale, 'runs.dispatch.working')
+                : t(locale, 'runs.dispatch.submit')}
             </Button>
           </div>
         </div>
@@ -509,7 +634,7 @@ export default function Runs() {
       ) : error ? (
         <QueryErrorBanner resource="runs" error={error} />
       ) : allItems.length === 0 ? (
-        <EmptyState message="No runs yet." hint="Use the form above or POST /api/v1/runs to dispatch a run." />
+        <EmptyState message={t(locale, 'runs.empty')} hint={t(locale, 'runs.empty_hint')} />
       ) : (
         <div className="space-y-2">
           <div className="flex items-center gap-2 flex-wrap">
@@ -545,10 +670,38 @@ export default function Runs() {
                 setSearch(val);
                 if (!val.trim()) setServerMatches(null);
               }}
-              placeholder="Filter runs… (/ to focus)"
+              placeholder={t(locale, 'runs.filter.placeholder')}
               aria-label="Filter runs"
               className="h-8 max-w-xs text-xs"
             />
+            <select
+              aria-label="Filter workspace"
+              className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+              value={wsFilter}
+              onChange={(e) => setWsFilter(e.target.value)}
+            >
+              <option value="all">{t(locale, 'runs.filter.all_workspaces')}</option>
+              {wsOptions.map((ws) => (
+                <option key={ws} value={ws}>
+                  {ws}
+                </option>
+              ))}
+            </select>
+            {laneOptions.length > 0 ? (
+              <select
+                aria-label="Filter lane"
+                className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+                value={laneFilter}
+                onChange={(e) => setLaneFilter(e.target.value)}
+              >
+                <option value="all">{t(locale, 'runs.filter.all_lanes')}</option>
+                {laneOptions.map((ln) => (
+                  <option key={ln} value={ln}>
+                    {ln}
+                  </option>
+                ))}
+              </select>
+            ) : null}
             {search.trim() ? (
               <Button
                 type="button"
@@ -563,21 +716,25 @@ export default function Runs() {
                   }
                 }}
               >
-                Search server
+                {t(locale, 'runs.search_server')}
               </Button>
             ) : null}
             {serverMatches ? (
               <Button type="button" size="sm" variant="ghost" onClick={() => setServerMatches(null)}>
-                Reset search
+                {t(locale, 'runs.reset_search')}
               </Button>
             ) : null}
-            {['ALL', 'RUNNING', 'DONE', 'ERROR', 'FAILED', 'CANCELLED', 'ORPHANED'].map((st) => (
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {STATUS_TABS.map((st) => (
               <button
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
                 className={`rounded-md border px-2 py-1 text-[11px] ${
-                  statusFilter === st ? 'border-primary bg-muted font-medium' : 'border-border text-muted-foreground hover:bg-muted/50'
+                  statusFilter === st
+                    ? 'border-primary bg-muted font-medium'
+                    : 'border-border text-muted-foreground hover:bg-muted/50'
                 }`}
               >
                 {st}
@@ -588,61 +745,66 @@ export default function Runs() {
             </span>
           </div>
           <div className="rounded-md border border-border overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-left">
-              <tr>
-                <th className="px-3 py-2">ID</th>
-                <th className="px-3 py-2">Workspace</th>
-                <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2">Lane</th>
-                <th className="px-3 py-2">Prompt</th>
-                <th className="px-3 py-2">Created</th>
-                <th className="px-3 py-2 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((r) => {
-                const isLive = r.status === 'RUNNING' || r.status === 'QUEUED' || r.status === 'PENDING';
-                return (
-                <tr key={r.id} className="border-t hover:bg-muted/30">
-                  <td className="px-3 py-2">
-                    <Link className="text-primary underline inline-flex items-center gap-1.5" to={`/admin/runs/${r.id}`}>
-                      <AttentionDot status={r.status} />
-                      <code>{r.id}</code>
-                    </Link>
-                  </td>
-                  <td className="px-3 py-2">{r.workspace_id}</td>
-                  <td className="px-3 py-2"><StatusBadge status={r.status} /></td>
-                  <td className="px-3 py-2"><Badge variant="outline">{r.lane}</Badge></td>
-                  <td className="px-3 py-2 truncate max-w-md">{r.prompt_preview}</td>
-                  <td className="px-3 py-2 text-xs text-muted-foreground">
-                    {new Date(r.created_at).toLocaleString()}
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    {isLive ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="destructive"
-                        disabled={cancelMut.isPending && cancelTargetId === r.id}
-                        onClick={() => setCancelTargetId(r.id)}
-                      >
-                        Cancel
-                      </Button>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">—</span>
-                    )}
-                  </td>
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50 text-left">
+                <tr>
+                  <th className="px-3 py-2">ID</th>
+                  <th className="px-3 py-2">Workspace</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2">Lane</th>
+                  <th className="px-3 py-2">Prompt</th>
+                  <th className="px-3 py-2">Created</th>
+                  <th className="px-3 py-2 text-right">Actions</th>
                 </tr>
-                );
-              })}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {items.map((r) => {
+                  const isLive = r.status === 'RUNNING' || r.status === 'QUEUED' || r.status === 'PENDING';
+                  return (
+                    <tr key={r.id} className="border-t hover:bg-muted/30">
+                      <td className="px-3 py-2">
+                        <Link
+                          className="text-primary underline inline-flex items-center gap-1.5"
+                          to={`/admin/runs/${r.id}`}
+                        >
+                          <AttentionDot status={r.status} />
+                          <code>{r.id}</code>
+                        </Link>
+                      </td>
+                      <td className="px-3 py-2">{r.workspace_id}</td>
+                      <td className="px-3 py-2"><StatusBadge status={r.status} /></td>
+                      <td className="px-3 py-2"><Badge variant="outline">{r.lane}</Badge></td>
+                      <td className="px-3 py-2 truncate max-w-md">{r.prompt_preview}</td>
+                      <td className="px-3 py-2 text-xs text-muted-foreground">
+                        {new Date(r.created_at).toLocaleString()}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        {isLive ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="destructive"
+                            disabled={cancelMut.isPending && cancelTargetId === r.id}
+                            onClick={() => setCancelTargetId(r.id)}
+                          >
+                            Cancel
+                          </Button>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
           <ConfirmDialog
             open={cancelTargetId !== null}
             title="Cancel active run?"
-            description={cancelTargetId ? `Stop run ${cancelTargetId} immediately via the F7 cancel channel?` : ''}
+            description={
+              cancelTargetId ? `Stop run ${cancelTargetId} immediately via the F7 cancel channel?` : ''
+            }
             confirmLabel="Cancel run"
             cancelLabel="Keep running"
             destructive

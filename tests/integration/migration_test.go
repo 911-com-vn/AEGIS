@@ -148,6 +148,6 @@ func TestAuditLedgerIsAppendOnly(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, "TRUNCATE audit_ledger"); err == nil {
-		t.Error("TRUNCATE on audit_ledger succeeded; migration 0033 is missing")
+		t.Error("TRUNCATE on audit_ledger succeeded; migration 0034 is missing")
 	}
 }

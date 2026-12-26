@@ -1,4 +1,4 @@
--- 0033_audit_ledger_no_truncate.sql
+-- 0034_audit_ledger_no_truncate.sql
 -- The row-level UPDATE/DELETE triggers from 0005 do not fire on TRUNCATE, so
 -- the whole ledger could be wiped in one statement. Same fix as
 -- factory_definitions in 0016.
