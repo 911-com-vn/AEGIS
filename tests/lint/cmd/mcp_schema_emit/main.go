@@ -12,7 +12,7 @@ import (
 )
 
 func main() {
-	r := router.NewF6MCPRegistry()
+	r := router.NewF6MCPRegistry(router.RunTools{})
 	b, err := r.SchemaJSON()
 	if err != nil {
 		panic(err)

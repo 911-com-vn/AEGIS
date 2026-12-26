@@ -324,9 +324,16 @@ func NewApp(cfg Config) *App {
 			router.RegisterWorkspaceF21Routes(app, api, idp, ledger, *cfg.F21Deps)
 		}
 
-		// F6: HTTP+SSE MCP tool surface (8 tools, 3 hidden per S11).
-		// Mounted alongside the existing /mcp WS scaffold.
-		mcpReg := router.NewF6MCPRegistry()
+		// F6: HTTP MCP tool surface. The core run tools share the REST routes'
+		// stores, so a run started by either is visible to both.
+		mcpReg := router.NewF6MCPRegistry(router.RunTools{
+			Service: &router.RunService{
+				Runs: runStore, Queue: enq, Idem: idem, Ledger: ledger,
+				Knowledge: prov, Budget: cfg.TaskBudget,
+			},
+			Hub:    hub,
+			Cycles: budget.NewInMemoryCycleDetector(),
+		})
 		gatewayApp.MCPRegistry = mcpReg
 		if cfg.FactoryStore != nil {
 			router.RegisterFactoryMCPTools(mcpReg, cfg.FactoryStore, cfg.FactoryGit)

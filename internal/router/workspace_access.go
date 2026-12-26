@@ -16,9 +16,11 @@ const defaultWorkspaceID = "ws_default"
 // workspaceID: members of the workspace, and admins for every workspace.
 func canAccessWorkspace(c fiber.Ctx, workspaceID string) bool {
 	p, ok := auth.PrincipalFrom(c)
-	if !ok {
-		return false
-	}
+	return ok && principalCanAccess(p, workspaceID)
+}
+
+// principalCanAccess is canAccessWorkspace for a caller already verified.
+func principalCanAccess(p auth.Principal, workspaceID string) bool {
 	if workspaceID == "" {
 		workspaceID = defaultWorkspaceID
 	}
@@ -44,8 +46,13 @@ func canAccessRun(c fiber.Ctx, runs cluster.RunStore, runID string) bool {
 // share a workspace, but the task ID is chosen by the dispatching caller, so
 // one accessible run must not open the others.
 func canAccessRuns(c fiber.Ctx, recs []cluster.RunRecord) bool {
+	p, ok := auth.PrincipalFrom(c)
+	return len(recs) == 0 || (ok && principalCanAccessAll(p, recs))
+}
+
+func principalCanAccessAll(p auth.Principal, recs []cluster.RunRecord) bool {
 	for _, rec := range recs {
-		if !canAccessWorkspace(c, rec.WorkspaceID) {
+		if !principalCanAccess(p, rec.WorkspaceID) {
 			return false
 		}
 	}

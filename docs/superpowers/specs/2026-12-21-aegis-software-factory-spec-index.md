@@ -133,7 +133,7 @@ Quy tắc migration: filename `[0-9]{4}_*.sql`, up-only, mỗi file một transa
 
 ### 3.8. MCP tools (mở rộng registry, prefix `aegis_`)
 
-Hiện có (giữ nguyên): `aegis_dispatch`, `aegis_await`, `aegis_cancel`, `aegis_get_run`, `aegis_list_runs`, `aegis_approve`, `aegis_delegate`, `aegis_suspend`.
+Hiện có (giữ nguyên): `aegis_dispatch`, `aegis_await`, `aegis_cancel`, `aegis_get_run`, `aegis_list_runs`. (`aegis_approve`, `aegis_delegate`, `aegis_suspend` đã gỡ: chỉ con người làm, qua REST.)
 
 Thêm trong chương trình:
 

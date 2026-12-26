@@ -60,6 +60,10 @@ callable by the system):
 7. `aegis_delegate` — internal use only
 8. `aegis_suspend` — internal use only
 
+> **Superseded:** 6–8 are no longer registered. A hidden tool could still be
+> called by name over HTTP, and nothing in the gateway called them. Humans
+> make these decisions over REST.
+
 Enforcement: `tests/lint/mcp_schema_clean.sh` greps the rendered
 MCP schema (post-build artifact) for the three forbidden tool names
 and fails on any hit.
