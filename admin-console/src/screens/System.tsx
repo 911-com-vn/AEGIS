@@ -34,6 +34,9 @@ import { SetupGuidePanel } from '~/components/SetupGuidePanel';
 import { AgentUsagePanel } from '~/components/AgentUsagePanel';
 import { ServerVaultPanel } from '~/components/ServerVaultPanel';
 import { McpServersPanel } from '~/components/McpServersPanel';
+import { SkillsLibraryPanel } from '~/components/SkillsLibraryPanel';
+import { BranchClaimsPanel } from '~/components/BranchClaimsPanel';
+import { PluginConsentPanel } from '~/components/PluginConsentPanel';
 import { UiBlockCard } from '~/components/UiBlockCard';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { emitToast } from '~/components/ToastHost';
@@ -661,6 +664,9 @@ export default function System() {
       </section>
 
       <McpServersPanel />
+      <SkillsLibraryPanel />
+      <BranchClaimsPanel />
+      <PluginConsentPanel />
 
       <SettingsGroup title={t(locale, 'system.drain.title')}>
         <SettingsRow

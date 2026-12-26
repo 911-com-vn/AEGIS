@@ -192,6 +192,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     'nodes.action.activate': 'Activate',
     'nodes.action.offline': 'Mark offline',
     'nodes.action.view_runs': 'View runs',
+    'nodes.action.bump_fence': 'Bump fence',
     'nodes.action.close': 'Close',
     'nodes.dialog.offline.title': 'Mark node offline?',
     'nodes.dialog.offline.desc': 'Stops routing new work to this node until it sends a fresh heartbeat.',
@@ -261,6 +262,9 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     'system.pricing.title': 'Model Pricing Catalog',
     'system.journal.title': 'Auth Journal',
     'system.webhooks.title': 'Webhook Call History',
+    'system.skills.title': 'Skills Library',
+    'system.branches.title': 'Branch Claims',
+    'system.plugins.title': 'Plugin Consent',
   },
   vi: {
     'nav.approvals': 'Phê duyệt',
@@ -450,6 +454,7 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     'nodes.action.activate': 'Kích hoạt',
     'nodes.action.offline': 'Đánh dấu offline',
     'nodes.action.view_runs': 'Xem runs',
+    'nodes.action.bump_fence': 'Tăng fence token',
     'nodes.action.close': 'Đóng',
     'nodes.dialog.offline.title': 'Đánh dấu node offline?',
     'nodes.dialog.offline.desc': 'Ngừng giao việc mới cho node này cho tới khi nhận heartbeat mới.',
@@ -519,6 +524,9 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     'system.pricing.title': 'Bảng giá model',
     'system.journal.title': 'Nhật ký xác thực (Auth Journal)',
     'system.webhooks.title': 'Lịch sử gọi Webhook',
+    'system.skills.title': 'Thư viện Skills',
+    'system.branches.title': 'Khoá Branch (Claims)',
+    'system.plugins.title': 'Phê duyệt Plugin (Consent)',
   },
 };
 
