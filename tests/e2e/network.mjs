@@ -1,6 +1,6 @@
 import { connect as dial, createServer } from 'node:net';
 
-/** A node's network: a proxy to port on this machine that can be cut. */
+/** The network of a node or the gateway: a proxy to port on this machine that can be cut. */
 export async function startNetwork(port) {
   let up = true;
   const socks = new Set();

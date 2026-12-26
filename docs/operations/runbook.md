@@ -85,6 +85,8 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
   stage của factory, 5 phút với run dùng egress broker. Tìm dòng log
   `node did not take the run` và `failed before it started`.
 - Node khởi động trước NATS thì tự thử lại; tìm dòng log `cannot use NATS yet`.
+  Gateway cũng vậy; tìm `not connected, trying again`. Trong lúc đó run mới chờ
+  trong hàng đợi, và lệnh hủy được gửi khi có NATS.
 - Người khởi chạy một run được duyệt quyền mà chính run đó xin. Nhật ký audit
   ghi lại: tìm dòng `approval.*` có `principal_id` bằng `run_started_by`.
   Chạy migration `0035` trước khi khởi động gateway mới, vì thiếu cột này thì
