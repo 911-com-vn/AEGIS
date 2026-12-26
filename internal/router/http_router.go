@@ -287,6 +287,24 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 				if rec.PromptPreview != "" {
 					resp["prompt_preview"] = rec.PromptPreview
 				}
+				if rec.StartedBy != "" {
+					resp["started_by"] = rec.StartedBy
+				}
+				if rec.Engine != "" {
+					resp["engine"] = rec.Engine
+				}
+				if rec.Model != "" {
+					resp["model"] = rec.Model
+				}
+				if rec.NodeID != "" {
+					resp["node_id"] = rec.NodeID
+				}
+				if rec.CostUSD > 0 {
+					resp["cost_usd"] = rec.CostUSD
+				}
+				if rec.DurationMS > 0 {
+					resp["duration_ms"] = rec.DurationMS
+				}
 				ts := rec.CreatedAt
 				if ts.IsZero() {
 					ts = rec.UpdatedAt
@@ -519,7 +537,7 @@ func runSummaryMap(rec cluster.RunRecord) fiber.Map {
 	if ts.IsZero() {
 		ts = rec.CreatedAt
 	}
-	return fiber.Map{
+	m := fiber.Map{
 		"id":             rec.RunID,
 		"workspace_id":   rec.WorkspaceID,
 		"status":         runStatusToSPA(rec.Status),
@@ -528,6 +546,22 @@ func runSummaryMap(rec cluster.RunRecord) fiber.Map {
 		"started_by":     rec.StartedBy,
 		"created_at":     ts.UTC().Format(time.RFC3339Nano),
 	}
+	if rec.Engine != "" {
+		m["engine"] = rec.Engine
+	}
+	if rec.Model != "" {
+		m["model"] = rec.Model
+	}
+	if rec.NodeID != "" {
+		m["node_id"] = rec.NodeID
+	}
+	if rec.CostUSD > 0 {
+		m["cost_usd"] = rec.CostUSD
+	}
+	if rec.DurationMS > 0 {
+		m["duration_ms"] = rec.DurationMS
+	}
+	return m
 }
 
 func listRunSummaries(c fiber.Ctx, runs cluster.RunStore, approvalDeps *ApprovalDeps) ([]fiber.Map, error) {

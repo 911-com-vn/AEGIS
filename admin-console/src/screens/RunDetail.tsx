@@ -26,6 +26,14 @@ function formatStarted(iso?: string): string {
   return new Date(ms).toLocaleString();
 }
 
+function formatDuration(ms?: number): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return '—';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const totalSec = Math.round(ms / 1000);
+  if (totalSec < 60) return `${totalSec}s`;
+  return `${Math.floor(totalSec / 60)}m ${totalSec % 60}s`;
+}
+
 interface FailedInfo {
   error?: string;
   exitCode?: number | null;
@@ -182,12 +190,24 @@ export default function RunDetail() {
           </div>
           <div><span className="text-muted-foreground">Status:</span> {data.status}</div>
           <div><span className="text-muted-foreground">Lane:</span> {data.lane || '—'}</div>
+          {data.engine ? (
+            <div>
+              <span className="text-muted-foreground">Engine:</span> <code>{data.engine}</code>
+              {data.model ? <span className="text-muted-foreground"> · model <code>{data.model}</code></span> : null}
+            </div>
+          ) : null}
+          {data.node_id ? (
+            <div><span className="text-muted-foreground">Node:</span> <code>{data.node_id}</code></div>
+          ) : null}
           <div><span className="text-muted-foreground">Started:</span> {formatStarted(data.created_at)}</div>
+          {data.duration_ms ? (
+            <div><span className="text-muted-foreground">Duration:</span> {formatDuration(data.duration_ms)}</div>
+          ) : null}
           {data.started_by ? (
             <div><span className="text-muted-foreground">Started by:</span> {data.started_by}</div>
           ) : null}
-          {rollingCostUsd !== null ? (
-            <div><span className="text-muted-foreground">Cost:</span> {formatRollingPrice(rollingCostUsd)}</div>
+          {rollingCostUsd !== null || (data.cost_usd ?? 0) > 0 ? (
+            <div><span className="text-muted-foreground">Cost:</span> {formatRollingPrice(rollingCostUsd ?? data.cost_usd ?? 0)}</div>
           ) : null}
           {injectedMcp.length > 0 || injectedSkills.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5 pt-1">

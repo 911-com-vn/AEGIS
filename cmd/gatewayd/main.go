@@ -1578,6 +1578,16 @@ func main() {
 			}).WithCancelCheck(func(runID string) bool {
 				status, ok := runStore.Get(runID)
 				return ok && status == cluster.RunCancelled
+			}).WithNodeAssignedHook(func(runID, nodeID, engine, model string) {
+				if runStore == nil || runID == "" {
+					return
+				}
+				runStore.SetRecord(cluster.RunRecord{
+					RunID:  runID,
+					NodeID: nodeID,
+					Engine: engine,
+					Model:  model,
+				})
 			})
 			depts := queue.ParseDeptRoster(os.Getenv("AEGIS_FAIRSHARE_DEPTS"))
 			weights := queue.ParseDeptWeights(os.Getenv("AEGIS_FAIRSHARE_WEIGHTS"))

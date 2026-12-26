@@ -224,3 +224,21 @@ export const validateAttachments = (
     method: 'POST',
     body: JSON.stringify({ files }),
   });
+
+export interface InterventionRow {
+  workspace_id: string;
+  lane: string;
+  kind: string;
+  count: number;
+}
+
+export interface InterventionsResponse {
+  items: InterventionRow[];
+  total: number;
+  gathered_at: string;
+}
+
+export const getInterventions = (workspaceId?: string) => {
+  const qs = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : '';
+  return apiFetch<InterventionsResponse>(api(`/system/interventions${qs}`));
+};

@@ -52,6 +52,10 @@ type wireRunEvent struct {
 	Type       string    `json:"type"`
 	TaskID     string    `json:"task_id"`
 	CostUSD    float64   `json:"cost_usd"`
+	DurationMS int64     `json:"duration_ms"`
+	Engine     string    `json:"engine"`
+	Model      string    `json:"model"`
+	NodeID     string    `json:"node_id"`
 	// PromptTokens is what the agent's final report says about its input.
 	PromptTokens *struct {
 		Uncached   float64 `json:"uncached"`
@@ -492,12 +496,18 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	}
 	status := c.recordAndFoldStatus(ev.RunID, typ)
 	if c.runStore != nil && status != "" {
-		if status == cluster.RunCompleted || status == cluster.RunFailed {
-			// Read before the write below: a repeated terminal event must not
-			// count the same run twice.
-			if rec, ok := c.runStore.Record(ev.RunID); ok && rec.Lane != "" && !rec.CreatedAt.IsZero() && !cluster.Terminal(rec.Status) {
-				metrics.Default.ObserveLaneDuration(rec.Lane, time.Since(rec.CreatedAt))
-				metrics.Default.RunsFinished.WithLabelValues(strings.ToLower(status)).Inc()
+		durationMS := ev.DurationMS
+		if rec, ok := c.runStore.Record(ev.RunID); ok {
+			if status == cluster.RunCompleted || status == cluster.RunFailed {
+				// Read before the write below: a repeated terminal event must not
+				// count the same run twice.
+				if rec.Lane != "" && !rec.CreatedAt.IsZero() && !cluster.Terminal(rec.Status) {
+					metrics.Default.ObserveLaneDuration(rec.Lane, time.Since(rec.CreatedAt))
+					metrics.Default.RunsFinished.WithLabelValues(strings.ToLower(status)).Inc()
+				}
+			}
+			if cluster.Terminal(status) && durationMS <= 0 && !rec.CreatedAt.IsZero() && !cluster.Terminal(rec.Status) {
+				durationMS = time.Since(rec.CreatedAt).Milliseconds()
 			}
 		}
 		c.runStore.SetRecord(cluster.RunRecord{
@@ -505,6 +515,22 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 			TaskID:      ev.TaskID,
 			WorkspaceID: ev.WorkspaceID,
 			Status:      status,
+			Engine:      ev.Engine,
+			Model:       ev.Model,
+			NodeID:      ev.NodeID,
+			CostUSD:     ev.CostUSD,
+			DurationMS:  durationMS,
+		})
+	} else if c.runStore != nil && (ev.CostUSD > 0 || ev.DurationMS > 0 || ev.Engine != "" || ev.Model != "" || ev.NodeID != "") {
+		c.runStore.SetRecord(cluster.RunRecord{
+			RunID:       ev.RunID,
+			TaskID:      ev.TaskID,
+			WorkspaceID: ev.WorkspaceID,
+			Engine:      ev.Engine,
+			Model:       ev.Model,
+			NodeID:      ev.NodeID,
+			CostUSD:     ev.CostUSD,
+			DurationMS:  ev.DurationMS,
 		})
 	}
 	if cluster.Terminal(status) {

@@ -18,6 +18,7 @@ import {
   type SpendLimitPeriod,
   type SpendOverrideMode,
 } from '~/api/factories';
+import { ArtifactPreviewModal } from '~/components/ArtifactPreviewModal';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { DelayedLoadingStatus } from '~/components/DelayedLoadingStatus';
 import { EmptyState } from '~/components/EmptyState';
@@ -189,6 +190,7 @@ export function OperationsTab({ factory }: OperationsTabProps) {
 
   // --- Preview / Download / Revoke / Purge ---
   const [preview, setPreview] = useState<PreviewState | null>(null);
+  const [sandboxArtifact, setSandboxArtifact] = useState<Artifact | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<Artifact | null>(null);
 
   useEffect(() => {
@@ -620,14 +622,23 @@ export function OperationsTab({ factory }: OperationsTabProps) {
                             </a>
                           ) : (
                             isActive && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={previewMut.isPending}
-                                onClick={() => previewMut.mutate(art)}
-                              >
-                                Xem trước / Tải về
-                              </Button>
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => setSandboxArtifact(art)}
+                                >
+                                  Sandbox Preview
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={previewMut.isPending}
+                                  onClick={() => previewMut.mutate(art)}
+                                >
+                                  Xem trước / Tải về
+                                </Button>
+                              </>
                             )
                           )}
                           {isActive && (
@@ -890,6 +901,13 @@ export function OperationsTab({ factory }: OperationsTabProps) {
           )}
         </CardContent>
       </Card>
+
+      <ArtifactPreviewModal
+        open={sandboxArtifact !== null}
+        artifactId={sandboxArtifact?.id ?? null}
+        title={sandboxArtifact?.title}
+        onClose={() => setSandboxArtifact(null)}
+      />
 
       <ConfirmDialog
         open={purgeTarget !== null}

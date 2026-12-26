@@ -7,6 +7,8 @@ export interface StandaloneAutomation {
   trigger: {
     kind: string;
     interval_seconds?: number;
+    table_slug?: string;
+    ops?: string[];
   };
   template: {
     workspace_id: string;
@@ -28,7 +30,10 @@ export const createAutomation = (input: {
   prompt: string;
   engine?: string;
   lane?: string;
-  interval_seconds: number;
+  trigger_kind?: 'interval' | 'db_change';
+  interval_seconds?: number;
+  table_slug?: string;
+  ops?: string[];
 }) =>
   apiFetch<StandaloneAutomation>(api('/automations'), {
     method: 'POST',

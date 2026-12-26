@@ -63,9 +63,15 @@ type RunRecord struct {
 	PromptPreview string    `json:"prompt_preview,omitempty"`
 	// StartedBy is the verified principal that started the run. The first value
 	// recorded stays.
-	StartedBy     string    `json:"started_by,omitempty"`
-	CreatedAt     time.Time `json:"created_at,omitempty"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	StartedBy string `json:"started_by,omitempty"`
+	// Operational columns from migration 0041, surfaced by GET /api/v1/runs.
+	Engine     string    `json:"engine,omitempty"`
+	Model      string    `json:"model,omitempty"`
+	NodeID     string    `json:"node_id,omitempty"`
+	CostUSD    float64   `json:"cost_usd,omitempty"`
+	DurationMS int64     `json:"duration_ms,omitempty"`
+	CreatedAt  time.Time `json:"created_at,omitempty"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 // Run statuses. Terminal ones are the states a cancel must not move again.
@@ -137,6 +143,23 @@ func (s *RunStateStore) SetRecord(rec RunRecord) {
 	}
 	if prev.StartedBy != "" {
 		rec.StartedBy = prev.StartedBy
+	}
+	if rec.Engine == "" {
+		rec.Engine = prev.Engine
+	}
+	if rec.Model == "" {
+		rec.Model = prev.Model
+	}
+	if rec.NodeID == "" {
+		rec.NodeID = prev.NodeID
+	}
+	// Highest reported cost wins, matching RunAccountant (a mid-run note may
+	// carry cost_usd while the terminal event omits it).
+	if rec.CostUSD <= prev.CostUSD {
+		rec.CostUSD = prev.CostUSD
+	}
+	if rec.DurationMS <= 0 {
+		rec.DurationMS = prev.DurationMS
 	}
 	if rec.CreatedAt.IsZero() {
 		rec.CreatedAt = prev.CreatedAt

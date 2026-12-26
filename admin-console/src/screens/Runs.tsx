@@ -69,6 +69,21 @@ function StatusBadge({ status }: { status: RunStatus }) {
 const SAMPLE_PROMPT =
   'Inspect /app/workspaces: read cmd/gatewayd/main.go and internal/router/http_router.go. Respond in Vietnamese with: (1) main /api/v1 route groups, (2) how auth & audit middleware work, and (3) 3 concrete security/reliability improvements.';
 
+function formatRunCost(usd?: number): string {
+  if (typeof usd !== 'number' || !Number.isFinite(usd) || usd <= 0) return '—';
+  return usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(3)}`;
+}
+
+function formatRunDuration(ms?: number): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return '—';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const totalSec = Math.round(ms / 1000);
+  if (totalSec < 60) return `${totalSec}s`;
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${min}m ${sec}s`;
+}
+
 const READONLY_CAPABLE_ENGINES = new Set(['claude', 'codex']);
 const ENGINE_LABEL_ENGINES = new Set(['claude', 'codex', 'agy', 'opencode']);
 const STATUS_TABS = ['ALL', 'PENDING', 'QUEUED', 'RUNNING', 'DONE', 'ERROR', 'FAILED', 'CANCELLED', 'ORPHANED'];
@@ -367,7 +382,10 @@ export default function Runs() {
     return (
       r.id.toLowerCase().includes(q) ||
       r.workspace_id.toLowerCase().includes(q) ||
-      (r.prompt_preview ?? '').toLowerCase().includes(q)
+      (r.prompt_preview ?? '').toLowerCase().includes(q) ||
+      (r.engine ?? '').toLowerCase().includes(q) ||
+      (r.model ?? '').toLowerCase().includes(q) ||
+      (r.node_id ?? '').toLowerCase().includes(q)
     );
   });
   const wrapped = computeWrappedSummary(allItems);
@@ -752,6 +770,10 @@ export default function Runs() {
                   <th className="px-3 py-2">Workspace</th>
                   <th className="px-3 py-2">Status</th>
                   <th className="px-3 py-2">Lane</th>
+                  <th className="px-3 py-2">Engine / Model</th>
+                  <th className="px-3 py-2">Node</th>
+                  <th className="px-3 py-2 text-right">Cost</th>
+                  <th className="px-3 py-2 text-right">Duration</th>
                   <th className="px-3 py-2">Prompt</th>
                   <th className="px-3 py-2">Created</th>
                   <th className="px-3 py-2 text-right">Actions</th>
@@ -774,6 +796,33 @@ export default function Runs() {
                       <td className="px-3 py-2">{r.workspace_id}</td>
                       <td className="px-3 py-2"><StatusBadge status={r.status} /></td>
                       <td className="px-3 py-2"><Badge variant="outline">{r.lane}</Badge></td>
+                      <td className="px-3 py-2 text-xs whitespace-nowrap">
+                        {r.engine ? (
+                          <div>
+                            <div className="font-mono">{r.engine}</div>
+                            {r.model ? (
+                              <div className="text-[11px] text-muted-foreground">{r.model}</div>
+                            ) : null}
+                          </div>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">
+                        {r.node_id ? (
+                          <Link className="underline" to={`/admin/nodes`}>
+                            {r.node_id}
+                          </Link>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap">
+                        {formatRunCost(r.cost_usd)}
+                      </td>
+                      <td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap">
+                        {formatRunDuration(r.duration_ms)}
+                      </td>
                       <td className="px-3 py-2 truncate max-w-md">{r.prompt_preview}</td>
                       <td className="px-3 py-2 text-xs text-muted-foreground">
                         {new Date(r.created_at).toLocaleString()}

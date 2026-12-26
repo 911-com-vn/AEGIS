@@ -80,11 +80,12 @@ func (p *NatsDispatchPublisher) Close() {
 // DispatchHandler processes dispatch:run Asynq tasks: it picks the
 // least-loaded online node and publishes the dispatch to it over NATS.
 type DispatchHandler struct {
-	disp        *cluster.Dispatcher
-	publisher   DispatchPublisher
-	guard       PrincipalGuard
-	cancelled   func(runID string) bool
-	affinity    NodeAffinity
+	disp         *cluster.Dispatcher
+	publisher    DispatchPublisher
+	guard        PrincipalGuard
+	cancelled    func(runID string) bool
+	onNodePicked func(runID, nodeID, engine, model string)
+	affinity     NodeAffinity
 	unroutable  UnroutableFunc
 	hostLimits  *HostLimits
 	prioritySem *PrioritySemaphore
@@ -134,6 +135,13 @@ func (h *DispatchHandler) WithPrincipalGuard(guard PrincipalGuard) *DispatchHand
 // WithCancelCheck drops queued runs that were cancelled before they started.
 func (h *DispatchHandler) WithCancelCheck(cancelled func(runID string) bool) *DispatchHandler {
 	h.cancelled = cancelled
+	return h
+}
+
+// WithNodeAssignedHook is invoked right after a dispatch is published to a node,
+// so run_state records the selected node_id, engine, and model immediately.
+func (h *DispatchHandler) WithNodeAssignedHook(fn func(runID, nodeID, engine, model string)) *DispatchHandler {
+	h.onNodePicked = fn
 	return h
 }
 
@@ -226,6 +234,9 @@ func (h *DispatchHandler) ProcessTask(ctx context.Context, t *asynq.Task) error 
 	}
 	if err := h.publisher.PublishDispatch(ctx, nodeID, task); err != nil {
 		return fmt.Errorf("publish dispatch: %w", err)
+	}
+	if h.onNodePicked != nil {
+		h.onNodePicked(task.RunID, nodeID, task.Engine, task.Model)
 	}
 	if bind != nil {
 		bind()

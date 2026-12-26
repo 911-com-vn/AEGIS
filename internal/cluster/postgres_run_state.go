@@ -29,7 +29,12 @@ type PostgresRunStore struct {
 	last map[string]lastWritten
 }
 
-type lastWritten struct{ status, task, workspace string }
+type lastWritten struct {
+	status, task, workspace string
+	engine, model, nodeID   string
+	costUSD                 float64
+	durationMS              int64
+}
 
 // NewPostgresRunStore opens the pool and verifies it can reach the database, so
 // a misconfigured DSN fails at startup rather than at the first run event.
@@ -78,12 +83,29 @@ func (s *PostgresRunStore) SetRecord(rec RunRecord) {
 	if rec.Status == "" {
 		rec.Status = prev.status
 	}
+	if rec.Engine == "" {
+		rec.Engine = prev.engine
+	}
+	if rec.Model == "" {
+		rec.Model = prev.model
+	}
+	if rec.NodeID == "" {
+		rec.NodeID = prev.nodeID
+	}
+	if rec.CostUSD <= prev.costUSD {
+		rec.CostUSD = prev.costUSD
+	}
+	if rec.DurationMS <= 0 {
+		rec.DurationMS = prev.durationMS
+	}
 	if rec.Status == "" {
 		// Nothing to record: no status has ever been supplied for this run.
 		s.mu.Unlock()
 		return
 	}
-	if prev.status == rec.Status && prev.task == rec.TaskID && prev.workspace == rec.WorkspaceID {
+	if prev.status == rec.Status && prev.task == rec.TaskID && prev.workspace == rec.WorkspaceID &&
+		prev.engine == rec.Engine && prev.model == rec.Model && prev.nodeID == rec.NodeID &&
+		prev.costUSD == rec.CostUSD && prev.durationMS == rec.DurationMS {
 		s.mu.Unlock()
 		return
 	}
@@ -94,7 +116,16 @@ func (s *PostgresRunStore) SetRecord(rec RunRecord) {
 		return
 	}
 	s.mu.Lock()
-	s.last[rec.RunID] = lastWritten{status: rec.Status, task: rec.TaskID, workspace: rec.WorkspaceID}
+	s.last[rec.RunID] = lastWritten{
+		status:     rec.Status,
+		task:       rec.TaskID,
+		workspace:  rec.WorkspaceID,
+		engine:     rec.Engine,
+		model:      rec.Model,
+		nodeID:     rec.NodeID,
+		costUSD:    rec.CostUSD,
+		durationMS: rec.DurationMS,
+	}
 	s.mu.Unlock()
 }
 
@@ -104,8 +135,14 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 		createdAt = rec.CreatedAt
 	}
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO run_state (run_id, task_id, workspace_id, status, lane, prompt_preview, created_at, started_by)
-		VALUES ($1, NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), NULLIF($6, ''), COALESCE($7, now()), NULLIF($8, ''))
+		INSERT INTO run_state (
+			run_id, task_id, workspace_id, status, lane, prompt_preview, created_at, started_by,
+			engine, model, node_id, cost_usd, duration_ms
+		)
+		VALUES (
+			$1, NULLIF($2, ''), NULLIF($3, ''), $4, NULLIF($5, ''), NULLIF($6, ''), COALESCE($7, now()), NULLIF($8, ''),
+			NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12::double precision, 0), NULLIF($13::bigint, 0)
+		)
 		ON CONFLICT (run_id) DO UPDATE
 		   -- cancelled is final: late events from a stopping agent must not reopen it
 		   SET status = CASE WHEN run_state.status = 'CANCELLED' THEN run_state.status ELSE EXCLUDED.status END,
@@ -115,8 +152,14 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 		       prompt_preview = COALESCE(EXCLUDED.prompt_preview, run_state.prompt_preview),
 		       created_at = COALESCE(run_state.created_at, EXCLUDED.created_at, now()),
 		       started_by = COALESCE(run_state.started_by, EXCLUDED.started_by),
+		       engine = COALESCE(EXCLUDED.engine, run_state.engine),
+		       model = COALESCE(EXCLUDED.model, run_state.model),
+		       node_id = COALESCE(EXCLUDED.node_id, run_state.node_id),
+		       cost_usd = GREATEST(run_state.cost_usd, EXCLUDED.cost_usd),
+		       duration_ms = COALESCE(EXCLUDED.duration_ms, run_state.duration_ms),
 		       updated_at = now()`,
-		rec.RunID, rec.TaskID, rec.WorkspaceID, rec.Status, rec.Lane, rec.PromptPreview, createdAt, rec.StartedBy)
+		rec.RunID, rec.TaskID, rec.WorkspaceID, rec.Status, rec.Lane, rec.PromptPreview, createdAt, rec.StartedBy,
+		rec.Engine, rec.Model, rec.NodeID, rec.CostUSD, rec.DurationMS)
 	if err != nil {
 		return fmt.Errorf("upsert %s: %w", rec.RunID, err)
 	}
@@ -124,12 +167,19 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 }
 
 const runColumns = `run_id, COALESCE(task_id, ''), COALESCE(workspace_id, ''), status,
-		       COALESCE(lane, ''), COALESCE(prompt_preview, ''), COALESCE(started_by, ''), created_at, updated_at`
+		       COALESCE(lane, ''), COALESCE(prompt_preview, ''), COALESCE(started_by, ''),
+		       COALESCE(engine, ''), COALESCE(model, ''), COALESCE(node_id, ''),
+		       COALESCE(cost_usd, 0), COALESCE(duration_ms, 0), created_at, updated_at`
 
 // scanRun reads one row of runColumns.
 func scanRun(row interface{ Scan(...any) error }) (RunRecord, error) {
 	var rec RunRecord
-	err := row.Scan(&rec.RunID, &rec.TaskID, &rec.WorkspaceID, &rec.Status, &rec.Lane, &rec.PromptPreview, &rec.StartedBy, &rec.CreatedAt, &rec.UpdatedAt)
+	err := row.Scan(
+		&rec.RunID, &rec.TaskID, &rec.WorkspaceID, &rec.Status,
+		&rec.Lane, &rec.PromptPreview, &rec.StartedBy,
+		&rec.Engine, &rec.Model, &rec.NodeID,
+		&rec.CostUSD, &rec.DurationMS, &rec.CreatedAt, &rec.UpdatedAt,
+	)
 	return rec, err
 }
 
