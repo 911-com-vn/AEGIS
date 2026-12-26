@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   delegatePrincipalToken,
   listPrincipalTokens,
   revokePrincipalToken,
+  updatePrincipalRolesTags,
 } from '~/api/principals';
 import { getApprovalAutoPolicy, setApprovalAutoPolicy } from '~/api/approvals';
 import { listMCPAgentGrants, listMCPServers, setMCPAgentGrant } from '~/api/mcp';
@@ -41,6 +42,30 @@ export function PrincipalDetailDrawer({
   const [parentTokenId, setParentTokenId] = useState('');
   const [issuedToken, setIssuedToken] = useState<string | null>(null);
   const [revokeTokenId, setRevokeTokenId] = useState<string | null>(null);
+  const [rolesInput, setRolesInput] = useState((principal?.roles ?? []).join(', '));
+  const [tagsInput, setTagsInput] = useState((principal?.tags ?? []).join(', '));
+
+  useEffect(() => {
+    setRolesInput((principal?.roles ?? []).join(', '));
+    setTagsInput((principal?.tags ?? []).join(', '));
+  }, [principal?.id, principal?.roles, principal?.tags]);
+
+  const saveRolesTags = useMutation({
+    mutationFn: () => {
+      const roles = rolesInput.split(',').map((s) => s.trim()).filter(Boolean);
+      const tags = tagsInput.split(',').map((s) => s.trim()).filter(Boolean);
+      return updatePrincipalRolesTags(pid, roles, tags);
+    },
+    onSuccess: (updated) => {
+      setRolesInput((updated.roles ?? []).join(', '));
+      setTagsInput((updated.tags ?? []).join(', '));
+      emitToast(`Updated roles & tags for ${pid}`, 'success');
+      void qc.invalidateQueries({ queryKey: ['principals'] });
+    },
+    onError: (err: unknown) => {
+      emitToast(err instanceof Error ? err.message : String(err), 'error');
+    },
+  });
 
   const pid = principal?.id ?? '';
   const isAgent = principal?.kind === 'agent';
@@ -383,6 +408,42 @@ export function PrincipalDetailDrawer({
                 </div>
               ))
             )}
+          </div>
+        </section>
+
+        <section className="space-y-2 rounded-md border border-border p-3">
+          <h3 className="text-sm font-semibold">Roles &amp; Tags (F12)</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label className="text-[11px] text-muted-foreground">Roles (comma-separated)</label>
+              <Input
+                aria-label="Principal roles"
+                value={rolesInput}
+                onChange={(e) => setRolesInput(e.target.value)}
+                placeholder="data-engineer, ops"
+                className="h-8 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="text-[11px] text-muted-foreground">Tags (comma-separated)</label>
+              <Input
+                aria-label="Principal tags"
+                value={tagsInput}
+                onChange={(e) => setTagsInput(e.target.value)}
+                placeholder="etl, reporting"
+                className="h-8 text-xs font-mono"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={saveRolesTags.isPending}
+              onClick={() => saveRolesTags.mutate()}
+            >
+              {saveRolesTags.isPending ? 'Saving…' : 'Save roles & tags'}
+            </Button>
           </div>
         </section>
 

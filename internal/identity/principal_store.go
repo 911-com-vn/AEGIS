@@ -27,6 +27,8 @@ type PrincipalRecord struct {
 	DeptID          string     `json:"dept_id,omitempty"`
 	Workspaces      []string   `json:"workspaces"`
 	Flags           []string   `json:"flags"`
+	Roles           []string   `json:"roles"`
+	Tags            []string   `json:"tags"`
 	Suspended       bool       `json:"suspended"`
 	SuspendedReason string     `json:"suspended_reason,omitempty"`
 	SuspendedBy     string     `json:"suspended_by,omitempty"`
@@ -43,6 +45,14 @@ func clonePrincipal(r PrincipalRecord) PrincipalRecord {
 	r.Flags = append([]string{}, r.Flags...)
 	if r.Flags == nil {
 		r.Flags = []string{}
+	}
+	r.Roles = append([]string{}, r.Roles...)
+	if r.Roles == nil {
+		r.Roles = []string{}
+	}
+	r.Tags = append([]string{}, r.Tags...)
+	if r.Tags == nil {
+		r.Tags = []string{}
 	}
 	if r.SuspendedAt != nil {
 		t := *r.SuspendedAt
@@ -231,6 +241,67 @@ func (s *MemoryPrincipalStore) RevokeFlag(_ context.Context, id, flag string) (P
 	}
 	rec.Flags = next
 	rec.UpdatedAt = time.Now().UTC()
+	s.items[id] = clonePrincipal(rec)
+	return clonePrincipal(rec), nil
+}
+
+// MaxRolesOrTags bounds how many roles or tags may be assigned to a principal.
+const MaxRolesOrTags = 32
+
+var reRoleTag = regexp.MustCompile(`^[a-z0-9][a-z0-9._:-]{0,63}$`)
+
+// SanitizeRolesOrTags trims, lowercases, validates, deduplicates and bounds roles/tags.
+func SanitizeRolesOrTags(in []string) ([]string, error) {
+	if len(in) == 0 {
+		return []string{}, nil
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, raw := range in {
+		tok := strings.ToLower(strings.TrimSpace(raw))
+		if tok == "" {
+			continue
+		}
+		if !reRoleTag.MatchString(tok) {
+			return nil, errors.New("identity: invalid role/tag token (must match ^[a-z0-9][a-z0-9._:-]{0,63}$)")
+		}
+		if _, dup := seen[tok]; dup {
+			continue
+		}
+		seen[tok] = struct{}{}
+		out = append(out, tok)
+		if len(out) > MaxRolesOrTags {
+			return nil, errors.New("identity: too many roles or tags (max 32)")
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// RolesTagsSetter is implemented by PrincipalStore backends that support F12 roles/tags persistence.
+type RolesTagsSetter interface {
+	SetRolesTags(ctx context.Context, id string, roles, tags []string) (PrincipalRecord, error)
+}
+
+func (s *MemoryPrincipalStore) SetRolesTags(_ context.Context, id string, roles, tags []string) (PrincipalRecord, error) {
+	cleanRoles, err := SanitizeRolesOrTags(roles)
+	if err != nil {
+		return PrincipalRecord{}, err
+	}
+	cleanTags, err := SanitizeRolesOrTags(tags)
+	if err != nil {
+		return PrincipalRecord{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().UTC()
+	rec, ok := s.items[id]
+	if !ok {
+		return PrincipalRecord{}, ErrPrincipalNotFound
+	}
+	rec.Roles = cleanRoles
+	rec.Tags = cleanTags
+	rec.UpdatedAt = now
 	s.items[id] = clonePrincipal(rec)
 	return clonePrincipal(rec), nil
 }
