@@ -125,7 +125,7 @@ describe('Option 3 + Option 2 UI wiring', () => {
   });
 
   it('OperationsTab mounts ArtifactPreviewModal when clicking Sandbox Preview', async () => {
-    vi.mocked(factoriesApi.listWorkItems).mockResolvedValue({ items: [], total: 0 });
+    vi.mocked(factoriesApi.listWorkItems).mockResolvedValue({ items: [] });
     vi.mocked(factoriesApi.listFactoryArtifacts).mockResolvedValue({
       items: [
         {
