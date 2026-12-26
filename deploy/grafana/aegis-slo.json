@@ -153,6 +153,19 @@
         { "expr": "aegis_symbolic_compression_ratio", "legendFormat": "symbolic compression" }
       ],
       "description": "active_ratio verifies standby tiering is effective (F9). Source: §22.1 metrics #17-18."
+    },
+    {
+      "title": "Intervention rate by lane (F12)",
+      "type": "timeseries",
+      "datasource": "Prometheus",
+      "gridPos": { "h": 8, "w": 16, "x": 8, "y": 24 },
+      "targets": [
+        {
+          "expr": "sum(rate(aegis_interventions_total[1h])) by (lane)",
+          "legendFormat": "{{lane}}"
+        }
+      ],
+      "description": "F12 D4: human interventions (approve/deny/cancel/steer) per lane."
     }
   ]
 }

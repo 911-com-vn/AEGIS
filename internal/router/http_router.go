@@ -161,7 +161,12 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		offsetRaw := strings.TrimSpace(c.Query("offset"))
 		cursorRaw := strings.TrimSpace(c.Query("cursor"))
 		if limitRaw == "" && offsetRaw == "" && cursorRaw == "" {
-			return c.JSON(fiber.Map{"items": listRunSummaries(c, runs, approvalDeps)})
+			items, err := listRunSummaries(c, runs, approvalDeps)
+			if err != nil {
+				log.Printf("router: GET /api/v1/runs failed: %v", err)
+				return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "run_store_unavailable", "detail": err.Error()})
+			}
+			return c.JSON(fiber.Map{"items": items})
 		}
 		store := runs
 		if approvalDeps != nil && approvalDeps.RunStore != nil {
@@ -169,7 +174,12 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		}
 		var all []cluster.RunRecord
 		if store != nil {
-			all, _ = store.ListAll()
+			var err error
+			all, err = store.ListAll()
+			if err != nil {
+				log.Printf("router: GET /api/v1/runs (paged) failed: %v", err)
+				return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "run_store_unavailable", "detail": err.Error()})
+			}
 			all = accessibleRuns(c, all)
 		}
 		offset := 0
@@ -211,7 +221,12 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		}
 		var all []cluster.RunRecord
 		if store != nil {
-			all, _ = store.ListAll()
+			var err error
+			all, err = store.ListAll()
+			if err != nil {
+				log.Printf("router: GET /api/v1/runs/search failed: %v", err)
+				return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "run_store_unavailable", "detail": err.Error()})
+			}
 			all = accessibleRuns(c, all)
 		}
 		docs := make([]knowledge.SessionDoc, 0, len(all))
@@ -481,7 +496,12 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 	// or SSO gateway per the existing F4 design D3.
 	apiV1 := app.Group("/admin/api", auth.RequireBearerHandler(idp), authz.RequireAdminFlag)
 	apiV1.Get("/runs", func(c fiber.Ctx) error {
-		return c.JSON(fiber.Map{"items": listRunSummaries(c, runs, approvalDeps)})
+		items, err := listRunSummaries(c, runs, approvalDeps)
+		if err != nil {
+			log.Printf("router: GET /admin/api/runs failed: %v", err)
+			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "run_store_unavailable", "detail": err.Error()})
+		}
+		return c.JSON(fiber.Map{"items": items})
 	})
 	apiV1.Get("/principals", func(c fiber.Ctx) error { return c.JSON(fiber.Map{"items": []any{}}) })
 	apiV1.Post("/principals/:id/suspend", func(c fiber.Ctx) error { return c.Status(fiber.StatusNoContent).SendString("") })
@@ -510,21 +530,23 @@ func runSummaryMap(rec cluster.RunRecord) fiber.Map {
 	}
 }
 
-func listRunSummaries(c fiber.Ctx, runs cluster.RunStore, approvalDeps *ApprovalDeps) []fiber.Map {
+func listRunSummaries(c fiber.Ctx, runs cluster.RunStore, approvalDeps *ApprovalDeps) ([]fiber.Map, error) {
 	items := []fiber.Map{}
 	store := runs
 	if approvalDeps != nil && approvalDeps.RunStore != nil {
 		store = approvalDeps.RunStore
 	}
 	if store == nil {
-		return items
+		return items, nil
 	}
-	if recs, err := store.ListAll(); err == nil {
-		for _, rec := range accessibleRuns(c, recs) {
-			items = append(items, runSummaryMap(rec))
-		}
+	recs, err := store.ListAll()
+	if err != nil {
+		return nil, err
 	}
-	return items
+	for _, rec := range accessibleRuns(c, recs) {
+		items = append(items, runSummaryMap(rec))
+	}
+	return items, nil
 }
 
 func mapAuditOutcome(raw string) string {

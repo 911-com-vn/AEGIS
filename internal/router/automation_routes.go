@@ -48,10 +48,13 @@ func RegisterAutomationRoutes(g fiber.Router, ledger audit.Ledger, store automat
 		// F19-F2: workspace_id and principal_id are strictly derived from the
 		// verified bearer principal; any caller-supplied body values are ignored.
 		var req struct {
-			Prompt          string `json:"prompt"`
-			Engine          string `json:"engine,omitempty"`
-			Lane            string `json:"lane,omitempty"`
-			IntervalSeconds int    `json:"interval_seconds"`
+			Prompt          string   `json:"prompt"`
+			Engine          string   `json:"engine,omitempty"`
+			Lane            string   `json:"lane,omitempty"`
+			TriggerKind     string   `json:"trigger_kind,omitempty"`
+			IntervalSeconds int      `json:"interval_seconds"`
+			TableSlug       string   `json:"table_slug,omitempty"`
+			Ops             []string `json:"ops,omitempty"`
 		}
 		if err := json.Unmarshal(c.Body(), &req); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad json"})
@@ -59,8 +62,28 @@ func RegisterAutomationRoutes(g fiber.Router, ledger audit.Ledger, store automat
 		if req.Prompt == "" {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "prompt required"})
 		}
-		if req.IntervalSeconds <= 0 {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "interval_seconds must be positive (v1 trigger)"})
+		kind := automation.TriggerInterval
+		if req.TriggerKind != "" {
+			kind = automation.TriggerKind(req.TriggerKind)
+		}
+		var trig automation.Trigger
+		switch kind {
+		case automation.TriggerInterval:
+			if req.IntervalSeconds <= 0 {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "interval_seconds must be positive (v1 trigger)"})
+			}
+			trig = automation.Trigger{Kind: automation.TriggerInterval, IntervalSeconds: req.IntervalSeconds}
+		case automation.TriggerDBChange:
+			if req.TableSlug == "" {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "table_slug required for db_change trigger"})
+			}
+			ops := req.Ops
+			if len(ops) == 0 {
+				ops = []string{"insert", "update"}
+			}
+			trig = automation.Trigger{Kind: automation.TriggerDBChange, TableSlug: req.TableSlug, Ops: ops}
+		default:
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "unsupported trigger_kind"})
 		}
 		ws := p.Workspaces[0]
 		c.Locals("audit.workspace_id", ws)
@@ -69,7 +92,7 @@ func RegisterAutomationRoutes(g fiber.Router, ledger audit.Ledger, store automat
 			ID:          randAutomationID(now),
 			WorkspaceID: ws,
 			Enabled:     true,
-			Trigger:     automation.Trigger{Kind: automation.TriggerInterval, IntervalSeconds: req.IntervalSeconds},
+			Trigger:     trig,
 			Template:    automation.TaskTemplate{WorkspaceID: ws, PrincipalID: p.ID, Prompt: req.Prompt, Lane: req.Lane, Engine: req.Engine},
 			CreatedAt:   now,
 		}

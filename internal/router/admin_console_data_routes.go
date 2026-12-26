@@ -309,6 +309,34 @@ func registerAdminConsoleDataRoutes(api fiber.Router, ledger audit.Ledger) {
 		return c.Status(fiber.StatusCreated).JSON(rec)
 	})
 
+	api.Put("/principals/:id/roles-tags", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		ensureCaller(c)
+		actor, _ := auth.PrincipalFrom(c)
+		id := strings.TrimSpace(c.Params("id"))
+		var body struct {
+			Roles []string `json:"roles"`
+			Tags  []string `json:"tags"`
+		}
+		if err := c.Bind().Body(&body); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid json"})
+		}
+		setter, ok := getAdminPrincipalStore().(identity.RolesTagsSetter)
+		if !ok {
+			return c.Status(fiber.StatusNotImplemented).JSON(fiber.Map{"error": "roles/tags storage unavailable"})
+		}
+		rec, err := setter.SetRolesTags(c.Context(), id, body.Roles, body.Tags)
+		if errors.Is(err, identity.ErrPrincipalNotFound) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "principal not found"})
+		}
+		if err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error(), "code": "principal.invalid_roles_tags"})
+		}
+		appendPrincipalAudit(c.Context(), ledger, actor.ID, "principal.roles_tags.update", "")
+		return c.JSON(rec)
+	})
+
+	registerInterventionsRoute(api)
+
 	api.Post("/principals/:id/suspend", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		ensureCaller(c)
 		actor, _ := auth.PrincipalFrom(c)
