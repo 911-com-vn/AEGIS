@@ -164,6 +164,7 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 					Labels         []string            `json:"labels,omitempty"`
 					Models         []cluster.NodeModel `json:"models,omitempty"`
 					DefaultModel   string              `json:"default_model,omitempty"`
+				Confirms       bool                `json:"confirms_dispatch,omitempty"`
 					MachineMetrics *NodeMetricRecord   `json:"machine_metrics,omitempty"`
 				}
 				if err := json.Unmarshal(data, &msg); err != nil {
@@ -184,10 +185,9 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 					tunnelConnsMu.Lock()
 					tunnelConns[conn] = nodeID
 					tunnelConnsMu.Unlock()
-					reg.Register(nodeID, time.Now())
 					// F17 §8.1 / W13: runner labels (incl. isolation:*) are
 					// sanitized by the registry before PickNodeFor sees them.
-					reg.SetLabels(nodeID, msg.Labels)
+					reg.RegisterNode(nodeID, time.Now(), msg.Labels, msg.Confirms)
 					if len(msg.Models) > 0 || msg.DefaultModel != "" {
 						reg.SetModels(nodeID, msg.Models, msg.DefaultModel)
 					}

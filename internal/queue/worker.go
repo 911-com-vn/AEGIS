@@ -8,6 +8,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/hibiken/asynq"
@@ -31,26 +32,49 @@ type DispatchPublisher interface {
 
 // NatsDispatchPublisher publishes dispatch messages over NATS.
 type NatsDispatchPublisher struct {
-	nc *nats.Conn
+	nc       *nats.Conn
+	confirms *confirmations
+	// Confirms reports whether a node asks for its runs (confirm.go). Older
+	// nodes do not; their dispatches are sent without waiting, as is every one
+	// while this is nil.
+	Confirms func(nodeID string) bool
 }
 
 // NewNatsDispatchPublisher connects to NATS and returns a publisher.
 func NewNatsDispatchPublisher(url string) (*NatsDispatchPublisher, error) {
-	nc, err := nats.Connect(url)
+	nc, err := nats.Connect(url, nats.MaxReconnects(-1))
 	if err != nil {
 		return nil, fmt.Errorf("nats connect: %w", err)
 	}
-	return &NatsDispatchPublisher{nc: nc}, nil
+	confirms, err := newConfirmations(nc)
+	if err != nil {
+		nc.Close()
+		return nil, fmt.Errorf("nats subscribe: %w", err)
+	}
+	return &NatsDispatchPublisher{nc: nc, confirms: confirms}, nil
 }
 
-// PublishDispatch publishes the dispatch task to the node's subject.
-func (p *NatsDispatchPublisher) PublishDispatch(_ context.Context, nodeID string, t DispatchTask) error {
+// PublishDispatch publishes the dispatch task to the node's subject and waits
+// until the node takes it. ErrNodeUnreachable means that it did not.
+func (p *NatsDispatchPublisher) PublishDispatch(ctx context.Context, nodeID string, t DispatchTask) error {
 	subject := fmt.Sprintf("aegis.v1.%s.run.%s.%s.dispatch", t.WorkspaceID, nodeID, t.RunID)
 	payload, err := json.Marshal(t)
 	if err != nil {
 		return fmt.Errorf("marshal dispatch: %w", err)
 	}
-	return p.nc.Publish(subject, payload)
+	if !p.nc.IsConnected() {
+		// Publishing would only fill the client's buffer with stale copies.
+		return fmt.Errorf("%w: the gateway is not connected to NATS", ErrNodeUnreachable)
+	}
+	if p.Confirms == nil || !p.Confirms(nodeID) {
+		return p.nc.Publish(subject, payload)
+	}
+	reply, conf := p.confirms.expect()
+	if err := p.nc.PublishRequest(subject, reply, payload); err != nil {
+		p.confirms.decide(conf, err)
+		return err
+	}
+	return p.confirms.await(ctx, conf)
 }
 
 // PublishRaw publishes bytes on an arbitrary subject (standby flags).
@@ -92,6 +116,10 @@ type DispatchHandler struct {
 	turnSlots   *TurnSlots
 	slotMu      sync.Mutex
 	activeLanes map[string]int
+	silentMu    sync.Mutex
+	silent      map[string]time.Time // nodes that did not take a run, and when
+	giveUp      GiveUpFunc
+	started     time.Time
 }
 
 // NewDispatchHandler constructs the handler.
@@ -102,6 +130,8 @@ func NewDispatchHandler(disp *cluster.Dispatcher, publisher DispatchPublisher) *
 		hostLimits:  NewHostLimits(64, 32),
 		prioritySem: NewPrioritySemaphore(32),
 		activeLanes: map[string]int{},
+		silent:      map[string]time.Time{},
+		started:     time.Now(),
 	}
 	h.turnSlots = &TurnSlots{
 		Limit: 32,
@@ -169,14 +199,105 @@ func runnerLabelsFor(task DispatchTask) ([]string, error) {
 	return labels, nil
 }
 
+const (
+	// silentFor is how long a node that did not take a run is only a last resort.
+	silentFor = time.Minute
+	// probeEvery limits how often such a node is asked. Each question can hold a
+	// queue worker for confirmWait, which runs for other nodes need too.
+	probeEvery = 10 * time.Second
+)
+
+// mayAsk reports whether nodeID can be sent a run now. For a silent node only
+// one caller per probeEvery is told yes.
+func (h *DispatchHandler) mayAsk(nodeID string) bool {
+	h.silentMu.Lock()
+	defer h.silentMu.Unlock()
+	at, ok := h.silent[nodeID]
+	if ok && time.Since(at) < probeEvery {
+		return false
+	}
+	if ok {
+		h.silent[nodeID] = time.Now()
+	}
+	return true
+}
+
+func (h *DispatchHandler) answered(nodeID string, err error) {
+	h.silentMu.Lock()
+	defer h.silentMu.Unlock()
+	if errors.Is(err, ErrNodeUnreachable) {
+		h.silent[nodeID] = time.Now()
+	} else {
+		delete(h.silent, nodeID)
+	}
+}
+
+// place sends the run to a node that takes it, trying each candidate once.
+func (h *DispatchHandler) place(ctx context.Context, task DispatchTask, labels []string) (string, func(), error) {
+	tried := map[string]bool{}
+	var lastErr error
+	for {
+		nodeID, bind, err := h.pickNode(ctx, task, labels, tried)
+		if lastErr != nil && (err != nil || tried[nodeID]) {
+			return "", nil, lastErr
+		}
+		if err != nil {
+			return "", nil, fmt.Errorf("pick node: %w", err)
+		}
+		if h.mayAsk(nodeID) {
+			err = h.publisher.PublishDispatch(ctx, nodeID, task)
+			h.answered(nodeID, err)
+			if err == nil {
+				return nodeID, bind, nil
+			}
+			log.Printf("queue: run %s: publish dispatch to %s: %v", task.RunID, nodeID, err)
+		} else {
+			err = fmt.Errorf("%w: it did not answer a moment ago", ErrNodeUnreachable)
+		}
+		lastErr = fmt.Errorf("publish dispatch to %s: %w", nodeID, err)
+		if !errors.Is(err, ErrNodeUnreachable) || ctx.Err() != nil {
+			return "", nil, lastErr
+		}
+		tried[nodeID] = true
+	}
+}
+
+// pickFree picks a node that was not tried, preferably not a silent one.
+func (h *DispatchHandler) pickFree(ctx context.Context, task DispatchTask, labels []string, tried map[string]bool) (string, error) {
+	h.silentMu.Lock()
+	avoid := map[string]bool{}
+	for id, at := range h.silent {
+		if time.Since(at) < silentFor {
+			avoid[id] = true
+		}
+	}
+	h.silentMu.Unlock()
+	if len(avoid) > 0 {
+		for id := range tried {
+			avoid[id] = true
+		}
+		if id, err := h.disp.PickNodeExcept(ctx, labels, task.Engine, avoid); err == nil {
+			return id, nil
+		}
+	}
+	return h.disp.PickNodeExcept(ctx, labels, task.Engine, tried)
+}
+
 // ProcessTask implements asynq.Handler. A nil/empty node (no online
 // nodes) or no node matching RunnerLabels/Isolation returns an error so Asynq
-// retries the task (MaxRetry(3)); it never dispatches to an unmatched node.
+// retries the task (see settle); it never dispatches to an unmatched node.
 func (h *DispatchHandler) ProcessTask(ctx context.Context, t *asynq.Task) error {
 	var task DispatchTask
 	if err := json.Unmarshal(t.Payload(), &task); err != nil {
-		return fmt.Errorf("unmarshal dispatch task: %w", err)
+		return fmt.Errorf("unmarshal dispatch task: %w: %w", err, asynq.SkipRetry)
 	}
+	if err := h.dispatch(ctx, task); err != nil {
+		return h.settle(ctx, task, err)
+	}
+	return nil
+}
+
+func (h *DispatchHandler) dispatch(ctx context.Context, task DispatchTask) error {
 	if h.cancelled != nil && h.cancelled(task.RunID) {
 		log.Printf("queue: run %s was cancelled while queued; not dispatching", task.RunID)
 		return nil
@@ -203,13 +324,13 @@ func (h *DispatchHandler) ProcessTask(ctx context.Context, t *asynq.Task) error 
 	}
 	if h.hostLimits != nil {
 		if !h.hostLimits.TryAcquireTurn() {
-			return fmt.Errorf("host turn limit reached")
+			return fmt.Errorf("%w: host turn limit reached", errWaiting)
 		}
 		defer h.hostLimits.ReleaseTurn()
 	}
 	if h.turnSlots != nil && task.Lane != "" && !isHuman {
 		if !h.turnSlots.MayStart(task.Lane) {
-			return fmt.Errorf("turn slot busy for lane %s", task.Lane)
+			return fmt.Errorf("%w: turn slot busy for lane %s", errWaiting, task.Lane)
 		}
 	}
 	if h.activeLanes != nil && task.Lane != "" {
@@ -228,12 +349,9 @@ func (h *DispatchHandler) ProcessTask(ctx context.Context, t *asynq.Task) error 
 	if err != nil {
 		return fmt.Errorf("pick node: %w", err)
 	}
-	nodeID, bind, err := h.pickNode(ctx, task, labels)
+	nodeID, bind, err := h.place(ctx, task, labels)
 	if err != nil {
-		return fmt.Errorf("pick node: %w", err)
-	}
-	if err := h.publisher.PublishDispatch(ctx, nodeID, task); err != nil {
-		return fmt.Errorf("publish dispatch: %w", err)
+		return err
 	}
 	if h.onNodePicked != nil {
 		h.onNodePicked(task.RunID, nodeID, task.Engine, task.Model)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/hibiken/asynq"
 )
@@ -64,6 +65,8 @@ type DispatchTask struct {
 	RunnerLabels  []string `json:"runner_labels,omitempty"`
 	// WorkerInvocationID links the dispatch to worker_invocations (F17).
 	WorkerInvocationID string `json:"worker_invocation_id,omitempty"`
+	// EnqueuedAt is set by Enqueue; waiting for a node is limited from here.
+	EnqueuedAt time.Time `json:"enqueued_at,omitzero"`
 }
 
 // Enqueuer is the dispatch enqueue surface. *Scheduler implements it.
@@ -153,6 +156,9 @@ func (s *Scheduler) Enqueue(_ context.Context, t DispatchTask) (string, error) {
 	if t.RunID == "" {
 		return "", errors.New("RunID required")
 	}
+	if t.EnqueuedAt.IsZero() {
+		t.EnqueuedAt = time.Now().UTC()
+	}
 	payload, err := json.Marshal(t)
 	if err != nil {
 		return "", fmt.Errorf("marshal: %w", err)
@@ -160,7 +166,9 @@ func (s *Scheduler) Enqueue(_ context.Context, t DispatchTask) (string, error) {
 	job := asynq.NewTask(TypeName, payload,
 		asynq.Queue(LaneDeptQueue(t.Lane, t.DeptID)),
 		asynq.TaskID(t.RunID),
-		asynq.MaxRetry(3),
+		// One more than settle allows: asynq drops a task that has used up its
+		// retries even when it is only waiting for a node.
+		asynq.MaxRetry(maxFailures+1),
 	)
 	info, err := s.client.Enqueue(job)
 	if err != nil {

@@ -22,6 +22,7 @@ import minimist from 'minimist';
 import { createTunnel, takeNodeToken, tunnelTLSFromEnv } from './tunnel.mjs';
 import { connectNatsWithRetry } from './nats_client.mjs';
 import { createEventOutbox } from './event_outbox.mjs';
+import { claimDispatch, refuseDispatch } from './dispatch_claim.mjs';
 import { createEventBuffer } from './event_buffer.mjs';
 import { runCodingAgent } from './executors/coding_agent.mjs';
 import { runDeepSeek } from './executors/deepseek.mjs';
@@ -563,7 +564,7 @@ const initPromise = (async () => {
         const outcome = runCancels.cancel(runId);
         if (outcome === 'stopping') console.log(`aegis-node: cancelling run ${runId}`);
       },
-      onMessage: async (subject, payload) => {
+      onMessage: async (subject, payload, { nc, reply }) => {
         // Subject MUST be aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch
         // (F1 D1 schema: aegis.v1.<ws>.<domain>.<node_id>.<run_id>.<type>).
         const match = /^aegis\.v1\.[a-z0-9_-]+\.run\.([a-zA-Z0-9_-]+)\.[a-zA-Z0-9_-]+\.dispatch$/.exec(subject);
@@ -571,14 +572,20 @@ const initPromise = (async () => {
         if (match[1] !== argv['node-id']) return;
         if (!lifecycle.canAccept()) {
           console.warn('aegis-node: dropping dispatch (draining/stopped) subject=' + subject);
+          refuseDispatch({ nc, reply, reason: 'draining' });
           return;
         }
         if (!shouldSpawn(active)) {
           console.warn('aegis-node: dropping dispatch (standby) subject=' + subject);
+          refuseDispatch({ nc, reply, reason: 'standby' });
           return;
         }
         const d = JSON.parse(payload.toString());
         const { workspace_id, run_id } = d;
+        if (reply && !(await claimDispatch({ nc, reply }))) {
+          console.warn(`aegis-node: not starting run ${run_id}: the gateway stopped waiting for this node`);
+          return;
+        }
         const runCancel = runCancels.begin(run_id);
         if (d.context?.policy_flags && typeof d.context.policy_flags === 'object') {
           livePolicyFlags = mergeLivePolicyFlags(livePolicyFlags, d.context.policy_flags);

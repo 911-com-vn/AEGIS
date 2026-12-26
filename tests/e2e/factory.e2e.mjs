@@ -19,6 +19,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startNetwork } from './network.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const work = mkdtempSync(join(tmpdir(), 'aegis-e2e-'));
@@ -88,6 +89,7 @@ const comments = [];
 let github;
 let dbURL;
 let judge;
+let nodeNetwork;
 
 before(async () => {
   const admin = process.env.E2E_PG_ADMIN_DSN;
@@ -113,6 +115,7 @@ before(async () => {
   writeFileSync(join(work, 'nats.conf'), conf);
   start('nats', process.env.E2E_NATS_SERVER || 'nats-server', ['-c', join(work, 'nats.conf')], { NATS_PASSWORD: 'e2e-password' });
   const natsURL = `tls://aegis:e2e-password@localhost:${natsPort}`;
+  nodeNetwork = await startNetwork(natsPort);
 
   const bin = join(work, 'bin');
   mkdirSync(bin);
@@ -205,7 +208,7 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
     `--workspace-mount=${join(work, 'workspace')}:/app/workspaces`], {
     PATH: `${bin}:${process.env.PATH}`,
     HOME: join(work, 'home'),
-    AEGIS_NATS_URL: natsURL,
+    AEGIS_NATS_URL: natsURL.replace(`:${natsPort}`, `:${nodeNetwork.port}`),
     AEGIS_NODE_TOKEN: 'e2e-node-token',
     NODE_EXTRA_CA_CERTS: join(tls, 'ca.pem'),
     AEGIS_AGENT_SESSIONS: join(work, 'sessions'),
@@ -221,6 +224,7 @@ after(() => {
   judge?.close();
   github?.close();
   external?.close();
+  nodeNetwork?.close();
   for (const c of children.reverse()) {
     try { process.kill(-c.pid, 'SIGKILL'); } catch { /* already gone */ }
   }
@@ -742,4 +746,19 @@ test('a chat-only engine is never given the stage that changes code', { timeout:
   const { item } = await runWorkItem('', { factory });
   assert.equal(item.state, 'blocked');
   assert.equal((await api('GET', '/api/v1/runs')).items.length, runsBefore);
+});
+
+test('a run given to a node that lost NATS starts once the node is back', { timeout: 150_000 }, async () => {
+  let runID;
+  const run = async () => (await api('GET', '/api/v1/runs')).items.find((r) => (r.run_id ?? r.id) === runID);
+  nodeNetwork.cut();
+  ({ run_id: runID } = await api('POST', '/api/v1/runs', { workspace_id: 'ws_default', engine: 'claude', prompt: 'Write the plan.' }));
+  assert.ok(runID);
+  // The tunnel is up, so the node still counts as online.
+  await waitFor('the gateway to notice', () => readFileSync(join(work, 'gateway.log'), 'utf8').includes(`run ${runID}: publish dispatch to node_e2e`), 20_000);
+  assert.equal((await run()).status, 'QUEUED');
+  nodeNetwork.restore();
+  await waitFor('the run to complete', async () => (await run()).status === 'DONE', 60_000);
+  const starts = readFileSync(join(work, 'node.log'), 'utf8').split('\n').filter((l) => l.includes(`run ${runID} completed`));
+  assert.equal(starts.length, 1);
 });
