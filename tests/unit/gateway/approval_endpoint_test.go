@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aegis/aegis/internal/audit"
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/router"
 	"github.com/gofiber/fiber/v3"
@@ -66,6 +67,19 @@ func (s *inMemoryApprovalStore) Update(_ context.Context, a capability.Approval)
 	return nil
 }
 
+var approvalTestIDP = auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
+
+func approvalTestToken(t *testing.T) string {
+	t.Helper()
+	tok, err := approvalTestIDP.IssueWithFlags(auth.Principal{
+		ID: "usr_test", Kind: auth.KindHuman, Workspaces: []string{"ws_test"},
+	}, nil)
+	if err != nil {
+		t.Fatalf("issue token: %v", err)
+	}
+	return tok
+}
+
 // TestCreateApprovalEndpoint exercises POST /api/v1/approvals end-to-end
 // in-process: builds a Fiber app, mounts RegisterApprovalRoutes, POSTs a
 // minimal valid body, and asserts the 201 response carries a synthesized
@@ -75,7 +89,7 @@ func TestCreateApprovalEndpoint(t *testing.T) {
 	ledger := audit.NoopLedger{}
 
 	app := fiber.New()
-	api := app.Group("/api/v1")
+	api := app.Group("/api/v1", auth.RequireBearerHandler(approvalTestIDP))
 	router.RegisterApprovalRoutes(api, store, ledger)
 
 	body, err := json.Marshal(map[string]any{
@@ -88,6 +102,7 @@ func TestCreateApprovalEndpoint(t *testing.T) {
 		t.Fatalf("marshal body: %v", err)
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/approvals", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+approvalTestToken(t))
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := app.Test(req)

@@ -400,8 +400,8 @@ func TestRiskDestructiveNotAutoApprovedAndS7BlockedForAgents(t *testing.T) {
 	store := newStaff2MemApprovalStore()
 	RegisterApprovalRoutesWithDeps(api, store, nil, nil, nil, nil)
 
-	humanTok, _ := idp.Issue(auth.Principal{ID: "usr_req", Kind: auth.KindHuman, Workspaces: []string{"ws_1"}})
-	resp := doJSON(t, app, http.MethodPost, "/api/v1/approvals", humanTok,
+	requesterTok, _ := idp.Issue(auth.Principal{ID: "agt_auto", Kind: auth.KindAgent, Workspaces: []string{"ws_1"}})
+	resp := doJSON(t, app, http.MethodPost, "/api/v1/approvals", requesterTok,
 		`{"principal_id":"agt_auto","workspace_id":"ws_1","action":"db.drop","risk_class":"destructive"}`)
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("expected 201, got %d", resp.StatusCode)

@@ -219,7 +219,7 @@ func TestApprovalAutoPolicyHookOnlyAutoApprovesLowRisk(t *testing.T) {
 	store := newStaff2MemApprovalStore()
 	RegisterApprovalRoutesWithDeps(api, store, nil, nil, nil, nil)
 
-	tok, _ := idp.Issue(auth.Principal{ID: "usr_req", Workspaces: []string{"ws_1"}})
+	tok, _ := idp.Issue(auth.Principal{ID: "agt_auto", Kind: auth.KindAgent, Workspaces: []string{"ws_1"}})
 
 	// Low-risk read -> auto-approved and card resolved.
 	reqLow := httptest.NewRequest(http.MethodPost, "/api/v1/approvals",

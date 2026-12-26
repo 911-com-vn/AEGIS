@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/aegis/aegis/internal/audit"
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/router"
 	"github.com/gofiber/fiber/v3"
 )
@@ -54,7 +55,7 @@ func TestApprovalCreateNotifiesApprover(t *testing.T) {
 	_ = routing
 
 	app := fiber.New()
-	api := app.Group("/api/v1")
+	api := app.Group("/api/v1", auth.RequireBearerHandler(approvalTestIDP))
 	router.RegisterApprovalRoutesWithDeps(api, store, idem, n, nil, audit.NoopLedger{})
 
 	body, _ := json.Marshal(map[string]any{
@@ -64,6 +65,7 @@ func TestApprovalCreateNotifiesApprover(t *testing.T) {
 		"workspace_id": "ws_test",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/approvals", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+approvalTestToken(t))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", "k1")
 	resp, err := app.Test(req)
@@ -94,7 +96,7 @@ func TestApprovalCreateNotifiesApprover(t *testing.T) {
 func TestApprovalCreateNilDepsIsNoOp(t *testing.T) {
 	store := newInMemoryApprovalStore()
 	app := fiber.New()
-	api := app.Group("/api/v1")
+	api := app.Group("/api/v1", auth.RequireBearerHandler(approvalTestIDP))
 	router.RegisterApprovalRoutesWithDeps(api, store, nil, nil, nil, audit.NoopLedger{})
 
 	body, _ := json.Marshal(map[string]any{
@@ -104,6 +106,7 @@ func TestApprovalCreateNilDepsIsNoOp(t *testing.T) {
 		"workspace_id": "ws_test",
 	})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/approvals", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+approvalTestToken(t))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
 	if err != nil {

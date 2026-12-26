@@ -74,7 +74,7 @@ export default function Login() {
     } catch (err: unknown) {
       const detail = err instanceof Error ? err.message : String(err);
       setOidcError(
-        `OIDC sign-in failed (${detail}). Ensure Keycloak/OIDC is running (or pass ?authority=...) — or use Bearer token (dev) below.`,
+        `OIDC sign-in failed (${detail}). Ensure Keycloak/OIDC is running and VITE_OIDC_AUTHORITY was set at build time — or use Bearer token (dev) below.`,
       );
       setDevOpen(true);
     } finally {

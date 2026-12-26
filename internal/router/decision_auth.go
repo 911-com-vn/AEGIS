@@ -50,6 +50,8 @@ const (
 	CodeSelfApproval     = "decision.self_approval"
 	CodeMissingWorkspace = "decision.missing_workspace"
 	CodeUnknownApproval  = "decision.unknown_approval"
+
+	CodeRequesterMismatch = "approval.requester_mismatch"
 )
 
 func errNoPrincipal() *DecisionAuthError {
@@ -60,6 +62,9 @@ func errAgentDecider() *DecisionAuthError {
 }
 func errSelfApproval() *DecisionAuthError {
 	return &DecisionAuthError{StatusCode: 403, Code: CodeSelfApproval, Message: "self-approval is not permitted (N4)"}
+}
+func errRequesterMismatch() *DecisionAuthError {
+	return &DecisionAuthError{StatusCode: 403, Code: CodeRequesterMismatch, Message: "principal_id must match the authenticated principal"}
 }
 func errMissingWorkspace(ws string) *DecisionAuthError {
 	return &DecisionAuthError{StatusCode: 403, Code: CodeMissingWorkspace,

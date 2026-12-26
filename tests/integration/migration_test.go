@@ -141,4 +141,13 @@ func TestAuditLedgerIsAppendOnly(t *testing.T) {
 	if _, err := db.Exec(ctx, "DELETE FROM audit_ledger WHERE ledger_seq=$1", seq); err == nil {
 		t.Error("DELETE on audit_ledger succeeded; the append-only trigger is missing")
 	}
+	// Rolled back so a regression cannot wipe the ledger of a shared test DB.
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "TRUNCATE audit_ledger"); err == nil {
+		t.Error("TRUNCATE on audit_ledger succeeded; migration 0034 is missing")
+	}
 }
