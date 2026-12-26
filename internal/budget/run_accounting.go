@@ -95,7 +95,8 @@ func normalizeType(t string) string {
 	return strings.TrimPrefix(strings.ToLower(strings.TrimSpace(t)), "run.")
 }
 
-func isTerminal(t string) bool {
+// IsTerminal reports whether an event type ends a run.
+func IsTerminal(t string) bool {
 	switch normalizeType(t) {
 	case "completed", "finished", "failed", "orphaned", "cancelled":
 		return true
@@ -137,7 +138,7 @@ func (a *RunAccountant) Observe(ev RunEvent) {
 	}
 	a.runs[ev.RunID] = entry
 	prev = entry
-	ter := isTerminal(ev.Type)
+	ter := IsTerminal(ev.Type)
 	if ter {
 		delete(a.runs, ev.RunID)
 	}

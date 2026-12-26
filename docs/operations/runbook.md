@@ -48,6 +48,7 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
 | AEGIS_CORS_ALLOWED_ORIGINS | Origin trình duyệt được gọi API, cách nhau bằng dấu phẩy | Không origin nào; console đi kèm gateway vẫn chạy |
 | AEGIS_METRICS_TOKEN | Bearer token để Prometheus đọc `/metrics` | Chỉ client loopback đọc được |
 | AEGIS_TLS_CLIENT_CA_FILE | CA ký chứng chỉ node; bật thì mỗi node phải có chứng chỉ với CN hoặc DNS name bằng `--node-id` | Node chỉ cần token dùng chung |
+| AEGIS_TLS_CLIENT_CRL_FILE | File PEM liệt kê chứng chỉ node đã thu hồi; đọc lại mỗi 30 giây | Không chứng chỉ nào bị thu hồi |
 | AEGIS_NODE_TLS_CERT_FILE / AEGIS_NODE_TLS_KEY_FILE | daemon: chứng chỉ của node | Không gửi chứng chỉ |
 | AEGIS_NODE_TLS_CA_FILE | daemon: CA của gateway nếu là CA riêng | CA hệ thống |
 | AEGIS_PERMISSIONS_PATH | File chính sách cho công cụ MCP (allow / ask / deny) | Chính sách dựng sẵn: công cụ đọc chạy ngay, còn lại phải duyệt |
@@ -56,8 +57,19 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
 - Gateway đứng sau reverse proxy cùng máy: phải đặt `AEGIS_METRICS_TOKEN`, vì
   khi đó mọi request đều đến từ loopback.
 - Bật chứng chỉ node: cấp chứng chỉ cho các node trước, rồi mới đặt
-  `AEGIS_TLS_CLIENT_CA_FILE` trên gateway. Chưa có CRL: thu hồi một node bằng
-  cách đổi CA.
+  `AEGIS_TLS_CLIENT_CA_FILE` trên gateway.
+- Thu hồi một node: chạy `scripts/revoke-node-cert.sh ca.pem ca-key.pem
+  <thư-mục> node.pem`, rồi chép `<thư-mục>/crl.pem` vào chỗ
+  `AEGIS_TLS_CLIENT_CRL_FILE` trỏ tới. Gateway ngắt node đó trong khoảng 40
+  giây, không cần khởi động lại. Giữ lại `<thư-mục>`: danh sách sau dựa vào nó.
+  Lần đầu, chạy lệnh không kèm `node.pem` để có danh sách rỗng rồi khởi động lại
+  gateway với biến này.
+- Thu hồi chứng chỉ chỉ chặn tunnel. Node vẫn giữ `AEGIS_NODE_TOKEN` và mật khẩu
+  NATS dùng chung; nếu node bị lộ thì phải đổi cả hai trên mọi node.
+- Cảnh báo ngân sách chỉ tính run của Software Factory, và chỉ ở workspace đã
+  đặt hạn mức chung (`shared_limit_usd`).
+- Run chuyển sang `ORPHANED` khi node mất liên lạc 30 giây. Run có thể vẫn chạy:
+  node quay lại thì trạng thái tự cập nhật, và vẫn hủy được run đó.
 - Người khởi chạy một run được duyệt quyền mà chính run đó xin. Nhật ký audit
   ghi lại: tìm dòng `approval.*` có `principal_id` bằng `run_started_by`.
   Chạy migration `0035` trước khi khởi động gateway mới, vì thiếu cột này thì

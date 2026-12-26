@@ -61,6 +61,8 @@ type App struct {
 	// MCPRegistry holds the gateway's registered MCP tools (F6, factory,
 	// work items, F20, F21) so discovery routes search the live catalog.
 	MCPRegistry *router.MCPRegistry
+	// Hub fans run events out to SSE clients. Nil in HealthOnly mode.
+	Hub *stream.Hub
 }
 
 // Config is a subset of config.Config that NewApp reads.
@@ -174,6 +176,7 @@ func NewApp(cfg Config) *App {
 	gatewayApp := &App{App: app, cfg: cfgAny}
 	if !cfgAny.HealthOnly {
 		hub := stream.NewHub()
+		gatewayApp.Hub = hub
 		// The deployment decides which store is live: cmd/gatewayd builds the
 		// Postgres one when AEGIS_PG_DSN is set. Falling back to an in-process
 		// map here is dev-only behaviour, and the binary says so out loud.

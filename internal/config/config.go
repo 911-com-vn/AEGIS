@@ -25,6 +25,8 @@ type Config struct {
 	// TLSClientCAFile is the CA that signs node certificates. When set, a node
 	// tunnel needs one, issued for its node ID, on top of the node token.
 	TLSClientCAFile string
+	// TLSClientCRLFile lists revoked node certificates. Needs TLSClientCAFile.
+	TLSClientCRLFile string
 }
 
 // FromEnv builds a Config from environment variables with sensible defaults.
@@ -38,6 +40,7 @@ func FromEnv() Config {
 		TLSCertFile:     os.Getenv("AEGIS_TLS_CERT_FILE"),
 		TLSKeyFile:      os.Getenv("AEGIS_TLS_KEY_FILE"),
 		TLSClientCAFile: os.Getenv("AEGIS_TLS_CLIENT_CA_FILE"),
+		TLSClientCRLFile: os.Getenv("AEGIS_TLS_CLIENT_CRL_FILE"),
 	}
 }
 

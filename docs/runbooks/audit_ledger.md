@@ -2,14 +2,14 @@
 
 ## What it means
 
-No audit event has been written for > 5 minutes. The audit ledger
+The gateway has been asked to write audit events for more than 5 minutes and
+none was written. An idle gateway does not raise this alert. The audit ledger
 (spec §22.1 #17; F3 `internal/audit/ledger.go`) is append-only and
 its integrity is the basis for trust in every other SLO. A gap means
-either:
+one of these:
 
 - The gateway is failing to write (Postgres connection dead).
 - The audit sink (ledger) itself is failing.
-- A misconfig shut writes off (e.g., audit sink set to `noop`).
 
 ## First 3 things to check
 
