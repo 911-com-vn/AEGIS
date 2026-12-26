@@ -66,6 +66,7 @@
 | **F16-Δ8** | F16 | `2026-12-26` | ✅ | `0030` | Rẽ nhánh theo `outputs` (`x-aegis.if`); `maxEntries` cho từng bước | [spec F16](./2026-12-21-aegis-f16-work-item-blueprint-design.md) |
 | **F16-Δ9** | F16 | `2026-12-26` | ✅ | — | Ba mẫu factory; chạy thử không gửi run (console chưa làm) | [spec F16](./2026-12-21-aegis-f16-work-item-blueprint-design.md) |
 | **F16-Δ10** | F16 | `2026-12-26` | ✅ | `0033` | Các bước của một work item chạy trên cùng một node | [thiết kế](./2026-12-26-aegis-parallel-stages-design.md) |
+| **Ops-Δ1** | F12/F19/F20/F21 | `2026-12-26` | ✅ | `0037, 0039–0042` | PR `#29`–`#42`: `roles/tags`, `interventions` API, transactional `ws_change_outbox`, `preview_ticket` HMAC + `ArtifactPreviewModal`, `run_parent` (0039), `node_cert_revocations` (0040), `run_state` ops columns (0041), `db_change` kind (0042), cascade cancel, REST `await`/`interrupt` | `main` (`#29`–`#42`) |
 
 ## 2. Milestones
 
@@ -114,7 +115,7 @@
 | 2 | Enforce capability scope names (`factory.read`, `work_item.*`) + permissions config | L17 / F19 | sau F16 |
 | 3 | Router LLM classifier (`type: prompt/complexity`) | L11 / F17 | F18+ |
 | 4 | Grounding injection vào prompt F17 | L12 / F17 | sau F17 |
-| 5 | Preview URL serving (v1 chỉ record) | F20 | F20.1 |
+| 5 | Preview URL serving (v1 chỉ record) | F20 | ✅ Xong (`#29` + `#34`: `preview_ticket.go` + `ArtifactPreviewModal`) |
 | 6 | Retention / GC definition snapshot | F15 | sau F15 |
 | 7 | GitHub App thay token tĩnh | F19 | sau F19 |
 | 8 | GitLab / Azure DevOps / Teams / Jira adapters | F19 | sau v1 |
@@ -158,6 +159,7 @@
 | 2026-12-24 | Hoàn tất toàn bộ `F17-Δ4 #4–#10`: `#4` (`runtime_blocklist.mjs`, `provider-runtime-blocklist.json`, `.github/workflows/provider-cli-canary.yml`), `#5` (`internal/queue/turn_slots.go`), `#6` (`run_steer_routes.go`, NATS steer listener trong `daemon.mjs`, `RunDetail.tsx` Steer form, `EventStream.tsx` question/diagnostic), `#7` (`attention_routes.go`, `AppShell.tsx` badge), `#8` (`internal/budget/account_pool.go`), `#9` (`node-daemon/compaction.mjs`), `#10` (`internal/factory/worker/skill_compat.go`, `internal/router/mcp_discovery.go`) |
 | 2026-12-24 | Bổ sung & hoàn tất toàn bộ `F17-Δ5 #1–#20` (§18 OpenBot Wave 2 Backlog, `Spec-Rev` & `Impl-Rev` `2026-12-24.2`): wire `RegisterMCPRegistryRoutes`, `RegisterOAuthRelayRoutes`, boot `SweepOrphanedRuns`, `ApplyStandbyByLabel` trong `cmd/gatewayd/main.go`, `retryUpdate` trong `EventStream.tsx`; Node 32/32, Go 9/9 package, Vitest 27/27 + `build:embed` (`index-BecWw35Z.js`) + `gatewayd-new.exe` `BUILD_OK` |
 | 2026-12-25 | Rà soát & đối soát đủ **530/530** mục OpenBot + Orca (`Batch 0a` 10 + `Batch 0b` 20 + `Batch 1–4` 500: `303 LIVE_WIRED`, `0 SCHEMA_READY`, `227 OPT_IN/LIB_READY`); hoàn tất `F17-Δ3` P1/P2 (`onPermission` NATS request-reply fail-closed giữa `acp.mjs` ↔ `nats_consumer.go` ↔ `handleACPPermissionRequest` (`RiskRead` → `write.local`) ↔ `ApprovalStore` ↔ `Approvals.tsx`); nối hàng loạt route/PG `0024`–`0027` (`presence`, `retention/policies`, `skills/library`, `branch-claims`, `runs/search`, `system/drain`, `oauth_relay_sessions`, `TurnSlots`, `CronTick` spread, `SchemaVersionStatus`, `SkillDraftHook`, `LoadPersonaBlock`, `FormatOutboundCard`, `ValidateWorkflowGraph`); sửa 2 lỗi UI (`Runs.tsx` `/` capture-phase không chèn `/`, `RunDetail.tsx` `AgentCommandFailure` cho cả `FAILED` và `ERROR`); đồng bộ `docs/upstream-reports/openbot-orca-wiring-audit.md` và spec headers `F17`–`F20` |
+| 2026-12-26 | Đồng bộ PR `#29`–`#42` (`0036`–`0042`), hoàn tất F20.1 Preview Ticket + `ArtifactPreviewModal`, `run_state` ops columns (`0041`), `node_cert_revocations` (`0040`), `run_parent` (`0039`), `db_change` (`0042`), REST `POST /runs/:id/await` & `/interrupt` |
 
 ## 9. Cách cập nhật file này
 

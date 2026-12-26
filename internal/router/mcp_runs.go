@@ -247,16 +247,73 @@ func (t RunTools) record(p auth.Principal, runID string) (cluster.RunRecord, err
 	return rec, nil
 }
 
+// AwaitRun waits until runID reaches a terminal status or wait expires.
+// Returns (record, stillRunning, err). Callers must have already validated
+// workspace access if desired; AwaitRun re-checks access on every poll so a
+// missing or foreign run returns errMCPNotFound.
+func AwaitRun(ctx context.Context, runs cluster.RunStore, hub *stream.Hub, p auth.Principal, runID string, wait time.Duration) (cluster.RunRecord, bool, error) {
+	if runs == nil {
+		return cluster.RunRecord{}, false, mcpFail(fiber.StatusServiceUnavailable, "run store not configured")
+	}
+	readRec := func() (cluster.RunRecord, error) {
+		rec, ok := runs.Record(runID)
+		if !ok || !principalCanAccess(p, rec.WorkspaceID) {
+			return cluster.RunRecord{}, errMCPNotFound
+		}
+		return rec, nil
+	}
+	rec, err := readRec()
+	if err != nil {
+		return cluster.RunRecord{}, false, err
+	}
+	if wait < 0 {
+		return cluster.RunRecord{}, false, mcpFail(fiber.StatusBadRequest, "timeout_ms must not be negative")
+	}
+	if wait > mcpAwaitMax {
+		wait = mcpAwaitMax
+	}
+	var events <-chan stream.Event
+	if hub != nil && !cluster.Terminal(rec.Status) {
+		ch, stop := hub.Subscribe(runID, "", 0)
+		defer stop()
+		events = ch
+	}
+	timeout := time.NewTimer(wait)
+	defer timeout.Stop()
+	recheck := time.NewTicker(mcpAwaitRecheck)
+	defer recheck.Stop()
+	for {
+		// Read after subscribing, so an end in between is not missed.
+		if rec, err = readRec(); err != nil {
+			return cluster.RunRecord{}, false, err
+		}
+		if cluster.Terminal(rec.Status) {
+			return rec, false, nil
+		}
+		for look := false; !look; {
+			select {
+			case <-ctx.Done(): // the gateway is shutting down
+				return rec, true, nil
+			case <-timeout.C:
+				return rec, true, nil
+			case <-recheck.C:
+				look = true
+			case ev, ok := <-events:
+				if !ok {
+					events = nil
+				}
+				look = !ok || endsRun(ev.Type)
+			}
+		}
+	}
+}
+
 func (t RunTools) await(ctx context.Context, p auth.Principal, raw json.RawMessage) (any, error) {
 	var a struct {
 		RunID     string `json:"run_id"`
 		TimeoutMS *int64 `json:"timeout_ms"`
 	}
 	if err := mcpArgs(raw, &a); err != nil {
-		return nil, err
-	}
-	rec, err := t.record(p, a.RunID)
-	if err != nil {
 		return nil, err
 	}
 	if p.RunID == a.RunID {
@@ -271,40 +328,14 @@ func (t RunTools) await(ctx context.Context, p auth.Principal, raw json.RawMessa
 			wait = time.Duration(ms) * time.Millisecond
 		}
 	}
-	var events <-chan stream.Event
-	if t.Hub != nil && !cluster.Terminal(rec.Status) {
-		ch, stop := t.Hub.Subscribe(a.RunID, "", 0)
-		defer stop()
-		events = ch
+	rec, waiting, err := AwaitRun(ctx, t.Service.Runs, t.Hub, p, a.RunID, wait)
+	if err != nil {
+		return nil, err
 	}
-	timeout := time.NewTimer(wait)
-	defer timeout.Stop()
-	recheck := time.NewTicker(mcpAwaitRecheck)
-	defer recheck.Stop()
-	for {
-		// Read after subscribing, so an end in between is not missed.
-		if rec, err = t.record(p, a.RunID); err != nil {
-			return nil, err
-		}
-		if cluster.Terminal(rec.Status) {
-			return t.result(rec), nil
-		}
-		for look := false; !look; {
-			select {
-			case <-ctx.Done(): // the gateway is shutting down
-				return stillRunning(rec), nil
-			case <-timeout.C:
-				return stillRunning(rec), nil
-			case <-recheck.C:
-				look = true
-			case ev, ok := <-events:
-				if !ok {
-					events = nil
-				}
-				look = !ok || endsRun(ev.Type)
-			}
-		}
+	if waiting {
+		return stillRunning(rec), nil
 	}
+	return t.result(rec), nil
 }
 
 func stillRunning(rec cluster.RunRecord) fiber.Map {
