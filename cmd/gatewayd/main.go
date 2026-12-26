@@ -1152,6 +1152,8 @@ func main() {
 	// F17-Δ4 #7 & #10: unified Attention Queue + compact MCP tool discovery.
 	router.RegisterAttentionRoutes(app.API, approvalStore, runStore)
 	router.RegisterMCPDiscoveryRoutes(app.App, app.IDP, app.MCPRegistry, auditLedger)
+	router.RegisterKnowledgeRoutes(app.API, opsPool)
+	router.RegisterPolicyConfigRoutes(app.API, auditLedger)
 
 	// Admin Console /api/v1/nodes & /api/v1/nodes/revocations backed by live registry + CRL/DB.
 	certRevocations.registerRoutes(app.App, app.IDP)

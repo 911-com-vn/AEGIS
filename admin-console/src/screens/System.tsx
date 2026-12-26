@@ -39,6 +39,7 @@ import { BranchClaimsPanel } from '~/components/BranchClaimsPanel';
 import { PluginConsentPanel } from '~/components/PluginConsentPanel';
 import { OpsWatchPanel } from '~/components/OpsWatchPanel';
 import { MemoryReviewPanel } from '~/components/MemoryReviewPanel';
+import { PolicyConfigPanel } from '~/components/PolicyConfigPanel';
 import { UiBlockCard } from '~/components/UiBlockCard';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { emitToast } from '~/components/ToastHost';
@@ -739,6 +740,8 @@ export default function System() {
           </div>
         </section>
       ) : null}
+
+      <PolicyConfigPanel />
 
       <ConfirmDialog
         open={confirmDrainStart}
