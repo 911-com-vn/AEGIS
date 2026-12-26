@@ -102,6 +102,13 @@ export async function createNatsClient(opts = {}) {
   }
 
   const js = jetstream(nc);
+  let connected = true;
+  void (async () => {
+    for await (const s of nc.status()) {
+      if (s.type === 'disconnect') connected = false;
+      if (s.type === 'reconnect') connected = true;
+    }
+  })();
 
   // Subscribe to inbound dispatch subjects scoped to THIS node when nodeId is
   // supplied (`aegis.v1.<ws>.run.<node_id>.<run_id>.dispatch`), preventing
@@ -161,12 +168,32 @@ export async function createNatsClient(opts = {}) {
      * Publish a serialized event to a subject.
      * @param {string} subject
      * @param {string} payload  — already-serialized JSON string
+     * @param {{msgID?: string}} [pubOpts] the stream keeps one message per msgID
      */
-    async publish(subject, payload) {
-      await js.publish(subject, textEncoder.encode(payload));
+    async publish(subject, payload, { msgID } = {}) {
+      await js.publish(subject, textEncoder.encode(payload), msgID ? { msgID } : {});
     },
+    connected: () => connected && !nc.isClosed(),
+    maxPayload: () => nc.info?.max_payload ?? 1024 * 1024,
     async close() {
       await nc.drain();
     },
   };
+}
+
+/**
+ * Connect like createNatsClient, but keep trying: NATS may start after the node,
+ * and may have no room for the node's stream until the gateway has made its own.
+ * @param {object} opts passed to createNatsClient
+ * @param {{retryMs?: number, maxRetryMs?: number, log?: (m: string) => void, create?: Function}} [retry]
+ */
+export async function connectNatsWithRetry(opts, { retryMs = 1_000, maxRetryMs = 15_000, log = console.warn, create = createNatsClient } = {}) {
+  for (let wait = retryMs; ; wait = Math.min(wait * 2, maxRetryMs)) {
+    try {
+      return await create(opts);
+    } catch (err) {
+      log(`aegis-node: cannot use NATS yet, next try in ${wait / 1000}s: ${err?.message ?? err}`);
+      await new Promise((resolve) => { setTimeout(resolve, wait); });
+    }
+  }
 }

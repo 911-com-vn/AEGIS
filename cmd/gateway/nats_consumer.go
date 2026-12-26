@@ -48,6 +48,7 @@ const (
 // fields below are only read by the optional F16 tap; RunObserver/SSE keep
 // consuming the same base fields.
 type wireRunEvent struct {
+	EventID    string  `json:"event_id"`
 	RunID      string  `json:"run_id"`
 	Seq        int64   `json:"seq"`
 	Type       string  `json:"type"`
@@ -362,6 +363,38 @@ type NatsConsumer struct {
 	fenceMu       sync.Mutex
 	writeFence    *cluster.ClosedRunWriteFence
 	statusHistory map[string][]string
+	seenEvents    recentIDs
+}
+
+// recentIDsMax bounds each of the two sets in recentIDs.
+const recentIDsMax = 50_000
+
+// recentIDs remembers the last 50,000 to 100,000 IDs. A node that lost NATS
+// before it heard that an event was stored sends it again, possibly after the
+// stream has stopped looking for repeats.
+type recentIDs struct {
+	mu       sync.Mutex
+	cur, old map[string]struct{}
+}
+
+// add reports whether id is new. An empty id always is.
+func (r *recentIDs) add(id string) bool {
+	if id == "" {
+		return true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.cur[id]; ok {
+		return false
+	}
+	if _, ok := r.old[id]; ok {
+		return false
+	}
+	if r.cur == nil || len(r.cur) >= recentIDsMax {
+		r.old, r.cur = r.cur, make(map[string]struct{})
+	}
+	r.cur[id] = struct{}{}
+	return true
 }
 
 func (c *NatsConsumer) handlerContext() context.Context {
@@ -522,7 +555,7 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 			return
 		}
 	}
-	if ev.RunID == "" {
+	if ev.RunID == "" || !c.seenEvents.add(ev.EventID) {
 		return
 	}
 	// F17-Δ21 #312 + F17-Δ19 #267: Reject stale non-terminal writes after a run
