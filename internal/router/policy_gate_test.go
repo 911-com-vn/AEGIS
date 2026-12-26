@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aegis/aegis/internal/approval"
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/capability"
 )
 
@@ -37,22 +38,11 @@ func rulesFrom(rules ...approval.PermissionRule) *approval.PolicyConfig {
 	return &approval.PolicyConfig{Rules: rules}
 }
 
-// Case (a) of the gate contract: no policy configured (gatewayd env unset)
-// must keep the legacy behaviour — every tool runs ungated. This holds both
-// for a nil gate (RegisterMCPToolRoutes baseline) and for a gate built with
-// a nil config.
-func TestPolicyGateUnconfiguredIsAllowAll(t *testing.T) {
-	var nilGate *PolicyGate
-	if allowed, _, _ := nilGate.Wrap("aegis_dispatch", json.RawMessage("{}")); !allowed {
-		t.Fatalf("nil gate must allow every tool, got denied")
-	}
-
+// Case (a) of the gate contract: a gate without a policy asks for every tool.
+func TestPolicyGateWithoutPolicyAsks(t *testing.T) {
 	g := NewPolicyGate(nil, &fakeApprovalStore{}, nil, nil)
-	if g == nil {
-		t.Fatalf("NewPolicyGate(nil cfg) must return a usable gate, got nil")
-	}
-	if allowed, _, _ := g.Wrap("aegis_dispatch", json.RawMessage("{}")); !allowed {
-		t.Fatalf("nil config must allow every tool (legacy behaviour)")
+	if allowed, status, _ := g.Wrap(t.Context(), auth.Principal{ID: "agt_a"}, "aegis_dispatch", json.RawMessage("{}"), ""); allowed || status != 202 {
+		t.Fatalf("no policy: allowed=%v status=%d, want 202", allowed, status)
 	}
 }
 
@@ -67,7 +57,7 @@ func TestPolicyGateDenyRule(t *testing.T) {
 	}}}
 	g := NewPolicyGate(cfg, &fakeApprovalStore{}, nil, nil)
 
-	allowed, status, body := g.Wrap("aegis_dispatch", json.RawMessage(`{"command":"rm -rf /tmp/x"}`))
+	allowed, status, body := g.Wrap(t.Context(), auth.Principal{ID: "agt_a"}, "aegis_dispatch", json.RawMessage(`{"command":"rm -rf /tmp/x"}`), "")
 	if allowed {
 		t.Fatalf("deny rule must refuse the invocation")
 	}
@@ -93,7 +83,7 @@ func TestPolicyGateAskCreatesApproval(t *testing.T) {
 	g := NewPolicyGate(cfg, store, nil, nil)
 
 	args := json.RawMessage(`{"workspace_id":"ws_demo","risk_class":"write.local"}`)
-	allowed, status, body := g.Wrap("aegis_dispatch", args)
+	allowed, status, body := g.Wrap(t.Context(), auth.Principal{ID: "agt_a"}, "aegis_dispatch", args, "")
 	if allowed {
 		t.Fatalf("ask must not execute the tool inline")
 	}
@@ -110,8 +100,11 @@ func TestPolicyGateAskCreatesApproval(t *testing.T) {
 	if a.State != capability.ApprovalPending {
 		t.Fatalf("created approval must be pending, got %q", a.State)
 	}
-	if a.RiskClass != capability.RiskWriteLocal {
-		t.Fatalf("risk_class from args must be honoured, got %q", a.RiskClass)
+	if a.RiskClass != capability.RiskWriteShared {
+		t.Fatalf("the caller lowered the risk class to %q", a.RiskClass)
+	}
+	if a.PrincipalID != "agt_a" {
+		t.Fatalf("approval requested by %q", a.PrincipalID)
 	}
 	if a.WorkspaceID != "ws_demo" {
 		t.Fatalf("workspace_id from args must be honoured, got %q", a.WorkspaceID)
@@ -138,7 +131,7 @@ func TestPolicyGateMatchIsCaseSensitive(t *testing.T) {
 	}}}
 	g := NewPolicyGate(cfg, store, nil, nil)
 
-	allowed, status, body := g.Wrap("aegis_dispatch", json.RawMessage(`{"command":"RM -RF /tmp"}`))
+	allowed, status, body := g.Wrap(t.Context(), auth.Principal{ID: "agt_a"}, "aegis_dispatch", json.RawMessage(`{"command":"RM -RF /tmp"}`), "")
 	if allowed {
 		t.Fatalf("no matching rule falls through to ask, never to allow")
 	}

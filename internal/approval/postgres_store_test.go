@@ -274,3 +274,51 @@ func TestPostgresApprovalStoreReadRiskIsUnrepresentable(t *testing.T) {
 		t.Fatal("risk_class=read must violate the table CHECK")
 	}
 }
+
+// Of many concurrent callers exactly one gets to use an approval, and only once
+// it is approved and before it expires.
+func TestPostgresApprovalStoreConsumeOnce(t *testing.T) {
+	s, dsn := newTestStore(t)
+	const ws = "ws_pg_store_consume"
+	cleanupApprovals(t, dsn, ws)
+	defer cleanupApprovals(t, dsn, ws)
+	ctx := t.Context()
+
+	a := sampleApproval("apr_pg_consume", ws)
+	if err := s.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Consume(ctx, a.ID); !errors.Is(err, ErrApprovalConflict) {
+		t.Fatalf("pending: %v want conflict", err)
+	}
+	if err := a.Approve("usr_boss", "", ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Update(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	results := make(chan error, 10)
+	for range cap(results) {
+		go func() { results <- s.Consume(ctx, a.ID) }()
+	}
+	won := 0
+	for range cap(results) {
+		if err := <-results; err == nil {
+			won++
+		} else if !errors.Is(err, ErrApprovalConflict) {
+			t.Errorf("consume: %v", err)
+		}
+	}
+	if won != 1 {
+		t.Errorf("%d callers used the approval, want 1", won)
+	}
+
+	late := sampleApproval("apr_pg_consume_late", ws)
+	late.State, late.ExpiresAt = capability.ApprovalApproved, time.Now().Add(-time.Minute)
+	if err := s.Create(ctx, late); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Consume(ctx, late.ID); !errors.Is(err, ErrApprovalConflict) {
+		t.Errorf("expired: %v want conflict", err)
+	}
+}

@@ -185,6 +185,8 @@ export interface CreateFactoryInput {
   definition?: {
     files: FactoryFileInput[];
   };
+  template?: string;
+  repository?: string;
 }
 
 export interface CreateFactoryResponse {
@@ -1492,5 +1494,57 @@ export function updateWorkspaceSpendLimits(
       method: 'PUT',
       body: JSON.stringify(input),
     },
+  );
+}
+
+// --- F16-Δ9: Shipped factory templates & dry-run plan ---
+export interface FactoryTemplate {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface DryRunAgent {
+  worker: string;
+  engine?: string;
+  model?: string;
+  runner_labels?: string[];
+  isolation?: string;
+}
+
+export interface DryRunEdge {
+  to: string;
+  when?: string;
+  if?: unknown;
+}
+
+export interface DryRunStage {
+  path: string;
+  group?: boolean;
+  gates?: string[];
+  next?: DryRunEdge[];
+  agent?: DryRunAgent;
+}
+
+export interface DryRunPlan {
+  start: DryRunEdge[];
+  stages: DryRunStage[];
+  foreman?: DryRunAgent;
+  warnings: string[];
+}
+
+export interface DryRunResponse {
+  definition_id: string;
+  plan: DryRunPlan;
+}
+
+export function listFactoryTemplates() {
+  return apiFetch<{ items: FactoryTemplate[] }>(api('/factory-templates'));
+}
+
+export function dryRunFactory(factoryId: string) {
+  return apiFetch<DryRunResponse>(
+    api(`/factories/${encodeURIComponent(factoryId)}/dry-run`),
+    { method: 'POST' },
   );
 }

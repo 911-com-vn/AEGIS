@@ -215,7 +215,7 @@ func TestF20MCPToolsReadOnlyPolicyGate(t *testing.T) {
 	gate := router.NewPolicyGate(&approval.PolicyConfig{Rules: []approval.PermissionRule{
 		{Name: "deny-f20", Tool: "aegis_factory_metrics", Decision: approval.DecisionDeny},
 	}}, nil, nil, nil)
-	allowed, code, _ := gate.Wrap("aegis_factory_metrics", []byte(`{}`))
+	allowed, code, _ := gate.Wrap(t.Context(), auth.Principal{ID: "agt_a"}, "aegis_factory_metrics", []byte(`{}`), "")
 	if allowed || code != http.StatusForbidden {
 		t.Fatalf("PolicyGate R13 not applied: allowed=%v status=%d", allowed, code)
 	}

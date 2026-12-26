@@ -131,25 +131,9 @@ type ApprovalStore interface {
 func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.Ledger) {
 	registerMeRoute(api)
 	api.Post("/approvals", func(c fiber.Ctx) error {
-		var req CreateApprovalRequest
-		if err := json.Unmarshal(c.Body(), &req); err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad json"})
-		}
-		if !req.RiskClass.Valid() {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid risk_class"})
-		}
-		if req.Action == "factory.gate" || req.Action == selfimprove.ActionImprovement {
-			// F16-D5 / F20-F3: gate and improvement approvals are created only by
-			// their owning services, never via the generic public endpoint.
-			code := "gate_create_forbidden"
-			if req.Action == selfimprove.ActionImprovement {
-				code = "improvement_create_forbidden"
-			}
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "approval cannot be created via generic approvals endpoint", "code": code})
-		}
-		requester, err := authorizeApprovalRequester(c, req.PrincipalID)
-		if err != nil {
-			return decisionAuthErr(c, err)
+		req, requester, status, refusal := readApprovalRequest(c)
+		if refusal != nil {
+			return c.Status(status).JSON(refusal)
 		}
 		ttl := time.Duration(req.TTLSeconds) * time.Second
 		if ttl <= 0 {
@@ -441,6 +425,52 @@ func maybeAutoApproveAndNotifyCard(ctx context.Context, store ApprovalStore, led
 	}
 }
 
+// readApprovalRequest parses and authorizes POST /approvals. A non-nil refusal
+// is the body to answer with, under status.
+func readApprovalRequest(c fiber.Ctx) (req CreateApprovalRequest, requester string, status int, refusal fiber.Map) {
+	deny := func(status int, body fiber.Map) (CreateApprovalRequest, string, int, fiber.Map) {
+		return CreateApprovalRequest{}, "", status, body
+	}
+	if err := json.Unmarshal(c.Body(), &req); err != nil {
+		return deny(fiber.StatusBadRequest, fiber.Map{"error": "bad json"})
+	}
+	if !req.RiskClass.Valid() {
+		return deny(fiber.StatusBadRequest, fiber.Map{"error": "invalid risk_class"})
+	}
+	// Approving one of these makes the service that owns it act on the payload,
+	// so only that service may create them (F16-D5, F20-F3).
+	code := ""
+	switch {
+	case req.Action == "factory.gate":
+		code = "gate_create_forbidden"
+	case req.Action == selfimprove.ActionImprovement:
+		code = "improvement_create_forbidden"
+	case req.Action == actionMCPTool, strings.HasPrefix(req.Action, "acp.permission:"):
+		code = "reserved_action"
+	}
+	if code != "" {
+		return deny(fiber.StatusForbidden, fiber.Map{"error": "approval cannot be created via generic approvals endpoint", "code": code})
+	}
+	requester, err := authorizeApprovalRequester(c, req.PrincipalID)
+	if err != nil {
+		var de *DecisionAuthError
+		if errors.As(err, &de) {
+			return deny(de.StatusCode, fiber.Map{"error": de.Message, "code": de.Code})
+		}
+		return deny(fiber.StatusInternalServerError, fiber.Map{"error": err.Error()})
+	}
+	if !canAccessWorkspace(c, req.WorkspaceID) {
+		return deny(fiber.StatusForbidden, fiber.Map{"error": "workspace_access_denied"})
+	}
+	// Denying an approval cancels its run, so the run must be the caller's too.
+	if runStarters != nil && req.RunID != "" {
+		if rec, ok := runStarters.Record(req.RunID); ok && !canAccessWorkspace(c, rec.WorkspaceID) {
+			return deny(fiber.StatusNotFound, fiber.Map{"error": "unknown run " + req.RunID})
+		}
+	}
+	return req, requester, 0, nil
+}
+
 // authorizeApprovalRequester returns the requester ID to store on a new
 // approval. AuthorizeDecision rejects self-approval by comparing the decider
 // with this ID, so a client-chosen value would let a caller file a request
@@ -454,14 +484,6 @@ func authorizeApprovalRequester(c fiber.Ctx, claimed string) (string, error) {
 		return "", errRequesterMismatch()
 	}
 	return p.ID, nil
-}
-
-func decisionAuthErr(c fiber.Ctx, err error) error {
-	var de *DecisionAuthError
-	if errors.As(err, &de) {
-		return c.Status(de.StatusCode).JSON(fiber.Map{"error": de.Message, "code": de.Code})
-	}
-	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 }
 
 // RegisterApprovalRoutesWithDeps is the F5 variant of RegisterApprovalRoutes
@@ -478,31 +500,20 @@ func decisionAuthErr(c fiber.Ctx, err error) error {
 func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem approval.IdempotencyStore, notifier approval.Notifier, routing *approval.RoutingConfig, ledger audit.Ledger) {
 	registerMeRoute(api)
 	api.Post("/approvals", func(c fiber.Ctx) error {
+		req, requester, status, refusal := readApprovalRequest(c)
+		if refusal != nil {
+			return c.Status(status).JSON(refusal)
+		}
+		// Looked up after the checks above, and per caller: a key another caller
+		// used must not return their approval.
 		key := c.Get("Idempotency-Key")
+		if key != "" {
+			key = requester + "\x00" + key
+		}
 		if key != "" && idem != nil {
 			if body, status, ok := idem.Get(c.Context(), key); ok {
 				return c.Status(status).Send(body)
 			}
-		}
-		var req CreateApprovalRequest
-		if err := json.Unmarshal(c.Body(), &req); err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "bad json"})
-		}
-		if !req.RiskClass.Valid() {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid risk_class"})
-		}
-		if req.Action == "factory.gate" || req.Action == selfimprove.ActionImprovement {
-			// F16-D5 / F20-F3: gate and improvement approvals are created only by
-			// their owning services, never via the generic public endpoint.
-			code := "gate_create_forbidden"
-			if req.Action == selfimprove.ActionImprovement {
-				code = "improvement_create_forbidden"
-			}
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "approval cannot be created via generic approvals endpoint", "code": code})
-		}
-		requester, err := authorizeApprovalRequester(c, req.PrincipalID)
-		if err != nil {
-			return decisionAuthErr(c, err)
 		}
 		ttl := time.Duration(req.TTLSeconds) * time.Second
 		if ttl <= 0 {

@@ -225,6 +225,23 @@ func (s *PostgresApprovalStore) updateCAS(ctx context.Context, a capability.Appr
 	return nil
 }
 
+// Consume uses up an approved, unexpired approval. Exactly one caller succeeds;
+// every other one gets ErrApprovalConflict.
+func (s *PostgresApprovalStore) Consume(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE approvals SET consumed_at = now(), updated_at = now()
+		 WHERE approval_id = $1 AND state = 'approved' AND consumed_at IS NULL AND expires_at > now()`, id)
+	if err != nil {
+		return fmt.Errorf("approval/pg: consume %s: %w", id, err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return fmt.Errorf("approval/pg: consume %s: %w", id, err)
+	} else if n != 1 {
+		return ErrApprovalConflict
+	}
+	return nil
+}
+
 // PendingIDs lists the approvals the escalation worker still has to advance.
 // Ordering is oldest-first so the worker drains the queue in the order humans
 // are waiting on it.
