@@ -44,6 +44,8 @@ Xếp theo mức nguy hại. Làm trước các tính năng mới.
 H7 đã làm (F5-Δ1): [webhook quyết định phê duyệt](../specs/2026-12-26-aegis-approval-webhook-design.md).
 Còn lại: H6 (phía Local).
 
+L: [bản thiết kế](../specs/2026-12-26-aegis-parallel-stages-design.md) đang chờ duyệt. Nó nêu một điều kiện tiên quyết nên làm sớm: ghim các bước của một work item vào cùng node.
+
 K đã làm phần gateway (F16-Δ9); phần console thuộc phía Local.
 
 J đã làm (F16-Δ8, migration `0030` vì nhánh `local/approvals-ui-overhaul` đang dùng `0029`).
