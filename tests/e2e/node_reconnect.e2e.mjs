@@ -5,11 +5,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { connect as dial, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createRequire } from 'node:module';
 import { createNatsClient } from '../../node-daemon/nats_client.mjs';
+
+// The NATS packages are installed for the node daemon, not for the repository.
+const fromNode = createRequire(new URL('../../node-daemon/package.json', import.meta.url));
+const { connect } = fromNode('@nats-io/transport-node');
+const { jetstreamManager } = fromNode('@nats-io/jetstream');
 
 const OUTAGE_MS = 26_000; // the library's default is 10 attempts, 2 s apart
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -32,11 +38,16 @@ async function freePort() {
 test('a node hears the cancels sent while it was disconnected', { timeout: 90_000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'aegis-nats-'));
   const port = await freePort();
-  const server = spawn(process.env.E2E_NATS_SERVER || 'nats-server', ['-a', '127.0.0.1', '-p', String(port), '-js', '-sd', dir], { stdio: 'ignore' });
+  // A small disk, as on a CI machine: a node cannot reserve its own 20 GB stream
+  // there and has to use the one the gateway made.
+  const conf = join(dir, 'nats.conf');
+  writeFileSync(conf, `listen: "127.0.0.1:${port}"\njetstream { store_dir: "${dir}", max_file_store: 1GB }\n`);
+  const server = spawn(process.env.E2E_NATS_SERVER || 'nats-server', ['-c', conf], { stdio: 'ignore' });
   let gateway, node, proxy;
   t.after(async () => {
     // Connections first: they would wait for a stopped server.
-    for (const c of [node, gateway]) await c?.nc.close();
+    await node?.nc.close();
+    await gateway?.close();
     proxy?.close();
     server.kill('SIGKILL');
     rmSync(dir, { recursive: true, force: true });
@@ -54,13 +65,15 @@ test('a node hears the cancels sent while it was disconnected', { timeout: 90_00
   await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
 
   await until('NATS starts', async () => {
-    gateway = await createNatsClient({ url: `nats://127.0.0.1:${port}` }).catch(() => null);
+    gateway = await connect({ servers: `nats://127.0.0.1:${port}` }).catch(() => null);
     return gateway;
-  }, 10_000);
+  }, 20_000);
+  // As cmd/gateway/nats_consumer.go creates it.
+  await (await jetstreamManager(gateway)).streams.add({ name: 'AEGIS_RUN_EVENTS', subjects: ['aegis.v1.*.run.>'], storage: 'file' });
   const heard = [];
   node = await createNatsClient({ url: `nats://127.0.0.1:${proxy.address().port}`, onCancel: (id) => heard.push(id) });
   // As the gateway sends it: a plain message, not a JetStream publish.
-  const cancel = async (id) => { gateway.nc.publish('aegis.v1.ws_1.run.cancel', id); await gateway.nc.flush(); };
+  const cancel = async (id) => { gateway.publish('aegis.v1.ws_1.run.cancel', id); await gateway.flush(); };
 
   await node.nc.flush();
   await cancel('run_live');
