@@ -87,7 +87,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Chia hàng đợi công bằng giữa phòng ban | ✅ | `AEGIS_FAIRSHARE_DEPTS`, `AEGIS_FAIRSHARE_WEIGHTS` |
 | Gửi chỉ dẫn khi run đang chạy | 🟡 | Chỉ engine ACP có hỗ trợ steering |
 | Xếp hàng tin nhắn tiếp theo (follow-up) | ✅ | Xử lý mỗi 5 giây |
-| Hủy run, task hoặc work item | ✅ | Node dừng agent hoặc container; run còn trong hàng đợi không được gửi đi. Hủy một run cũng hủy mọi run mà agent của nó đã giao. Node mất kết nối NATS đúng lúc hủy sẽ không nhận được lệnh |
+| Hủy run, task hoặc work item | ✅ | Node dừng agent hoặc container; run còn trong hàng đợi không được gửi đi. Hủy một run cũng hủy mọi run mà agent của nó đã giao. Node mất kết nối NATS đúng lúc hủy sẽ đọc lại lệnh khi nối lại; gateway cũng gửi lại nếu run đã hủy vẫn báo hoạt động |
 | Chờ kết quả (`/await`), ngắt (`/interrupt`) | ⬜ | Trả 501 |
 
 ### 4.2. Engine và cô lập
@@ -230,7 +230,6 @@ Chi tiết ở [runbook](operations/runbook.md).
 
 | Vấn đề | Ảnh hưởng | Ưu tiên đề xuất |
 |---|---|---|
-| Lệnh hủy không được gửi lại nếu node đang mất kết nối NATS | Agent trên node đó chạy tiếp tới khi xong | P1 |
 | Gateway tin `principal_id` do client gửi khi tạo run | Có thể tạo run dưới tên người khác | P0 |
 | Khóa tài khoản mất nếu gateway dừng đột ngột; chưa có chức năng mở khóa | Người bị khóa dùng lại được, hoặc khóa nhầm thì không gỡ được | P1 |
 | Trần chi phí không chặn run thường | Vượt ngân sách | P1 |

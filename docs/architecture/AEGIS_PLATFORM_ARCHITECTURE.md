@@ -1961,7 +1961,7 @@ Thực tế codebase đã đi theo hướng **lõi Control/Execution + Software 
 
 | Hạng mục | Trạng thái | Ghi chú |
 |---|:---:|---|
-| Vòng lõi (dispatch, Asynq, NATS, `PickNodeForEngine`, SSE resume, follow-up, cancel) | ✅ | `/await` và `/interrupt` vẫn trả `501`; cancel chưa retry khi node mất NATS |
+| Vòng lõi (dispatch, Asynq, NATS, `PickNodeForEngine`, SSE resume, follow-up, cancel) | ✅ | `/await` và `/interrupt` vẫn trả `501`; node mất NATS thì đọc bù lệnh cancel khi nối lại |
 | Engine (`claude`, `codex`, `agy`, `qodercli`, `acp`/`opencode`, `deepseek`) & secret scrub | ✅ | `ProxyInterceptor` còn `🔌`; `codegraph` tự bỏ qua ở `:ro` (`6e88ce5`); container có `createLoopGuard` (`71a15f3`) |
 | Duyệt HITL, escalation `1h→4h→24h`, `approval_cards` (gồm factory gate) | 🟡 | Webhook decide còn `🔌`; chính sách công cụ MCP mặc định hỏi người |
 | Nhật ký nối chuỗi băm & chi phí runtime | ✅ | Work item & spend limit factory (`wire_spend.go`) đã chặn; run thường ngoài factory còn `🔌` |

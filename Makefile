@@ -36,7 +36,7 @@ schema-gen:  ## (Placeholder for F+) Regenerate Go/TS/Dart types from JSON Schem
 	@echo "schema-gen deferred to F+ per ADR-0001"
 
 e2e:  ## Factory end to end; needs E2E_PG_ADMIN_DSN, redis-server, nats-server
-	node --test tests/e2e/factory.e2e.mjs
+	node --test tests/e2e/factory.e2e.mjs tests/e2e/node_reconnect.e2e.mjs
 
 healthcheck:  ## Preflight the node execution path (staging permissions, workspace source)
 	@AEGIS_NATS_URL="$${AEGIS_NATS_URL:-$$(node -p "require('./config/defaults.json').nats_url_default")}" AEGIS_WORKSPACE_SRC="$${AEGIS_WORKSPACE_SRC:-$$(pwd)}" node node-daemon/healthcheck.mjs

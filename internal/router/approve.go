@@ -74,6 +74,11 @@ func EmitRunCancelWith(_ context.Context, c NatsCancelClient, workspaceID, runID
 	return c.Publish(subject, []byte(runID))
 }
 
+// ResendRunCancel repeats the cancel of one run, for a node that missed it.
+func ResendRunCancel(ctx context.Context, workspaceID, runID string) error {
+	return emitRunCancel(ctx, workspaceID, runID)
+}
+
 // EmitTaskCancelledWith publishes task.cancelled (arch 5.2) on the workspace's
 // task subject. Cancelling a task cascades run by run through
 // EmitRunCancelWith; this event records the DECISION, so an observer can tell

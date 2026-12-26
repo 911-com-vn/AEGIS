@@ -18,6 +18,7 @@
 
 import { connect } from '@nats-io/transport-node';
 import { natsConnectOptions } from './nats_url.mjs';
+import { CANCEL_SUBJECT, catchUpOnReconnect, createCancelCatchup } from './cancel_catchup.mjs';
 import { AckPolicy, DeliverPolicy, jetstreamManager, jetstream } from '@nats-io/jetstream';
 
 const textEncoder = new TextEncoder();
@@ -82,7 +83,15 @@ async function ensureRunStream(nc) {
  */
 export async function createNatsClient(opts = {}) {
   const url = opts.url ?? process.env.AEGIS_NATS_URL ?? 'nats://localhost:4222';
-  const nc = await connect({ ...natsConnectOptions(url), name: opts.name ?? 'aegis-node' });
+  const nc = await connect({
+    ...natsConnectOptions(url),
+    name: opts.name ?? 'aegis-node',
+    // The library gives up for good after 10 attempts, about 20 seconds. The node
+    // would then look online through its tunnel, but receive nothing.
+    maxReconnectAttempts: -1,
+    // Notice a dead connection in about a minute instead of six.
+    pingInterval: 20_000,
+  });
 
   try {
     await ensureRunStream(nc);
@@ -127,7 +136,7 @@ export async function createNatsClient(opts = {}) {
   // names no node, so every node hears it and the one holding the run acts.
   const onCancel = opts.onCancel;
   if (typeof onCancel === 'function') {
-    nc.subscribe('aegis.v1.*.run.cancel', {
+    nc.subscribe(CANCEL_SUBJECT, {
       callback: (err, msg) => {
         if (err) return;
         try {
@@ -137,6 +146,12 @@ export async function createNatsClient(opts = {}) {
         }
       },
     });
+    try {
+      const catchup = await createCancelCatchup({ jsm: await jetstreamManager(nc), js, onCancel });
+      void catchUpOnReconnect({ nc, catchup });
+    } catch (err) {
+      console.warn('aegis-node: cancels sent while disconnected will be missed:', err?.message ?? err);
+    }
   }
 
   return {
