@@ -330,8 +330,9 @@ func RegisterWorkspaceF21Routes(app *fiber.App, g fiber.Router, idp auth.Identit
 	g.Post("/workspaces/:id/findings/:fid/ignore", h(func(c fiber.Ctx) error { return f21FindingAction(c, deps, "ignore") }))
 	g.Post("/workspaces/:id/findings/:fid/reopen", h(func(c fiber.Ctx) error { return f21FindingAction(c, deps, "reopen") }))
 
-	// App Preview & Publish Proxy (§5.3). Authenticated like every other surface.
-	p := app.Group("/preview", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger, authorityChain))
+	// App Preview & Publish Proxy (§5.3 + F20.1 short-lived ticket auth).
+	g.Post("/previews/:art_id/ticket", h(func(c fiber.Ctx) error { return f21IssuePreviewTicket(c, deps) }))
+	p := app.Group("/preview", previewTicketOrBearerMiddleware(idp, deps.Now), audit.RecordMiddlewareFor(ledger, authorityChain))
 	p.Get("/:art_id", h(func(c fiber.Ctx) error { return f21PreviewProxy(c, deps) }))
 	p.Get("/:art_id/*", h(func(c fiber.Ctx) error { return f21PreviewProxy(c, deps) }))
 }
@@ -1425,6 +1426,8 @@ func f21PreviewProxy(c fiber.Ctx, deps F21Deps) error {
 	}
 	c.Set("X-Content-Type-Options", "nosniff")
 	c.Set("Cache-Control", "private, no-store")
+	c.Set("Content-Security-Policy", "frame-ancestors 'self'")
+	c.Set("Referrer-Policy", "no-referrer")
 	for k, v := range res.Headers {
 		low := strings.ToLower(k)
 		if f21HopHeaders[low] || low == "content-type" || low == "x-content-type-options" || low == "cache-control" {

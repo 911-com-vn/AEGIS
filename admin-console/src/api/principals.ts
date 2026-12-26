@@ -58,6 +58,12 @@ export const revokeFlag = (id: string, flag: string, confirmSelf = false) =>
     { method: 'DELETE' },
   );
 
+export const updatePrincipalRolesTags = (id: string, roles: string[], tags: string[]) =>
+  apiFetch<Principal>(api(`/principals/${encodeURIComponent(id)}/roles-tags`), {
+    method: 'PUT',
+    body: JSON.stringify({ roles, tags }),
+  });
+
 export const listPrincipalTokens = (id: string) =>
   apiFetch<ListResponse<CapabilityTokenRecord> & { storage?: string }>(
     api(`/principals/${encodeURIComponent(id)}/tokens`),

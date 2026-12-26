@@ -1195,6 +1195,8 @@ func main() {
 	} else {
 		log.Printf("gatewayd: WARNING automation tick disabled - queue unavailable: %v", qerr)
 	}
+	stopOutbox := wireOutboxDispatcher(context.Background(), dsn, cfg.RedisAddr, automationStore, automationLocker)
+	defer stopOutbox()
 	// P1-F5: wire the EscalationWorker. P1-C4 made the decision endpoint
 	// actually persist; the worker can now read pending approvals and
 	// push them through the 1h→4h→24h chain. The current F5 stub store
