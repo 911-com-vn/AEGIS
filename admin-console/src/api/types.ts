@@ -76,8 +76,34 @@ export interface Principal {
   id: string;
   kind: PrincipalKind;
   display_name: string;
+  email?: string;
+  dept_id?: string;
+  workspaces?: string[];
   flags: string[];
   suspended: boolean;
+  suspended_reason?: string;
+  suspended_by?: string;
+  suspended_at?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface CapabilityTokenRecord {
+  token_id: string;
+  issuer_id: string;
+  issuer_kind: string;
+  workspace_id: string;
+  subject_id: string;
+  subject_kind: string;
+  scope: string[];
+  risk_class: RiskClass;
+  depth: number;
+  max_depth: number;
+  parent_token_id?: string;
+  authority_chain: string[];
+  expires_at: string;
+  revoked: boolean;
+  created_at: string;
 }
 
 export interface Workspace {
