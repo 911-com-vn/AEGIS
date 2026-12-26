@@ -860,7 +860,7 @@ chạy **trước** luồng approval, không thay thế nó:
 
 Tham chiếu: `internal/approval/policy.go`, `internal/approval/policy_test.go`.
 
-> **Cảnh báo chênh lệch thiết kế vs code (`bb27177`):** Đặc tả ở mục này yêu cầu mặc định fail-closed (`ask`), nhưng thực tế khi **không** đặt `AEGIS_PERMISSIONS_PATH`, quyền công cụ MCP hiện đang **cho phép tất cả** (🟡). Xem §20.2 và [PRD §7](../prd.md#7-rủi-ro-và-giới-hạn-đã-biết).
+> **Trạng thái thực tế:** Khi **không** đặt `AEGIS_PERMISSIONS_PATH`, gateway dùng chính sách dựng sẵn (bản sao của `deploy/aegis_permissions.yaml`): công cụ chỉ đọc chạy ngay, còn lại hỏi người (✅). Công cụ đã được duyệt chạy đúng một lần khi gọi lại cùng tham số với header `X-Aegis-Approval-Id`.
 
 ### 10.8. Bề mặt task — nơi ngân sách và cây run gặp nhau
 
@@ -1720,7 +1720,6 @@ Mọi record tri thức bắt buộc có:
 | Vấn đề | Mức | Ảnh hưởng |
 |---|:---:|---|
 | Gateway tin `principal_id` do client gửi khi tạo run | **P0** | Có thể tạo run dưới tên người khác |
-| Chính sách quyền MCP mặc định cho phép hết khi không đặt `AEGIS_PERMISSIONS_PATH` | P1 | Công cụ nguy hiểm không cần duyệt |
 | CORS cho phép mọi nguồn | P1 | Vi phạm S2, tăng rủi ro qua trình duyệt |
 | `AEGIS_WEBHOOK_SECRET` có giá trị mặc định trong mã nguồn | P1 | Giả mạo chữ ký nếu quên đặt |
 | Token node dùng chung (`AEGIS_NODE_TOKEN`) | P1 | Một node bị chiếm có thể giả làm node khác |
@@ -1955,7 +1954,7 @@ Thực tế codebase đã đi theo hướng **lõi Control/Execution + Software 
 |---|:---:|---|
 | Vòng lõi (dispatch, Asynq, NATS, `PickNodeForEngine`, SSE resume, follow-up, cancel) | ✅ | `/await` và `/interrupt` vẫn trả `501`; cancel chưa retry khi node mất NATS |
 | Engine (`claude`, `codex`, `agy`, `qodercli`, `acp`/`opencode`, `deepseek`) & secret scrub | ✅ | `ProxyInterceptor` còn `🔌`; `codegraph` tự bỏ qua ở `:ro` (`6e88ce5`); container có `createLoopGuard` (`71a15f3`) |
-| Duyệt HITL, escalation `1h→4h→24h`, `approval_cards` (gồm factory gate) | 🟡 | Webhook decide còn `🔌`; `AEGIS_PERMISSIONS_PATH` không đặt thì mặc định cho phép hết |
+| Duyệt HITL, escalation `1h→4h→24h`, `approval_cards` (gồm factory gate) | 🟡 | Webhook decide còn `🔌`; chính sách công cụ MCP mặc định hỏi người |
 | Nhật ký nối chuỗi băm & chi phí runtime | ✅ | Work item & spend limit factory (`wire_spend.go`) đã chặn; run thường ngoài factory còn `🔌` |
 | Profile A — Business Ops (`cmd/opsrunner`, read-replica) | ⬜ | Chưa có code |
 | Software Factory (F15–F20, migrations `0016`–`0028`) | 🟡 | F15/F18 auto-score/F19 triggers/F20 metrics ✅; benchmark, `ReplySink`, spend limit 🟡; còn thiếu S3 artifact & proposal tự cải tiến |

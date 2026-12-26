@@ -86,8 +86,8 @@ func TestApprovalCreateNotifiesApprover(t *testing.T) {
 	if n.msgs[0].wsID != "ws_test" {
 		t.Errorf("wsID: got %q want ws_test", n.msgs[0].wsID)
 	}
-	if !idem.puts["k1"] {
-		t.Errorf("idempotency.Put for k1 not called")
+	if !idem.puts["usr_test\x00k1"] {
+		t.Errorf("idempotency.Put for usr_test's k1 not called: %v", idem.puts)
 	}
 }
 
