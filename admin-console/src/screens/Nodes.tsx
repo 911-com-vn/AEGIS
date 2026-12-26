@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { listNodes, markNodeOffline, setNodeActive } from '~/api/nodes';
+import { bumpNodeFence } from '~/api/ops_extras';
 import { getNodeMetrics, type NodeMetricRecord } from '~/api/system';
 import { isNoNode, selectActiveNode } from '~/api/node-selection';
 import { useLocale } from '~/hooks/useLocale';
@@ -89,6 +90,16 @@ export default function Nodes() {
     },
     onError: (e: unknown) => {
       setOfflineTarget(null);
+      emitToast(e instanceof Error ? e.message : String(e), 'error');
+    },
+  });
+
+  const fenceMut = useMutation({
+    mutationFn: (id: string) => bumpNodeFence(id),
+    onSuccess: (res) => {
+      emitToast(`${res.node_id} fence token → #${res.fence_token}`, 'success');
+    },
+    onError: (e: unknown) => {
       emitToast(e instanceof Error ? e.message : String(e), 'error');
     },
   });
@@ -384,6 +395,14 @@ export default function Nodes() {
                 {t(locale, 'nodes.action.activate')}
               </Button>
             )}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={fenceMut.isPending}
+              onClick={() => fenceMut.mutate(selected.id)}
+            >
+              {t(locale, 'nodes.action.bump_fence')}
+            </Button>
             <Button
               size="sm"
               variant="destructive"

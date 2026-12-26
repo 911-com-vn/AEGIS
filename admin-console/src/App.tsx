@@ -13,6 +13,7 @@ import Workspaces from '~/screens/Workspaces';
 import Nodes from '~/screens/Nodes';
 import Audit from '~/screens/Audit';
 import System from '~/screens/System';
+import Automations from '~/screens/Automations';
 import Login from '~/screens/Login';
 import LoginCallback from '~/screens/LoginCallback';
 import FactoryMetrics from '~/screens/FactoryMetrics';
@@ -41,6 +42,7 @@ export const appRoutes: RouteObject[] = [
       { path: 'nodes', element: <Nodes /> },
       { path: 'audit', element: <Audit /> },
       { path: 'system', element: <System /> },
+      { path: 'automations', element: <Automations /> },
       { path: 'factories', element: <Factories /> },
       { path: 'factories/:id', element: <FactoryDetail /> },
       { path: 'factories/:id/metrics', element: <FactoryMetrics /> },
