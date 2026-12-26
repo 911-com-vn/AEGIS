@@ -84,6 +84,8 @@ type DispatchHandler struct {
 	publisher   DispatchPublisher
 	guard       PrincipalGuard
 	cancelled   func(runID string) bool
+	affinity    NodeAffinity
+	unroutable  UnroutableFunc
 	hostLimits  *HostLimits
 	prioritySem *PrioritySemaphore
 	turnSlots   *TurnSlots
@@ -218,12 +220,15 @@ func (h *DispatchHandler) ProcessTask(ctx context.Context, t *asynq.Task) error 
 	if err != nil {
 		return fmt.Errorf("pick node: %w", err)
 	}
-	nodeID, err := h.disp.PickNodeForEngine(ctx, labels, task.Engine)
+	nodeID, bind, err := h.pickNode(ctx, task, labels)
 	if err != nil {
 		return fmt.Errorf("pick node: %w", err)
 	}
 	if err := h.publisher.PublishDispatch(ctx, nodeID, task); err != nil {
 		return fmt.Errorf("publish dispatch: %w", err)
+	}
+	if bind != nil {
+		bind()
 	}
 	return nil
 }

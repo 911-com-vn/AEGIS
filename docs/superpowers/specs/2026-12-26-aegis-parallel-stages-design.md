@@ -1,8 +1,8 @@
 # Thiết kế: chạy song song nhiều bước trong một work item (đợt 3, phần L)
 
 **Ngày:** 2026-12-26
-**Trạng thái:** chờ duyệt, chưa code
-**Delta dự kiến:** `F16-Δ10`
+**Trạng thái:** mục 2 đã cài đặt (F16-Δ10); phần song song chờ nhu cầu thật
+**Delta:** `F16-Δ10` là mục 2; song song sẽ lấy số sau
 **Đề xuất:** làm điều kiện tiên quyết (mục 2) ngay; phần song song chờ đến khi có nhu cầu thật.
 
 ## 1. Hiện trạng ràng buộc
@@ -18,7 +18,7 @@
 
 ## 2. Điều kiện tiên quyết: các bước phải chạy trên cùng một node
 
-Đọc code thấy một vấn đề **đang có, không phụ thuộc song song** (chưa chạy thử với hai node):
+Một vấn đề **đang có, không phụ thuộc song song**, đã tái hiện bằng test hai node:
 
 - `queue.DispatchHandler` chọn node ít tải nhất cho từng run (`PickNodeForEngine`), không nhớ node đã
   chạy bước trước.
@@ -27,10 +27,15 @@
 Vậy khi có từ hai node, bước sau có thể chạy trên bản clone sạch và không thấy thay đổi của bước
 trước, không có lỗi nào báo ra.
 
-**Cách sửa đề xuất (1 PR, làm trước):** ghi node của run đầu tiên vào work item; các run sau của work
-item đó chỉ gửi đến node ấy. Node đó offline thì run chờ, quá `AEGIS_STAGE_TIMEOUT` thì work item
-`blocked (node_unavailable)`; người dùng chọn chạy lại trên node khác và chấp nhận mất thay đổi chưa
-đẩy. Bước đầu tiên nên có test với hai node giả để xác nhận lỗi trước khi sửa.
+**Đã sửa:** node nhận run đầu tiên được ghi vào `work_item_nodes` (migration `0033`); các run stage
+sau của work item chỉ gửi đến node đó. Node offline thì run chờ, đến `AEGIS_STAGE_TIMEOUT` thì bị
+chặn như khi không có node phù hợp. Node đang online nhưng không chạy được engine hoặc nhãn của bước
+thì work item bị chặn ngay (`node_incapable`), không chạy trên bản clone sạch ở node khác. Lượt
+foreman không sửa mã nên không bị ghim.
+
+**Hệ quả:** factory có các bước cần khả năng nằm trên hai node khác nhau giờ bị chặn. Node mất hẳn
+thì tạo work item mới, hoặc xoá dòng tương ứng trong `work_item_nodes` và chấp nhận mất thay đổi
+chưa đẩy.
 
 ## 3. Phạm vi của đợt song song đầu tiên
 
@@ -123,7 +128,7 @@ Phương án cuối là cách dùng tạm hợp lý cho đến khi có nhu cầu
 
 ## 11. Trình tự
 
-1. Ghim work item vào node (mục 2). **Nên làm ngay.**
+1. Ghim work item vào node (mục 2). Đã làm.
 2. Validator và compile cho `parallel`.
 3. Migration và phần điều phối.
 4. Kịch bản trọn vòng: hai nhánh xong, một nhánh hỏng, huỷ giữa chừng.
@@ -133,7 +138,7 @@ Phương án cuối là cách dùng tạm hợp lý cho đến khi có nhu cầu
 
 ## 12. Cần quyết
 
-1. Làm mục 2 ngay? Đề xuất: **có**.
+1. ~~Làm mục 2 ngay?~~ Đã làm.
 2. Đợt song song đầu chỉ cho nhánh chỉ đọc? Đề xuất: **có**.
 3. Code song song bây giờ hay chờ? Đề xuất: **chờ** đến khi đã chạy thật với agent thật và có factory
    cần nhiều review cùng lúc.

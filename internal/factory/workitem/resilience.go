@@ -22,6 +22,9 @@ const (
 	errEnqueueFailed = "enqueue_failed"
 	errDispatchLost  = "dispatch_lost"
 	errRunCancelled  = "run_cancelled"
+	// ErrNodeIncapable marks a run the work item's node cannot take. Running it
+	// again would meet the same node.
+	ErrNodeIncapable = "node_incapable"
 )
 
 type afterCommitKey struct{}
@@ -89,7 +92,7 @@ func (s *Service) svcAbandonRun(ctx context.Context, wi *WorkItem, sr StageRun, 
 // svcMayRetry allows maxStageRetries retries for each series of failures in a
 // row. A run someone cancelled is not retried.
 func (s *Service) svcMayRetry(ctx context.Context, sr StageRun) (bool, error) {
-	if sr.State != "failed" || sr.ErrorCode == errRunCancelled {
+	if sr.State != "failed" || sr.ErrorCode == errRunCancelled || sr.ErrorCode == ErrNodeIncapable {
 		return false, nil
 	}
 	runs, err := s.cfg.Store.ListStageRuns(ctx, sr.WorkItemID)

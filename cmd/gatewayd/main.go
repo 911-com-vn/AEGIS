@@ -1572,7 +1572,7 @@ func main() {
 			} else if len(orphaned) > 0 {
 				log.Printf("aegis-gateway: boot orphan sweep marked %d stale run(s) orphaned", len(orphaned))
 			}
-			handler := queue.NewDispatchHandler(disp, pub).WithPrincipalGuard(func(_ context.Context, principalID string) error {
+			handler := queue.NewDispatchHandler(disp, pub).WithAffinity(newNodeAffinity(opsPool), blockUnroutable(workItemSvc)).WithPrincipalGuard(func(_ context.Context, principalID string) error {
 				if router.IsPrincipalSuspended(principalID) {
 					return queue.ErrPrincipalSuspended
 				}

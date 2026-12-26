@@ -307,6 +307,9 @@ test('a two-stage factory runs to done and records each stage result', { timeout
 `);
   assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
   assert.deepEqual(completedSummaries(events), ['did: Write the specification.', 'did: Implement the specification.']);
+  // Both stages were placed on the node that holds the work item's clone.
+  assert.equal(execFileSync('psql', [dbURL, '-Atc',
+    `SELECT node_id FROM work_item_nodes WHERE work_item_id = '${item.id}'`]).toString().trim(), 'node_e2e');
 });
 
 const spec = `blueprint:

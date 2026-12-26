@@ -3,7 +3,9 @@
 > **Ngày:** 2026-12-21 · **Phase:** F16 · **Phụ thuộc:** F15 · **Migration:** `0017_work_items.sql` · **Trạng thái:** Draft for review.
 > **Contract anchor:** [`2026-12-21-aegis-software-factory-spec-index.md`](./2026-12-21-aegis-software-factory-spec-index.md) §3.3–3.10 (normative). Direction: [`aegis-software-factory-direction.md`](../../architecture/aegis-software-factory-direction.md). Chuẩn: Open Factory Spec v0.2.0 (`SPEC.md` §5.3, `schemas/factory.schema.json#/$defs/blueprint*`), docs.warp.dev Factories/Blueprints/Gates/Factory MCP. Plan implement viết riêng sau khi duyệt.
 
-> **Spec-Rev:** 7 · **Impl-Rev:** 7 · **Pending Deltas:** không còn.
+> **Spec-Rev:** 8 · **Impl-Rev:** 8 · **Pending Deltas:** không còn.
+>
+> **F16-Δ10 (ghim node, 2026-12-26):** các run stage của một work item đi đến cùng một node, là node giữ bản clone (`work_item_nodes`, migration `0033`). Node offline thì chờ; node không chạy được bước đó thì work item `blocked` với `node_incapable`. Xem [thiết kế](2026-12-26-aegis-parallel-stages-design.md) mục 2.
 >
 > **F16-Δ9 (mẫu và chạy thử, 2026-12-26):** `GET /api/v1/factory-templates` liệt kê ba mẫu nhúng sẵn (`spec-implement-review`, `bug-fix`, `issue-triage`). `POST /api/v1/factories` nhận `template` và `repository` (`owner/name`) thay cho `definition`, chỉ với `source: managed`. `POST /api/v1/factories/:id/dry-run` trả từng bước của bản định nghĩa đang dùng với worker, engine, model, nhãn node, cổng và cạnh, cùng cảnh báo khi không node đang online nào đáp ứng; không gửi run, không ghi snapshot, không cấp token. Model và nhãn có thể đổi khi chạy thật nếu router phụ thuộc nội dung work item.
 >
