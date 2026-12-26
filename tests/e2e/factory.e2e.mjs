@@ -90,6 +90,7 @@ let github;
 let dbURL;
 let judge;
 let nodeNetwork;
+let gatewayNetwork;
 
 before(async () => {
   const admin = process.env.E2E_PG_ADMIN_DSN;
@@ -116,6 +117,9 @@ before(async () => {
   start('nats', process.env.E2E_NATS_SERVER || 'nats-server', ['-c', join(work, 'nats.conf')], { NATS_PASSWORD: 'e2e-password' });
   const natsURL = `tls://aegis:e2e-password@localhost:${natsPort}`;
   nodeNetwork = await startNetwork(natsPort);
+  // The gateway starts before it can reach NATS, and must catch up.
+  gatewayNetwork = await startNetwork(natsPort);
+  gatewayNetwork.cut();
 
   const bin = join(work, 'bin');
   mkdirSync(bin);
@@ -187,7 +191,7 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
     AEGIS_DEV_AUTH: '1',
     AEGIS_PG_DSN: dsn.href,
     AEGIS_REDIS_ADDR: `127.0.0.1:${redisPort}`,
-    AEGIS_NATS_URL: natsURL,
+    AEGIS_NATS_URL: natsURL.replace(`:${natsPort}`, `:${gatewayNetwork.port}`),
     AEGIS_NODE_TOKEN: 'e2e-node-token',
     SSL_CERT_FILE: join(tls, 'ca.pem'),
     AEGIS_EVAL_ALLOW_LOOPBACK_JUDGE: 'true',
@@ -202,6 +206,10 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
     AEGIS_GITHUB_TOKEN: 'e2e-not-a-real-token',
   });
   await waitFor('the gateway', async () => (await fetch(`${GATEWAY}/healthz`)).ok);
+  gatewayNetwork.restore();
+  const gatewayLog = () => readFileSync(join(work, 'gateway.log'), 'utf8');
+  await waitFor('the gateway to reach NATS', () => /durable consumer .* ready/.test(gatewayLog()));
+  assert.match(gatewayLog(), /nats: dispatch: not connected/);
   token = (await (await fetch(`${GATEWAY}/api/dev-auth/token`, { method: 'POST' })).json()).token;
 
   start('node', process.execPath, [join(root, 'node-daemon/daemon.mjs'), '--node-id=node_e2e',
@@ -225,6 +233,7 @@ after(() => {
   github?.close();
   external?.close();
   nodeNetwork?.close();
+  gatewayNetwork?.close();
   for (const c of children.reverse()) {
     try { process.kill(-c.pid, 'SIGKILL'); } catch { /* already gone */ }
   }
