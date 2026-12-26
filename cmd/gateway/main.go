@@ -99,10 +99,7 @@ type Config struct {
 	ApprovalDeciders map[string]approval.ExternalDecider
 
 	// MCPPolicy is the declarative permission policy (arch 10.5) applied to
-	// the MCP tool surface (F-learnings Task 1). nil keeps the legacy
-	// ungated behaviour; non-nil runs every POST /mcp/tools/:name through
-	// the allow/ask/deny gate - ask creates a pending approval through the
-	// F5 broker, deny refuses outright.
+	// every POST /mcp/tools/:name. nil means approval.DefaultPolicyConfig.
 	MCPPolicy *approval.PolicyConfig
 
 	// AutomationStore (F13 v1) enables the interval-automation surface:
@@ -326,9 +323,6 @@ func NewApp(cfg Config) *App {
 
 		// F6: HTTP+SSE MCP tool surface (8 tools, 3 hidden per S11).
 		// Mounted alongside the existing /mcp WS scaffold.
-		// F-learnings Task 1: non-nil MCPPolicy puts the declarative
-		// permission policy (allow/ask/deny) in front of every tool POST;
-		// nil keeps the legacy ungated surface.
 		mcpReg := router.NewF6MCPRegistry()
 		gatewayApp.MCPRegistry = mcpReg
 		if cfg.FactoryStore != nil {
@@ -344,14 +338,11 @@ func NewApp(cfg Config) *App {
 		if cfg.F21Deps != nil {
 			router.RegisterF21MCPTools(mcpReg, *cfg.F21Deps)
 		}
-		if cfg.MCPPolicy != nil {
-			gate := router.NewPolicyGate(cfg.MCPPolicy, cfg.ApprovalStore, ledger, cfg.ApprovalNotifier)
-			// Both MCP tool paths are bearer-authenticated (R1); pass the idp so
-			// the gateway mounts RequireBearerHandler on /mcp/tools.* .
-			router.RegisterMCPToolRoutesWithPolicy(app, idp, mcpReg, gate)
-		} else {
-			router.RegisterMCPToolRoutes(app, idp, mcpReg)
+		policy := cfg.MCPPolicy
+		if policy == nil {
+			policy = approval.DefaultPolicyConfig()
 		}
+		router.RegisterMCPToolRoutesWithPolicy(app, idp, mcpReg, router.NewPolicyGate(policy, cfg.ApprovalStore, ledger, cfg.ApprovalNotifier))
 
 		// Wire NATS subscription consumer (Task 8). Keep the consumer on App so
 		// it remains live after NewApp returns and can be closed on shutdown.

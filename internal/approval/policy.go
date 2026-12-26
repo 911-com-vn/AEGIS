@@ -183,6 +183,10 @@ func LoadPolicyConfig(path string) (*PolicyConfig, error) {
 		}
 		return nil, fmt.Errorf("read permission policy: %w", err)
 	}
+	return parsePolicyConfig(data)
+}
+
+func parsePolicyConfig(data []byte) (*PolicyConfig, error) {
 	var cfg PolicyConfig
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parse permission policy: %w", err)

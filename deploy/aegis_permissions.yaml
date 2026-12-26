@@ -1,7 +1,11 @@
 # AEGIS declarative permission policy (arch 10.5 - F-learnings Task 1).
 #
-# gatewayd loads this file only when AEGIS_PERMISSIONS_PATH is set. While the
-# env is unset every MCP tool runs ungated (pre-policy behaviour).
+# gatewayd uses these rules when AEGIS_PERMISSIONS_PATH is unset: a copy is
+# built in (internal/approval/default_permissions.yaml, kept equal by a test).
+# To change them, edit a copy of this file and point the variable at it.
+#
+# ask: the call returns 202 with an approval_id. Once someone else has approved
+# it, repeat the same call with the header X-Aegis-Approval-Id. It runs once.
 #
 # Semantics (internal/approval/policy.go):
 #   - most specific matching rule wins; deny beats ask beats allow on ties

@@ -117,9 +117,8 @@ func (r *MCPRegistry) SchemaJSON() ([]byte, error) {
 // surface itself requires a bearer token. In-process dispatch (agentctl)
 // calls MCPRegistry.Dispatch directly and is unaffected.
 //
-// RegisterMCPToolRoutes mounts the F6 baseline: the MCP tool surface is
-// authenticated but ungated by the permission policy. gatewayd opts into the
-// declarative permission policy via RegisterMCPToolRoutesWithPolicy.
+// The surface is authenticated but NOT gated by the permission policy. The
+// gateway uses RegisterMCPToolRoutesWithPolicy.
 func RegisterMCPToolRoutes(app *fiber.App, idp auth.IdentityProvider, reg *MCPRegistry) {
 	RegisterMCPToolRoutesWithPolicy(app, idp, reg, nil)
 }
@@ -150,7 +149,7 @@ func RegisterMCPToolRoutesWithPolicy(app *fiber.App, idp auth.IdentityProvider, 
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "mcp_access_denied", "tool": name})
 		}
 		if gate != nil {
-			allowed, status, body := gate.Wrap(name, args)
+			allowed, status, body := gate.Wrap(c.Context(), p, name, args, c.Get(ApprovalIDHeader))
 			if !allowed {
 				return c.Status(status).JSON(body)
 			}

@@ -24,6 +24,7 @@ func TestReleasedMigrationsPresent(t *testing.T) {
 		"0027_arch_ui_301_500.sql",
 		"0034_audit_ledger_no_truncate.sql",
 		"0035_run_started_by.sql",
+		"0036_approval_consumed_at.sql",
 	}
 	for _, name := range required {
 		st, err := os.Stat(filepath.Join(".", name))

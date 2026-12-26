@@ -1,0 +1,64 @@
+# AEGIS declarative permission policy (arch 10.5 - F-learnings Task 1).
+#
+# gatewayd uses these rules when AEGIS_PERMISSIONS_PATH is unset: a copy is
+# built in (internal/approval/default_permissions.yaml, kept equal by a test).
+# To change them, edit a copy of this file and point the variable at it.
+#
+# ask: the call returns 202 with an approval_id. Once someone else has approved
+# it, repeat the same call with the header X-Aegis-Approval-Id. It runs once.
+#
+# Semantics (internal/approval/policy.go):
+#   - most specific matching rule wins; deny beats ask beats allow on ties
+#   - Match is case sensitive ON PURPOSE (a shell treats RM -RF and rm -rf
+#     as different commands)
+#   - NO matching rule => ask: a tool nobody wrote a rule for must not run
+#     unasked. Write explicit allow rules for the tools you trust.
+rules:
+  - name: deny-destructive-shell
+    tool: "*"
+    match: "rm -rf"
+    decision: deny
+  - name: allow-inspect-get-run
+    tool: aegis_get_run
+    decision: allow
+  - name: allow-inspect-list-runs
+    tool: aegis_list_runs
+    decision: allow
+  # F15/F16 factory + work item tools (R13: every tool has an explicit rule).
+  - name: allow-factory-list
+    tool: aegis_factory_list
+    decision: allow
+  - name: allow-factory-validate
+    tool: aegis_factory_validate
+    decision: allow
+  - name: allow-work-item-get
+    tool: aegis_work_item_get
+    decision: allow
+  - name: gate-work-item-create
+    tool: aegis_work_item_create
+    decision: ask
+  - name: gate-work-item-followup
+    tool: aegis_work_item_followup
+    decision: ask
+  - name: gate-work-item-hand-back
+    tool: aegis_work_item_hand_back
+    decision: ask
+  # F20 read-only metrics + improvement list (R13: explicit rule per tool).
+  - name: allow-factory-metrics
+    tool: aegis_factory_metrics
+    decision: allow
+  - name: allow-improvement-list
+    tool: aegis_improvement_list
+    decision: allow
+  # F21 workspace data tools (R13: explicit rule per tool; record upsert gated ask).
+  - name: allow-ws-table-list
+    tool: aegis_ws_table_list
+    decision: allow
+  - name: allow-ws-record-query
+    tool: aegis_ws_record_query
+    decision: allow
+  - name: gate-ws-record-upsert
+    tool: aegis_ws_record_upsert
+    decision: ask
+  # everything else (aegis_dispatch, aegis_cancel, aegis_suspend, ...)
+  # falls through to ask -> pending approval via the F5 broker.

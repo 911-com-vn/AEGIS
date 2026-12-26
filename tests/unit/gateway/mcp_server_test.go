@@ -1,13 +1,14 @@
 package gateway
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/aegis/aegis/internal/router"
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gorilla/websocket"
 )
@@ -36,25 +37,33 @@ func TestMCPServerWSUpgrade(t *testing.T) {
 	_ = time.Now() // keep import
 }
 
-func TestMCPServerRejectedWithoutAuth(t *testing.T) {
-	// F3 final-review fix: RegisterMCPRoutes no longer installs a global
-	// auth.RequireBearer (that broke S3 by rejecting /healthz). The F3 MCP
-	// stub is intentionally anonymous; full auth lives in F6.
-	//
-	// This test now documents the F3 contract: /mcp resolves without a
-	// token. F6 will replace this with a bearer requirement + identity
-	// verification.
+func TestMCPServerRequiresBearer(t *testing.T) {
 	app := newFullApp(t)
-	req := httptest.NewRequest(http.MethodGet, "/mcp", nil)
-	resp, err := app.Test(req, fiber.TestConfig{Timeout: 0})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("app.Test(/mcp): %v", err)
+		t.Fatal(err)
 	}
-	_ = resp.Body.Close()
-	// The important assertion is that we did NOT get 401 (global auth
-	// middleware firing) — that's the regression we are guarding against.
-	if resp.StatusCode == 401 {
-		t.Errorf("/mcp without auth: status 401 — global auth regression")
+	go func() { _ = app.Listener(ln, fiber.ListenConfig{DisableStartupMessage: true}) }()
+	t.Cleanup(func() { _ = app.Shutdown() })
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "test-issuer", "aegis-test")
+	bearer := "Bearer " + testToken(t, idp)
+	for name, tc := range map[string]struct {
+		header http.Header
+		want   int
+	}{
+		"anonymous":    {http.Header{}, http.StatusUnauthorized},
+		"cross-origin": {http.Header{"Authorization": {bearer}, "Origin": {"https://evil.example"}}, http.StatusForbidden},
+		"node client":  {http.Header{"Authorization": {bearer}}, http.StatusSwitchingProtocols},
+	} {
+		conn, resp, err := websocket.DefaultDialer.Dial("ws://"+ln.Addr().String()+"/mcp", tc.header)
+		if resp == nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s: %d want %d", name, resp.StatusCode, tc.want)
+		}
+		if conn != nil {
+			_ = conn.Close()
+		}
 	}
-	_ = router.RegisterRoutes // satisfy unused import linter
 }

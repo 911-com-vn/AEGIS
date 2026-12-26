@@ -50,6 +50,7 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
 | AEGIS_TLS_CLIENT_CA_FILE | CA ký chứng chỉ node; bật thì mỗi node phải có chứng chỉ với CN hoặc DNS name bằng `--node-id` | Node chỉ cần token dùng chung |
 | AEGIS_NODE_TLS_CERT_FILE / AEGIS_NODE_TLS_KEY_FILE | daemon: chứng chỉ của node | Không gửi chứng chỉ |
 | AEGIS_NODE_TLS_CA_FILE | daemon: CA của gateway nếu là CA riêng | CA hệ thống |
+| AEGIS_PERMISSIONS_PATH | File chính sách cho công cụ MCP (allow / ask / deny) | Chính sách dựng sẵn: công cụ đọc chạy ngay, còn lại phải duyệt |
 | AEGIS_EMBED_URL / AEGIS_EMBED_MODEL / AEGIS_EMBED_API_KEY | API embedding kiểu OpenAI (`<URL>/embeddings`), tối đa 1536 chiều | Tắt tra cứu tri thức |
 
 - Gateway đứng sau reverse proxy cùng máy: phải đặt `AEGIS_METRICS_TOKEN`, vì
@@ -61,6 +62,12 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
   ghi lại: tìm dòng `approval.*` có `principal_id` bằng `run_started_by`.
   Chạy migration `0035` trước khi khởi động gateway mới, vì thiếu cột này thì
   mọi lần ghi audit đều lỗi.
+- Công cụ MCP phải duyệt trả 202 kèm `approval_id`. Sau khi người khác duyệt,
+  gọi lại đúng công cụ và tham số đó với header `X-Aegis-Approval-Id`; mỗi lần
+  duyệt chỉ chạy một lần, trong 1 giờ kể từ lúc xin. Cần Postgres và migration
+  `0036`.
+- Muốn công cụ nào chạy không cần duyệt: chép `deploy/aegis_permissions.yaml`,
+  đổi `decision` của nó thành `allow`, rồi trỏ `AEGIS_PERMISSIONS_PATH` vào đó.
 - Đổi model embedding thì phải tạo lại vector đã lưu; vector của hai model
   không so sánh được với nhau.
 - `POST /api/v1/runs` bắt buộc có `Idempotency-Key` (header hoặc
