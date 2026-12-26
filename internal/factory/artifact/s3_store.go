@@ -25,9 +25,11 @@ type S3Config struct {
 	Prefix    string // default "artifacts/"
 	AccessKey string
 	SecretKey string
-	PathStyle bool
-	Client    *http.Client
-	Now       func() time.Time
+	// SessionToken goes with temporary credentials (AWS roles, SSO).
+	SessionToken string
+	PathStyle    bool
+	Client       *http.Client
+	Now          func() time.Time
 }
 
 // S3BlobStore implements BlobStore over S3-compatible object storage using
@@ -57,13 +59,14 @@ func NewS3BlobStoreFromEnv() (*S3BlobStore, error) {
 		return nil, errors.New("artifact/s3: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY are required when AEGIS_ARTIFACT_S3_BUCKET is set")
 	}
 	return NewS3BlobStore(S3Config{
-		Bucket:    bucket,
-		Region:    region,
-		Endpoint:  strings.TrimSpace(os.Getenv("AEGIS_ARTIFACT_S3_ENDPOINT")),
-		Prefix:    prefix,
-		AccessKey: ak,
-		SecretKey: sk,
-		PathStyle: os.Getenv("AEGIS_ARTIFACT_S3_PATH_STYLE") == "1" || os.Getenv("AEGIS_ARTIFACT_S3_ENDPOINT") != "",
+		Bucket:       bucket,
+		Region:       region,
+		Endpoint:     strings.TrimSpace(os.Getenv("AEGIS_ARTIFACT_S3_ENDPOINT")),
+		Prefix:       prefix,
+		AccessKey:    ak,
+		SecretKey:    sk,
+		SessionToken: strings.TrimSpace(os.Getenv("AWS_SESSION_TOKEN")),
+		PathStyle:    os.Getenv("AEGIS_ARTIFACT_S3_PATH_STYLE") == "1" || os.Getenv("AEGIS_ARTIFACT_S3_ENDPOINT") != "",
 	})
 }
 
@@ -79,7 +82,7 @@ func NewS3BlobStore(cfg S3Config) (*S3BlobStore, error) {
 	}
 	cfg.Prefix = strings.Trim(cfg.Prefix, "/")
 	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: 30 * time.Second}
+		cfg.Client = &http.Client{Timeout: 5 * time.Minute} // covers the body too, up to 50 MiB
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -131,6 +134,10 @@ func (s *S3BlobStore) signRequest(req *http.Request, payloadHash string) {
 	req.Header.Set("Host", req.URL.Host)
 
 	headerNames := []string{"host", "x-amz-content-sha256", "x-amz-date"}
+	if s.cfg.SessionToken != "" {
+		req.Header.Set("x-amz-security-token", s.cfg.SessionToken)
+		headerNames = append(headerNames, "x-amz-security-token")
+	}
 	sort.Strings(headerNames)
 	var canonHeaders strings.Builder
 	for _, h := range headerNames {

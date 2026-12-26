@@ -24,6 +24,25 @@ type BlobStore interface {
 	Delete(ctx context.Context, sha string) error
 }
 
+// FallbackBlobStore writes to BlobStore and also reads the blobs that were
+// stored in Old before it.
+type FallbackBlobStore struct {
+	BlobStore
+	Old BlobStore
+}
+
+func (f FallbackBlobStore) Get(ctx context.Context, sha string) (io.ReadCloser, error) {
+	r, err := f.BlobStore.Get(ctx, sha)
+	if errors.Is(err, ErrNotFound) {
+		return f.Old.Get(ctx, sha)
+	}
+	return r, err
+}
+
+func (f FallbackBlobStore) Delete(ctx context.Context, sha string) error {
+	return errors.Join(f.BlobStore.Delete(ctx, sha), f.Old.Delete(ctx, sha))
+}
+
 // LocalBlobStore stores blobs under <root>/<ab>/<cd>/<sha256> (§6.3).
 type LocalBlobStore struct {
 	Root string

@@ -43,12 +43,13 @@ func TestS3BlobStorePutGetDeleteWithSigV4(t *testing.T) {
 	defer srv.Close()
 
 	store, err := NewS3BlobStore(S3Config{
-		Bucket:    "aegis-test",
-		Region:    "us-east-1",
-		Endpoint:  srv.URL,
-		AccessKey: "AKIAEXAMPLE",
-		SecretKey: "SECRETEXAMPLE",
-		PathStyle: true,
+		Bucket:       "aegis-test",
+		Region:       "us-east-1",
+		Endpoint:     srv.URL,
+		AccessKey:    "AKIAEXAMPLE",
+		SecretKey:    "SECRETEXAMPLE",
+		SessionToken: "SESSION",
+		PathStyle:    true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -80,8 +81,44 @@ func TestS3BlobStorePutGetDeleteWithSigV4(t *testing.T) {
 		t.Fatalf("Get after Delete = %v, want ErrNotFound", err)
 	}
 	for _, ah := range authHeaders {
-		if !strings.HasPrefix(ah, "AWS4-HMAC-SHA256 ") {
+		if !strings.HasPrefix(ah, "AWS4-HMAC-SHA256 ") || !strings.Contains(ah, "x-amz-date;x-amz-security-token,") {
 			t.Fatalf("missing SigV4 header: %q", ah)
+		}
+	}
+}
+
+func TestFallbackBlobStoreReadsBlobsFromBeforeTheSwitch(t *testing.T) {
+	ctx := context.Background()
+	old, now := NewLocalBlobStore(t.TempDir()), NewMemoryBlobStore()
+	put := func(s BlobStore, text string) string {
+		sum := sha256.Sum256([]byte(text))
+		sha := hex.EncodeToString(sum[:])
+		if err := s.Put(ctx, sha, []byte(text)); err != nil {
+			t.Fatal(err)
+		}
+		return sha
+	}
+	oldSHA := put(old, "before")
+	store := FallbackBlobStore{BlobStore: now, Old: old}
+	newSHA := put(store, "after")
+	if _, err := old.Get(ctx, newSHA); err != ErrNotFound {
+		t.Fatalf("new blob written to the old store: %v", err)
+	}
+	for sha, want := range map[string]string{oldSHA: "before", newSHA: "after"} {
+		r, err := store.Get(ctx, sha)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := io.ReadAll(r)
+		_ = r.Close()
+		if string(got) != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+		if err := store.Delete(ctx, sha); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Get(ctx, sha); err != ErrNotFound {
+			t.Fatalf("after delete: %v", err)
 		}
 	}
 }

@@ -436,7 +436,7 @@ func f18ListBenchmarks(c fiber.Ctx, deps EvalDeps) error {
 			"slug": s.Slug, "name": s.Name, "target": target,
 			"task_count": len(s.Tasks), "tasks": taskSlugs,
 			"configurations": cfgNames, "correctness_scorer": s.CorrectnessScorer,
-			"latest_run": latest[s.Slug],
+			"latest_run": latest[s.Slug], "practice_clone": s.PracticeClone,
 		})
 	}
 	return c.JSON(fiber.Map{

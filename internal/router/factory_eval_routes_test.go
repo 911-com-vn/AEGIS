@@ -238,6 +238,10 @@ func TestF18RoutesCanonicalFiveAndOptional(t *testing.T) {
 	if status != http.StatusOK || len(body["items"].([]any)) != 1 {
 		t.Fatalf("6.3 status=%d body=%v", status, body)
 	}
+	// The console shows this as a badge.
+	if pc, _ := body["items"].([]any)[0].(map[string]any)["practice_clone"].(map[string]any); pc["enabled"] == nil {
+		t.Fatalf("6.3 practice_clone missing: %v", body)
+	}
 	// 6.4 launch with Idempotency-Key + replay.
 	launch := map[string]any{"repetitions": 1, "budget_usd": 5.0}
 	status, body = f18RouteReq(t, app, http.MethodPost, "/api/v1/factories/fac_01ARZ3NDEKTSV4RRFFQ69G5FAV/benchmarks/regression/runs", human, launch, map[string]string{"Idempotency-Key": "f18-idem-1"})

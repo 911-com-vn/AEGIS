@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log"
 	"time"
 
 	"github.com/aegis/aegis/internal/auth"
@@ -11,6 +12,7 @@ import (
 )
 
 // registerSnapshotGCRoute mounts POST /api/v1/factories/snapshots/gc (admin-only).
+// It reports the unused snapshots; asking it to delete them is refused.
 func registerSnapshotGCRoute(app *fiber.App, idp auth.IdentityProvider, pool *pgxpool.Pool) {
 	if app == nil || pool == nil {
 		return
@@ -22,21 +24,31 @@ func registerSnapshotGCRoute(app *fiber.App, idp auth.IdentityProvider, pool *pg
 			OlderThanDays  int   `json:"older_than_days"`
 			DryRun         *bool `json:"dry_run"`
 		}
-		_ = c.Bind().Body(&body)
+		if len(c.Body()) > 0 {
+			if err := c.Bind().Body(&body); err != nil {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid_body"})
+			}
+		}
+		if body.DryRun != nil && !*body.DryRun {
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{
+				"error":   "snapshots_immutable",
+				"message": "definition snapshots cannot be deleted; call this with dry_run=true to list the unused ones",
+			})
+		}
 		if body.KeepPerFactory <= 0 {
 			body.KeepPerFactory = 10
 		}
 		if body.OlderThanDays <= 0 {
 			body.OlderThanDays = 30
 		}
-		dryRun := true
-		if body.DryRun != nil {
-			dryRun = *body.DryRun
-		}
-		res, err := store.PruneSnapshots(c.Context(), body.KeepPerFactory, time.Duration(body.OlderThanDays)*24*time.Hour, dryRun)
+		candidates, err := store.PlanSnapshotGC(c.Context(), body.KeepPerFactory, time.Duration(body.OlderThanDays)*24*time.Hour)
 		if err != nil {
-			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "snapshot_gc_failed", "detail": err.Error()})
+			log.Printf("gatewayd: %v", err)
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "snapshot_gc_failed"})
 		}
-		return c.JSON(res)
+		return c.JSON(fiber.Map{
+			"keep_per_factory": body.KeepPerFactory, "older_than_days": body.OlderThanDays,
+			"dry_run": true, "candidates": candidates,
+		})
 	})
 }
