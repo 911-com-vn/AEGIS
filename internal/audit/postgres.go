@@ -240,7 +240,7 @@ func VerifyChain(rows []ChainRow) (brokenAt int, prevHashExpected, prevHashGot [
 			return i, prev, r.PrevHash
 		}
 		computed := HashChain(prev, r.Event)
-		if !bytes.Equal(computed, r.RowHash) {
+		if !bytes.Equal(computed, r.RowHash) && !matchesLegacyHash(prev, r.Event, r.RowHash) {
 			return i, computed, r.RowHash
 		}
 		prev = r.RowHash

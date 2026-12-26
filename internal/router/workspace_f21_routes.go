@@ -51,12 +51,28 @@ type F21WorkspaceConnection struct {
 }
 
 type F21Field struct {
-	ID        string
-	TableID   string
-	Name      string
-	FieldType string
-	Config    map[string]any
-	Required  bool
+	ID        string         `json:"id"`
+	TableID   string         `json:"table_id"`
+	Name      string         `json:"name"`
+	FieldType string         `json:"field_type"`
+	Config    map[string]any `json:"config"`
+	Required  bool           `json:"required"`
+}
+
+// f21FieldTypes mirrors the CHECK on ws_fields.field_type (0023).
+var f21FieldTypes = map[string]bool{"text": true, "number": true, "boolean": true, "date": true,
+	"select": true, "link": true, "lookup": true, "rollup": true, "formula": true, "user": true,
+	"auto_id": true, "file": true, "ai_autofill": true}
+
+func f21ValidFields(fields []F21Field) bool {
+	seen := map[string]bool{}
+	for _, f := range fields {
+		if f.Name == "" || seen[f.Name] || !f21FieldTypes[f.FieldType] {
+			return false
+		}
+		seen[f.Name] = true
+	}
+	return true
 }
 
 type F21Table struct {
@@ -697,6 +713,9 @@ func f21TableCreate(c fiber.Ctx, deps F21Deps) error {
 	}
 	if req.DisplayName == "" {
 		req.DisplayName = req.Slug
+	}
+	if !f21ValidFields(req.Fields) {
+		return f21Err(http.StatusUnprocessableEntity, "invalid_field")
 	}
 	in := F21Table{
 		WorkspaceID: wsID, Slug: req.Slug, DisplayName: req.DisplayName,

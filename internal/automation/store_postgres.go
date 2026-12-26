@@ -33,7 +33,7 @@ func (s *PostgresAutomationStore) Close(ctx context.Context) error { return s.db
 // scanAutomation mirrors the row order of automationColumns.
 func scanAutomation(row interface{ Scan(dest ...any) error }) (Automation, error) {
 	var a Automation
-	var tmpl []byte
+	var tmpl, spec []byte
 	var kind string
 	var intervalSeconds sql.NullInt64
 	var lastRunID, lastOccurrence sql.NullString
@@ -49,6 +49,7 @@ func scanAutomation(row interface{ Scan(dest ...any) error }) (Automation, error
 		&lastOccurrence,
 		&lastFiredAt,
 		&createdAt,
+		&spec,
 	); err != nil {
 		return a, err
 	}
@@ -79,6 +80,13 @@ func scanAutomation(row interface{ Scan(dest ...any) error }) (Automation, error
 		a.Trigger.Kind = TriggerEvent
 	case "cron", "schedule":
 		a.Trigger.Kind = TriggerCron
+	case "db_change":
+		a.Trigger.Kind = TriggerDBChange
+		var t Trigger
+		if err := json.Unmarshal(spec, &t); err != nil {
+			return a, fmt.Errorf("automation/pg: unmarshal trigger: %w", err)
+		}
+		a.Trigger.TableSlug, a.Trigger.Ops = t.TableSlug, t.Ops
 	default:
 		a.Trigger.Kind = TriggerInterval
 	}
@@ -93,8 +101,19 @@ func (s *PostgresAutomationStore) Create(ctx context.Context, a Automation) erro
 	if a.CreatedAt.IsZero() {
 		a.CreatedAt = time.Now()
 	}
-	_, err = s.db.Exec(ctx, "INSERT INTO automations (id, workspace_id, enabled, trigger_kind, interval_seconds, task_template, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-		a.ID, a.WorkspaceID, a.Enabled, string(a.Trigger.Kind), a.Trigger.IntervalSeconds, tmpl, a.CreatedAt)
+	spec := []byte("{}")
+	if a.Trigger.Kind == TriggerDBChange {
+		if spec, err = json.Marshal(a.Trigger); err != nil {
+			return fmt.Errorf("automation/pg: marshal trigger: %w", err)
+		}
+	}
+	// created_by is NOT NULL; the template's principal is who asked for it.
+	createdBy := a.Template.PrincipalID
+	if createdBy == "" {
+		createdBy = "system"
+	}
+	_, err = s.db.Exec(ctx, "INSERT INTO automations (id, workspace_id, enabled, trigger_kind, interval_seconds, task_template, created_at, created_by, trigger_spec) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+		a.ID, a.WorkspaceID, a.Enabled, string(a.Trigger.Kind), a.Trigger.IntervalSeconds, tmpl, a.CreatedAt, createdBy, spec)
 	if err != nil {
 		return fmt.Errorf("automation/pg: create %s: %w", a.ID, err)
 	}
@@ -102,7 +121,7 @@ func (s *PostgresAutomationStore) Create(ctx context.Context, a Automation) erro
 }
 
 func (s *PostgresAutomationStore) List(ctx context.Context) ([]Automation, error) {
-	rows, err := s.db.Query(ctx, "SELECT id, workspace_id, enabled, trigger_kind, interval_seconds, task_template, last_run_id, last_occurrence, last_fired_at, created_at FROM automations ORDER BY created_at")
+	rows, err := s.db.Query(ctx, "SELECT id, workspace_id, enabled, trigger_kind, interval_seconds, task_template, last_run_id, last_occurrence, last_fired_at, created_at, trigger_spec FROM automations ORDER BY created_at")
 	if err != nil {
 		return nil, fmt.Errorf("automation/pg: list: %w", err)
 	}
@@ -141,6 +160,6 @@ func (s *PostgresAutomationStore) MarkFired(ctx context.Context, id, runID, occu
 }
 
 func (s *PostgresAutomationStore) Get(ctx context.Context, id string) (Automation, error) {
-	row := s.db.QueryRow(ctx, "SELECT id, workspace_id, enabled, trigger_kind, interval_seconds, task_template, last_run_id, last_occurrence, last_fired_at, created_at FROM automations WHERE id = $1", id)
+	row := s.db.QueryRow(ctx, "SELECT id, workspace_id, enabled, trigger_kind, interval_seconds, task_template, last_run_id, last_occurrence, last_fired_at, created_at, trigger_spec FROM automations WHERE id = $1", id)
 	return scanAutomation(row)
 }
