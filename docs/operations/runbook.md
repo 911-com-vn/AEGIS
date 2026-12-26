@@ -72,6 +72,9 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
   đặt hạn mức chung (`shared_limit_usd`).
 - Run chuyển sang `ORPHANED` khi node mất liên lạc 30 giây. Run có thể vẫn chạy:
   node quay lại thì trạng thái tự cập nhật, và vẫn hủy được run đó.
+- Node mất NATS thì tự nối lại mãi và đọc bù các lệnh hủy bị lỡ. Nếu run đã hủy
+  vẫn báo hoạt động sau 15 giây, gateway gửi lại lệnh mỗi 30 giây; tìm dòng log
+  `still works after its cancel`.
 - Người khởi chạy một run được duyệt quyền mà chính run đó xin. Nhật ký audit
   ghi lại: tìm dòng `approval.*` có `principal_id` bằng `run_started_by`.
   Chạy migration `0035` trước khi khởi động gateway mới, vì thiếu cột này thì

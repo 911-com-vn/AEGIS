@@ -13,6 +13,7 @@
 package gateway
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -148,9 +149,10 @@ var (
 	runEventListenerMu sync.RWMutex
 	runEventListener   RunEventListener
 
-	permHandlerMu       sync.RWMutex
-	permHandler         PermissionRequestHandler
-	runCancelledHandler func(ctx context.Context, runID string)
+	permHandlerMu             sync.RWMutex
+	permHandler               PermissionRequestHandler
+	runCancelledHandler       func(ctx context.Context, runID string)
+	cancelledRunActiveHandler func(ctx context.Context, workspaceID, runID string)
 )
 
 // SetPermissionRequestHandler installs the handler for aegis.v1.*.run.*.permission.request.
@@ -178,6 +180,20 @@ func currentRunCancelledHandler() func(ctx context.Context, runID string) {
 	permHandlerMu.RLock()
 	defer permHandlerMu.RUnlock()
 	return runCancelledHandler
+}
+
+// SetCancelledRunActiveHandler installs a handler for runs that were cancelled
+// but still report work. It is called for every such event. Call it before NewApp.
+func SetCancelledRunActiveHandler(fn func(ctx context.Context, workspaceID, runID string)) {
+	permHandlerMu.Lock()
+	cancelledRunActiveHandler = fn
+	permHandlerMu.Unlock()
+}
+
+func currentCancelledRunActiveHandler() func(ctx context.Context, workspaceID, runID string) {
+	permHandlerMu.RLock()
+	defer permHandlerMu.RUnlock()
+	return cancelledRunActiveHandler
 }
 
 // SetRunEventListener installs a process-wide tap that STARTNatsConsumer feeds
@@ -348,6 +364,13 @@ type NatsConsumer struct {
 	statusHistory map[string][]string
 }
 
+func (c *NatsConsumer) handlerContext() context.Context {
+	if c.ctx == nil {
+		return context.Background()
+	}
+	return c.ctx
+}
+
 func (c *NatsConsumer) fence() *cluster.ClosedRunWriteFence {
 	c.fenceMu.Lock()
 	defer c.fenceMu.Unlock()
@@ -513,6 +536,11 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	if c.runStore != nil && status != "" {
 		durationMS := ev.DurationMS
 		if rec, ok := c.runStore.Record(ev.RunID); ok {
+			if rec.Status == cluster.RunCancelled && !cluster.Terminal(status) {
+				if fn := currentCancelledRunActiveHandler(); fn != nil {
+					fn(c.handlerContext(), cmp.Or(rec.WorkspaceID, ev.WorkspaceID), ev.RunID)
+				}
+			}
 			if status == cluster.RunCompleted || status == cluster.RunFailed {
 				// Read before the write below: a repeated terminal event must not
 				// count the same run twice.
@@ -550,11 +578,7 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	}
 	if status == cluster.RunCancelled {
 		if fn := currentRunCancelledHandler(); fn != nil {
-			parent := c.ctx
-			if parent == nil {
-				parent = context.Background()
-			}
-			ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+			ctx, cancel := context.WithTimeout(c.handlerContext(), 5*time.Second)
 			fn(ctx, ev.RunID)
 			cancel()
 		}
