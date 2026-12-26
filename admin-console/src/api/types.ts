@@ -81,6 +81,8 @@ export interface Principal {
   dept_id?: string;
   workspaces?: string[];
   flags: string[];
+  roles?: string[];
+  tags?: string[];
   suspended: boolean;
   suspended_reason?: string;
   suspended_by?: string;

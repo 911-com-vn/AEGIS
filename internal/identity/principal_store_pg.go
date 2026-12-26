@@ -32,7 +32,7 @@ func NewPostgresPrincipalStore(ctx context.Context, dsn string) (*PostgresPrinci
 func (s *PostgresPrincipalStore) Close() error { return s.db.Close() }
 
 const principalColumns = `principal_id, kind, display_name, email, dept_id,
-	workspaces, flags, suspended, suspended_reason, suspended_by, suspended_at,
+	workspaces, flags, roles, tags, suspended, suspended_reason, suspended_by, suspended_at,
 	created_at, updated_at`
 
 func (s *PostgresPrincipalStore) List(ctx context.Context) ([]PrincipalRecord, error) {
@@ -80,12 +80,20 @@ func (s *PostgresPrincipalStore) Upsert(ctx context.Context, rec PrincipalRecord
 	if err != nil {
 		return PrincipalRecord{}, fmt.Errorf("identity/pg: marshal flags: %w", err)
 	}
+	rolesJSON, err := json.Marshal(nonNilStrings(rec.Roles))
+	if err != nil {
+		return PrincipalRecord{}, fmt.Errorf("identity/pg: marshal roles: %w", err)
+	}
+	tagsJSON, err := json.Marshal(nonNilStrings(rec.Tags))
+	if err != nil {
+		return PrincipalRecord{}, fmt.Errorf("identity/pg: marshal tags: %w", err)
+	}
 	row := s.db.QueryRowContext(ctx, `
 		INSERT INTO principals (
 			principal_id, kind, display_name, email, dept_id,
-			workspaces, flags, suspended, suspended_reason, suspended_by, suspended_at,
+			workspaces, flags, roles, tags, suspended, suspended_reason, suspended_by, suspended_at,
 			created_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW())
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW(), NOW())
 		ON CONFLICT (principal_id) DO UPDATE SET
 			kind = EXCLUDED.kind,
 			display_name = CASE WHEN EXCLUDED.display_name <> '' THEN EXCLUDED.display_name ELSE principals.display_name END,
@@ -93,10 +101,12 @@ func (s *PostgresPrincipalStore) Upsert(ctx context.Context, rec PrincipalRecord
 			dept_id = CASE WHEN EXCLUDED.dept_id <> '' THEN EXCLUDED.dept_id ELSE principals.dept_id END,
 			workspaces = CASE WHEN jsonb_array_length(EXCLUDED.workspaces) > 0 THEN EXCLUDED.workspaces ELSE principals.workspaces END,
 			flags = CASE WHEN jsonb_array_length(EXCLUDED.flags) > 0 THEN EXCLUDED.flags ELSE principals.flags END,
+			roles = CASE WHEN jsonb_array_length(EXCLUDED.roles) > 0 THEN EXCLUDED.roles ELSE principals.roles END,
+			tags = CASE WHEN jsonb_array_length(EXCLUDED.tags) > 0 THEN EXCLUDED.tags ELSE principals.tags END,
 			updated_at = NOW()
 		RETURNING `+principalColumns,
 		rec.ID, rec.Kind, rec.DisplayName, rec.Email, rec.DeptID,
-		wsJSON, flJSON, rec.Suspended, rec.SuspendedReason, rec.SuspendedBy, rec.SuspendedAt)
+		wsJSON, flJSON, rolesJSON, tagsJSON, rec.Suspended, rec.SuspendedReason, rec.SuspendedBy, rec.SuspendedAt)
 	return scanPrincipal(row)
 }
 
@@ -168,6 +178,38 @@ func (s *PostgresPrincipalStore) RevokeFlag(ctx context.Context, id, flag string
 	return r, err
 }
 
+func (s *PostgresPrincipalStore) SetRolesTags(ctx context.Context, id string, roles, tags []string) (PrincipalRecord, error) {
+	cleanRoles, err := SanitizeRolesOrTags(roles)
+	if err != nil {
+		return PrincipalRecord{}, err
+	}
+	cleanTags, err := SanitizeRolesOrTags(tags)
+	if err != nil {
+		return PrincipalRecord{}, err
+	}
+	rolesJSON, err := json.Marshal(cleanRoles)
+	if err != nil {
+		return PrincipalRecord{}, fmt.Errorf("identity/pg: marshal roles: %w", err)
+	}
+	tagsJSON, err := json.Marshal(cleanTags)
+	if err != nil {
+		return PrincipalRecord{}, fmt.Errorf("identity/pg: marshal tags: %w", err)
+	}
+	row := s.db.QueryRowContext(ctx, `
+		UPDATE principals
+		   SET roles = $2::jsonb,
+		       tags  = $3::jsonb,
+		       updated_at = NOW()
+		 WHERE principal_id = $1
+		RETURNING `+principalColumns,
+		id, string(rolesJSON), string(tagsJSON))
+	r, err := scanPrincipal(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PrincipalRecord{}, ErrPrincipalNotFound
+	}
+	return r, err
+}
+
 func (s *PostgresPrincipalStore) ListSuspendedIDs(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT principal_id FROM principals WHERE suspended = TRUE ORDER BY principal_id ASC`)
 	if err != nil {
@@ -191,14 +233,16 @@ type scanPrincipalRow interface {
 
 func scanPrincipal(r scanPrincipalRow) (PrincipalRecord, error) {
 	var (
-		rec     PrincipalRecord
-		wsBytes []byte
-		flBytes []byte
-		suspAt  sql.NullTime
+		rec        PrincipalRecord
+		wsBytes    []byte
+		flBytes    []byte
+		rolesBytes []byte
+		tagsBytes  []byte
+		suspAt     sql.NullTime
 	)
 	err := r.Scan(
 		&rec.ID, &rec.Kind, &rec.DisplayName, &rec.Email, &rec.DeptID,
-		&wsBytes, &flBytes, &rec.Suspended, &rec.SuspendedReason, &rec.SuspendedBy, &suspAt,
+		&wsBytes, &flBytes, &rolesBytes, &tagsBytes, &rec.Suspended, &rec.SuspendedReason, &rec.SuspendedBy, &suspAt,
 		&rec.CreatedAt, &rec.UpdatedAt,
 	)
 	if err != nil {
@@ -213,6 +257,12 @@ func scanPrincipal(r scanPrincipalRow) (PrincipalRecord, error) {
 	}
 	if len(flBytes) > 0 {
 		_ = json.Unmarshal(flBytes, &rec.Flags)
+	}
+	if len(rolesBytes) > 0 {
+		_ = json.Unmarshal(rolesBytes, &rec.Roles)
+	}
+	if len(tagsBytes) > 0 {
+		_ = json.Unmarshal(tagsBytes, &rec.Tags)
 	}
 	return clonePrincipal(rec), nil
 }

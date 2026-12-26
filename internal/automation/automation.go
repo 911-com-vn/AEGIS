@@ -40,6 +40,8 @@ type TaskTemplate struct {
 type Trigger struct {
 	Kind            TriggerKind `json:"kind"`
 	IntervalSeconds int         `json:"interval_seconds,omitempty"` // interval trigger only
+	TableSlug       string      `json:"table_slug,omitempty"`       // db_change trigger only
+	Ops             []string    `json:"ops,omitempty"`              // insert | update | delete
 }
 
 type Automation struct {
