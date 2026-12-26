@@ -22,6 +22,7 @@ import (
 	"github.com/aegis/aegis/internal/console"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/knowledge"
+	"github.com/aegis/aegis/internal/metrics"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/gofiber/fiber/v3"
@@ -128,6 +129,8 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 
 	// POST /api/v1/runs — dispatch a new run
 	api.Post("/runs", func(c fiber.Ctx) error {
+		start := time.Now()
+		defer func() { metrics.Default.ObserveDispatchLatencySeconds(time.Since(start).Seconds()) }()
 		var body struct {
 			WorkspaceID    string         `json:"workspace_id"`
 			PrincipalID    string         `json:"principal_id"`
@@ -180,6 +183,17 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		if body.PrincipalID != "" && IsPrincipalSuspended(body.PrincipalID) {
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "principal_suspended"})
 		}
+		// §8.1: the key is mandatory, from the header or the body.
+		idemKey := strings.TrimSpace(body.IdempotencyKey)
+		if h := strings.TrimSpace(c.Get("Idempotency-Key")); h != "" {
+			if idemKey != "" && idemKey != h {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Idempotency-Key header and body differ", "code": "idempotency_conflict"})
+			}
+			idemKey = h
+		}
+		if idemKey == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Idempotency-Key header (or idempotency_key) is required", "code": "idempotency_key_required"})
+		}
 		// Lane classifier (Task 2)
 		lane := ClassifyLane(body.Prompt, LoadLaneKeywords())
 		// Generate run_id (ULID)
@@ -191,8 +205,9 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 		// produced up to 11 runs in internal/router/idempotency_race_test.go.
 		// Reserve fuses the check and the write, and its winner/loser verdict is
 		// honoured here instead of being discarded.
-		if body.IdempotencyKey != "" && idem != nil {
-			if existing, created := idem.Reserve(body.WorkspaceID, body.IdempotencyKey, runID); !created {
+		accepted := false
+		if idem != nil {
+			if existing, created := idem.Reserve(body.WorkspaceID, idemKey, runID); !created {
 				return c.Status(fiber.StatusOK).JSON(fiber.Map{
 					"run_id":            existing,
 					"status":            "QUEUED",
@@ -200,6 +215,13 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 					"idempotent_replay": true,
 				})
 			}
+			// A dispatch that fails below never became a run: keeping the claim
+			// would answer the caller's retry with a run ID that does not exist.
+			defer func() {
+				if !accepted {
+					idem.Release(body.WorkspaceID, idemKey, runID)
+				}
+			}()
 		}
 		// Enqueue (Task 3)
 		ctxMap := cloneContext(body.Context)
@@ -217,6 +239,11 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 				Query:       body.Prompt,
 				Deadline:    dl,
 			})
+			result := "hit"
+			if len(snippets) == 0 {
+				result = "miss"
+			}
+			metrics.Default.IncKnowledgeRetrieval(body.WorkspaceID, result)
 			// F12 D2: when a codegraph provider is configured, resolve
 			// precise source references and append a "Sources:" section
 			// to the grounding block. Nil provider degrades to the
@@ -337,12 +364,21 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 				task.Context["mcp_servers"] = injectedMCP
 			}
 		}
+		failRun := func() {
+			if runs != nil {
+				runs.SetRecord(cluster.RunRecord{RunID: runID, TaskID: taskID, WorkspaceID: body.WorkspaceID, Status: cluster.RunFailed})
+			}
+		}
 		if sched == nil {
+			failRun()
 			return c.Status(fiber.StatusServiceUnavailable).SendString(`{"error":"scheduler not configured"}`)
 		}
 		if _, err := sched.Enqueue(c.Context(), task); err != nil {
+			failRun()
 			return c.Status(fiber.StatusInternalServerError).SendString(`{"error":"enqueue failed"}`)
 		}
+		accepted = true
+		metrics.Default.IncDispatch()
 		return c.Status(fiber.StatusAccepted).JSON(fiber.Map{
 			"run_id":   runID,
 			"task_id":  taskID,
@@ -536,6 +572,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 			WorkspaceID: rec.WorkspaceID,
 			Status:      cluster.RunCancelled,
 		})
+		metrics.Default.IncIntervention(rec.WorkspaceID, rec.Lane, "cancel")
 		if RunCancelledHook != nil {
 			RunCancelledHook(c.Context(), runID, principal.ID)
 		}

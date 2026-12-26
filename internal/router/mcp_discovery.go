@@ -161,7 +161,7 @@ func DescribeMCPTools(tools []MCPTool, names []string, limit int) []MCPTool {
 // RegisterMCPDiscoveryRoutes mounts authenticated tool discovery endpoints
 // over the visible subset of MCPRegistry (S11 hidden tools stay excluded).
 func RegisterMCPDiscoveryRoutes(app *fiber.App, idp auth.IdentityProvider, reg *MCPRegistry, ledger audit.Ledger) {
-	api := app.Group("/api/v1/mcp/discover", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger))
+	api := app.Group("/api/v1/mcp/discover", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger, authorityChain))
 
 	api.Post("/search", func(c fiber.Ctx) error {
 		var body struct {

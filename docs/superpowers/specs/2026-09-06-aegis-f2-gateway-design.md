@@ -46,12 +46,11 @@ This means:
 - **Unit tests** (`tests/unit/gateway/`): Go-only, in-process. Mock WSS client implements `gorilla/websocket` server-side to simulate node daemons. Run on every push.
 - **E2E tests** (`tests/e2e/gateway_daemon_test.go`): Spawns actual F1 daemon + NATS container via Docker. Verifies Gateway subscribes → daemon publishes → SSE delivers. Run on push to `main` + manual trigger; skipped on PR to keep CI fast.
 
-### D5. Lane classifier = Keyword + score threshold
+### D5. Lane classifier = whole-word keywords
 
-Per spec §7.1 "no LLM" — implemented as keyword match + threshold-based score:
-- Keyword + argTemplate similarity score
-- Threshold: ≥ 0.78 → match
-- Below threshold → fall through to agent script generation (Profile A flow per spec §F4)
+Per spec §7.1 "no LLM":
+- One whole-word keyword hit decides; Slow is checked before Ops; no hit → Fast
+- Replaces a score ≥ 0.78 over the share of the keyword list matched, which no real prompt reached
 - File: `internal/router/lane_keywords.json` (built from Skill Library over time)
 
 ### D6. Fair-share = 3-level round-robin (dept → workspace → principal)
@@ -70,7 +69,7 @@ Gateway uses the same packages as F1 daemon (cross-implementation consistency).
 
 1. Pre-flight — Go 1.23+ + NATS + Docker verify
 2. Gateway entrypoint — Fiber v3 + `/healthz` + graceful shutdown
-3. Lane classifier — keyword + score ≥0.78
+3. Lane classifier — whole-word keywords
 4. Asynq queue + scheduler — P0/P1/P2 priorities
 6. Fair-share 3-level (dept → workspace → principal)
 7. Node registry + dispatcher (least-connection)

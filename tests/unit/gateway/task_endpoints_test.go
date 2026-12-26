@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/aegis/aegis/internal/audit"
@@ -173,6 +174,7 @@ func TestDispatchWithCallerTaskIDGroupsRuns(t *testing.T) {
 		"workspace_id": "ws_dispatch",
 		"principal_id": "usr_test",
 		"prompt":       "first",
+		"idempotency_key": t.Name()+newKey(),
 		"task_id":      "tsk_shared",
 		"budget_usd":   2.5,
 	})
@@ -202,6 +204,7 @@ func TestDispatchWithCallerTaskIDGroupsRuns(t *testing.T) {
 		"workspace_id": "ws_dispatch",
 		"principal_id": "usr_test",
 		"prompt":       "second",
+		"idempotency_key": t.Name()+newKey(),
 		"task_id":      "tsk_shared",
 	})
 	if code != http.StatusAccepted {
@@ -230,6 +233,7 @@ func TestSecondDispatchCannotRaiseTheCeiling(t *testing.T) {
 			"workspace_id": "ws_dispatch",
 			"principal_id": "usr_test",
 			"prompt":       "x",
+			"idempotency_key": t.Name()+newKey(),
 			"task_id":      "tsk_fixed",
 			"budget_usd":   usd,
 		})
@@ -258,10 +262,19 @@ func TestDispatchRejectsMalformedTaskID(t *testing.T) {
 			"workspace_id": "ws_dispatch",
 			"principal_id": "usr_test",
 			"prompt":       "x",
+			"idempotency_key": t.Name()+newKey(),
 			"task_id":      bad,
 		})
 		if code != http.StatusBadRequest {
 			t.Fatalf("task_id %q: status = %d, want 400", bad, code)
 		}
 	}
+}
+
+var keySeq int
+
+// newKey returns a fresh idempotency key suffix, so each dispatch is its own run.
+func newKey() string {
+	keySeq++
+	return "-" + strconv.Itoa(keySeq)
 }

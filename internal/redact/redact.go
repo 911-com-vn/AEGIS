@@ -12,6 +12,23 @@ package redact
 import "regexp"
 
 var (
+	// §19.1 connection strings. Database and queue URLs are matched loosely,
+	// since a password may hold ':' or '/'; other schemes need user:pass@.
+	reDSN     = regexp.MustCompile(`(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|nats|sqlserver)://[^\s@"'<>]*:[^\s"'<>]+@[^\s"'<>]*`)
+	reURLCred = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s:/@"'<>]*:[^\s/@"'<>]+@[^\s"'<>]*`)
+	// Environment assignments. Upper case only, and no value that is itself a
+	// reference ($VAR, <placeholder>), so code and templates pass.
+	reEnvSecret = regexp.MustCompile(`\b[A-Z0-9_]*(?:API_?KEY|TOKEN|SECRET(?:_[A-Z0-9_]+)?|PASSWORD|PASSWD)\s*=\s*["']?[^\s"'$<{(*]{4,}["']?`)
+	reHeader    = regexp.MustCompile(`(?i)\b(?:x-api-key:[ \t]*[^\s$<{*]{6,}|authorization:[ \t]*(?:basic|bearer|token|digest)[ \t]+[^\s$<{*]{6,}|(?:set-)?cookie:[ \t]*[^\s=;]+=[^\r\n]+)`)
+
+	// §19.1 Vietnamese PII. Digits alone identify a CCCD (12, leading 0) or a
+	// mobile number; the 9-digit CMND, bank accounts and pay need their label,
+	// or every invoice number would match.
+	reVNCCCD   = regexp.MustCompile(`\b0\d{11}\b`)
+	reVNPhone  = regexp.MustCompile(`(?:\+84[ .-]?|\b0)[35789](?:[ .-]?\d){8}\b`)
+	reVNLabel  = regexp.MustCompile(`(?i)(?:CMND|CCCD|căn cước(?: công dân)?|chứng minh nhân dân|số tài khoản|STK)(?:\s+số)?\s*(?:là|[:=#])?\s*\d[\d .-]{4,}\d`)
+	reVNSalary = regexp.MustCompile(`(?i)(?:lương|thu nhập|thực lĩnh|thực nhận)[^\r\n]{0,40}?(?:\d[\d.,]{4,}|\d[\d.,]*\s*(?:triệu|tr|nghìn|k|vnđ|vnd|đồng|đ|₫))`)
+
 	rePEM       = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
 	reEmail     = regexp.MustCompile(`(?i)\b[^@\s]+@[^@\s]+\.[^@\s]+\b`)
 	reIPv4      = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
@@ -35,6 +52,9 @@ var (
 	// determinism of the replacement count; each pattern is independent.
 	patterns = []*regexp.Regexp{
 		rePEM,
+		// Before the general patterns, which would cut these in half.
+		reDSN, reURLCred, reHeader, reEnvSecret,
+		reVNCCCD, reVNPhone, reVNLabel, reVNSalary,
 		reEmail, reIPv4, reIPv6, reSSN, reCard,
 		reAWSKey, reAnthropic, reOpenAIPrj, reGHPat, reGHApp,
 		reSlackBot, reSlackApp, reLinear, reGoogleAPI,

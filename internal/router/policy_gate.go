@@ -101,6 +101,7 @@ func (g *PolicyGate) createApproval(tool string, args json.RawMessage) (capabili
 		ID:          "apr_" + newULID(),
 		TaskID:      "mcp:" + tool,
 		PrincipalID: principal,
+		AuthorityChain: authorityChain(context.Background(), principal, ws),
 		WorkspaceID: ws,
 		Action:      "mcp.tool",
 		RiskClass:   risk,

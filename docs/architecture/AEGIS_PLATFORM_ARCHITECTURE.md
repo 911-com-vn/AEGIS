@@ -1579,7 +1579,7 @@ retrieve() ─┬─ trả trong 150ms   → bơm vào CUỐI user message (§14
 
 > Đây là khác biệt cốt lõi so với EAG v2.1, nơi Step 0 là bước chặn không có deadline. Một Memory Hub chậm sẽ làm chậm **mọi** task của **toàn** doanh nghiệp.
 
-> **Trạng thái thực tế (`bb27177`):** Đường **tra cứu** đã nối với deadline 150–400ms (fail-open), nhưng đang dùng **embedding dạng băm** nên chưa hiểu ngữ nghĩa (🟡). Phần **nạp tri thức**, **auto-compounding** (§18) và **decay** (§19.3) hiện mới ở tầng thư viện, chưa có caller production (🔌).
+> **Trạng thái thực tế (`bb27177`):** Đường **tra cứu** đã nối với deadline 150–400ms (fail-open), và chỉ bật khi có API embedding (`AEGIS_EMBED_URL`, `AEGIS_EMBED_MODEL`) (🟡). Phần **nạp tri thức**, **auto-compounding** (§18) và **decay** (§19.3) hiện mới ở tầng thư viện, chưa có caller production (🔌).
 
 ### 17.2. Dossier là dữ liệu, không phải mệnh lệnh
 
@@ -1799,7 +1799,7 @@ Mỗi bản ghi: `tenant_id`, `dept_id`, `workspace_id`, `task_id`, `run_id`, **
 | `aegis.node.active_ratio` | theo dõi | Standby tiering có tiết kiệm thật không |
 | `aegis.symbolic.compression_ratio` | đo trước khi tin | §18.2 |
 
-> **Trạng thái thực tế (`bb27177`):** `cmd/gatewayd` đã mount `/metrics` qua `promhttp.Handler()` (chưa auth), và `internal/metrics/prometheus.go` đã định nghĩa 6 metric khởi đầu (`aegis_dispatch_total`, `aegis_dispatch_latency_seconds`, `aegis_approval_requests_total`, `aegis_run_orphan_total`, `aegis_interventions_total`, `aegis_knowledge_retrieval_total`). Tuy nhiên **chưa có caller production nào phát số đo** vào các metric đó, nên `deploy/grafana/aegis-slo.json` và `deploy/prometheus/alerts.yaml` hiện chưa có dữ liệu `aegis_*` (⬜).
+> **Trạng thái thực tế:** `/metrics` cần `AEGIS_METRICS_TOKEN` hoặc client loopback, và có số đo thật cho dispatch (`aegis_dispatch_total`, `aegis_dispatch_latency_seconds`), `aegis_lane_duration_seconds`, `aegis_approval_requests_total`, `aegis_interventions_total`, `aegis_knowledge_retrieval_total` (🟡). Chưa có nguồn phát: orphan rate, prompt cache hit rate, ngân sách phòng ban, thời điểm ghi audit cuối, TTFT, fair-share wait. Bốn cảnh báo tương ứng trong `deploy/prometheus/alerts.yaml` vì vậy chưa bao giờ kêu.
 
 ### 22.2. Tracing & Logging
 
@@ -1961,7 +1961,7 @@ Thực tế codebase đã đi theo hướng **lõi Control/Execution + Software 
 | Software Factory (F15–F20, migrations `0016`–`0028`) | 🟡 | F15/F18 auto-score/F19 triggers/F20 metrics ✅; benchmark, `ReplySink`, spend limit 🟡; còn thiếu S3 artifact & proposal tự cải tiến |
 | Kế thừa MCP & Skill thống nhất (`F17-Δ27`, `e6210a4`) | ✅ | `mcp_agent_grants`, `mcp_adapter.mjs`, `codex_staging.mjs`, `W0530`, `DetectLostSkills`, `McpServersPanel` |
 | Workspace Apps (F21, migration `0023`) | 🟡 | Kết nối, bảng động, CSV, backup ✅; AI field & outgoing webhook `🔌` |
-| Knowledge Plane (tra cứu / nạp / compounding / decay) | 🟡 / 🔌 | Tra cứu dùng embedding băm; nạp, compounding và decay chưa nối caller |
+| Knowledge Plane (tra cứu / nạp / compounding / decay) | 🟡 / 🔌 | Tra cứu cần API embedding; nạp, compounding và decay chưa nối caller |
 | 8 công cụ MCP lõi (`aegis_dispatch`, `aegis_await`...) | 🔌 | Công cụ factory/work-item/table chạy thật |
 | Observability (`aegis_*` Prometheus metrics) | ⬜ | Endpoint `/metrics` đã mount nhưng chưa phát số đo |
 | Cập nhật sau baseline PRD cũ (`72085d2` → `bb27177`) | ✅ | PR #5/#6/#7 + `0028`, `F17-Δ27`, `PickNodeForEngine`, `wsl --exec`, loop guard, `RunCancelledHook`, `codegraph` `:ro` guard, auto-score/benchmark/reply/spend |

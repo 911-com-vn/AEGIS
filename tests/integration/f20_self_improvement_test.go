@@ -334,7 +334,7 @@ func f20NewFixture(t *testing.T) *f20Fixture {
 }
 
 func f20MountApprovalDecision(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger, deps router.F20Deps) {
-	g := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger))
+	g := app.Group("/api/v1", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger, nil))
 	g.Post("/approvals/:id/decision", func(c fiber.Ctx) error {
 		var req struct {
 			Decision string `json:"decision"`

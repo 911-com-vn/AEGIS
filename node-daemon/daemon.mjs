@@ -19,7 +19,7 @@
 
 import { redactNatsUrl } from './nats_url.mjs';
 import minimist from 'minimist';
-import { createTunnel, takeNodeToken } from './tunnel.mjs';
+import { createTunnel, takeNodeToken, tunnelTLSFromEnv } from './tunnel.mjs';
 import { createNatsClient } from './nats_client.mjs';
 import { createEventBuffer } from './event_buffer.mjs';
 import { runCodingAgent } from './executors/coding_agent.mjs';
@@ -426,6 +426,7 @@ const initPromise = (async () => {
     url: argv['gateway-url'],
     nodeId: argv['node-id'],
     nodeToken,
+    tls: tunnelTLSFromEnv(),
     labels: runnerLabels,
     models: initialModels,
     defaultModel: initialDefaultModel,

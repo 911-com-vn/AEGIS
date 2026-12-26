@@ -17,6 +17,7 @@ import (
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/capability"
 	"github.com/aegis/aegis/internal/factory/selfimprove"
+	"github.com/aegis/aegis/internal/metrics"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -158,6 +159,7 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 			TaskID:      req.TaskID,
 			RunID:       req.RunID,
 			PrincipalID: requester,
+			AuthorityChain: authorityChain(c.Context(), requester, req.WorkspaceID),
 			WorkspaceID: req.WorkspaceID,
 			Action:      req.Action,
 			RiskClass:   req.RiskClass,
@@ -272,6 +274,7 @@ func commitDecision(c fiber.Ctx, store ApprovalStore, ledger audit.Ledger, a, be
 	if err := applyApprovalUpdate(c, store, a, before, F20ApprovalDeps); err != nil {
 		return false, approvalUpdateErr(c, err)
 	}
+	metrics.Default.IncIntervention(a.WorkspaceID, "", action)
 	if ApprovalCardHook != nil {
 		ApprovalCardHook(c.Context(), a, "resolved")
 	}
@@ -369,6 +372,8 @@ func auditEventFor(a capability.Approval, action, principalID string) audit.Even
 		OccurredAt:  time.Now(),
 		WorkspaceID: a.WorkspaceID,
 		PrincipalID: principalID,
+		// The decider, not the requester, whose chain the approval keeps.
+		AuthorityChain: []string{principalID},
 		Action:      action,
 		Outcome:     "ok",
 		ApprovalID:  a.ID,
@@ -496,6 +501,7 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 			TaskID:      req.TaskID,
 			RunID:       req.RunID,
 			PrincipalID: requester,
+			AuthorityChain: authorityChain(c.Context(), requester, req.WorkspaceID),
 			WorkspaceID: req.WorkspaceID,
 			Action:      req.Action,
 			RiskClass:   req.RiskClass,

@@ -1,9 +1,12 @@
-// Package metrics scaffolds the 17 AEGIS metrics per spec §22.
-// F2 ships the registry + a handful of counters/histograms; full
-// instrumentation is wired in subsequent phases.
+// Package metrics holds the AEGIS metrics of spec §22 that have a production
+// emitter. A metric nothing emits is not declared: it would export a constant
+// zero, which reads as "healthy". Still missing: orphan rate (no orphan sweep
+// runs), prompt cache hit rate, first-token latency, fair-share wait.
 package metrics
 
 import (
+	"time"
+
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -14,7 +17,8 @@ type Registry struct {
 	DispatchTotal    prometheus.Counter
 	DispatchLatency  prometheus.Histogram
 	ApprovalTotal    prometheus.Counter
-	OrphanTotal      prometheus.Counter
+	// LaneDuration runs from accepted dispatch to the run finishing.
+	LaneDuration *prometheus.HistogramVec
 	// F12 D4: human interventions, by workspace, lane and kind.
 	// `run_id` is deliberately NOT a label: it's unbounded, so one
 	// label value per run would create one never-reclaimed series
@@ -25,8 +29,10 @@ type Registry struct {
 	// F12 D8: knowledge-plane retrieval hit/miss, by workspace.
 	// `run_id` deliberately NOT a label (same cardinality reasoning).
 	KnowledgeRetrieval *prometheus.CounterVec
-	// ...full 17 metrics wired in Task 14 (deferred to F2 final)
 }
+
+// Default is the registry the gateway records into and serves on /metrics.
+var Default = NewRegistry()
 
 // NewRegistry constructs a fresh metrics registry.
 func NewRegistry() *Registry {
@@ -46,10 +52,12 @@ func NewRegistry() *Registry {
 			Name: "aegis_approval_requests_total",
 			Help: "Total human approval requests",
 		}),
-		OrphanTotal: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "aegis_run_orphan_total",
-			Help: "Runs marked orphaned after node heartbeat timeout",
-		}),
+		LaneDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "aegis_lane_duration_seconds",
+			Help: "Time from accepted dispatch to the run finishing, by lane",
+			// Bounds sit on the lane SLOs: 5s fast, 8s ops, 1200s slow.
+			Buckets: []float64{0.5, 1, 2, 5, 8, 15, 30, 60, 300, 600, 1200, 1800, 3600},
+		}, []string{"lane"}),
 		Interventions: prometheus.NewCounterVec(
 			prometheus.CounterOpts{
 				Name: "aegis_interventions_total",
@@ -69,7 +77,7 @@ func NewRegistry() *Registry {
 		reg.DispatchTotal,
 		reg.DispatchLatency,
 		reg.ApprovalTotal,
-		reg.OrphanTotal,
+		reg.LaneDuration,
 		reg.Interventions,
 		reg.KnowledgeRetrieval,
 	)
@@ -87,8 +95,10 @@ func (r *Registry) ObserveDispatchLatencySeconds(s float64) {
 // IncApprovalRequest is a convenience increment.
 func (r *Registry) IncApprovalRequest() { r.ApprovalTotal.Inc() }
 
-// IncOrphan is a convenience increment.
-func (r *Registry) IncOrphan() { r.OrphanTotal.Inc() }
+// ObserveLaneDuration records one finished run.
+func (r *Registry) ObserveLaneDuration(lane string, d time.Duration) {
+	r.LaneDuration.WithLabelValues(lane).Observe(d.Seconds())
+}
 
 // Gather returns all metric families for /metrics scraping.
 func (r *Registry) Gather() [][]byte {

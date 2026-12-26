@@ -4,6 +4,7 @@
 // Heartbeats: 10s (3 missed = run.orphaned per arch §11.1).
 // Gateway URL provided by AEGIS_GATEWAY_WSS_URL env or --gateway-url flag.
 
+import fs from 'node:fs';
 import WebSocket from 'ws';
 import { parseRunnerLabels } from './container.mjs';
 import { nextConnectBackoffMs, DEFAULT_CONNECT_TIMEOUT_MS } from './connect_retry.mjs';
@@ -28,6 +29,26 @@ export function takeNodeToken(env = process.env) {
 }
 
 /**
+ * TLS files for the tunnel: a client certificate for this node, and the CA of
+ * the gateway when it is a private one. Re-read on every connect, so a renewed
+ * certificate is used without a restart.
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {() => {cert?: Buffer, key?: Buffer, ca?: Buffer}}
+ */
+export function tunnelTLSFromEnv(env = process.env) {
+  const certFile = env.AEGIS_NODE_TLS_CERT_FILE;
+  const keyFile = env.AEGIS_NODE_TLS_KEY_FILE;
+  const caFile = env.AEGIS_NODE_TLS_CA_FILE;
+  if (Boolean(certFile) !== Boolean(keyFile)) {
+    throw new Error('AEGIS_NODE_TLS_CERT_FILE and AEGIS_NODE_TLS_KEY_FILE must be set together');
+  }
+  return () => ({
+    ...(certFile ? { cert: fs.readFileSync(certFile), key: fs.readFileSync(keyFile) } : {}),
+    ...(caFile ? { ca: fs.readFileSync(caFile) } : {}),
+  });
+}
+
+/**
  * Compute reconnect delay with exponential backoff + jitter.
  * @param {number} attempt — zero-based retry counter
  * @param {{base?: number, cap?: number, jitter?: number}} opts
@@ -44,7 +65,7 @@ export function computeBackoff(attempt, opts = {}) {
 
 /**
  * Create a tunnel. Connects, sends heartbeats, reconnects on failure.
- * @param {{url: string, nodeId: string, nodeToken?: string, labels?: string[], onEvent: Function, heartbeatMs?: number}} opts
+ * @param {{url: string, nodeId: string, nodeToken?: string, tls?: () => object, labels?: string[], onEvent: Function, heartbeatMs?: number}} opts
  */
 export function createTunnel(opts) {
   const heartbeatMs = opts.heartbeatMs ?? 10_000;
@@ -90,9 +111,17 @@ export function createTunnel(opts) {
   function connect() {
     if (closed || closeCtrl.signal.aborted) return;
     // The gateway authenticates nodes on the upgrade request (AEGIS_NODE_TOKEN).
-    ws = new WebSocket(opts.url, opts.nodeToken
-      ? { headers: { Authorization: `Bearer ${opts.nodeToken}` } }
-      : {});
+    let tls = {};
+    try {
+      tls = opts.tls?.() ?? {};
+    } catch (err) {
+      // Mid-renewal the files can be missing: connect fails, and retries.
+      opts.onEvent({ kind: 'error', error: `tunnel certificate: ${err.message}` });
+    }
+    ws = new WebSocket(opts.url, {
+      ...tls,
+      ...(opts.nodeToken ? { headers: { Authorization: `Bearer ${opts.nodeToken}` } } : {}),
+    });
     if (connectTimeoutMs > 0) {
       connectTimer = setTimeout(() => {
         if (ws && ws.readyState === WebSocket.CONNECTING) {

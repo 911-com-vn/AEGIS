@@ -331,7 +331,7 @@ func RegisterWorkspaceF21Routes(app *fiber.App, g fiber.Router, idp auth.Identit
 	g.Post("/workspaces/:id/findings/:fid/reopen", h(func(c fiber.Ctx) error { return f21FindingAction(c, deps, "reopen") }))
 
 	// App Preview & Publish Proxy (§5.3). Authenticated like every other surface.
-	p := app.Group("/preview", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger))
+	p := app.Group("/preview", auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger, authorityChain))
 	p.Get("/:art_id", h(func(c fiber.Ctx) error { return f21PreviewProxy(c, deps) }))
 	p.Get("/:art_id/*", h(func(c fiber.Ctx) error { return f21PreviewProxy(c, deps) }))
 }

@@ -133,7 +133,7 @@ func TestAdminControlsRunsInEveryWorkspace(t *testing.T) {
 		{http.MethodPost, "/api/v1/runs/run_b_live/steer", `{"text":"x"}`, http.StatusAccepted},
 		{http.MethodPost, "/api/v1/runs/run_b_live/followups", `{"text":"x"}`, http.StatusCreated},
 		{http.MethodPost, "/api/v1/runs/run_b_live/cancel", "", http.StatusOK},
-		{http.MethodPost, "/api/v1/runs", `{"workspace_id":"ws_b","prompt":"x"}`, http.StatusAccepted},
+		{http.MethodPost, "/api/v1/runs", `{"workspace_id":"ws_b","prompt":"x","idempotency_key":"k"}`, http.StatusAccepted},
 	} {
 		if code, body := f.call(t, r.method, r.path, f.admin, r.body); code != r.want {
 			t.Errorf("%s %s: got %d want %d (%s)", r.method, r.path, code, r.want, body)
@@ -147,14 +147,14 @@ func TestDispatchRequiresWorkspaceAccess(t *testing.T) {
 		name, body string
 		want       int
 	}{
-		{"own workspace", `{"workspace_id":"ws_a","prompt":"x"}`, http.StatusAccepted},
-		{"own task", `{"workspace_id":"ws_a","prompt":"x","task_id":"tsk_a"}`, http.StatusAccepted},
-		{"foreign workspace", `{"workspace_id":"ws_b","prompt":"x"}`, http.StatusForbidden},
-		{"no workspace means ws_default", `{"prompt":"x"}`, http.StatusForbidden},
-		{"foreign task from own workspace", `{"workspace_id":"ws_a","prompt":"x","task_id":"tsk_b"}`, http.StatusNotFound},
+		{"own workspace", `{"idempotency_key":"KEY","workspace_id":"ws_a","prompt":"x"}`, http.StatusAccepted},
+		{"own task", `{"idempotency_key":"KEY","workspace_id":"ws_a","prompt":"x","task_id":"tsk_a"}`, http.StatusAccepted},
+		{"foreign workspace", `{"idempotency_key":"KEY","workspace_id":"ws_b","prompt":"x"}`, http.StatusForbidden},
+		{"no workspace means ws_default", `{"idempotency_key":"KEY","prompt":"x"}`, http.StatusForbidden},
+		{"foreign task from own workspace", `{"idempotency_key":"KEY","workspace_id":"ws_a","prompt":"x","task_id":"tsk_b"}`, http.StatusNotFound},
 	} {
 		before := len(f.enq.tasks)
-		code, body := f.call(t, http.MethodPost, "/api/v1/runs", f.low, tc.body)
+		code, body := f.call(t, http.MethodPost, "/api/v1/runs", f.low, strings.Replace(tc.body, "KEY", tc.name, 1))
 		if code != tc.want {
 			t.Errorf("%s: got %d want %d (%s)", tc.name, code, tc.want, body)
 		}

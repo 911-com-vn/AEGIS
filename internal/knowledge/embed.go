@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"math"
@@ -8,13 +9,20 @@ import (
 
 const embedDim = 1536
 
+// Embedder turns text into a vector of embedDim floats.
 type Embedder interface {
-	Embed(text string) []float32
+	Embed(ctx context.Context, text string) ([]float32, error)
 }
 
+// HashEmbedder is a test double: equal texts get equal vectors, and any two
+// different texts are unrelated, so it cannot rank by meaning.
 type HashEmbedder struct{}
 
-func (HashEmbedder) Embed(text string) []float32 {
+func (HashEmbedder) Embed(_ context.Context, text string) ([]float32, error) {
+	return hashVector(text), nil
+}
+
+func hashVector(text string) []float32 {
 	need := embedDim * 4
 	buf := make([]byte, 0, need+sha256.Size)
 	prefix := []byte(text)
