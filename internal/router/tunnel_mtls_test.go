@@ -7,9 +7,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"math/big"
 	"net"
 	"net/http"
+	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,7 +67,10 @@ func TestTunnelRequiresCertificateOfThatNode(t *testing.T) {
 
 	reg := cluster.NewRegistry()
 	app := fiber.New()
-	RegisterTunnelRoute(app, reg, "node-secret", true)
+	var revoked atomic.Bool
+	RegisterTunnelRoute(app, reg, "node-secret", true, func(c *x509.Certificate) bool {
+		return revoked.Load() && c.Subject.CommonName == "node-a"
+	})
 	ln, err := tls.Listen("tcp", "127.0.0.1:0", cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -92,6 +98,15 @@ func TestTunnelRequiresCertificateOfThatNode(t *testing.T) {
 		return false
 	}
 
+	waitOnline := func(id string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !online(id); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s never registered", id)
+			}
+		}
+	}
+
 	if _, ok := connect("node-a"); ok {
 		t.Error("the shared token alone opened a tunnel")
 	}
@@ -107,12 +122,24 @@ func TestTunnelRequiresCertificateOfThatNode(t *testing.T) {
 	} else {
 		t.Error("a valid certificate was refused at the upgrade")
 	}
-	if _, ok := connect("node-a", nodeA); !ok {
+	connA, ok := connect("node-a", nodeA)
+	if !ok {
 		t.Fatal("node-a refused with its own certificate")
 	}
-	for deadline := time.Now().Add(5 * time.Second); !online("node-a"); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("node-a never registered")
-		}
+	waitOnline("node-a")
+
+	// Revoking the certificate ends the open tunnel and refuses a new one.
+	revoked.Store(true)
+	_ = connA.WriteJSON(map[string]string{"kind": "heartbeat"})
+	_ = connA.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, _, err := connA.ReadMessage(); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("the tunnel stayed open: %v", err)
 	}
+	if _, ok := connect("node-a", nodeA); ok {
+		t.Error("a revoked certificate opened a tunnel")
+	}
+	if _, ok := connect("node-c", ca.issue(t, "node-c", x509.ExtKeyUsageClientAuth)); !ok {
+		t.Fatal("revoking node-a shut out node-c")
+	}
+	waitOnline("node-c")
 }

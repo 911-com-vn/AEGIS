@@ -159,7 +159,7 @@ func dialTunnel(t *testing.T, nodeToken string, header http.Header) (*cluster.Re
 	t.Helper()
 	app := fiber.New()
 	reg := cluster.NewRegistry()
-	RegisterTunnelRoute(app, reg, nodeToken, false)
+	RegisterTunnelRoute(app, reg, nodeToken, false, nil)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

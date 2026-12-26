@@ -7,6 +7,16 @@ groups:
   - name: aegis-slo
     interval: 30s
     rules:
+      # Shares of a counter. The "> 0" drops idle periods, which have no share.
+      - record: aegis_run_orphan_rate
+        expr: |
+          sum(increase(aegis_runs_finished_total{status="orphaned"}[30m]))
+          / (sum(increase(aegis_runs_finished_total[30m])) > 0)
+      - record: aegis_prompt_cache_hit_rate
+        expr: |
+          sum(rate(aegis_prompt_tokens_total{kind="cache_read"}[15m]))
+          / (sum(rate(aegis_prompt_tokens_total[15m])) > 0)
+
       - alert: AEGISLaneSLOViolated
         expr: |
           max by (lane) (
@@ -56,17 +66,17 @@ groups:
           severity: warn
           team: finance
         annotations:
-          summary: "dept {{ $labels.dept }} consumed > 90% of monthly budget"
+          summary: "workspace {{ $labels.workspace_id }} (dept {{ $labels.dept }}) used > 90% of its spend pool"
           description: "Consumed ratio {{ $value | humanizePercentage }}."
           runbook_url: "https://github.com/aegis/aegis/blob/main/docs/runbooks/dept_budget.md"
 
       - alert: AEGISAuditLedgerNotWriting
-        expr: (time() - aegis_audit_last_event_timestamp_seconds) > 300
+        expr: (aegis_audit_last_attempt_timestamp_seconds - aegis_audit_last_event_timestamp_seconds) > 60
         for: 5m
         labels:
           severity: page
           team: security
         annotations:
-          summary: "audit ledger gap > 5m"
-          description: "Last audit event was {{ $value | humanizeDuration }} ago."
+          summary: "audit events have not been written for 5m"
+          description: "The last written event is {{ $value | humanizeDuration }} older than the last attempt."
           runbook_url: "https://github.com/aegis/aegis/blob/main/docs/runbooks/audit_ledger.md"
