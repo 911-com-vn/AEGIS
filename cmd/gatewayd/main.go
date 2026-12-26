@@ -565,6 +565,8 @@ func main() {
 		approvalStore = approvalStoreAdapter{}
 		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - approval decisions are acknowledged but NOT persisted")
 	}
+	closePrincipals := wirePrincipals(context.Background(), dsn)
+	defer closePrincipals()
 
 	// Task budget + run accounting (F6 D8). The budget engine, its schema and
 	// its tests all existed, and NOTHING in a running gateway ever charged a
