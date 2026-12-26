@@ -126,6 +126,13 @@ func readonlyCapable(engine string) bool {
 	return engine == EngineClaude || engine == EngineCodex
 }
 
+// chatOnly reports whether an engine only answers with text: it cannot read,
+// run or change anything.
+func chatOnly(engine string) bool { return engine == EngineDeepSeek }
+
+const noToolsNotice = "You have no tools in this session: you cannot read, run or change any file. " +
+	"Do not say that you did; state what you would need instead."
+
 // Prepare implements workitem.WorkerResolver (F16 seam, F17 §5/§7/§10).
 func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (workitem.PreparedInvocation, error) {
 	workerName := req.StageSpec.Worker
@@ -232,6 +239,11 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 		return workitem.PreparedInvocation{}, &RuntimeError{Code: ErrProfileUnsupported, Message: "readonly unsupported for engine " + eff.Engine}
 	}
 
+	if eff.WorkerRole == "implement" && chatOnly(eff.Engine) {
+		return workitem.PreparedInvocation{}, &RuntimeError{Code: ErrEngineNoTools,
+			Message: "engine " + eff.Engine + " cannot change code; use an engine with tools for an implement worker"}
+	}
+
 	// Budget sub-ceiling (W9): never raise work item limit.
 	capTenths := req.WorkItem.BudgetLimitTenths
 	if eff.BudgetMaxUsd > 0 {
@@ -274,6 +286,9 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 		}
 		sb.WriteString("\nFocus strictly on the Work Item above. When finished, end with a fenced ```aegis-output JSON block: {\"summary\":\"...\",\"outputs\":{},\"pr_url\":\"\",\"branch\":\"\"}")
 		stagePrompt = sb.String()
+	}
+	if chatOnly(eff.Engine) {
+		stagePrompt += "\n\n" + noToolsNotice
 	}
 	prompt, tokens, err := ComposePrompt(ComposeInput{
 		Instructions: ws.Instructions, StagePrompt: stagePrompt,
