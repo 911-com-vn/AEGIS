@@ -138,7 +138,9 @@ func TestDecisionBindingHashNonceAndDestructiveConfirm(t *testing.T) {
 	app, idp, _ := setupOverhaulApp(t)
 	tokHuman, _ := idp.Issue(auth.Principal{ID: "usr_reviewer", Kind: auth.KindHuman, Workspaces: []string{"ws_1"}, ExpiresAt: time.Now().Add(time.Hour)})
 
-	st, created := doOverhaulJSON(t, app, http.MethodPost, "/api/v1/approvals", tokHuman, map[string]any{
+	tokAgent, _ := idp.Issue(auth.Principal{ID: "agt_worker", Kind: auth.KindAgent, Workspaces: []string{"ws_1"}, ExpiresAt: time.Now().Add(time.Hour)})
+
+	st, created := doOverhaulJSON(t, app, http.MethodPost, "/api/v1/approvals", tokAgent, map[string]any{
 		"action":       "db.drop",
 		"risk_class":   "destructive",
 		"principal_id": "agt_worker",

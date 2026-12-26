@@ -145,6 +145,10 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 			}
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "approval cannot be created via generic approvals endpoint", "code": code})
 		}
+		requester, err := authorizeApprovalRequester(c, req.PrincipalID)
+		if err != nil {
+			return decisionAuthErr(c, err)
+		}
 		ttl := time.Duration(req.TTLSeconds) * time.Second
 		if ttl <= 0 {
 			ttl = 1 * time.Hour
@@ -153,7 +157,7 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 			ID:          fmt.Sprintf("apr_%d", time.Now().UnixNano()),
 			TaskID:      req.TaskID,
 			RunID:       req.RunID,
-			PrincipalID: req.PrincipalID,
+			PrincipalID: requester,
 			WorkspaceID: req.WorkspaceID,
 			Action:      req.Action,
 			RiskClass:   req.RiskClass,
@@ -203,11 +207,6 @@ func RegisterApprovalRoutes(api fiber.Router, store ApprovalStore, ledger audit.
 				})
 			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
-		}
-		// F6 S7: agent principal cannot approve risk ≥ write.shared
-		// unless the bearer carries `agent.approve.write.shared`.
-		if req.Decision == "approve" && isAgentApprover(c, a) && !hasAgentApproveFlag(c) && RiskRank(a.RiskClass) >= RiskRank(capability.RiskWriteShared) {
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "S7: agent cannot approve risk >= write.shared"})
 		}
 		if be := verifyDecisionBinding(a, req); be != nil {
 			return c.Status(be.StatusCode).JSON(fiber.Map{"error": be.Message, "code": be.Code})
@@ -415,52 +414,27 @@ func maybeAutoApproveAndNotifyCard(ctx context.Context, store ApprovalStore, led
 	}
 }
 
-// isAgentApprover returns true if the request's auth principal is an
-// agent (not a human). The principal's kind is read first from
-// Locals (set by F3 auth middleware in production) and, as a
-// dev-mode fallback, parsed from the `X-Aegis-Principal-Kind` request
-// header. The fallback exists for tests and dev gateways that don't
-// have auth wired.
-func isAgentApprover(c fiber.Ctx, _ capability.Approval) bool {
-	if v := c.Locals("aegis.principal_kind"); v != nil {
-		s, ok := v.(string)
-		if ok && s == "agent" { return true }
+// authorizeApprovalRequester returns the requester ID to store on a new
+// approval. AuthorizeDecision rejects self-approval by comparing the decider
+// with this ID, so a client-chosen value would let a caller file a request
+// under another name and then approve it.
+func authorizeApprovalRequester(c fiber.Ctx, claimed string) (string, error) {
+	p, ok := auth.PrincipalFrom(c)
+	if !ok || p.ID == "" {
+		return "", errNoPrincipal()
 	}
-	return c.Get("X-Aegis-Principal-Kind") == "agent"
+	if claimed != "" && claimed != p.ID {
+		return "", errRequesterMismatch()
+	}
+	return p.ID, nil
 }
 
-// hasAgentApproveFlag returns true if the bearer claims the
-// `agent.approve.write.shared` flag (F6 D0/S7). Conservative default
-// is false when the principal info is missing.
-func hasAgentApproveFlag(c fiber.Ctx) bool {
-	if v := c.Locals("aegis.principal_flags"); v != nil {
-		flags, ok := v.([]string)
-		if ok {
-			for _, f := range flags { if f == "agent.approve.write.shared" { return true } }
-			return false
-		}
+func decisionAuthErr(c fiber.Ctx, err error) error {
+	var de *DecisionAuthError
+	if errors.As(err, &de) {
+		return c.Status(de.StatusCode).JSON(fiber.Map{"error": de.Message, "code": de.Code})
 	}
-	// Dev fallback: read the comma-separated flag list from the header.
-	for _, f := range splitFlags(c.Get("X-Aegis-Principal-Flags")) {
-		if f == "agent.approve.write.shared" { return true }
-	}
-	return false
-}
-
-func splitFlags(s string) []string {
-	if s == "" { return nil }
-	out := []string{}
-	cur := []rune{}
-	for _, r := range s {
-		if r == ',' {
-			if len(cur) > 0 { out = append(out, string(cur)) }
-			cur = cur[:0]
-			continue
-		}
-		cur = append(cur, r)
-	}
-	if len(cur) > 0 { out = append(out, string(cur)) }
-	return out
+	return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 }
 
 // RegisterApprovalRoutesWithDeps is the F5 variant of RegisterApprovalRoutes
@@ -499,6 +473,10 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 			}
 			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "approval cannot be created via generic approvals endpoint", "code": code})
 		}
+		requester, err := authorizeApprovalRequester(c, req.PrincipalID)
+		if err != nil {
+			return decisionAuthErr(c, err)
+		}
 		ttl := time.Duration(req.TTLSeconds) * time.Second
 		if ttl <= 0 {
 			ttl = 1 * time.Hour
@@ -517,7 +495,7 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 			ID:          fmt.Sprintf("apr_%d", time.Now().UnixNano()),
 			TaskID:      req.TaskID,
 			RunID:       req.RunID,
-			PrincipalID: req.PrincipalID,
+			PrincipalID: requester,
 			WorkspaceID: req.WorkspaceID,
 			Action:      req.Action,
 			RiskClass:   req.RiskClass,
@@ -593,11 +571,6 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 				})
 			}
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
-		}
-		// F6 S7: agent principal cannot approve risk ≥ write.shared
-		// unless the bearer carries `agent.approve.write.shared`.
-		if req.Decision == "approve" && isAgentApprover(c, a) && !hasAgentApproveFlag(c) && RiskRank(a.RiskClass) >= RiskRank(capability.RiskWriteShared) {
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "S7: agent cannot approve risk >= write.shared"})
 		}
 		if be := verifyDecisionBinding(a, req); be != nil {
 			return c.Status(be.StatusCode).JSON(fiber.Map{"error": be.Message, "code": be.Code})

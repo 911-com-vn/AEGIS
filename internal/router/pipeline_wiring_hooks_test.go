@@ -72,9 +72,14 @@ func TestApprovalCardHookOpenAndResolve(t *testing.T) {
 		t.Fatalf("issue token: %v", err)
 	}
 
+	agentTok, err := idp.Issue(auth.Principal{ID: "agt_1", Kind: auth.KindAgent, Workspaces: []string{"ws_1"}})
+	if err != nil {
+		t.Fatalf("issue agent token: %v", err)
+	}
+
 	createBody := `{"task_id":"tsk_1","run_id":"run_1","principal_id":"agt_1","workspace_id":"ws_1","action":"shell.exec","risk_class":"read"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/approvals", bytes.NewBufferString(createBody))
-	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Authorization", "Bearer "+agentTok)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := app.Test(req)
 	if err != nil || resp.StatusCode != http.StatusCreated {
