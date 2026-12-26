@@ -1,11 +1,16 @@
-import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { searchAudit } from '~/api/audit';
+import { useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { searchAudit, verifyAuditChain, type AuditQuery, type AuditVerifyResult } from '~/api/audit';
+import { useLocale } from '~/hooks/useLocale';
+import { t } from '~/i18n/messages';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { EmptyState } from '~/components/EmptyState';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
+import { emitToast } from '~/components/ToastHost';
+import type { AuditEvent } from '~/api/types';
 
 function OutcomeBadge({ o }: { o: 'ok' | 'deny' | 'error' }) {
   if (o === 'ok') return <Badge variant="success">ok</Badge>;
@@ -13,55 +18,319 @@ function OutcomeBadge({ o }: { o: 'ok' | 'deny' | 'error' }) {
   return <Badge variant="destructive">error</Badge>;
 }
 
+function readFiltersFromParams(sp: URLSearchParams): AuditQuery {
+  return {
+    q: sp.get('q') ?? '',
+    actor: sp.get('actor') ?? '',
+    workspace: sp.get('workspace') ?? '',
+    action: sp.get('action') ?? '',
+    outcome: sp.get('outcome') ?? 'all',
+    since: sp.get('since') ?? '',
+    until: sp.get('until') ?? '',
+    limit: 500,
+  };
+}
+
+function toSearchParams(q: AuditQuery): URLSearchParams {
+  const sp = new URLSearchParams();
+  if (q.q) sp.set('q', q.q);
+  if (q.actor) sp.set('actor', q.actor);
+  if (q.workspace) sp.set('workspace', q.workspace);
+  if (q.action) sp.set('action', q.action);
+  if (q.outcome && q.outcome !== 'all') sp.set('outcome', q.outcome);
+  if (q.since) sp.set('since', q.since);
+  if (q.until) sp.set('until', q.until);
+  return sp;
+}
+
+function downloadFile(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function csvCell(v: unknown): string {
+  const s = v === undefined || v === null ? '' : String(v);
+  if (s.includes('"') || s.includes(',') || s.includes('\n')) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
+}
+
 export default function Audit() {
-  const [q, setQ] = useState({ q: '', actor: '', workspace: '', since: '', until: '' });
-  const [submitted, setSubmitted] = useState(q);
+  const locale = useLocale();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [q, setQ] = useState<AuditQuery>(() => readFiltersFromParams(searchParams));
+  const [submitted, setSubmitted] = useState<AuditQuery>(() => readFiltersFromParams(searchParams));
+  const [selected, setSelected] = useState<AuditEvent | null>(null);
+  const [verifyResult, setVerifyResult] = useState<AuditVerifyResult | null>(null);
+
+  useEffect(() => {
+    const next = readFiltersFromParams(searchParams);
+    setQ(next);
+    setSubmitted(next);
+  }, [searchParams]);
+
   const { data, isLoading, isFetching, error, refetch } = useQuery({
     queryKey: ['audit', submitted],
     queryFn: () => searchAudit(submitted),
   });
+
+  const verifyMut = useMutation({
+    mutationFn: () => verifyAuditChain(5000),
+    onSuccess: (res) => {
+      setVerifyResult(res);
+      emitToast(
+        res.ok
+          ? `${t(locale, 'audit.verify.ok')} (${res.checked})`
+          : `${t(locale, 'audit.verify.fail')} @ ${res.broken_id ?? res.broken_at}`,
+        res.ok ? 'success' : 'error',
+      );
+    },
+    onError: (e: unknown) => {
+      emitToast(e instanceof Error ? e.message : String(e), 'error');
+    },
+  });
+
   function search() {
     const same =
       q.q === submitted.q &&
       q.actor === submitted.actor &&
       q.workspace === submitted.workspace &&
+      q.action === submitted.action &&
+      q.outcome === submitted.outcome &&
       q.since === submitted.since &&
       q.until === submitted.until;
+    setSearchParams(toSearchParams(q), { replace: true });
     if (same) {
       void refetch();
     } else {
       setSubmitted({ ...q });
     }
   }
+
+  function resetFilters() {
+    const empty: AuditQuery = {
+      q: '',
+      actor: '',
+      workspace: '',
+      action: '',
+      outcome: 'all',
+      since: '',
+      until: '',
+      limit: 500,
+    };
+    setQ(empty);
+    setSubmitted(empty);
+    setSearchParams(new URLSearchParams(), { replace: true });
+  }
+
   const items = data?.items ?? [];
+
+  function exportJson() {
+    downloadFile(
+      `aegis-audit-${Date.now()}.json`,
+      JSON.stringify(items, null, 2),
+      'application/json',
+    );
+  }
+
+  function exportCsv() {
+    const header = [
+      'id',
+      'ts',
+      'principal_id',
+      'workspace_id',
+      'action',
+      'outcome',
+      'run_id',
+      'task_id',
+      'approval_id',
+      'authority_chain',
+      'detail',
+      'row_hash',
+    ].join(',');
+    const rows = items.map((e) =>
+      [
+        e.id,
+        e.ts,
+        e.principal_id,
+        e.workspace_id,
+        e.action,
+        e.outcome,
+        e.run_id ?? '',
+        e.task_id ?? '',
+        e.approval_id ?? '',
+        (e.authority_chain ?? []).join('>'),
+        e.detail ?? '',
+        e.row_hash ?? '',
+      ]
+        .map(csvCell)
+        .join(','),
+    );
+    downloadFile(`aegis-audit-${Date.now()}.csv`, [header, ...rows].join('\n'), 'text/csv');
+  }
+
   return (
-    <>
-      <h1 className="text-2xl font-semibold mb-4">Audit</h1>
-      <div className="rounded-md border border-border p-4 grid grid-cols-1 md:grid-cols-6 gap-2 items-end mb-4">
-        <div className="md:col-span-2">
-          <label className="block text-xs text-muted-foreground mb-1">Query</label>
-          <Input value={q.q} onChange={(e) => setQ((s) => ({ ...s, q: e.target.value }))} placeholder="any text" />
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <h1 className="text-2xl font-semibold">{t(locale, 'audit.title')}</h1>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={verifyMut.isPending}
+            onClick={() => verifyMut.mutate()}
+          >
+            {verifyMut.isPending ? t(locale, 'audit.action.verifying') : t(locale, 'audit.action.verify')}
+          </Button>
+          <Button size="sm" variant="outline" disabled={items.length === 0} onClick={exportJson}>
+            {t(locale, 'audit.action.export_json')}
+          </Button>
+          <Button size="sm" variant="outline" disabled={items.length === 0} onClick={exportCsv}>
+            {t(locale, 'audit.action.export_csv')}
+          </Button>
         </div>
-        <div>
-          <label className="block text-xs text-muted-foreground mb-1">Actor</label>
-          <Input value={q.actor} onChange={(e) => setQ((s) => ({ ...s, actor: e.target.value }))} placeholder="usr_…" />
-        </div>
-        <div>
-          <label className="block text-xs text-muted-foreground mb-1">Workspace</label>
-          <Input value={q.workspace} onChange={(e) => setQ((s) => ({ ...s, workspace: e.target.value }))} placeholder="ws_…" />
-        </div>
-        <div>
-          <label className="block text-xs text-muted-foreground mb-1">Since</label>
-          <Input type="datetime-local" value={q.since} onChange={(e) => setQ((s) => ({ ...s, since: e.target.value }))} />
-        </div>
-        <Button onClick={search} disabled={isFetching}>Search</Button>
       </div>
 
-      {isLoading ? <p className="text-muted-foreground">Loading…</p> : null}
-      {error ? <div className="mb-4"><QueryErrorBanner resource="audit events" error={error} /></div> : null}
-      {!isLoading && !error && items.length === 0 ? <EmptyState message="No matching events." /> : null}
+      {verifyResult ? (
+        <div
+          role="status"
+          className={`rounded-md border p-3 text-xs ${
+            verifyResult.ok
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+              : 'border-destructive/40 bg-destructive/10 text-destructive'
+          }`}
+        >
+          <strong>
+            {verifyResult.ok ? t(locale, 'audit.verify.ok') : t(locale, 'audit.verify.fail')}
+          </strong>{' '}
+          · checked {verifyResult.checked} row(s)
+          {!verifyResult.ok ? (
+            <>
+              {' '}
+              · broken at <code>{verifyResult.broken_id ?? verifyResult.broken_at}</code>
+              {verifyResult.expected_hash ? (
+                <span>
+                  {' '}
+                  (expected <code>{verifyResult.expected_hash.slice(0, 12)}…</code>, got{' '}
+                  <code>{(verifyResult.actual_hash ?? '').slice(0, 12)}…</code>)
+                </span>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      ) : null}
 
-      <div className="rounded-md border border-border overflow-hidden">
+      <div className="rounded-md border border-border p-4 grid grid-cols-1 md:grid-cols-4 gap-2 items-end">
+        <div className="md:col-span-2">
+          <label htmlFor="audit-q" className="block text-xs text-muted-foreground mb-1">
+            {t(locale, 'audit.filter.query')}
+          </label>
+          <Input
+            id="audit-q"
+            value={q.q ?? ''}
+            onChange={(e) => setQ((s) => ({ ...s, q: e.target.value }))}
+            placeholder="any text, run_id, approval_id…"
+          />
+        </div>
+        <div>
+          <label htmlFor="audit-actor" className="block text-xs text-muted-foreground mb-1">
+            {t(locale, 'audit.filter.actor')}
+          </label>
+          <Input
+            id="audit-actor"
+            value={q.actor ?? ''}
+            onChange={(e) => setQ((s) => ({ ...s, actor: e.target.value }))}
+            placeholder="usr_…"
+          />
+        </div>
+        <div>
+          <label htmlFor="audit-ws" className="block text-xs text-muted-foreground mb-1">
+            {t(locale, 'audit.filter.workspace')}
+          </label>
+          <Input
+            id="audit-ws"
+            value={q.workspace ?? ''}
+            onChange={(e) => setQ((s) => ({ ...s, workspace: e.target.value }))}
+            placeholder="ws_…"
+          />
+        </div>
+        <div>
+          <label htmlFor="audit-action" className="block text-xs text-muted-foreground mb-1">
+            {t(locale, 'audit.filter.action')}
+          </label>
+          <Input
+            id="audit-action"
+            value={q.action ?? ''}
+            onChange={(e) => setQ((s) => ({ ...s, action: e.target.value }))}
+            placeholder="run.dispatch"
+          />
+        </div>
+        <div>
+          <label htmlFor="audit-outcome" className="block text-xs text-muted-foreground mb-1">
+            {t(locale, 'audit.filter.outcome')}
+          </label>
+          <select
+            id="audit-outcome"
+            className="flex h-10 w-full rounded-md border border-border bg-background px-2 text-sm"
+            value={q.outcome ?? 'all'}
+            onChange={(e) => setQ((s) => ({ ...s, outcome: e.target.value }))}
+          >
+            <option value="all">{t(locale, 'audit.filter.all_outcomes')}</option>
+            <option value="ok">ok</option>
+            <option value="deny">deny</option>
+            <option value="error">error</option>
+          </select>
+        </div>
+        <div>
+          <label htmlFor="audit-since" className="block text-xs text-muted-foreground mb-1">
+            {t(locale, 'audit.filter.since')}
+          </label>
+          <Input
+            id="audit-since"
+            type="datetime-local"
+            value={q.since ?? ''}
+            onChange={(e) => setQ((s) => ({ ...s, since: e.target.value }))}
+          />
+        </div>
+        <div>
+          <label htmlFor="audit-until" className="block text-xs text-muted-foreground mb-1">
+            {t(locale, 'audit.filter.until')}
+          </label>
+          <Input
+            id="audit-until"
+            type="datetime-local"
+            value={q.until ?? ''}
+            onChange={(e) => setQ((s) => ({ ...s, until: e.target.value }))}
+          />
+        </div>
+        <div className="md:col-span-4 flex items-center justify-between gap-2 pt-1 flex-wrap">
+          <span className="text-xs text-muted-foreground">
+            Showing {items.length} event(s) (limit {submitted.limit ?? 500})
+          </span>
+          <div className="flex gap-2">
+            <Button type="button" variant="ghost" onClick={resetFilters}>
+              {t(locale, 'audit.action.reset')}
+            </Button>
+            <Button onClick={search} disabled={isFetching}>
+              {t(locale, 'audit.action.search')}
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {isLoading ? <p className="text-muted-foreground">{t(locale, 'audit.loading')}</p> : null}
+      {error ? <QueryErrorBanner resource="audit events" error={error} /> : null}
+      {!isLoading && !error && items.length === 0 ? (
+        <EmptyState message={t(locale, 'audit.empty')} />
+      ) : null}
+
+      <div className="rounded-md border border-border overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-muted/50 text-left">
             <tr>
@@ -70,23 +339,143 @@ export default function Audit() {
               <th className="px-3 py-2">Workspace</th>
               <th className="px-3 py-2">Action</th>
               <th className="px-3 py-2">Outcome</th>
+              <th className="px-3 py-2">Refs</th>
               <th className="px-3 py-2">Detail</th>
+              <th className="px-3 py-2 text-right">JSON</th>
             </tr>
           </thead>
           <tbody>
             {items.map((e) => (
-              <tr key={e.id} className="border-t">
-                <td className="px-3 py-2 text-xs text-muted-foreground">{new Date(e.ts).toLocaleString()}</td>
-                <td className="px-3 py-2"><code>{e.principal_id}</code></td>
-                <td className="px-3 py-2">{e.workspace_id}</td>
-                <td className="px-3 py-2"><code className="text-xs">{e.action}</code></td>
-                <td className="px-3 py-2"><OutcomeBadge o={e.outcome} /></td>
-                <td className="px-3 py-2 text-xs text-muted-foreground">{e.detail ?? '—'}</td>
+              <tr key={e.id} className="border-t hover:bg-muted/30">
+                <td className="px-3 py-2 text-xs text-muted-foreground whitespace-nowrap">
+                  {new Date(e.ts).toLocaleString()}
+                </td>
+                <td className="px-3 py-2">
+                  <Link
+                    className="underline text-xs hover:text-primary"
+                    to={`/admin/principals?q=${encodeURIComponent(e.principal_id)}`}
+                  >
+                    <code>{e.principal_id}</code>
+                  </Link>
+                </td>
+                <td className="px-3 py-2 text-xs">
+                  {e.workspace_id ? (
+                    <Link
+                      className="underline hover:text-primary"
+                      to={`/admin/workspaces?q=${encodeURIComponent(e.workspace_id)}`}
+                    >
+                      {e.workspace_id}
+                    </Link>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+                <td className="px-3 py-2">
+                  <code className="text-xs">{e.action}</code>
+                </td>
+                <td className="px-3 py-2">
+                  <OutcomeBadge o={e.outcome} />
+                </td>
+                <td className="px-3 py-2 text-xs space-x-1.5 whitespace-nowrap">
+                  {e.run_id ? (
+                    <Link className="underline text-primary" to={`/admin/runs/${encodeURIComponent(e.run_id)}`}>
+                      {e.run_id}
+                    </Link>
+                  ) : null}
+                  {e.approval_id ? (
+                    <Link
+                      className="underline text-primary"
+                      to={`/admin/approvals/${encodeURIComponent(e.approval_id)}`}
+                    >
+                      {e.approval_id}
+                    </Link>
+                  ) : null}
+                  {!e.run_id && !e.approval_id ? <span className="text-muted-foreground">—</span> : null}
+                </td>
+                <td className="px-3 py-2 text-xs text-muted-foreground max-w-xs truncate">
+                  {e.detail ?? '—'}
+                </td>
+                <td className="px-3 py-2 text-right">
+                  <Button size="sm" variant="ghost" onClick={() => setSelected(e)}>
+                    {t(locale, 'audit.action.details')}
+                  </Button>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-    </>
+
+      {selected ? (
+        <aside
+          aria-label={`Audit event details ${selected.id}`}
+          className="fixed inset-y-0 right-0 z-40 w-full max-w-lg border-l border-border bg-background p-5 shadow-xl overflow-y-auto space-y-4"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-semibold font-mono">{selected.id}</h2>
+              <p className="text-xs text-muted-foreground">
+                {new Date(selected.ts).toLocaleString()}
+              </p>
+            </div>
+            <Button size="sm" variant="ghost" onClick={() => setSelected(null)}>
+              {t(locale, 'audit.action.close')}
+            </Button>
+          </div>
+          <dl className="grid grid-cols-2 gap-2 text-xs rounded-md border border-border p-3">
+            <div>
+              <dt className="text-muted-foreground">Action</dt>
+              <dd className="font-mono">{selected.action}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Outcome</dt>
+              <dd><OutcomeBadge o={selected.outcome} /></dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Actor</dt>
+              <dd className="font-mono">{selected.principal_id || '—'}</dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Workspace</dt>
+              <dd className="font-mono">{selected.workspace_id || '—'}</dd>
+            </div>
+            <div className="col-span-2">
+              <dt className="text-muted-foreground">Authority chain</dt>
+              <dd className="font-mono">
+                {selected.authority_chain && selected.authority_chain.length > 0
+                  ? selected.authority_chain.join(' → ')
+                  : '—'}
+              </dd>
+            </div>
+            <div className="col-span-2">
+              <dt className="text-muted-foreground">prev_hash</dt>
+              <dd className="font-mono break-all">{selected.prev_hash || '—'}</dd>
+            </div>
+            <div className="col-span-2">
+              <dt className="text-muted-foreground">row_hash</dt>
+              <dd className="font-mono break-all">{selected.row_hash || '—'}</dd>
+            </div>
+          </dl>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold">Raw JSON</span>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(JSON.stringify(selected, null, 2));
+                  emitToast('Copied JSON', 'success');
+                }}
+              >
+                {t(locale, 'audit.action.copy_json')}
+              </Button>
+            </div>
+            <pre className="rounded-md border border-border bg-muted/40 p-3 text-[11px] overflow-x-auto">
+              {JSON.stringify(selected, null, 2)}
+            </pre>
+          </div>
+        </aside>
+      ) : null}
+    </div>
   );
 }

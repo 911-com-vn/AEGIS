@@ -140,6 +140,9 @@ export interface NodeInfo {
   labels?: string[];
   models?: NodeModel[];
   default_model?: string;
+  workspaces?: string[];
+  online?: boolean;
+  active?: boolean;
 }
 
 export interface AuditEvent {
@@ -150,6 +153,15 @@ export interface AuditEvent {
   action: string;
   outcome: 'ok' | 'deny' | 'error';
   detail?: string;
+  authority_chain?: string[];
+  run_id?: string;
+  task_id?: string;
+  approval_id?: string;
+  dept_id?: string;
+  tenant_id?: string;
+  feature_flag?: string;
+  prev_hash?: string;
+  row_hash?: string;
 }
 
 export interface ListResponse<T> {

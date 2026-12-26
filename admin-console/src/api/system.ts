@@ -130,7 +130,47 @@ export interface RetentionPolicy {
 
 export type NotificationLevel = 'all' | 'mentions' | 'muted';
 
+export interface AuthJournalEntry {
+  id?: string | number;
+  ts?: string;
+  occurred_at?: string;
+  event?: string;
+  kind?: string;
+  principal_id?: string;
+  actor?: string;
+  reason?: string;
+  detail?: string;
+  outcome?: string;
+  ip?: string;
+}
+
+export interface WebhookCallRecord {
+  id?: string | number;
+  rule_id?: string;
+  url?: string;
+  target?: string;
+  status_code?: number;
+  ok?: boolean;
+  duration_ms?: number;
+  error?: string;
+  called_at?: string;
+  created_at?: string;
+}
+
 export const getDrainStatus = () => apiFetch<DrainStatus>(api('/system/drain-status'));
+export const setDrainState = (draining: boolean, reason?: string) =>
+  apiFetch<DrainStatus>(api('/system/drain'), {
+    method: 'POST',
+    body: JSON.stringify({ draining, ...(reason ? { reason } : {}) }),
+  });
+export const getAuthJournal = (limit = 50) =>
+  apiFetch<{ items: AuthJournalEntry[]; storage?: string }>(
+    api(`/system/auth-journal?limit=${encodeURIComponent(String(limit))}`),
+  );
+export const getWebhookHistory = (ruleId?: string) => {
+  const qs = ruleId ? `?rule_id=${encodeURIComponent(ruleId)}` : '';
+  return apiFetch<{ items: WebhookCallRecord[]; storage?: string }>(api(`/webhooks/history${qs}`));
+};
 export const getOpsStatus = () => apiFetch<OpsStatus>(api('/system/ops-status'));
 export const runRetentionPrune = () =>
   apiFetch<{ deleted: Record<string, number> }>(api('/system/retention/run'), { method: 'POST' });
