@@ -313,7 +313,21 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 	}
 	sum := sha256.Sum256([]byte(prompt))
 	scopePath, _ := req.Context["scope_path"].(string)
-	sessionSum := sha256.Sum256([]byte(req.WorkItem.ID + "|" + scopePath + "|" + workerName))
+	sessionMaterial := req.WorkItem.ID + "|" + scopePath + "|" + workerName
+	ctxMode := req.StageSpec.ContextMode
+	if ctxMode == "" {
+		ctxMode, _ = req.Context["context_mode"].(string)
+	}
+	if ctxMode == "blind_review" {
+		// F16-Δ12: blind review always uses a fresh, per-attempt SessionID down
+		// to node-daemon so reviewer engines cannot resume an earlier session.
+		uniq := req.StageRunID
+		if uniq == "" {
+			uniq = req.RunID
+		}
+		sessionMaterial += "|blind_review|" + uniq
+	}
+	sessionSum := sha256.Sum256([]byte(sessionMaterial))
 	sessionID := "sess_" + hex.EncodeToString(sessionSum[:])[:24]
 
 	workloadToken, jti := "", ""

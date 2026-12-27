@@ -288,7 +288,8 @@ export default function Automations() {
                     </Button>
                     <Button
                       size="sm"
-                      disabled={fireMut.isPending}
+                      disabled={fireMut.isPending || a.trigger?.kind === 'db_change'}
+                      title={a.trigger?.kind === 'db_change' ? 'db_change automations fire automatically on record changes' : undefined}
                       onClick={() => fireMut.mutate(a.id)}
                     >
                       Fire now

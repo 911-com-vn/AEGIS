@@ -38,6 +38,7 @@ export default function WorkspaceApps() {
   const [sampleResult, setSampleResult] = useState('');
   // Backups state
   const [snapshotName, setSnapshotName] = useState('');
+  const [targetWorkspaceId, setTargetWorkspaceId] = useState('');
   const [copyRecords, setCopyRecords] = useState(true);
   const [copyHistory, setCopyHistory] = useState(false);
   // Webhooks state
@@ -189,7 +190,14 @@ export default function WorkspaceApps() {
     onError,
   });
   const clone = useMutation({
-    mutationFn: () => wsApi.cloneWorkspace(workspaceId, { copy_records: copyRecords, copy_history: copyHistory }),
+    mutationFn: () => {
+      const dst = targetWorkspaceId.trim() || `${workspaceId}_clone`;
+      return wsApi.cloneWorkspace(workspaceId, {
+        target_workspace_id: dst,
+        copy_records: copyRecords,
+        copy_history: copyHistory,
+      });
+    },
     onSuccess: (res) => { setMessage(`Cloned to ${res.workspace_id} (${res.automation_status})`); setError(''); },
     onError,
   });
@@ -550,6 +558,13 @@ export default function WorkspaceApps() {
             </tbody>
           </table>
           <div className="flex flex-wrap items-center gap-2 text-sm">
+            <input
+              aria-label="Target workspace ID"
+              className="rounded border border-border p-1 text-sm"
+              placeholder={`${workspaceId}_clone`}
+              value={targetWorkspaceId}
+              onChange={(e) => setTargetWorkspaceId(e.target.value)}
+            />
             <label><input type="checkbox" checked={copyRecords} onChange={(e) => setCopyRecords(e.target.checked)} /> Copy records</label>
             <label><input type="checkbox" checked={copyHistory} onChange={(e) => setCopyHistory(e.target.checked)} /> Copy history</label>
             <button type="button" className="rounded-md border border-border px-3 py-1 text-sm" disabled={clone.isPending} onClick={() => clone.mutate()}>Clone workspace</button>

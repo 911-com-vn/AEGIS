@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "webhook": {
     "secret_env": "AEGIS_LINEAR_WEBHOOK_SECRET",
-    "signature_header": "X-Linear-Signature",
+    "signature_header": "Linear-Signature",
     "algorithm": "hmac-sha256-v1"
   },
   "priority_threshold_for_plan_approval": [0, 1],

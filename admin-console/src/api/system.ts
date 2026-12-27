@@ -132,8 +132,10 @@ export type NotificationLevel = 'all' | 'mentions' | 'muted';
 
 export interface AuthJournalEntry {
   id?: string | number;
+  at?: string;
   ts?: string;
   occurred_at?: string;
+  event_type?: string;
   event?: string;
   kind?: string;
   principal_id?: string;
@@ -146,13 +148,18 @@ export interface AuthJournalEntry {
 
 export interface WebhookCallRecord {
   id?: string | number;
+  call_id?: string;
   rule_id?: string;
+  source?: string;
+  outcome?: string;
+  skip_reason?: string;
   url?: string;
   target?: string;
   status_code?: number;
   ok?: boolean;
   duration_ms?: number;
   error?: string;
+  received_at?: string;
   called_at?: string;
   created_at?: string;
 }

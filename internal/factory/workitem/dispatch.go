@@ -225,6 +225,12 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 		}
 		sort.Strings(mcpNames)
 	}
+	if wi.Source == "benchmark" && !prepared.EgressBroker {
+		if pURL, _ := wi.SourceRef["practice_db_url"].(string); pURL != "" {
+			taskCtx["aegis_practice_db_url"] = pURL
+			taskCtx["AEGIS_PRACTICE_DB_URL"] = pURL
+		}
+	}
 	task := queue.DispatchTask{
 		WorkspaceID: wi.WorkspaceID, PrincipalID: wi.CreatedBy, TaskID: wi.BudgetTaskID,
 		TenantID: "tnt_default", RunID: runID, Lane: "slow", Prompt: prepared.Prompt, Engine: prepared.Engine,
@@ -306,7 +312,14 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 				fmt.Sprintf("\nAlways report outputs.%s (%s).", e.If.Output, conditionType(*e.If))
 		}
 	}
-	stageCtx := map[string]any{"work_item_id": wi.ID, "stage": stageName, "stage_run_id": stageRunID, "run_id": runID}
+	stageCtx := map[string]any{
+		"work_item_id": wi.ID,
+		"stage":        stageName,
+		"stage_run_id": stageRunID,
+		"run_id":       runID,
+		"scope_path":   strings.Join(wi.CurrentScopeNames(), "/"),
+		"context_mode": spec.ContextMode,
+	}
 	if s.cfg.StageTimeout > 0 {
 		stageCtx["stage_timeout_minutes"] = int(s.cfg.StageTimeout.Minutes())
 	}
