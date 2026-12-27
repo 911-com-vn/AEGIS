@@ -120,6 +120,9 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 	upgrader := websocket.Upgrader{}
 
 	app.Get("/aegis/v1/tunnel", func(c fiber.Ctx) error {
+		if DefaultDrainController.State().Draining {
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "gateway draining"})
+		}
 		if !tunnelCallerAllowed(c, nodeToken) {
 			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "node authentication required"})
 		}

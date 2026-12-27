@@ -649,6 +649,9 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 		Type:  ev.Type,
 		Data:  data,
 	})
+	if cluster.Terminal(status) {
+		c.hub.ScheduleClose(ev.RunID, stream.DefaultTerminalRetain)
+	}
 }
 
 // tryJetStream attempts to create (or reuse) a JetStream stream +
