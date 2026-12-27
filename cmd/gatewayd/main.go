@@ -1198,6 +1198,7 @@ func main() {
 	router.RegisterKnowledgeRoutes(app.API, opsPool)
 	router.RegisterPolicyConfigRoutes(app.API, auditLedger)
 	registerWorkItemWatchdogRoutes(app.API, opsPool, auditLedger)
+	registerMCPGovernanceRoutes(app.API, auditLedger)
 
 	// Admin Console /api/v1/nodes, /api/v1/nodes/revocations & /api/v1/factories/snapshots/gc
 	// mounted on app.API so every request passes through audit.RecordMiddlewareFor (R1/R3).
