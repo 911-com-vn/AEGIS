@@ -28,13 +28,18 @@ func wireIntegration(pool *pgxpool.Pool, defStore *definition.PostgresStore, wor
 	registry := integration.NewRegistry(&integration.OutboundHTTP{
 		Timeout: 10 * time.Second, BaseURL: loopbackAPIBase(os.Getenv("AEGIS_INTEGRATION_API_BASE_URL")),
 	}, nil)
+	mergeLookup := &pgMergeLookup{pool: pool}
 	processor := &integration.Processor{
 		Store:       deliveryStore,
 		Registry:    registry,
 		Automations: autoSource,
 		Creator:     workItemSvc,
-		Merge:       &integration.MergeHandler{Notifier: workItemSvc},
-		Admission:   admission,
+		Merge: &integration.MergeHandler{
+			Artifacts: mergeLookup,
+			WorkItems: mergeLookup,
+			Notifier:  workItemSvc,
+		},
+		Admission: admission,
 	}
 	go newReplyRelay(pool, registry, deliveryStore, admission).run(context.Background())
 	webhookDeps := &router.WebhookDeps{

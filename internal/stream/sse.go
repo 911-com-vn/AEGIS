@@ -32,6 +32,9 @@ const (
 	// DefaultDrainTimeout applies only to requests that cannot signal a client
 	// disconnect (see ServeSSE): the stream ends after this much silence.
 	DefaultDrainTimeout = 30 * time.Second
+	// DefaultTerminalRetain keeps a finished run's ring buffer briefly for
+	// Last-Event-ID resume before Hub.ScheduleClose drops it from memory.
+	DefaultTerminalRetain = 60 * time.Second
 )
 
 // Event is a single SSE event for one run.
@@ -69,13 +72,14 @@ func NewHubWithCapacity(ringCap int) *Hub {
 // ring when a subscriber registers (and thus replayed) or fanned out to it
 // afterwards — never both, never out of order.
 type runBus struct {
-	mu      sync.Mutex
-	buf     []Event // ring of the most recent events, oldest at head
-	head    int
-	cap     int
-	subs    map[uint64]*subscription
-	nextSub uint64
-	closed  bool
+	mu         sync.Mutex
+	buf        []Event // ring of the most recent events, oldest at head
+	head       int
+	cap        int
+	subs       map[uint64]*subscription
+	nextSub    uint64
+	closed     bool
+	closeTimer *time.Timer
 }
 
 // subscription is one consumer's queue.
@@ -220,12 +224,48 @@ func (h *Hub) Close(runID string) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.closeTimer != nil {
+		b.closeTimer.Stop()
+		b.closeTimer = nil
+	}
 	b.closed = true
 	b.buf = nil
 	for id, s := range b.subs {
 		s.close()
 		delete(b.subs, id)
 	}
+}
+
+// ScheduleClose closes runID after delay so reconnecting SSE clients have a
+// brief Last-Event-ID resume window while preventing unbounded memory growth
+// in Hub.runs after runs reach a terminal state. If delay <= 0, Close runs
+// immediately.
+func (h *Hub) ScheduleClose(runID string, delay time.Duration) {
+	if delay <= 0 {
+		h.Close(runID)
+		return
+	}
+	h.mu.Lock()
+	b, ok := h.runs[runID]
+	h.mu.Unlock()
+	if !ok {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.closeTimer != nil {
+		return
+	}
+	b.closeTimer = time.AfterFunc(delay, func() {
+		h.Close(runID)
+	})
+}
+
+// ActiveRuns returns the number of runs currently retained in memory.
+func (h *Hub) ActiveRuns() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.runs)
 }
 
 // enqueue delivers ev to the subscriber without ever blocking.

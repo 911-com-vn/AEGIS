@@ -33,15 +33,8 @@ func (s *PostgresSource) Config(ctx context.Context, factoryID string) (Config, 
 		JOIN factory_definitions d ON d.id = f.definition_id
 		WHERE f.id = $1`, factoryID).Scan(&files)
 	if err == nil {
-		var fdef definition.Snapshot
-		if json.Unmarshal(files, &fdef) == nil && len(fdef.Files) == 0 {
-			var raw struct {
-				Files []definition.File `json:"files"`
-			}
-			_ = json.Unmarshal(files, &raw)
-			fdef.Files = raw.Files
-		}
-		if tree, _ := definition.Parse(fdef.Files); tree != nil {
+		defFiles := parseDefinitionFiles(files)
+		if tree, _ := definition.Parse(defFiles); tree != nil {
 			for _, r := range tree.Factory.Repositories {
 				if r.Owner != "" && r.Name != "" {
 					cfg.Repos = append(cfg.Repos, r.Owner+"/"+r.Name)
@@ -64,12 +57,14 @@ func (s *PostgresSource) Config(ctx context.Context, factoryID string) (Config, 
 			}
 		}
 	}
-	// F19-Δ1/D19.11 test deliveries are excluded from production coverage.
+	// F19-Δ1/D19.11 test deliveries are excluded from production coverage,
+	// scoped to this factory (or workspace-level deliveries matching it).
 	rows, err := s.pool.Query(ctx, `
 		SELECT DISTINCT payload->'repository'->>'full_name'
 		FROM integration_deliveries
 		WHERE source = 'github' AND signature_ok = TRUE AND is_test = FALSE
-		  AND payload->'repository'->>'full_name' IS NOT NULL`)
+		  AND payload->'repository'->>'full_name' IS NOT NULL
+		  AND (factory_id = $1 OR (factory_id IS NULL AND workspace_id = (SELECT workspace_id FROM factories WHERE id = $1)))`, factoryID)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -139,8 +134,9 @@ func (s *PostgresSource) Load(ctx context.Context, factoryID string, from, to ti
 		rows.Close()
 	}
 	if rows, err := s.pool.Query(ctx, `
-		SELECT task_budget_task_id FROM benchmark_trials
-		WHERE task_budget_task_id IS NOT NULL`); err == nil {
+		SELECT bt.task_budget_task_id FROM benchmark_trials bt
+		JOIN benchmark_runs br ON br.id = bt.benchmark_run_id
+		WHERE br.factory_id = $1 AND bt.task_budget_task_id IS NOT NULL`, factoryID); err == nil {
 		for rows.Next() {
 			var id string
 			if rows.Scan(&id) == nil {
@@ -196,7 +192,9 @@ func (s *PostgresSource) Load(ctx context.Context, factoryID string, from, to ti
 		       COALESCE(head_sha,''), COALESCE(merge_commit_sha,''), kickoff_at, opened_at,
 		       first_review_at, first_human_review_at, merged_at, closed_at, last_activity_at,
 		       human_touchpoints, COALESCE(reverted_by_pr,''), revert_detected_at
-		FROM factory_pull_requests`); err == nil {
+		FROM factory_pull_requests
+		WHERE factory_id = $1
+		   OR (factory_id IS NULL AND work_item_id IN (SELECT id FROM work_items WHERE factory_id = $1))`, factoryID); err == nil {
 		for rows.Next() {
 			var p PullRequest
 			var reverted string
@@ -213,24 +211,29 @@ func (s *PostgresSource) Load(ctx context.Context, factoryID string, from, to ti
 		rows.Close()
 	}
 	prIndex := make(map[string]int, len(d.PullRequests))
+	prIDs := make([]string, 0, len(d.PullRequests))
 	for i := range d.PullRequests {
 		prIndex[d.PullRequests[i].ID] = i
+		prIDs = append(prIDs, d.PullRequests[i].ID)
 	}
-	if rows, err := s.pool.Query(ctx, `
-		SELECT pr_id, dedupe_key, kind, COALESCE(actor,''), actor_type, occurred_at, payload
-		FROM factory_pr_events`); err == nil {
-		for rows.Next() {
-			var prID string
-			var ev PREvent
-			var raw []byte
-			if rows.Scan(&prID, &ev.DedupeKey, &ev.Kind, &ev.Actor, &ev.ActorType, &ev.OccurredAt, &raw) == nil {
-				_ = json.Unmarshal(raw, &ev.Payload)
-				if i, ok := prIndex[prID]; ok {
-					d.PullRequests[i].Events = append(d.PullRequests[i].Events, ev)
+	if len(prIDs) > 0 {
+		if rows, err := s.pool.Query(ctx, `
+			SELECT pr_id, dedupe_key, kind, COALESCE(actor,''), actor_type, occurred_at, payload
+			FROM factory_pr_events
+			WHERE pr_id = ANY($1)`, prIDs); err == nil {
+			for rows.Next() {
+				var prID string
+				var ev PREvent
+				var raw []byte
+				if rows.Scan(&prID, &ev.DedupeKey, &ev.Kind, &ev.Actor, &ev.ActorType, &ev.OccurredAt, &raw) == nil {
+					_ = json.Unmarshal(raw, &ev.Payload)
+					if i, ok := prIndex[prID]; ok {
+						d.PullRequests[i].Events = append(d.PullRequests[i].Events, ev)
+					}
 				}
 			}
+			rows.Close()
 		}
-		rows.Close()
 	}
 	if rows, err := s.pool.Query(ctx, `
 		SELECT wi.id, e.occurred_at, e.type, e.actor_type, COALESCE(e.actor_id,'')
@@ -263,4 +266,23 @@ func (s *PostgresSource) Load(ctx context.Context, factoryID string, from, to ti
 		rows.Close()
 	}
 	return d, nil
+}
+
+// parseDefinitionFiles decodes factory_definitions.files (JSONB array per
+// 0016_factories.sql) and falls back to an object {"files":[...]} wrapper.
+func parseDefinitionFiles(raw []byte) []definition.File {
+	if len(raw) == 0 {
+		return nil
+	}
+	var arr []definition.File
+	if err := json.Unmarshal(raw, &arr); err == nil {
+		return arr
+	}
+	var wrapped struct {
+		Files []definition.File `json:"files"`
+	}
+	if err := json.Unmarshal(raw, &wrapped); err == nil {
+		return wrapped.Files
+	}
+	return nil
 }

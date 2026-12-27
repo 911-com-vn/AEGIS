@@ -156,7 +156,11 @@ func (a *GitHubAdapter) Reply(ctx context.Context, t ReplyTarget, m OutboundMess
 	if a.outbound != nil && a.outbound.BaseURL != "" {
 		base = a.outbound.BaseURL
 	}
-	u := fmt.Sprintf("%s/repos/%s/issues/%d/comments", base, url.PathEscape(t.Repo), t.Number)
+	owner, name, ok := strings.Cut(t.Repo, "/")
+	if !ok {
+		return "", fmt.Errorf("invalid github reply target repo: %q", t.Repo)
+	}
+	u := fmt.Sprintf("%s/repos/%s/%s/issues/%d/comments", base, url.PathEscape(owner), url.PathEscape(name), t.Number)
 	resp, err := a.outbound.Do(ctx, http.MethodPost, u, token, map[string]any{"body": body},
 		"", "", m.Headers)
 	if err != nil {

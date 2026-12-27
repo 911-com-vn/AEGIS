@@ -166,13 +166,15 @@ func TestFactoryDefinitionsAreImmutableOnPostgres(t *testing.T) {
 		t.Fatalf("set search_path: %v", err)
 	}
 
-	// Apply the shipped migration as-is.
-	raw, err := os.ReadFile(filepath.Join(fxMigrationPath))
-	if err != nil {
-		t.Fatalf("read migration: %v", err)
-	}
-	if _, err := conn.Exec(ctx, string(raw)); err != nil {
-		t.Fatalf("apply 0016_factories.sql: %v", err)
+	// Apply the shipped F15 migrations into the throwaway schema.
+	for _, mig := range []string{fxMigrationPath, "../../db/migrations/0043_factory_ops_controls.sql"} {
+		raw, err := os.ReadFile(filepath.Join(mig))
+		if err != nil {
+			t.Fatalf("read migration %s: %v", mig, err)
+		}
+		if _, err := conn.Exec(ctx, string(raw)); err != nil {
+			t.Fatalf("apply %s: %v", mig, err)
+		}
 	}
 
 	// A pool bound to the test schema, so the real store can be used.

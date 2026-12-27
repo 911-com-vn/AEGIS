@@ -5,6 +5,7 @@ import (
 	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/factory/definition"
+	"github.com/aegis/aegis/internal/factory/eval"
 	"github.com/aegis/aegis/internal/factory/worker"
 	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/aegis/aegis/internal/queue"
@@ -30,7 +31,11 @@ func wireFactoryPhases(
 	}
 	evalDeps := wireEval(pool, defStore, workerSvc, ledger, taskBudget, wiEnq)
 	webhookDeps, integrationDeps, cronStore := wireIntegration(pool, defStore, workItemSvc, ledger)
-	f20Deps := wireSelfImprove(pool, defStore, wiStore, workerSvc, ledger, taskBudget, wiEnq)
+	var evalSvc *eval.Service
+	if evalDeps != nil {
+		evalSvc = evalDeps.Service
+	}
+	f20Deps := wireSelfImprove(pool, defStore, wiStore, workerSvc, evalSvc, ledger, taskBudget, wiEnq)
 	f21Deps := wireWorkspace(pool, workItemSvc, ledger, wiEnq)
 	return evalDeps, webhookDeps, integrationDeps, f20Deps, f21Deps, cronStore
 }

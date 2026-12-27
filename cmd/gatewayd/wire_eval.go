@@ -39,6 +39,7 @@ func wireEval(pool *pgxpool.Pool, defStore *definition.PostgresStore, workerSvc 
 		RunContextResolver: runCtx,
 		Transcripts:        runCtx,
 		TrialPreparer:      trialPreparer,
+		PracticeClones:     newPracticeCloneManagerFromEnv(),
 		Env:                os.Environ(),
 	})
 	jobEnq.svc = evalSvc
