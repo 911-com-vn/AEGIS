@@ -17,6 +17,7 @@ import { DelayedLoadingStatus } from '~/components/DelayedLoadingStatus';
 import { EmptyState } from '~/components/EmptyState';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { emitToast } from '~/components/ToastHost';
+import { WorkItemWatchdogPanel } from '~/components/factory/WorkItemWatchdogPanel';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card';
@@ -520,6 +521,8 @@ export function WorkItemsTab({ factory }: { factory: FactoryDetail }) {
                       </div>
                     </div>
                   </div>
+
+                  <WorkItemWatchdogPanel workItemId={detail.id} />
 
                   {detail.active_stage_run ? (
                     <div className="rounded-md border border-border p-3 space-y-1.5">

@@ -27,6 +27,7 @@ const NAV: Array<CommandCandidate & { i18nKey: string }> = [
   { to: '/admin/approvals', label: 'Approvals', i18nKey: 'nav.approvals', category: 'screen', aliases: ['approve', 'risk', 'pending'] },
   { to: '/admin/runs', label: 'Runs', i18nKey: 'nav.runs', category: 'screen', aliases: ['dispatch', 'jobs', 'stream'] },
   { to: '/admin/factories', label: 'Factories', i18nKey: 'nav.factories', category: 'screen', aliases: ['metrics', 'improvements'] },
+  { to: '/admin/chat', label: 'Agent Chat', i18nKey: 'nav.chat', category: 'screen', aliases: ['foreman', 'conversation', 'handoff'] },
   { to: '/admin/automations', label: 'Automations', i18nKey: 'nav.automations', category: 'screen', aliases: ['cron', 'schedule', 'triggers'] },
   { to: '/admin/knowledge', label: 'Knowledge', i18nKey: 'nav.knowledge', category: 'screen', aliases: ['wiki', 'grounding', 'memory'] },
   { to: '/admin/principals', label: 'Principals', i18nKey: 'nav.principals', category: 'screen', aliases: ['users', 'agents', 'iam'] },
