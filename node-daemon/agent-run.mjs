@@ -15,9 +15,10 @@ import { spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { buildCodingAgentCommand } from './executors/coding_agent.mjs';
 import { runSetupCommands } from './executors/setup_commands.mjs';
+import { consumePromptEnvelope } from './envelope_spillover.mjs';
 
 const engine = process.env.AEGIS_ENGINE || 'claude';
-const prompt = process.env.AEGIS_PROMPT || '';
+const prompt = consumePromptEnvelope(process.env);
 const sessionId = process.env.AEGIS_SESSION_ID || '';
 // F17 §8.1: per-run selectors forwarded by the daemon (not secrets; empty when
 // unset so the engine's default argv is unchanged).
