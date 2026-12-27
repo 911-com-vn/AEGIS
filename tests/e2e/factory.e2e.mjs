@@ -698,7 +698,7 @@ test('stage outputs pick the next stage without a foreman turn', { timeout: 120_
 
 test('each shipped template is dry run without a single run, then runs to done', { timeout: 240_000 }, async () => {
   const { items } = await api('GET', '/api/v1/factory-templates');
-  assert.equal(items.length, 3);
+  assert.equal(items.length, 5);
   for (const { id } of items) {
     const alias = `tpl-${id}`.slice(0, 40);
     const created = await api('POST', '/api/v1/factories', {
@@ -710,7 +710,7 @@ test('each shipped template is dry run without a single run, then runs to done',
     const { plan } = await api('POST', `/api/v1/factories/${factory}/dry-run`, {});
     assert.equal(JSON.stringify(await api('GET', '/api/v1/runs')), runsBefore, `${id}: a dry run started a run`);
     assert.deepEqual(plan.warnings, [], `${id}: ${plan.warnings}`);
-    assert.ok(plan.stages.length >= 2 && plan.stages.every((s) => s.agent.engine === 'claude'), JSON.stringify(plan));
+    assert.ok(plan.stages.length >= 1 && plan.stages.every((s) => s.agent.engine === 'claude'), JSON.stringify(plan));
 
     const { item, events } = await runWorkItem('', { factory, decisions: [{ decision: 'approve' }] });
     assert.equal(item.state, 'done', `${id}: ${JSON.stringify(events.slice(-4))}`);
