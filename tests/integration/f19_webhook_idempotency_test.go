@@ -54,14 +54,23 @@ func TestF19WebhookReplayIsIdempotent(t *testing.T) {
 
 func TestF19AdapterRegistryNotImplemented(t *testing.T) {
 	h := f19NewHarness(t)
+	// PR #47 shipped built-in adapters for gitlab, teams, jira, and azure_devops:
+	// verify they resolve in the registry and fail closed (never 501) on unauthenticated requests.
 	for _, p := range []string{"gitlab", "teams", "jira", "azure_devops"} {
-		if _, err := h.registry.Get(p); !errors.Is(err, integration.ErrNotImplemented) {
-			t.Fatalf("provider %s: expected not_implemented, got %v", p, err)
+		if a, err := h.registry.Get(p); err != nil || a == nil {
+			t.Fatalf("provider %s: expected built-in adapter, got adapter=%v err=%v", p, a, err)
 		}
 		status, raw := f19Do(t, h.app, http.MethodPost, "/api/v1/webhooks/"+p, []byte(`{}`), nil)
-		if status != http.StatusNotImplemented || !strings.Contains(string(raw), "not_implemented") {
-			t.Fatalf("provider %s route: status=%d body=%s", p, status, raw)
+		if status == http.StatusNotImplemented || status == http.StatusOK {
+			t.Fatalf("provider %s route: expected fail-closed non-501 status, got status=%d body=%s", p, status, raw)
 		}
+	}
+	if _, err := h.registry.Get("unknown_provider"); !errors.Is(err, integration.ErrUnknownSource) {
+		t.Fatalf("unknown_provider: expected unknown_source, got %v", err)
+	}
+	status, _ := f19Do(t, h.app, http.MethodPost, "/api/v1/webhooks/unknown_provider", []byte(`{}`), nil)
+	if status != http.StatusNotFound {
+		t.Fatalf("unknown_provider route: expected 404, got %d", status)
 	}
 }
 
