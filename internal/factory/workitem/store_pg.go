@@ -464,7 +464,7 @@ func (s *PostgresStore) Save(ctx context.Context, wi WorkItem) error {
 	return nil
 }
 
-const stageRunCols = `id, work_item_id, stage, kind, COALESCE(purpose, ''), worker, COALESCE(subject_stage_run_id, ''), attempt,
+const stageRunCols = `id, work_item_id, stage, kind, COALESCE(purpose, ''), worker, COALESCE(subject_stage_run_id, ''), COALESCE(branch, ''), attempt,
 	run_id, task_id, lane, COALESCE(session_key, ''), state, COALESCE(prompt_sha256, ''),
 	started_at, ended_at, output_json, COALESCE(output_text, ''), COALESCE(error_code, ''),
 	COALESCE(error_message, ''), created_at`
@@ -519,12 +519,12 @@ func (s *PostgresStore) CreateStageRun(ctx context.Context, sr StageRun) error {
 		INSERT INTO stage_runs (
 			id, work_item_id, stage, kind, purpose, worker, attempt,
 			run_id, task_id, lane, session_key, state, prompt_sha256,
-			started_at, ended_at, output_json, output_text, error_code, error_message, subject_stage_run_id
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+			started_at, ended_at, output_json, output_text, error_code, error_message, subject_stage_run_id, branch
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
 		sr.ID, sr.WorkItemID, sr.Stage, sr.Kind, nullableStr(sr.Purpose), sr.Worker, sr.Attempt,
 		sr.RunID, sr.TaskID, sr.Lane, nullableStr(sr.SessionKey), sr.State, nullableStr(sr.PromptSHA256),
 		sr.StartedAt, sr.EndedAt, outJSON, nullableStr(sr.OutputText), nullableStr(sr.ErrorCode), nullableStr(sr.ErrorMessage),
-		nullableStr(sr.SubjectStageRunID),
+		nullableStr(sr.SubjectStageRunID), sr.Branch,
 	)
 	return err
 }
@@ -1163,7 +1163,7 @@ func scanStageRun(row rowScanner) (StageRun, error) {
 		outRaw []byte
 	)
 	err := row.Scan(
-		&sr.ID, &sr.WorkItemID, &sr.Stage, &sr.Kind, &sr.Purpose, &sr.Worker, &sr.SubjectStageRunID, &sr.Attempt,
+		&sr.ID, &sr.WorkItemID, &sr.Stage, &sr.Kind, &sr.Purpose, &sr.Worker, &sr.SubjectStageRunID, &sr.Branch, &sr.Attempt,
 		&sr.RunID, &sr.TaskID, &sr.Lane, &sr.SessionKey, &sr.State, &sr.PromptSHA256,
 		&sr.StartedAt, &sr.EndedAt, &outRaw, &sr.OutputText, &sr.ErrorCode, &sr.ErrorMessage,
 		&sr.CreatedAt,

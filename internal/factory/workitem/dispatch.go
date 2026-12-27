@@ -143,6 +143,10 @@ func svcMaxRuns(snap definition.Snapshot) int {
 }
 
 func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, kind, purpose, worker, subject, actorID string, attempt int) (*StageRun, string, error) {
+	return s.svcDispatchBranch(ctx, wi, snap, stageName, spec, kind, purpose, worker, subject, actorID, attempt, "")
+}
+
+func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, kind, purpose, worker, subject, actorID string, attempt int, branchSlot string) (*StageRun, string, error) {
 	if s.cfg.Enqueuer == nil {
 		return nil, "dispatch_failed", fmt.Errorf("no enqueuer")
 	}
@@ -169,13 +173,16 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 	}
 	scopePath := strings.Join(wi.CurrentScopeNames(), "/")
 	sessionKey := fmt.Sprintf("%s|%s|%s", wi.ID, scopePath, worker)
+	if branchSlot != "" {
+		sessionKey = fmt.Sprintf("%s|%s|%s|%s", wi.ID, scopePath, worker, branchSlot)
+	}
 	if spec.ContextMode == "blind_review" {
 		// F16-Δ12: blind review always runs in a fresh session per attempt.
 		sessionKey = fmt.Sprintf("%s|%s|%s|%s", wi.ID, scopePath, worker, srID)
 	}
 	sr := StageRun{
 		ID: srID, WorkItemID: wi.ID, Stage: stageName, Kind: kind, Purpose: purpose,
-		Worker: worker, SubjectStageRunID: subject, Attempt: attempt, RunID: runID, TaskID: wi.BudgetTaskID,
+		Worker: worker, SubjectStageRunID: subject, Branch: branchSlot, Attempt: attempt, RunID: runID, TaskID: wi.BudgetTaskID,
 		Lane: "slow", SessionKey: sessionKey,
 		PromptSHA256: prepared.PromptSHA256, CreatedAt: s.cfg.Now().UTC(),
 	}
@@ -184,11 +191,20 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 		"model": prepared.Model, "profile": prepared.Profile,
 		"worker_invocation_id": prepared.WorkerInvocationID,
 	}
+	if branchSlot != "" {
+		taskCtx["branch_slot"] = branchSlot
+		if subject != "" {
+			taskCtx["tournament_parent_id"] = subject
+		}
+	}
 	if spec.ContextMode != "" {
 		taskCtx["context_mode"] = spec.ContextMode
 	}
 	tree, _ := definition.Parse(snap.Files)
 	if workspace := svcWorkspace(*wi, tree, worker); workspace != nil {
+		if branchSlot != "" {
+			workspace["branch_slot"] = branchSlot
+		}
 		taskCtx["workspace"] = workspace
 	}
 	if verifyCtx := BuildVerifyContext(spec, *wi); verifyCtx != nil {
@@ -238,7 +254,9 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 		_ = linker.LinkStageRun(ctx, sr.RunID, sr.ID)
 	}
 	DefaultOrchestrationTracker.Record(wi.ID, sr.ID, "running", now)
-	wi.ActiveStageRunID = sr.ID
+	if purpose != PurposeTournamentAttempt {
+		wi.ActiveStageRunID = sr.ID
+	}
 	// A foreman turn judges the current stage; it does not replace it.
 	if kind == KindStage {
 		wi.CurrentStage = stageName

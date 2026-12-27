@@ -151,6 +151,44 @@ export function resolveContainerEnv(engine, nodeEnv = {}, opts = {}) {
   return { ok: true, env: { AEGIS_BROKER_URL: brokerUrl, AEGIS_WORKLOAD_TOKEN: workloadToken } };
 }
 
+const EGRESS_HOST_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
+const MAX_EGRESS_ALLOWLIST = 100;
+
+/**
+ * Validate a container HTTPS/443 egress allow-list (F17-Δ32).
+ * Rejects wildcards, IP literals (including metadata 169.254.169.254),
+ * localhost, schemes, ports, and lists over 100 entries (fail-closed).
+ * @param {string[]} hosts
+ * @returns {{ok: true, hosts: string[]} | {ok: false, error: string}}
+ */
+export function validateEgressAllowlist(hosts) {
+  if (!Array.isArray(hosts) || hosts.length === 0) {
+    return { ok: false, error: 'egress_allowlist_empty: at least one HTTPS host is required' };
+  }
+  if (hosts.length > MAX_EGRESS_ALLOWLIST) {
+    return { ok: false, error: `egress_allowlist_too_large: max ${MAX_EGRESS_ALLOWLIST} hosts` };
+  }
+  const seen = new Set();
+  const out = [];
+  for (const raw of hosts) {
+    const h = String(raw ?? '').trim().toLowerCase();
+    if (!h || h.includes('://') || h.includes(':') || h.includes('/') || h.includes('*')) {
+      return { ok: false, error: `egress_allowlist_invalid_host: ${raw}` };
+    }
+    if (h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal') || /^\d+(?:\.\d+){3}$/.test(h)) {
+      return { ok: false, error: `egress_allowlist_forbidden_host: ${h}` };
+    }
+    if (!EGRESS_HOST_RE.test(h)) {
+      return { ok: false, error: `egress_allowlist_invalid_host: ${h}` };
+    }
+    if (!seen.has(h)) {
+      seen.add(h);
+      out.push(h);
+    }
+  }
+  return { ok: true, hosts: out };
+}
+
 // --- W13: warm sandbox pool (default DISABLED, AEGIS_SANDBOX_WARM_POOL_SIZE=0) ---
 
 export const MAX_WARM_POOL_SIZE = 64;

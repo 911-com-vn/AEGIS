@@ -167,3 +167,61 @@ blueprint:
 		t.Fatalf("expected >=4 Wave 2 validation errors, got ok=%v diags=%v", resB.OK, diagsB)
 	}
 }
+
+func TestOvernightWave3BestOfValidation(t *testing.T) {
+	validFS := fstest.MapFS{
+		"factory.yaml": &fstest.MapFile{Data: []byte(`schemaVersion: "0.2.0"
+name: bestof-ok
+repositories:
+  - owner: acme
+    name: app
+workerDefaults: {}
+blueprint:
+  worker: foreman
+  start:
+    to: implement
+  stages:
+    implement:
+      worker: implement
+      prompt: Solve.
+      x-aegis:
+        bestOf: 3
+        bestOfWhenComplexity: hard
+      to: end
+`)},
+		"workers/foreman/worker.md":   &fstest.MapFile{Data: []byte("---\nworkerRole: foreman\n---\nCoord.")},
+		"workers/implement/worker.md": &fstest.MapFile{Data: []byte("---\nworkerRole: implement\n---\nImpl.")},
+	}
+	res, diags := Validate(validFS, Options{})
+	if !res.OK || len(diags) != 0 {
+		t.Fatalf("expected clean Wave 3 validation, got ok=%v diags=%v", res.OK, diags)
+	}
+
+	badFS := fstest.MapFS{
+		"factory.yaml": &fstest.MapFile{Data: []byte(`schemaVersion: "0.2.0"
+name: bestof-bad
+repositories:
+  - owner: acme
+    name: app
+workerDefaults: {}
+blueprint:
+  worker: foreman
+  start:
+    to: implement
+  stages:
+    implement:
+      worker: implement
+      prompt: Solve.
+      x-aegis:
+        bestOf: 5
+        bestOfWhenComplexity: extreme
+      to: end
+`)},
+		"workers/foreman/worker.md":   validFS["workers/foreman/worker.md"],
+		"workers/implement/worker.md": validFS["workers/implement/worker.md"],
+	}
+	resB, diagsB := Validate(badFS, Options{})
+	if resB.OK || len(diagsB) < 2 {
+		t.Fatalf("expected >=2 Wave 3 validation errors, got ok=%v diags=%v", resB.OK, diagsB)
+	}
+}
