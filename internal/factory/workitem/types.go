@@ -204,9 +204,10 @@ type CreateInput struct {
 	Source               string         `json:"source,omitempty"`
 	SourceRef            map[string]any `json:"source_ref,omitempty"`
 	IdempotencyKey       string         `json:"idempotency_key,omitempty"`
-	Title                string         `json:"title"`
-	Body                 string         `json:"body"`
-	StartStage           string         `json:"start_stage,omitempty"`
+	Title                string            `json:"title"`
+	Body                 string            `json:"body"`
+	Ticket               *StructuredTicket `json:"ticket,omitempty"`
+	StartStage           string            `json:"start_stage,omitempty"`
 	BudgetUSD            float64        `json:"budget_usd,omitempty"`
 	CreatedBy            string         `json:"created_by"`
 	ActorType            string         `json:"actor_type,omitempty"`

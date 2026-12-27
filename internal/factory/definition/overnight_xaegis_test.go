@@ -99,3 +99,71 @@ blueprint:
 		t.Fatalf("expected >=3 validation errors, got ok=%v diags=%v", resB.OK, diagsB)
 	}
 }
+
+func TestOvernightWave2TicketContractAndShiftWindowValidation(t *testing.T) {
+	validFS := fstest.MapFS{
+		"factory.yaml": &fstest.MapFile{Data: []byte(`schemaVersion: "0.2.0"
+name: night-ops
+repositories:
+  - owner: acme
+    name: app
+workerDefaults: {}
+x-aegis:
+  ticketContract:
+    mode: strict
+    onMissing: park_human
+  shiftWindow:
+    timezone: UTC
+    dispatchStart: "22:30"
+    dispatchCutoff: "06:30"
+    weekdaysOnly: true
+blueprint:
+  worker: foreman
+  start:
+    to: implement
+  stages:
+    implement:
+      worker: implement
+      prompt: Build.
+      to: end
+`)},
+		"workers/foreman/worker.md":   &fstest.MapFile{Data: []byte("---\nworkerRole: foreman\n---\nCoord.")},
+		"workers/implement/worker.md": &fstest.MapFile{Data: []byte("---\nworkerRole: implement\n---\nImpl.")},
+	}
+	res, diags := Validate(validFS, Options{})
+	if !res.OK || len(diags) != 0 {
+		t.Fatalf("expected clean Wave 2 validation, got ok=%v diags=%v", res.OK, diags)
+	}
+
+	badFS := fstest.MapFS{
+		"factory.yaml": &fstest.MapFile{Data: []byte(`schemaVersion: "0.2.0"
+name: night-ops-bad
+repositories:
+  - owner: acme
+    name: app
+workerDefaults: {}
+x-aegis:
+  ticketContract:
+    mode: bogus
+    onMissing: bogus
+  shiftWindow:
+    timezone: Invalid/Zone
+    dispatchStart: "25:99"
+blueprint:
+  worker: foreman
+  start:
+    to: implement
+  stages:
+    implement:
+      worker: implement
+      prompt: Build.
+      to: end
+`)},
+		"workers/foreman/worker.md":   validFS["workers/foreman/worker.md"],
+		"workers/implement/worker.md": validFS["workers/implement/worker.md"],
+	}
+	resB, diagsB := Validate(badFS, Options{})
+	if resB.OK || len(diagsB) < 4 {
+		t.Fatalf("expected >=4 Wave 2 validation errors, got ok=%v diags=%v", resB.OK, diagsB)
+	}
+}

@@ -289,6 +289,14 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 		}
 	}
 	stageCtx := map[string]any{"work_item_id": wi.ID, "stage": stageName, "stage_run_id": stageRunID, "run_id": runID}
+	if s.cfg.StageTimeout > 0 {
+		stageCtx["stage_timeout_minutes"] = int(s.cfg.StageTimeout.Minutes())
+	}
+	entryLimit := maxStageEntries
+	if spec.MaxEntries > 0 && spec.MaxEntries < entryLimit {
+		entryLimit = spec.MaxEntries
+	}
+	stageCtx["max_entries"] = entryLimit
 	if s.cfg.Grounding != nil {
 		q := strings.TrimSpace(wi.Title + "\n" + spec.Prompt)
 		if len(q) > 2000 {

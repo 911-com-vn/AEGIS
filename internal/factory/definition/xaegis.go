@@ -5,6 +5,7 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // x-aegis registry (single source of truth for F15 §6 and cross-phase keys).
@@ -44,6 +45,15 @@ var (
 		"full":         true,
 		"blind_review": true,
 	}
+	allowedTicketMode = map[string]bool{
+		"freeform": true,
+		"strict":   true,
+	}
+	allowedTicketOnMissing = map[string]bool{
+		"reject":     true,
+		"park_human": true,
+	}
+	hhmmRe = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
 	allowedSelfImpMode = map[string]bool{
 		"definition_pr":    true,
 		"console_proposal": true,
@@ -70,6 +80,8 @@ var (
 		"metrics":         true,
 		"isolation":       true,
 		"egressBroker":    true,
+		"ticketContract":  true,
+		"shiftWindow":     true,
 	}
 	allowedWorkerDefaultsXAegisKeys = map[string]bool{
 		"budget":         true,
@@ -652,6 +664,10 @@ func validateXAegisMap(tree *Tree, doc *parsedDoc, ptr string, raw any, allowed 
 			diags = append(diags, validateEvaluationObject(doc, kPtr, val)...)
 		case "metrics":
 			diags = append(diags, validateMetricsObject(doc, kPtr, val)...)
+		case "ticketContract":
+			diags = append(diags, validateTicketContract(doc, kPtr, val)...)
+		case "shiftWindow":
+			diags = append(diags, validateShiftWindow(doc, kPtr, val)...)
 		case "runner", "branch", "onApprove", "onChangesRequested":
 			if s, ok := val.(string); !ok || strings.TrimSpace(s) == "" {
 				line, col := lookupNodePos(doc, kPtr)
@@ -839,6 +855,89 @@ func hasParentTraversal(normPath string) bool {
 		}
 	}
 	return false
+}
+
+func validateTicketContract(doc *parsedDoc, ptr string, raw any) []Diagnostic {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		line, col := lookupNodePos(doc, ptr)
+		return []Diagnostic{newError(ErrExtensionShape, doc.Path, line, col, ptr, "x-aegis.ticketContract must be an object")}
+	}
+	var diags []Diagnostic
+	for _, k := range sortedKeys(m) {
+		kPtr := ptr + "/" + escapeJSONPointer(k)
+		switch k {
+		case "mode":
+			s, ok := m[k].(string)
+			if !ok || !allowedTicketMode[s] {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.ticketContract.mode must be 'freeform' or 'strict'"))
+			}
+		case "onMissing":
+			s, ok := m[k].(string)
+			if !ok || !allowedTicketOnMissing[s] {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.ticketContract.onMissing must be 'reject' or 'park_human'"))
+			}
+		default:
+			line, col := lookupKeyPos(doc, kPtr)
+			diags = append(diags, newError(ErrXAegisUnknownKey, doc.Path, line, col, kPtr, fmt.Sprintf("unknown ticketContract key %q", k)))
+		}
+	}
+	return diags
+}
+
+func validateShiftWindow(doc *parsedDoc, ptr string, raw any) []Diagnostic {
+	m, ok := raw.(map[string]any)
+	if !ok {
+		line, col := lookupNodePos(doc, ptr)
+		return []Diagnostic{newError(ErrExtensionShape, doc.Path, line, col, ptr, "x-aegis.shiftWindow must be an object")}
+	}
+	var diags []Diagnostic
+	hasStart, hasCutoff := false, false
+	for _, k := range sortedKeys(m) {
+		kPtr := ptr + "/" + escapeJSONPointer(k)
+		switch k {
+		case "timezone":
+			s, ok := m[k].(string)
+			if !ok || strings.TrimSpace(s) == "" {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.shiftWindow.timezone must be a non-empty IANA timezone"))
+			} else if _, err := time.LoadLocation(strings.TrimSpace(s)); err != nil {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, fmt.Sprintf("x-aegis.shiftWindow.timezone %q is invalid: %v", s, err)))
+			}
+		case "dispatchStart":
+			s, ok := m[k].(string)
+			if !ok || !hhmmRe.MatchString(s) {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.shiftWindow.dispatchStart must be HH:MM (00:00..23:59)"))
+			} else {
+				hasStart = true
+			}
+		case "dispatchCutoff":
+			s, ok := m[k].(string)
+			if !ok || !hhmmRe.MatchString(s) {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.shiftWindow.dispatchCutoff must be HH:MM (00:00..23:59)"))
+			} else {
+				hasCutoff = true
+			}
+		case "weekdaysOnly":
+			if _, ok := m[k].(bool); !ok {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.shiftWindow.weekdaysOnly must be a boolean"))
+			}
+		default:
+			line, col := lookupKeyPos(doc, kPtr)
+			diags = append(diags, newError(ErrXAegisUnknownKey, doc.Path, line, col, kPtr, fmt.Sprintf("unknown shiftWindow key %q", k)))
+		}
+	}
+	if !hasStart || !hasCutoff {
+		line, col := lookupNodePos(doc, ptr)
+		diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, ptr, "x-aegis.shiftWindow requires both dispatchStart and dispatchCutoff"))
+	}
+	return diags
 }
 
 func validateRegressionGate(tree *Tree, doc *parsedDoc, ptr string, raw any) []Diagnostic {

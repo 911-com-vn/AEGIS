@@ -1,7 +1,13 @@
-import { type KeyboardEvent, useRef } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { type KeyboardEvent, useRef, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { getActiveDefinitionId, getFactory } from '~/api/factories';
+import {
+  getActiveDefinitionId,
+  getFactory,
+  getFactoryDigest,
+  pauseFactory,
+  resumeFactory,
+} from '~/api/factories';
 import { DelayedLoadingStatus } from '~/components/DelayedLoadingStatus';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { AutomationsTab } from '~/components/factory/AutomationsTab';
@@ -51,10 +57,34 @@ export default function FactoryDetail() {
 
   const activeTab = parseTabParam(searchParams.get('tab'));
 
+  const [showDigest, setShowDigest] = useState(false);
+
   const factoryQuery = useQuery({
     queryKey: ['factory', id],
     queryFn: () => getFactory(id),
     enabled: id !== '',
+  });
+
+  const digestQuery = useQuery({
+    queryKey: ['factory-digest', id],
+    queryFn: () => getFactoryDigest(id, 12),
+    enabled: id !== '' && showDigest,
+  });
+
+  const pauseMutation = useMutation({
+    mutationFn: async (nextPaused: boolean) => {
+      if (nextPaused) {
+        return pauseFactory(id, 'Paused from Admin Console');
+      }
+      return resumeFactory(id);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['factory', id] });
+      void queryClient.invalidateQueries({ queryKey: ['factories'] });
+      if (showDigest) {
+        void queryClient.invalidateQueries({ queryKey: ['factory-digest', id] });
+      }
+    },
   });
 
   function selectTab(nextTab: FactoryDetailTabKey) {
@@ -135,6 +165,11 @@ export default function FactoryDetail() {
                   <Badge variant="secondary">
                     {factory.source === 'git' ? 'Git' : 'Managed'}
                   </Badge>
+                  {factory.paused ? (
+                    <Badge variant="destructive" title={factory.pause_reason || 'Đã tạm dừng'}>
+                      Đã tạm dừng
+                    </Badge>
+                  ) : null}
                   {activeDefId ? (
                     <Badge variant="default">
                       {activeSeq !== undefined && activeSeq !== null
@@ -176,6 +211,27 @@ export default function FactoryDetail() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant={factory.paused ? 'default' : 'destructive'}
+                  size="sm"
+                  disabled={pauseMutation.isPending}
+                  onClick={() => pauseMutation.mutate(!factory.paused)}
+                >
+                  {pauseMutation.isPending
+                    ? 'Đang cập nhật…'
+                    : factory.paused
+                      ? 'Tiếp tục nhà máy'
+                      : 'Tạm dừng nhà máy'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowDigest((v) => !v)}
+                >
+                  {showDigest ? 'Ẩn báo cáo sáng' : 'Báo cáo sáng (12h)'}
+                </Button>
                 <Button asChild variant="outline" size="sm">
                   <Link to={`/admin/factories/${factory.id}/metrics`}>Chỉ số toàn trang</Link>
                 </Button>
@@ -186,6 +242,37 @@ export default function FactoryDetail() {
                 </Button>
               </div>
             </div>
+
+            {showDigest ? (
+              <section
+                aria-label="Morning Digest"
+                className="rounded-lg border border-border bg-card p-4 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-medium text-foreground">
+                    Morning Digest (12 giờ gần nhất · dữ liệu Postgres)
+                  </h2>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={digestQuery.isFetching}
+                    onClick={() => void digestQuery.refetch()}
+                  >
+                    Làm mới
+                  </Button>
+                </div>
+                {digestQuery.error ? (
+                  <QueryErrorBanner resource="báo cáo sáng" error={digestQuery.error} />
+                ) : digestQuery.isLoading ? (
+                  <p className="text-xs text-muted-foreground">Đang tổng hợp báo cáo sáng…</p>
+                ) : digestQuery.data ? (
+                  <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-muted/50 p-3 text-xs text-foreground">
+                    {digestQuery.data.markdown}
+                  </pre>
+                ) : null}
+              </section>
+            ) : null}
 
             <div className="relative border-b border-border pb-2">
               <div

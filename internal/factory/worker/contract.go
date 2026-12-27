@@ -60,12 +60,23 @@ type RouterInput struct {
 	Tiers *ModelTierRegistry
 }
 
+// ExecutionBudget carries runtime boundaries injected into the worker prompt (F17-Δ31).
+type ExecutionBudget struct {
+	StageTimeoutMinutes int
+	MaxAddedLines       int
+	ForbiddenPaths      []string
+	Attempt             int
+	MaxEntries          int
+	HasHarnessVerify    bool
+}
+
 // ComposeInput carries the 5 prompt blocks (§5).
 type ComposeInput struct {
 	Instructions string
 	StagePrompt  string
-	Catalog      []Skill // all visible skills for block [3]
-	Skills       []Skill // activated skills (bodies) for block [4]
+	Budget       *ExecutionBudget // optional; nil keeps legacy output byte-identical
+	Catalog      []Skill          // all visible skills for block [3]
+	Skills       []Skill          // activated skills (bodies) for block [4]
 	Grounding    string
 	MaxTokens    int // <=0 => 12000
 }

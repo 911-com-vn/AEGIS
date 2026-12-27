@@ -137,6 +137,34 @@ func (s *Service) create(ctx context.Context, in CreateInput) (WorkItem, bool, e
 		return WorkItem{}, false, ErrUnknownStage
 	}
 
+	// F16-Δ14: enforce strict 4-field ticket contract when configured on factory.
+	tcCfg := ParseTicketContract(snap)
+	var parkQuestion string
+	if tcCfg.Mode == "strict" {
+		resolved, missing := ValidateStructuredTicket(in.Body, in.Ticket)
+		if len(missing) > 0 {
+			if tcCfg.OnMissing == "park_human" {
+				parkQuestion = formatMissingTicketQuestion(missing)
+			} else {
+				return WorkItem{}, false, fmt.Errorf("%w: missing %s", ErrTicketContractInvalid, strings.Join(missing, ", "))
+			}
+		} else {
+			in.SourceRef["ticket"] = map[string]any{
+				"outcome":     resolved.Outcome,
+				"constraints": resolved.Constraints,
+				"verify":      resolved.Verify,
+				"budget":      resolved.Budget,
+			}
+		}
+	} else if in.Ticket != nil {
+		in.SourceRef["ticket"] = map[string]any{
+			"outcome":     strings.TrimSpace(in.Ticket.Outcome),
+			"constraints": strings.TrimSpace(in.Ticket.Constraints),
+			"verify":      strings.TrimSpace(in.Ticket.Verify),
+			"budget":      strings.TrimSpace(in.Ticket.Budget),
+		}
+	}
+
 	limitTenths := int64(in.BudgetUSD * 1000)
 	maxTenths := svcDefaultBudgetTenths(snap)
 	if maxTenths > 0 && (limitTenths <= 0 || limitTenths > maxTenths) {
@@ -194,6 +222,11 @@ func (s *Service) create(ctx context.Context, in CreateInput) (WorkItem, bool, e
 		return WorkItem{}, false, err
 	}
 	s.svcAudit(ctx, created, in.CreatedBy, "work_item.created", "", "ok", "")
+	if parkQuestion != "" {
+		if err := s.svcAskHuman(ctx, &created, parkQuestion, "", "system"); err != nil {
+			return WorkItem{}, false, err
+		}
+	}
 	return created, false, nil
 }
 

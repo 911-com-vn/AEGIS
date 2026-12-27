@@ -290,8 +290,22 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 	if chatOnly(eff.Engine) {
 		stagePrompt += "\n\n" + noToolsNotice
 	}
+	var execBudget *ExecutionBudget
+	timeoutMin := intFromAny(req.Context["stage_timeout_minutes"])
+	maxEntries := intFromAny(req.Context["max_entries"])
+	hasVerify := len(req.StageSpec.VerifyCommands) > 0 || req.StageSpec.MaxAddedLines > 0 || len(req.StageSpec.ForbiddenPaths) > 0
+	if timeoutMin > 0 || hasVerify {
+		execBudget = &ExecutionBudget{
+			StageTimeoutMinutes: timeoutMin,
+			MaxAddedLines:       req.StageSpec.MaxAddedLines,
+			ForbiddenPaths:      req.StageSpec.ForbiddenPaths,
+			Attempt:             req.Attempt,
+			MaxEntries:          maxEntries,
+			HasHarnessVerify:    hasVerify,
+		}
+	}
 	prompt, tokens, err := ComposePrompt(ComposeInput{
-		Instructions: ws.Instructions, StagePrompt: stagePrompt,
+		Instructions: ws.Instructions, StagePrompt: stagePrompt, Budget: execBudget,
 		Catalog: visible, Skills: activated, Grounding: grounding, MaxTokens: s.maxPromptTokens(),
 	})
 	if err != nil {
@@ -494,6 +508,19 @@ func validateFinalAuth(snap definition.Snapshot, workerName, engine string, secr
 		wd = tree.Factory.AgentDefaults
 	}
 	return validateHarnessAuth(mergeHarness(harnessOf(wd), w.Harness), secrets, engine, workerName)
+}
+
+func intFromAny(v any) int {
+	switch n := v.(type) {
+	case int:
+		return n
+	case int64:
+		return int(n)
+	case float64:
+		return int(n)
+	default:
+		return 0
+	}
 }
 
 func brokerDeclEnabled(v any) bool {

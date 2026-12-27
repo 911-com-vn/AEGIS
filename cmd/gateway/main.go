@@ -117,8 +117,9 @@ type Config struct {
 
 	// FactoryStore and FactoryGit (F15) enable the factory definition surface:
 	// 7 /api/v1/factories... routes + 2 read-only MCP tools. nil = not mounted.
-	FactoryStore router.FactoryStore
-	FactoryGit   router.FactoryGitFetcher
+	FactoryStore  router.FactoryStore
+	FactoryGit    router.FactoryGitFetcher
+	FactoryDigest router.FactoryDigestSource
 
 	// WorkItemService (F16) enables /api/v1/factories/:id/work-items,
 	// /api/v1/work-items/... and the 4 work item MCP tools. nil = not mounted.
@@ -300,6 +301,9 @@ func NewApp(cfg Config) *App {
 			}
 			router.RegisterFactoryRoutesWithMaterializer(api, ledger, cfg.FactoryStore, cfg.FactoryGit, materializer)
 			router.RegisterFactoryTemplateRoutes(api, cfg.FactoryStore, cfg.FactoryPlanner)
+			if cfg.FactoryDigest != nil {
+				router.RegisterFactoryDigestRoutes(api, cfg.FactoryStore, cfg.FactoryDigest)
+			}
 		}
 		// F16: work item routes + state driver.
 		if cfg.WorkItemService != nil {
