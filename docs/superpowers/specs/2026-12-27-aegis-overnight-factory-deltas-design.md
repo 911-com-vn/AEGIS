@@ -1,8 +1,8 @@
 # AEGIS Overnight Software Factory — Spec Delta Tổng (7 Hạng Mục)
 
 > **Spec-Rev:** `2026-12-27.1`  
-> **Impl-Rev:** `2026-12-27.1` *(Hoàn tất 7/7 hạng mục — Đợt 1, 2 & 3)*  
-> **⚠️ Pending Deltas:** `none`  
+> **Impl-Rev:** `2026-12-27.1-w2` *(Đợt 1 & Đợt 2 hoàn tất: `F16-Δ11..14`, `F17-Δ30..31`, `F15-Δ1`, `F19-Δ5`, `F20-Δ5`)*  
+> **⚠️ Pending Deltas:** `F16-Δ15`, `F17-Δ32`  
 > **Phạm vi:** Mở rộng AEGIS Software Factory (`F15–F20` + `node-daemon`) với 7 năng lực vận hành ca đêm tự chủ (Overnight Factory), giữ 100% tương thích Open Factory Spec v0.2.0 qua namespace `x-aegis` và tuân thủ tuyệt đối luật migration R7.
 
 ---
@@ -16,8 +16,8 @@
 | **Đợt 1** | **#5** Nâng cấp Factory Templates & Worker Prompts (`night-shift-queue`, `weekly-gardening`, 3 Codex rules) | `F16-Δ13` | ✅ Xong (`local/overnight-factory-wave1`) | `internal/factory/templates/*` |
 | **Đợt 2** | **#3** Strict 4-Field Ticket Contract & Time/Diff Budget Prompt Injection | `F16-Δ14`, `F17-Δ31` | ✅ Xong (`local/overnight-factory-wave2`) | `internal/factory/workitem`, `worker/prompt.go` |
 | **Đợt 2** | **#4** Factory Kill Switch (`paused`), Shift Window (`dispatchStart`/`dispatchCutoff`) & Morning Digest | `F15-Δ1`, `F19-Δ5`, `F20-Δ5` | ✅ Xong (`local/overnight-factory-wave2`) | Migration `0043_factory_ops_controls.sql`, `automation`, `metrics`, `admin-console` |
-| **Đợt 3** | **#6** Best-of-N (`x-aegis.bestOf`) Tournament với Mechanical Winner Selector | `F16-Δ15` | ✅ Xong (`local/overnight-factory-wave3`) | Migration `0044_stage_runs_branch.sql`, `workitem/tournament.go`, `node-daemon` |
-| **Đợt 3** | **#7** Pre-warmed Repo Cache & Warm Pool Activation + Egress Allow-list Verification | `F17-Δ32` | ✅ Xong (`local/overnight-factory-wave3`) | `node-daemon/executors/repo_cache.mjs`, `container.mjs` |
+| **Đợt 3** | **#6** Best-of-N (`x-aegis.bestOf`) Tournament với Mechanical Winner Selector | `F16-Δ15` | ⬜ Chờ Đợt 2 | Migration `0044+` (`stage_runs.branch`), `workitem/tournament.go`, `node-daemon` |
+| **Đợt 3** | **#7** Pre-warmed Repo Cache & Warm Pool Activation + Egress Allow-list Verification | `F17-Δ32` | ⬜ Chờ Đợt 2 | `node-daemon/executors/repo_cache.mjs`, `container.mjs`, Linux Docker/runsc CI |
 
 ---
 
