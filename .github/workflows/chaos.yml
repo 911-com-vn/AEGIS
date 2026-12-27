@@ -2,6 +2,7 @@ name: chaos
 
 on:
   push:
+    branches: [main]
     paths:
       - 'tests/chaos/**'
       - 'internal/cluster/**'
@@ -9,6 +10,7 @@ on:
       - 'internal/capability/**'
       - 'deploy/prometheus/**'
   pull_request:
+    branches: [main]
     paths:
       - 'tests/chaos/**'
       - 'internal/cluster/**'
@@ -16,11 +18,18 @@ on:
       - 'internal/capability/**'
       - 'deploy/prometheus/**'
 
+concurrency:
+  group: chaos-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   alerts-lint:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, aegis-local]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Validate alerts YAML has required alert names + runbook_url
         run: |
           set -e
@@ -51,7 +60,7 @@ jobs:
           ! grep -rEn 'cuongtranhung|github.com/cuongtranhung|aegis-company' tests/chaos/ || (echo "T9 fail"; exit 1)
 
   chaos-suite:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, aegis-local]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
