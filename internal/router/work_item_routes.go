@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/gofiber/fiber/v3"
@@ -22,13 +23,13 @@ func RegisterWorkItemRoutes(g fiber.Router, svc *workitem.Service, runs cluster.
 	}
 	h := factoryHandler
 
-	g.Post("/factories/:id/work-items", h(func(c fiber.Ctx) error { return wiCreate(c, svc) }))
-	g.Get("/factories/:id/work-items", h(func(c fiber.Ctx) error { return wiList(c, svc) }))
-	g.Get("/work-items/:id", h(func(c fiber.Ctx) error { return wiGet(c, svc) }))
-	g.Get("/work-items/:id/events", h(func(c fiber.Ctx) error { return wiEvents(c, svc) }))
-	g.Get("/work-items/:id/messages", h(func(c fiber.Ctx) error { return wiMessages(c, svc) }))
-	g.Post("/work-items/:id/followups", h(func(c fiber.Ctx) error { return wiFollowup(c, svc) }))
-	g.Post("/work-items/:id/cancel", h(func(c fiber.Ctx) error { return wiCancel(c, svc, runs) }))
+	g.Post("/factories/:id/work-items", authz.RequireScope(authz.ScopeWorkItemWrite), h(func(c fiber.Ctx) error { return wiCreate(c, svc) }))
+	g.Get("/factories/:id/work-items", authz.RequireScope(authz.ScopeWorkItemRead), h(func(c fiber.Ctx) error { return wiList(c, svc) }))
+	g.Get("/work-items/:id", authz.RequireScope(authz.ScopeWorkItemRead), h(func(c fiber.Ctx) error { return wiGet(c, svc) }))
+	g.Get("/work-items/:id/events", authz.RequireScope(authz.ScopeWorkItemRead), h(func(c fiber.Ctx) error { return wiEvents(c, svc) }))
+	g.Get("/work-items/:id/messages", authz.RequireScope(authz.ScopeWorkItemRead), h(func(c fiber.Ctx) error { return wiMessages(c, svc) }))
+	g.Post("/work-items/:id/followups", authz.RequireScope(authz.ScopeWorkItemWrite), h(func(c fiber.Ctx) error { return wiFollowup(c, svc) }))
+	g.Post("/work-items/:id/cancel", authz.RequireScope(authz.ScopeWorkItemWrite), h(func(c fiber.Ctx) error { return wiCancel(c, svc, runs) }))
 }
 
 func wiError(err error) error {

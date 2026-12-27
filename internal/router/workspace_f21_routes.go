@@ -348,6 +348,7 @@ func RegisterWorkspaceF21Routes(app *fiber.App, g fiber.Router, idp auth.Identit
 
 	// App Preview & Publish Proxy (§5.3 + F20.1 short-lived ticket auth).
 	g.Post("/previews/:art_id/ticket", h(func(c fiber.Ctx) error { return f21IssuePreviewTicket(c, deps) }))
+	g.Delete("/previews/tickets/:jti", h(func(c fiber.Ctx) error { return f21RevokePreviewTicket(c, deps) }))
 	p := app.Group("/preview", previewTicketOrBearerMiddleware(idp, deps.Now), audit.RecordMiddlewareFor(ledger, authorityChain))
 	p.Get("/:art_id", h(func(c fiber.Ctx) error { return f21PreviewProxy(c, deps) }))
 	p.Get("/:art_id/*", h(func(c fiber.Ctx) error { return f21PreviewProxy(c, deps) }))
