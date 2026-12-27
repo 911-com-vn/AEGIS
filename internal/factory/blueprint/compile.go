@@ -56,7 +56,7 @@ func Compile(snap definition.Snapshot) (*Compiled, error) {
 		startEdges = edgesOf(bp.Start.To)
 	}
 
-	compiled, err := compileScope(src, order, bp.Worker, bp.Start, bp.Stages, nil)
+	compiled, err := compileScope(src, order, bp.Worker, bp.Start, bp.Stages, nil, tree.Workers)
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func synthesizedBlueprint() *Compiled {
 }
 
 // compileScope compiles one blueprint scope (root or inline nested group).
-func compileScope(src SnapshotSource, order map[string][]string, worker string, start *definition.BlueprintStart, stages map[string]definition.BlueprintStage, scopePath []string) (*Compiled, error) {
+func compileScope(src SnapshotSource, order map[string][]string, worker string, start *definition.BlueprintStart, stages map[string]definition.BlueprintStage, scopePath []string, workers map[string]definition.Worker) (*Compiled, error) {
 	out := &Compiled{
 		Worker:    worker,
 		Stages:    map[string]StageSpec{},
@@ -100,17 +100,31 @@ func compileScope(src SnapshotSource, order map[string][]string, worker string, 
 		}
 
 		spec := StageSpec{
-			Name:       name,
-			Worker:     st.Worker,
-			Inputs:     splitProse(st.Inputs),
-			Outputs:    splitProse(st.Outputs),
-			To:         edgesOf(st.To),
-			ScopePath:  append([]string(nil), scopePath...),
-			TaskClass:  xaegisString(st.XAegis, "taskClass"),
-			Complexity: xaegisString(st.XAegis, "complexity"),
+			Name:           name,
+			Worker:         st.Worker,
+			Inputs:         splitProse(st.Inputs),
+			Outputs:        splitProse(st.Outputs),
+			To:             edgesOf(st.To),
+			ScopePath:      append([]string(nil), scopePath...),
+			TaskClass:      xaegisString(st.XAegis, "taskClass"),
+			Complexity:     xaegisString(st.XAegis, "complexity"),
+			VerifyCommands: xaegisStringSlice(st.XAegis, "verifyCommands"),
+			ForbiddenPaths: xaegisStringSlice(st.XAegis, "forbiddenPaths"),
+			ContextMode:    xaegisString(st.XAegis, "contextMode"),
+		}
+		if spec.ContextMode == "" {
+			if w, ok := workers[st.Worker]; ok {
+				spec.ContextMode = xaegisString(w.XAegis, "contextMode")
+			}
 		}
 		if n, ok := number(st.XAegis["maxEntries"]); ok {
 			spec.MaxEntries = int(n)
+		}
+		if n, ok := number(st.XAegis["verifyTimeoutSec"]); ok {
+			spec.VerifyTimeoutSec = int(n)
+		}
+		if n, ok := number(st.XAegis["maxAddedLines"]); ok {
+			spec.MaxAddedLines = int(n)
 		}
 
 		if st.Prompt != nil {
@@ -158,7 +172,7 @@ func compileScope(src SnapshotSource, order map[string][]string, worker string, 
 		// An inline nested scope: the stage has start+stages and no prompt.
 		if len(st.Stages) > 0 {
 			spec.IsGroup = true
-			nested, err := compileScope(src, order, st.Worker, st.Start, st.Stages, append(append([]string(nil), scopePath...), name))
+			nested, err := compileScope(src, order, st.Worker, st.Start, st.Stages, append(append([]string(nil), scopePath...), name), workers)
 			if err != nil {
 				return nil, err
 			}
@@ -216,6 +230,26 @@ func xaegisString(m map[string]any, key string) string {
 	}
 	s, _ := m[key].(string)
 	return s
+}
+
+func xaegisStringSlice(m map[string]any, key string) []string {
+	if m == nil {
+		return nil
+	}
+	raw, ok := m[key].([]any)
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+			out = append(out, s)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // splitProse turns a prose block into its non-empty lines.

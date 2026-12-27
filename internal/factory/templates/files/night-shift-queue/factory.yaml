@@ -1,0 +1,48 @@
+schemaVersion: "0.2.0"
+name: night-shift-queue
+description: Autonomous overnight factory with harness verification, insertions cap, forbidden paths, and blind review.
+repositories:
+  - owner: {{repo_owner}}
+    name: {{repo_name}}
+workerDefaults:
+  x-aegis:
+    engine: claude
+x-aegis:
+  budget:
+    maxUsdPerTask: 10.0
+    maxRunsPerTask: 12
+blueprint:
+  worker: foreman
+  start:
+    to: implement
+  stages:
+    implement:
+      worker: implement
+      prompt: Implement the ticket strictly within its outcome, constraints, and diff budget. Park with NOTES.md if stuck >20 minutes.
+      x-aegis:
+        maxEntries: 3
+        maxAddedLines: 1500
+        forbiddenPaths:
+          - "db/migrations/**"
+          - "infra/**"
+          - ".env*"
+      to:
+        - stage: review
+          when: Harness verification passed within insertions budget and forbidden-path policy.
+          x-aegis: {if: {output: "verify.passed", equals: true}}
+        - stage: implement
+          when: Harness verification failed; retry within maxEntries.
+          x-aegis: {if: {output: "verify.passed", equals: false}}
+    review:
+      worker: review
+      prompt: Review the git diff against the ticket outcome, constraints, and harness verify results.
+      x-aegis:
+        maxEntries: 2
+        contextMode: blind_review
+      to:
+        - stage: end
+          when: Blind reviewer passed the change.
+          x-aegis: {if: {output: approved, equals: true}}
+        - stage: implement
+          when: Blind reviewer requested fixes.
+          x-aegis: {if: {output: approved, equals: false}}

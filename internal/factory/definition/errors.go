@@ -84,8 +84,9 @@ const (
 	WarnStagePromptUnused     = "W0302_STAGE_PROMPT_UNUSED"
 	WarnExtensionGated        = "W0303_EXTENSION_GATED"
 	WarnSecretLikeContent     = "W0304_SECRET_LIKE_CONTENT"
-	WarnScorerBudgetDefaulted = "W0305_SCORER_BUDGET_DEFAULTED"
-	WarnSkillEngineMismatch   = "W0530_SKILL_ENGINE_MISMATCH"
+	WarnScorerBudgetDefaulted  = "W0305_SCORER_BUDGET_DEFAULTED"
+	WarnSkillEngineMismatch    = "W0530_SKILL_ENGINE_MISMATCH"
+	WarnBlindReviewNotReadonly = "W0540_BLIND_REVIEW_NOT_READONLY"
 )
 
 // Diagnostic reports a single validation error or warning.

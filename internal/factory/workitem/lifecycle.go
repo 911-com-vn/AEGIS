@@ -343,16 +343,21 @@ func (s *Service) onRunTerminal(ctx context.Context, runID, state, outputText st
 	if strings.EqualFold(state, "cancelled") && errCode == "" {
 		errCode = errRunCancelled
 	}
-	if terminal == "completed" && outputJSON == nil {
+	if terminal == "completed" {
+		trusted := outputJSON
+		var parsed map[string]any
 		if env, ok := ParseOutputEnvelope(outputText); ok {
-			outputJSON = env
-		} else {
+			parsed = env
+		} else if trusted == nil || len(trusted) == 1 && trusted[verifyOutputKey] != nil {
 			summary := outputText
 			if len(summary) > 2048 {
 				summary = summary[:2048]
 			}
-			outputJSON = map[string]any{"summary": summary, "outputs": map[string]any{}, "unstructured": true, "output_parse_error": true}
+			parsed = map[string]any{"summary": summary, "outputs": map[string]any{}, "unstructured": true, "output_parse_error": true}
+		} else {
+			parsed = trusted
 		}
+		outputJSON = AttachTrustedVerify(parsed, trusted)
 	}
 	if len(outputText) > 65536 {
 		outputText = outputText[len(outputText)-65536:]

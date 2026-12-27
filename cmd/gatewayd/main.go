@@ -873,7 +873,7 @@ func main() {
 			}
 			hctx, hcancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer hcancel()
-			if err := workItemSvc.OnRunTerminal(hctx, ev.RunID, ev.State, ev.OutputText, nil, ev.ErrCode, ev.ErrMsg); err != nil && !errors.Is(err, workitem.ErrNotFound) {
+			if err := workItemSvc.OnRunTerminal(hctx, ev.RunID, ev.State, ev.OutputText, workitem.HarnessVerifyPayloadFromJSON(ev.Data), ev.ErrCode, ev.ErrMsg); err != nil && !errors.Is(err, workitem.ErrNotFound) {
 				log.Printf("gatewayd: F16 run terminal hook %s: %v", ev.RunID, err)
 			}
 		})

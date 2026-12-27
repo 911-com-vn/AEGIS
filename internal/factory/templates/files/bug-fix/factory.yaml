@@ -18,11 +18,15 @@ blueprint:
     fix:
       worker: implement
       prompt: Fix the cause of the bug and run the tests.
-      x-aegis: {maxEntries: 3}
+      x-aegis:
+        maxEntries: 3
+        maxAddedLines: 1500
       to: verify
     verify:
       worker: review
-      prompt: Check that the failing test now passes and nothing else broke.
+      prompt: Check that the failing test now passes, no tests were weakened or skipped, and nothing else broke.
+      x-aegis:
+        contextMode: blind_review
       to:
         - stage: end
           when: All tests pass.

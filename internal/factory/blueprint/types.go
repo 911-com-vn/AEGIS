@@ -39,6 +39,13 @@ type StageSpec struct {
 	ScopePath  []string          `json:"scope_path,omitempty"`
 	// MaxEntries is x-aegis.maxEntries; 0 means the service default.
 	MaxEntries int `json:"max_entries,omitempty"`
+	// Trusted harness verification controls (F16-Δ11 / F17-Δ30).
+	VerifyCommands   []string `json:"verify_commands,omitempty"`
+	VerifyTimeoutSec int      `json:"verify_timeout_sec,omitempty"`
+	MaxAddedLines    int      `json:"max_added_lines,omitempty"`
+	ForbiddenPaths   []string `json:"forbidden_paths,omitempty"`
+	// ContextMode is x-aegis.contextMode ("full" or "blind_review", F16-Δ12).
+	ContextMode string `json:"context_mode,omitempty"`
 }
 
 // Compiled is the runtime view of one blueprint scope.

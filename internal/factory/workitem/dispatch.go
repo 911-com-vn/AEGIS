@@ -158,7 +158,7 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 			}
 		}
 	}
-	earlier, err := s.svcStageContext(ctx, *wi)
+	earlier, err := s.svcStageContextWithMode(ctx, *wi, spec.ContextMode)
 	if err != nil {
 		return nil, "dispatch_failed", err
 	}
@@ -168,10 +168,15 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 		return nil, "dispatch_failed", prepErr
 	}
 	scopePath := strings.Join(wi.CurrentScopeNames(), "/")
+	sessionKey := fmt.Sprintf("%s|%s|%s", wi.ID, scopePath, worker)
+	if spec.ContextMode == "blind_review" {
+		// F16-Δ12: blind review always runs in a fresh session per attempt.
+		sessionKey = fmt.Sprintf("%s|%s|%s|%s", wi.ID, scopePath, worker, srID)
+	}
 	sr := StageRun{
 		ID: srID, WorkItemID: wi.ID, Stage: stageName, Kind: kind, Purpose: purpose,
 		Worker: worker, SubjectStageRunID: subject, Attempt: attempt, RunID: runID, TaskID: wi.BudgetTaskID,
-		Lane: "slow", SessionKey: fmt.Sprintf("%s|%s|%s", wi.ID, scopePath, worker),
+		Lane: "slow", SessionKey: sessionKey,
 		PromptSHA256: prepared.PromptSHA256, CreatedAt: s.cfg.Now().UTC(),
 	}
 	taskCtx := map[string]any{
@@ -179,9 +184,15 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 		"model": prepared.Model, "profile": prepared.Profile,
 		"worker_invocation_id": prepared.WorkerInvocationID,
 	}
+	if spec.ContextMode != "" {
+		taskCtx["context_mode"] = spec.ContextMode
+	}
 	tree, _ := definition.Parse(snap.Files)
 	if workspace := svcWorkspace(*wi, tree, worker); workspace != nil {
 		taskCtx["workspace"] = workspace
+	}
+	if verifyCtx := BuildVerifyContext(spec, *wi); verifyCtx != nil {
+		taskCtx["verify"] = verifyCtx
 	}
 	var resolvedMCP map[string]any
 	if s.cfg.MCPResolver != nil {
@@ -261,8 +272,17 @@ func (s *Service) svcDispatch(ctx context.Context, wi *WorkItem, snap definition
 // back to the worker body + x-aegis engine/model in the pinned snapshot.
 func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, attempt int, stageRunID, runID string) (PreparedInvocation, error) {
 	// Added to the stage prompt so that both the resolver and the fallback send it.
+	harnessVerifyNoted := false
 	for _, e := range spec.To {
 		if e.If != nil {
+			if IsTrustedVerifyOutputKey(e.If.Output) {
+				if !harnessVerifyNoted {
+					spec.Prompt = strings.TrimRight(spec.Prompt, "\n") +
+						"\nHarness verification runs independently after your turn; outputs.verify.* are computed by the system and cannot be self-reported."
+					harnessVerifyNoted = true
+				}
+				continue
+			}
 			// The next stage is chosen from these keys, with the stated types.
 			spec.Prompt = strings.TrimRight(spec.Prompt, "\n") +
 				fmt.Sprintf("\nAlways report outputs.%s (%s).", e.If.Output, conditionType(*e.If))

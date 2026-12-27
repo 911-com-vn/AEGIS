@@ -1,0 +1,22 @@
+schemaVersion: "0.2.0"
+name: weekly-gardening
+description: Read-only weekly scan against architecture and style docs that proposes up to 5 small cleanup tickets.
+repositories:
+  - owner: {{repo_owner}}
+    name: {{repo_name}}
+workerDefaults:
+  x-aegis:
+    engine: claude
+x-aegis:
+  budget:
+    maxUsdPerTask: 3.0
+    maxRunsPerTask: 4
+blueprint:
+  worker: foreman
+  start:
+    to: scan
+  stages:
+    scan:
+      worker: gardener
+      prompt: Scan the repo against docs/architecture.md and docs/style.md. Identify up to 5 small drifts (dead exports, duplicated helpers, stale docs, inconsistent names) and draft structured tickets with outcome, constraints, verify, and budget (30 min, maxAddedLines <= 300). Do not edit code.
+      to: end
