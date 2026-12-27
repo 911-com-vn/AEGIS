@@ -22,6 +22,7 @@ import minimist from 'minimist';
 import { createTunnel, takeNodeToken, tunnelTLSFromEnv } from './tunnel.mjs';
 import { connectNatsWithRetry } from './nats_client.mjs';
 import { createEventOutbox } from './event_outbox.mjs';
+import { classifyHostEof } from './eof_classify.mjs';
 import { claimDispatch, refuseDispatch } from './dispatch_claim.mjs';
 import { createEventBuffer } from './event_buffer.mjs';
 import { runCodingAgent } from './executors/coding_agent.mjs';
@@ -273,8 +274,9 @@ const initPromise = (async () => {
   const exitTracker = createPhysicalExitTracker();
   const jobPolicy = windowsJobObjectConfig();
   const sessionsRoot = process.env.AEGIS_AGENT_SESSIONS || tmpdir();
-  const spoolPath = join(sessionsRoot, `hook-spool-${argv['node-id']}.ndjson`);
-  const outbox = createEventOutbox({ path: spoolPath, client: () => nats });
+  const outboxPath = join(sessionsRoot, `event-outbox-${argv['node-id']}.ndjson`);
+  const hookSpoolPath = join(sessionsRoot, `hook-spool-${argv['node-id']}.ndjson`);
+  const outbox = createEventOutbox({ path: outboxPath, client: () => nats });
   process.on('exit', () => outbox.persist());
   const workspaceRoot = process.env.AEGIS_WORKSPACE_SRC || process.cwd();
   let activeRunsCount = 0;
@@ -361,8 +363,23 @@ const initPromise = (async () => {
     lifecycle.beginDrain();
     void ownedResources.cleanupAll();
   };
-  process.once('SIGINT', () => { cleanupLock(); process.exit(0); });
-  process.once('SIGTERM', () => { cleanupLock(); process.exit(0); });
+  let shuttingDown = false;
+  const gracefulShutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`aegis-node: received ${signal}, shutting down`);
+    cleanupLock();
+    const forceExit = setTimeout(() => process.exit(0), 5_000);
+    if (typeof forceExit.unref === 'function') forceExit.unref();
+    Promise.allSettled([
+      Promise.resolve(tunnel?.close?.()),
+      Promise.resolve(nats?.close?.()),
+      Promise.resolve(buffer?.close?.()),
+      Promise.resolve(warmPool?.close?.()),
+    ]).finally(() => process.exit(0));
+  };
+  process.once('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
   const metrics = sampleMachineMetrics();
   if (metrics.alerts.length > 0) {
     console.warn(`aegis-node: machine alerts: ${metrics.alerts.join(', ')}`);
@@ -800,21 +817,29 @@ const initPromise = (async () => {
                 subagent_rollup: rollup,
               });
             }
-            recordRunStep('completed', `exit=${e.code ?? 0}`, JSON.stringify(rollup));
-            runtimeBreaker.recordSuccess();
+            const eof = classifyHostEof({
+              code: e.code ?? 0,
+              error: e.error || '',
+              cancelled: runCancel.cancelled || runCancel.interrupted,
+            });
+            recordRunStep(eof.type, `exit=${eof.exitCode}`, JSON.stringify(rollup));
+            if (eof.recordSuccess) runtimeBreaker.recordSuccess();
+            if (eof.recordFailure) runtimeBreaker.recordFailure();
             lastRunEndedAt = Date.now();
             const verifySpec = d.context?.verify;
-            const harnessVerify = (e.code ?? 0) === 0 && verifySpec
+            const harnessVerify = eof.type === 'completed' && verifySpec
               ? runHarnessVerify({ cwd: runCwd, verifySpec })
               : null;
-            emitEnv('completed', {
-              status: 'COMPLETED',
-              exit_code: e.code ?? 0,
+            const extraPayload = {
+              status: eof.status,
+              exit_code: eof.exitCode,
+              ...(eof.error ? { error: eof.error } : {}),
               ...(e.usage ? { usage: e.usage } : {}),
               ...(rollup.inputTokens > 0 || rollup.outputTokens > 0 || Object.keys(rollup.bySubagent).length > 0 ? { subagent_rollup: rollup } : {}),
               ...(harnessVerify ? { harness_verify: harnessVerify } : {}),
-            });
-            console.log(`aegis-node: run ${run_id} ${runCancel.cancelled ? 'cancelled' : 'completed'} (engine=${engine}, seq=${seq})`);
+            };
+            emitEnv(eof.type, extraPayload);
+            console.log(`aegis-node: run ${run_id} ${eof.type} (engine=${engine}, exit=${eof.exitCode}, seq=${seq})`);
           } else if (kind === 'failed' || kind === 'error') {
             recordRunStep('failed', e.error || 'failed');
             if (kind === 'error' && !runCancel.cancelled) runtimeBreaker.recordFailure();
@@ -1350,7 +1375,7 @@ const initPromise = (async () => {
                 ? startHookEventTail(hostHooks, {
                     onLine: (line) => {
                       void runToolHookFailOpen(() => handleHookEventLine(line, {
-                        engine, runId: run_id, taskId, workspaceId: workspace_id, spoolPath,
+                        engine, runId: run_id, taskId, workspaceId: workspace_id, spoolPath: hookSpoolPath,
                         emitTurn: (ev) => onAgentStreamEvent({ kind: 'turn_event', event: ev }),
                       }));
                     },
@@ -1416,23 +1441,3 @@ const initPromise = (async () => {
 })();
 // Surface init errors but don't block startup.
 initPromise.catch(() => {});
-
-process.on('SIGINT', () => {
-  console.log('aegis-node: received SIGINT, shutting down');
-  Promise.allSettled([
-    Promise.resolve(tunnel?.close?.()),
-    Promise.resolve(nats?.close?.()),
-    Promise.resolve(buffer?.close?.()),
-    Promise.resolve(warmPool?.close?.()),
-  ]).finally(() => process.exit(0));
-});
-
-process.on('SIGTERM', () => {
-  console.log('aegis-node: received SIGTERM, shutting down');
-  Promise.allSettled([
-    Promise.resolve(tunnel?.close?.()),
-    Promise.resolve(nats?.close?.()),
-    Promise.resolve(buffer?.close?.()),
-    Promise.resolve(warmPool?.close?.()),
-  ]).finally(() => process.exit(0));
-});

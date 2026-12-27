@@ -69,6 +69,7 @@ type wireRunEvent struct {
 	// WorkspaceID is needed to authorise GET /tasks/:id and to address the
 	// run.cancel subject, so the record keeps it rather than guessing later.
 	WorkspaceID string `json:"workspace_id"`
+	ExitCode    int    `json:"exit_code"`
 	Error       string `json:"error"`
 	ResultText  string `json:"result_text"`
 	Line        string `json:"line"`
@@ -215,8 +216,9 @@ func currentRunEventListener() RunEventListener {
 }
 
 // IsTrustedNatsBus reports whether a NATS URL provides both transport
-// encryption (tls://) and authentication credentials. F16-F5: terminal run
-// events must not be trusted from a plaintext, unauthenticated bus.
+// encryption (tls://) and authentication (URL credentials or configured mTLS
+// client certificate + key). F16-F5: terminal run events must not be trusted
+// from a plaintext, unauthenticated bus.
 func IsTrustedNatsBus(rawURL string) (bool, string) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -229,7 +231,10 @@ func IsTrustedNatsBus(rawURL string) (bool, string) {
 	default:
 		return false, "NATS URL scheme is not tls://"
 	}
-	if u.User == nil || u.User.Username() == "" {
+	hasUser := u.User != nil && u.User.Username() != ""
+	hasMTLS := (strings.TrimSpace(os.Getenv("AEGIS_NATS_CLIENT_CERT")) != "" && strings.TrimSpace(os.Getenv("AEGIS_NATS_CLIENT_KEY")) != "") ||
+		(strings.TrimSpace(os.Getenv("AEGIS_TLS_CLIENT_CERT")) != "" && strings.TrimSpace(os.Getenv("AEGIS_TLS_CLIENT_KEY")) != "")
+	if !hasUser && !hasMTLS {
 		return false, "no credentials in NATS URL"
 	}
 	return true, ""
@@ -527,6 +532,15 @@ func (c *NatsConsumer) Close() {
 	c.cancel()
 }
 
+// publishToHubWithSubject ignores non-JSON control subjects (such as raw
+// runID payloads on `aegis.v1.<ws>.run.cancel`) before decoding JSON.
+func (c *NatsConsumer) publishToHubWithSubject(subject string, data []byte) {
+	if strings.HasSuffix(subject, ".run.cancel") {
+		return
+	}
+	c.publishToHub(data)
+}
+
 // publishToHub is the local callback used by both the JetStream and
 // the core-NATS paths; shared shape.
 func (c *NatsConsumer) publishToHub(data []byte) {
@@ -563,6 +577,20 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	// F17-Δ21 #312 + F17-Δ19 #267: Reject stale non-terminal writes after a run
 	// closes, and fold real accumulated status history per run.
 	typ := normalizeRunEventType(ev.Type)
+	// Defensive guard: a host/ACP agent that exited non-zero must never fold
+	// into COMPLETED/DONE even if an older daemon emitted type="completed".
+	if (typ == "completed" || typ == "finished") && ev.ExitCode != 0 {
+		if ev.ExitCode == 130 {
+			typ = "cancelled"
+			ev.Type = "cancelled"
+		} else {
+			typ = "failed"
+			ev.Type = "failed"
+			if ev.Error == "" {
+				ev.Error = fmt.Sprintf("process exited with code %d", ev.ExitCode)
+			}
+		}
+	}
 	f := c.fence()
 	if !f.AllowWrite(ev.RunID) {
 		return
@@ -655,23 +683,23 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 }
 
 // tryJetStream attempts to create (or reuse) a JetStream stream +
-// durable consumer. Returns the subscription on success; nil +
-// error otherwise so the caller can fall back to core NATS.
-func (c *NatsConsumer) tryJetStream(nc *nats.Conn) (*nats.Subscription, error) {
+// durable consumer. Returns the subscription, whether it is a push
+// subscription (whose callback already processes messages), and any error.
+func (c *NatsConsumer) tryJetStream(nc *nats.Conn) (*nats.Subscription, bool, error) {
 	js, err := nc.JetStream()
 	if err != nil {
-		return nil, fmt.Errorf("jetstream not available: %w", err)
+		return nil, false, fmt.Errorf("jetstream not available: %w", err)
 	}
 	// 1. Look up our stream by name. If it exists with our subject
 	//    filter, use it; if it exists with a different subject filter,
 	//    that's a misconfig — fall back to core NATS with a loud log.
 	streamInfo, err := js.StreamInfo(runEventsStream)
 	if err != nil && !errors.Is(err, nats.ErrStreamNotFound) {
-		return nil, fmt.Errorf("stream info: %w", err)
+		return nil, false, fmt.Errorf("stream info: %w", err)
 	}
 	if streamInfo != nil {
 		if !subjectsMatch(streamInfo.Config.Subjects, runEventsSubjects) {
-			return nil, fmt.Errorf("stream %q exists with subjects %v (need %q)", runEventsStream, streamInfo.Config.Subjects, runEventsSubjects)
+			return nil, false, fmt.Errorf("stream %q exists with subjects %v (need %q)", runEventsStream, streamInfo.Config.Subjects, runEventsSubjects)
 		}
 	} else {
 		// 2. Our named stream doesn't exist. Look for ANY stream that
@@ -700,7 +728,7 @@ func (c *NatsConsumer) tryJetStream(nc *nats.Conn) (*nats.Subscription, error) {
 				Storage:  nats.FileStorage,
 			})
 			if err != nil {
-				return nil, fmt.Errorf("add stream: %w", err)
+				return nil, false, fmt.Errorf("add stream: %w", err)
 			}
 			log.Printf("nats_consumer: created JetStream stream %q subjects=%q", runEventsStream, runEventsSubjects)
 		}
@@ -717,15 +745,17 @@ func (c *NatsConsumer) tryJetStream(nc *nats.Conn) (*nats.Subscription, error) {
 	sub, err := js.PullSubscribe(runEventsSubjects, runEventsConsumer)
 	if err != nil {
 		sub, err = js.Subscribe(runEventsSubjects, func(msg *nats.Msg) {
-			c.publishToHub(msg.Data)
-			_ = msg.Ack()
+			c.publishToHubWithSubject(msg.Subject, msg.Data)
+			_ = msg.AckSync()
 		}, nats.Durable(runEventsConsumer), nats.ManualAck())
 		if err != nil {
-			return nil, fmt.Errorf("durable subscribe: %w", err)
+			return nil, false, fmt.Errorf("durable subscribe: %w", err)
 		}
+		log.Printf("nats_consumer: durable push consumer %q ready (stream=%q)", runEventsConsumer, runEventsStream)
+		return sub, true, nil
 	}
 	log.Printf("nats_consumer: durable consumer %q ready (stream=%q)", runEventsConsumer, runEventsStream)
-	return sub, nil
+	return sub, false, nil
 }
 
 // subjectsMatch returns true if the configured stream subjects cover
@@ -752,9 +782,13 @@ func (c *NatsConsumer) run(nc *nats.Conn) {
 			}
 			continue
 		}
-		sub, err := c.tryJetStream(nc)
+		sub, isPush, err := c.tryJetStream(nc)
 		if err == nil {
 			durable, failures = true, 0
+			if isPush {
+				<-c.ctx.Done()
+				return
+			}
 			if err = c.consumeJetStream(sub); err == nil {
 				return
 			}
@@ -830,7 +864,7 @@ func (c *NatsConsumer) consumeJetStream(sub *nats.Subscription) error {
 			continue
 		}
 		for _, msg := range msgs {
-			c.publishToHub(msg.Data)
+			c.publishToHubWithSubject(msg.Subject, msg.Data)
 			// AckSync, not Ack: an async Ack is not confirmed to the server before
 			// the connection closes, so a graceful gateway restart right after
 			// delivering an event would LOSE the ack and the durable consumer would
@@ -844,7 +878,7 @@ func (c *NatsConsumer) consumeJetStream(sub *nats.Subscription) error {
 
 func (c *NatsConsumer) consumeCore(nc *nats.Conn) {
 	sub, err := nc.Subscribe(runEventsSubjects, func(msg *nats.Msg) {
-		c.publishToHub(msg.Data)
+		c.publishToHubWithSubject(msg.Subject, msg.Data)
 	})
 	if err != nil {
 		log.Printf("nats_consumer: subscribe: %v", err)

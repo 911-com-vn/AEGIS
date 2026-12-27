@@ -46,6 +46,9 @@ type StageSpec struct {
 	ForbiddenPaths   []string `json:"forbidden_paths,omitempty"`
 	// ContextMode is x-aegis.contextMode ("full" or "blind_review", F16-Δ12).
 	ContextMode string `json:"context_mode,omitempty"`
+	// BestOf is x-aegis.bestOf (1..3) for mechanical-winner tournament (F16-Δ15).
+	BestOf               int    `json:"best_of,omitempty"`
+	BestOfWhenComplexity string `json:"best_of_when_complexity,omitempty"`
 }
 
 // Compiled is the runtime view of one blueprint scope.

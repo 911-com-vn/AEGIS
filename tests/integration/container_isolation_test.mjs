@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 
-const IMAGE = 'company/aegis-worker:v1.0';
+const IMAGE = process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0';
 
 function docker(args, opts = {}) {
   return new Promise((resolve, reject) => {

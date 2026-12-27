@@ -116,6 +116,9 @@ func (s *Service) advance(ctx context.Context, id string) error {
 					return s.svcAbandonRun(ctx, &wi, sr, compiled, snap, errDispatchLost)
 				}
 				if sr.State == "queued" || sr.State == "running" {
+					if sr.Purpose == PurposeTournament {
+						return s.svcAdvanceTournament(ctx, &wi, sr, compiled, snap)
+					}
 					if sr.StartedAt != nil && s.cfg.Now().Sub(*sr.StartedAt) > s.cfg.StageTimeout {
 						return svcStageTimeoutBlock(ctx, s, &wi, sr, "stage_timeout", "system")
 					}
@@ -224,6 +227,9 @@ func (s *Service) svcRunStage(ctx context.Context, wi *WorkItem, st blueprint.St
 	}
 	if entries >= limit {
 		return s.svcTransition(ctx, wi, "", StateBlocked, "stage_entry_limit", st.Name, decisionID, "system", actorID, nil)
+	}
+	if n := ShouldRunTournament(st, *wi); n > 1 {
+		return s.svcStartTournament(ctx, wi, st, snap, decisionID, actorID, attempt, n)
 	}
 	_, failReason, err := s.svcDispatch(ctx, wi, snap, st.Name, st, KindStage, "", st.Worker, "", actorID, attempt)
 	if err != nil {

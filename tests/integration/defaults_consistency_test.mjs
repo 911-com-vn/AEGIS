@@ -32,3 +32,14 @@ test('node-daemon healthcheck default NATS url agrees with defaults.json', () =>
   const hc = readFileSync(join(REPO, 'node-daemon', 'healthcheck.mjs'), 'utf8');
   assert.ok(hc.includes("AEGIS_NATS_URL || '" + defaults.nats_url_default + "'"), 'healthcheck NATS default drifts from defaults.json');
 });
+
+test('node-daemon, preflight, verify-mcp-bins, and ci.yml agree on worker_image', () => {
+  const daemon = readFileSync(join(REPO, 'node-daemon', 'daemon.mjs'), 'utf8');
+  const preflight = readFileSync(join(REPO, 'node-daemon', 'preflight.mjs'), 'utf8');
+  const verifyBins = readFileSync(join(REPO, 'scripts', 'verify-mcp-bins.sh'), 'utf8');
+  const ci = readFileSync(join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8');
+  assert.ok(daemon.includes(defaults.worker_image), 'daemon.mjs worker image drifts from defaults.json');
+  assert.ok(preflight.includes(defaults.worker_image), 'preflight.mjs worker image drifts from defaults.json');
+  assert.ok(verifyBins.includes(defaults.worker_image), 'verify-mcp-bins.sh worker image drifts from defaults.json');
+  assert.ok(ci.includes(defaults.worker_image), 'ci.yml worker image drifts from defaults.json');
+});
