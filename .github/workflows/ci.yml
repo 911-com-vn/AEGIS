@@ -14,10 +14,36 @@ permissions:
   contents: read
 
 jobs:
+  # A job that is skipped here still counts as passed for branch protection. If
+  # this job fails, the others run.
+  plan:
+    name: Choose the jobs to run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      fast: ${{ steps.plan.outputs.fast }}
+      code: ${{ steps.plan.outputs.code }}
+      backend: ${{ steps.plan.outputs.backend }}
+      container: ${{ steps.plan.outputs.container }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-plan.sh "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_OUTPUT"
+
   fast-checks:
     name: Lint + Go tests + Node unit
-    runs-on: [self-hosted, linux, aegis-local]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.fast != 'false' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -82,6 +108,7 @@ jobs:
           npm ci --no-audit --no-fund --prefix node-daemon
           node --test node-daemon/test-fixtures/*_test.mjs
           node --test tests/integration/prompt_cache_invariant_test.mjs tests/integration/interceptor_matrix_test.mjs tests/integration/engine_matrix_test.mjs tests/integration/live_claude_hook_test.mjs tests/integration/hook_contract_test.mjs tests/integration/policy_wired_test.mjs tests/integration/load_bearing_rules_test.mjs tests/integration/auth_probe_test.mjs tests/integration/mock_dispatch_e2e_test.mjs
+          node --test tests/integration/ci_plan_test.mjs
 
       # A hosted runner has no Claude login, so give the preflight the files it
       # checks the permissions of. Use RUNNER_TEMP so self-hosted runners never
@@ -102,8 +129,10 @@ jobs:
 
   graph-gate:
     name: Knowledge graph gates (zero import cycles, R15)
-    runs-on: [self-hosted, linux, aegis-local]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.code != 'false' }}
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node
@@ -120,8 +149,10 @@ jobs:
         run: gitnexus check --cycles --repo AEGIS
   migrations:
     name: Migrations bootstrap a clean database
-    runs-on: [self-hosted, linux, aegis-local]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.backend != 'false' }}
     services:
       postgres:
         # pgvector, because 0009 runs CREATE EXTENSION vector.
@@ -215,8 +246,10 @@ jobs:
 
   factory-e2e:
     name: Factory end to end (gateway + NATS TLS + node)
-    runs-on: [self-hosted, linux, aegis-local]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.backend != 'false' }}
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -260,9 +293,10 @@ jobs:
 
   container-tests:
     name: Container isolation tests (docker:dind)
-    runs-on: [self-hosted, linux, aegis-local]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: fast-checks
+    needs: [plan, fast-checks]
+    if: ${{ !cancelled() && needs.fast-checks.result == 'success' && needs.plan.outputs.container != 'false' }}
     steps:
       - uses: actions/checkout@v4
 

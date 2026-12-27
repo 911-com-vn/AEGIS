@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   build-test:
-    runs-on: [self-hosted, linux, aegis-local]
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: admin-console
