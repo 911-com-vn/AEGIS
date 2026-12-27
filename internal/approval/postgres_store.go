@@ -187,13 +187,26 @@ func (s *PostgresApprovalStore) updateCAS(ctx context.Context, a capability.Appr
 		return fmt.Errorf("approval/pg: begin update %s: %w", a.ID, err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	tag, err := tx.ExecContext(ctx, `
+	// Transitioning pending -> expired specifically happens once expires_at has
+	// elapsed (e.g. EscalationWorker T+24h auto-deny on a 24h-TTL approval).
+	// All other transitions (approved, denied) require expires_at > now() so an
+	// expired approval can never be approved (F20-F3).
+	query := `
 		UPDATE approvals
 		   SET state = $2, decision_by = $3, decision_at = $4, decision_reason = $5,
 		       updated_at = now()
 		 WHERE approval_id = $1
 		   AND state = 'pending'
-		   AND (expires_at IS NULL OR expires_at > now())`,
+		   AND (expires_at IS NULL OR expires_at > now())`
+	if a.State == capability.ApprovalExpired {
+		query = `
+		UPDATE approvals
+		   SET state = $2, decision_by = $3, decision_at = $4, decision_reason = $5,
+		       updated_at = now()
+		 WHERE approval_id = $1
+		   AND state = 'pending'`
+	}
+	tag, err := tx.ExecContext(ctx, query,
 		a.ID, string(a.State), nullIfEmpty(a.DecisionBy), nullTime(a.DecisionAt), nullIfEmpty(a.DecisionReason))
 	if err != nil {
 		return fmt.Errorf("approval/pg: update %s: %w", a.ID, err)
