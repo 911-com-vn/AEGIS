@@ -22,6 +22,7 @@ import FactoryImprovements from '~/screens/FactoryImprovements';
 import WorkspaceApps from '~/screens/WorkspaceApps';
 import Factories from '~/screens/Factories';
 import FactoryDetail from '~/screens/FactoryDetail';
+import AgentChat from '~/screens/AgentChat';
 import NotFound from '~/screens/NotFound';
 
 export const appRoutes: RouteObject[] = [
@@ -49,6 +50,7 @@ export const appRoutes: RouteObject[] = [
       { path: 'factories/:id', element: <FactoryDetail /> },
       { path: 'factories/:id/metrics', element: <FactoryMetrics /> },
       { path: 'factories/:id/improvements', element: <FactoryImprovements /> },
+      { path: 'chat', element: <AgentChat /> },
       { path: 'workspaces/:id/apps', element: <WorkspaceApps /> },
       { path: '*', element: <NotFound /> },
     ],

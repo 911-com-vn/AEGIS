@@ -8,6 +8,14 @@ import {
   upsertMCPServer,
   type MCPServerSpec,
 } from '~/api/mcp';
+import {
+  listMCPToolPolicies,
+  listMCPTrustRules,
+  revokeMCPTrustRule,
+  runMCPSmokeCheck,
+  upsertMCPToolPolicy,
+  type MCPSmokeCheck,
+} from '~/api/collab';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
@@ -26,6 +34,61 @@ export function McpServersPanel() {
   const [argsRaw, setArgsRaw] = useState('');
   const [grantAgent, setGrantAgent] = useState('');
   const [grantServer, setGrantServer] = useState('');
+  const [polWorkspace, setPolWorkspace] = useState('ws_default');
+  const [polServer, setPolServer] = useState('');
+  const [polTool, setPolTool] = useState('*');
+  const [polRisk, setPolRisk] = useState<'read' | 'write' | 'destructive'>('read');
+  const [polAction, setPolAction] = useState<'allow' | 'require_approval' | 'block'>('allow');
+  const [smokeResult, setSmokeResult] = useState<{ ok: boolean; checks: MCPSmokeCheck[] } | null>(null);
+
+  const policiesQ = useQuery({
+    queryKey: ['mcp', 'policies'],
+    queryFn: () => listMCPToolPolicies(),
+    staleTime: 15_000,
+  });
+
+  const trustRulesQ = useQuery({
+    queryKey: ['mcp', 'trust-rules'],
+    queryFn: () => listMCPTrustRules(),
+    staleTime: 15_000,
+  });
+
+  const savePolicy = useMutation({
+    mutationFn: () =>
+      upsertMCPToolPolicy({
+        workspace_id: polWorkspace.trim() || 'ws_default',
+        server_name: polServer.trim(),
+        tool_name: polTool.trim() || '*',
+        risk_level: polRisk,
+        policy_action: polAction,
+        status: 'active',
+      }),
+    onSuccess: () => {
+      setPolServer('');
+      setPolTool('*');
+      void qc.invalidateQueries({ queryKey: ['mcp', 'policies'] });
+      emitToast('Đã lưu MCP Tool Policy.', 'default');
+    },
+    onError: (err: Error) => emitToast(`Lỗi lưu MCP Policy: ${err.message}`, 'error'),
+  });
+
+  const revokeTrust = useMutation({
+    mutationFn: (id: string) => revokeMCPTrustRule(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['mcp', 'trust-rules'] });
+      emitToast('Đã thu hồi MCP Trust Rule.', 'default');
+    },
+    onError: (err: Error) => emitToast(err.message, 'error'),
+  });
+
+  const smokeMut = useMutation({
+    mutationFn: () => runMCPSmokeCheck(polWorkspace.trim() || 'ws_default'),
+    onSuccess: (res) => {
+      setSmokeResult(res);
+      emitToast(res.ok ? 'MCP Smoke Check: 3/3 PASS.' : 'MCP Smoke Check có hạng mục lỗi.', res.ok ? 'default' : 'error');
+    },
+    onError: (err: Error) => emitToast(`Smoke check lỗi: ${err.message}`, 'error'),
+  });
 
   const serversQ = useQuery({
     queryKey: ['mcp', 'servers'],
@@ -296,6 +359,132 @@ export function McpServersPanel() {
               Deny
             </Button>
           </div>
+        </div>
+
+        <div className="pt-3 border-t border-border space-y-2.5" data-testid="mcp-governance-section">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h4 className="text-xs font-semibold">MCP Governance Policies &amp; Smoke Check</h4>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={smokeMut.isPending}
+              onClick={() => smokeMut.mutate()}
+            >
+              {smokeMut.isPending ? 'Đang chạy Smoke…' : 'Run MCP Smoke Check'}
+            </Button>
+          </div>
+
+          {smokeResult ? (
+            <div className="flex flex-wrap gap-1.5 text-xs">
+              {smokeResult.checks.map((ck) => (
+                <Badge key={ck.name} variant={ck.ok ? 'default' : 'destructive'}>
+                  {ck.ok ? '✓' : '✗'} {ck.name} ({ck.decision})
+                </Badge>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap gap-2 items-center">
+            <Input
+              className="max-w-[120px] h-8 text-xs"
+              placeholder="workspace"
+              value={polWorkspace}
+              onChange={(e) => setPolWorkspace(e.target.value)}
+            />
+            <Input
+              className="max-w-[130px] h-8 text-xs"
+              placeholder="server name"
+              value={polServer}
+              onChange={(e) => setPolServer(e.target.value)}
+            />
+            <Input
+              className="max-w-[120px] h-8 text-xs"
+              placeholder="tool (*)"
+              value={polTool}
+              onChange={(e) => setPolTool(e.target.value)}
+            />
+            <select
+              aria-label="MCP policy risk"
+              className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+              value={polRisk}
+              onChange={(e) => setPolRisk(e.target.value as 'read' | 'write' | 'destructive')}
+            >
+              <option value="read">read</option>
+              <option value="write">write</option>
+              <option value="destructive">destructive</option>
+            </select>
+            <select
+              aria-label="MCP policy action"
+              className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+              value={polAction}
+              onChange={(e) => setPolAction(e.target.value as 'allow' | 'require_approval' | 'block')}
+            >
+              <option value="allow">allow</option>
+              <option value="require_approval">require_approval</option>
+              <option value="block">block</option>
+            </select>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!polServer.trim() || savePolicy.isPending}
+              onClick={() => savePolicy.mutate()}
+            >
+              Lưu Policy
+            </Button>
+          </div>
+
+          {(policiesQ.data?.policies ?? []).length > 0 ? (
+            <div className="space-y-1">
+              {(policiesQ.data?.policies ?? []).map((p) => (
+                <div
+                  key={p.id}
+                  className="text-[11px] font-mono flex items-center justify-between gap-2 px-2 py-1 rounded border border-border"
+                >
+                  <span>
+                    {p.workspace_id} • {p.server_name}/{p.tool_name}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="outline">{p.risk_level}</Badge>
+                    <Badge variant={p.policy_action === 'block' ? 'destructive' : 'secondary'}>
+                      {p.policy_action}
+                    </Badge>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">Chưa có MCP tool policy riêng.</p>
+          )}
+
+          {(trustRulesQ.data?.trust_rules ?? []).length > 0 ? (
+            <div className="space-y-1 pt-1">
+              <div className="text-[11px] font-semibold text-muted-foreground">Revocable Trust Rules</div>
+              {(trustRulesQ.data?.trust_rules ?? []).map((tr) => (
+                <div
+                  key={tr.id}
+                  className="text-[11px] font-mono flex items-center justify-between gap-2 px-2 py-1 rounded border border-border"
+                >
+                  <span>
+                    {tr.principal_id} → {tr.server_name}/{tr.tool_name}
+                  </span>
+                  {tr.revoked_at ? (
+                    <Badge variant="outline">revoked</Badge>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 text-[11px]"
+                      onClick={() => revokeTrust.mutate(tr.id)}
+                    >
+                      Revoke
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : null}
         </div>
       </CardContent>
     </Card>
