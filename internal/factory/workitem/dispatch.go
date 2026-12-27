@@ -268,11 +268,21 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 				fmt.Sprintf("\nAlways report outputs.%s (%s).", e.If.Output, conditionType(*e.If))
 		}
 	}
+	stageCtx := map[string]any{"work_item_id": wi.ID, "stage": stageName, "stage_run_id": stageRunID, "run_id": runID}
+	if s.cfg.Grounding != nil {
+		q := strings.TrimSpace(wi.Title + "\n" + spec.Prompt)
+		if len(q) > 2000 {
+			q = strings.ToValidUTF8(q[:2000], "")
+		}
+		if g := strings.TrimSpace(s.cfg.Grounding(ctx, wi.WorkspaceID, q)); g != "" {
+			stageCtx["grounding"] = g
+		}
+	}
 	if s.cfg.Resolver != nil {
 		prep, err := s.cfg.Resolver.Prepare(ctx, StageRequest{
 			WorkItem: wi, Snapshot: snap, StageName: stageName, StageSpec: spec,
 			Attempt: attempt, TaskClass: spec.TaskClass,
-			Context:    map[string]any{"work_item_id": wi.ID, "stage": stageName, "stage_run_id": stageRunID, "run_id": runID},
+			Context:    stageCtx,
 			StageRunID: stageRunID, RunID: runID, ModelHint: svcBenchmarkModel(wi, spec.Worker),
 		})
 		if err != nil {

@@ -743,6 +743,21 @@ func main() {
 			WorkloadTokenIssuer:  workloadTokenIssuer(stageTimeout),
 		}
 
+		var workItemGrounding func(ctx context.Context, workspaceID, query string) string
+		if kp := knowledge.NewFromEnv(); kp != nil {
+			workItemGrounding = func(ctx context.Context, workspaceID, query string) string {
+				if !knowledge.NeedsGrounding(query, "slow", true) {
+					return ""
+				}
+				snips, _ := kp.Retrieve(ctx, knowledge.RetrieveQuery{
+					WorkspaceID: workspaceID,
+					Query:       query,
+					Deadline:    400 * time.Millisecond,
+				})
+				return knowledge.JoinGrounding(snips)
+			}
+		}
+
 		workItemSvc = workitem.NewService(workitem.Config{
 			Store:          workitem.NewPostgresStore(pool),
 			Factory:        defStore,
@@ -775,6 +790,7 @@ func main() {
 					go scoring.scoreItem(wi.ID)
 				}
 			},
+			Grounding:      workItemGrounding,
 			GateTTLSeconds: gateTTL,
 			StageTimeout:   stageTimeout,
 		})
@@ -1158,6 +1174,7 @@ func main() {
 	// Admin Console /api/v1/nodes & /api/v1/nodes/revocations backed by live registry + CRL/DB.
 	certRevocations.registerRoutes(app.App, app.IDP)
 	registerNodeAdminRoutes(app.App, app.IDP, reg, auditLedger)
+	registerSnapshotGCRoute(app.App, app.IDP, opsPool)
 
 	// Status endpoint for the end-to-end test console. S3-compliant:
 	// requires a Bearer token via the same auth middleware as /api/v1.

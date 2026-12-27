@@ -54,6 +54,7 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
 | AEGIS_PERMISSIONS_PATH | File chính sách cho công cụ MCP (allow / ask / deny) | Chính sách dựng sẵn: công cụ đọc chạy ngay, còn lại phải duyệt |
 | AEGIS_MCP_URL | Địa chỉ `POST /mcp` của gateway nhìn từ nơi agent chạy (trong container), ví dụ `https://gateway.internal/mcp` | Agent trong run không có công cụ của gateway |
 | AEGIS_RUN_TOKEN_KEY | Khóa ký token của run, ít nhất 32 ký tự; mọi gateway dùng chung một khóa | Khóa ngẫu nhiên: gateway khởi động lại thì agent đang chạy mất công cụ |
+| AEGIS_ARTIFACT_S3_BUCKET | Lưu artifact mới vào S3 thay vì `AEGIS_ARTIFACT_DIR`. Artifact cũ vẫn đọc từ `AEGIS_ARTIFACT_DIR`, nên giữ lại thư mục đó. Cần `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (và `AWS_SESSION_TOKEN` nếu dùng khóa tạm). Tùy chọn: `AEGIS_ARTIFACT_S3_REGION` (mặc định `us-east-1`), `AEGIS_ARTIFACT_S3_ENDPOINT` (MinIO, R2), `AEGIS_ARTIFACT_S3_PREFIX`, `AEGIS_ARTIFACT_S3_PATH_STYLE=1` | Artifact lưu trên đĩa của gateway |
 | AEGIS_EMBED_URL / AEGIS_EMBED_MODEL / AEGIS_EMBED_API_KEY | API embedding kiểu OpenAI (`<URL>/embeddings`), tối đa 1536 chiều | Tắt tra cứu tri thức |
 
 - Gateway đứng sau reverse proxy cùng máy: phải đặt `AEGIS_METRICS_TOKEN`, vì

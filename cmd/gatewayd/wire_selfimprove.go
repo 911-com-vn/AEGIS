@@ -36,13 +36,19 @@ func wireSelfImprove(pool *pgxpool.Pool, defStore *definition.PostgresStore, wiS
 		Prepare:  workerSvc,
 	}
 	metricsSvc := metrics.NewService(metrics.NewPostgresSource(pool), metrics.NewPostgresSnapshotStore(pool))
-	artifactDir := os.Getenv("AEGIS_ARTIFACT_DIR")
-	if artifactDir == "" {
-		artifactDir = "./data/artifacts"
+	// AEGIS_ARTIFACT_DIR or ./data/artifacts.
+	local := artifact.NewLocalBlobStore("")
+	var blobs artifact.BlobStore = local
+	if s3Store, s3err := artifact.NewS3BlobStoreFromEnv(); s3err != nil {
+		log.Fatalf("gatewayd: AEGIS_ARTIFACT_S3_BUCKET configured but invalid: %v", s3err)
+	} else if s3Store != nil {
+		// Artifacts stored before the switch to S3 are still on this disk.
+		blobs = artifact.FallbackBlobStore{BlobStore: s3Store, Old: local}
+		log.Printf("gatewayd: F20 artifact blobs -> S3 (%s)", os.Getenv("AEGIS_ARTIFACT_S3_BUCKET"))
 	}
 	artifactSvc := &artifact.Service{
 		Store:  artifact.NewPostgresArtifactStore(pool),
-		Blobs:  artifact.NewLocalBlobStore(artifactDir),
+		Blobs:  blobs,
 		Ledger: ledger,
 	}
 	f20Deps := &router.F20Deps{

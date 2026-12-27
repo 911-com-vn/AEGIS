@@ -829,6 +829,10 @@ export interface BenchmarkSuiteDTO {
     stage?: string;
   };
   task_count: number;
+  practice_clone?: {
+    enabled?: boolean;
+    templateDb?: string;
+  };
   tasks: string[];
   configurations: string[];
   correctness_scorer?: { runner?: string; model?: string } | null;

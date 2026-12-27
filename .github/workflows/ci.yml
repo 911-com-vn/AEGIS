@@ -195,7 +195,7 @@ jobs:
             -run 'TestCapabilitiesAreMutable|TestApprovalsAreMutable|TestAuditLedgerIsAppendOnly'
           go test -count=1 -race -v ./internal/budget/ \
             -run 'TestPostgresTaskBudget'
-          go test -count=1 -v ./tests/integration/ -run 'TestAudit'
+          go test -count=1 -v ./tests/integration/ -run 'TestAudit|TestSnapshotGC'
           go test -count=1 -v ./internal/factory/workitem/ -run 'TestPostgres'
           go test -count=1 -v ./internal/audit/ ./internal/automation/ -run 'TestPostgres'
 
