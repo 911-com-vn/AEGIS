@@ -210,8 +210,8 @@ func TestFilterMatrix(t *testing.T) {
 
 func TestAdapterRegistryAndNormalization(t *testing.T) {
 	reg := NewRegistry(nil, nil)
-	if _, err := reg.Get("gitlab"); !errors.Is(err, ErrNotImplemented) {
-		t.Fatalf("gitlab must be not_implemented, got %v", err)
+	if a, err := reg.Get("gitlab"); err != nil || a.Source() != "gitlab" {
+		t.Fatalf("gitlab must resolve to GitLabAdapter, got a=%v err=%v", a, err)
 	}
 	if _, err := reg.Get("unknown_provider"); !errors.Is(err, ErrUnknownSource) {
 		t.Fatalf("unknown must be unknown_source, got %v", err)

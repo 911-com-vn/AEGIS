@@ -33,10 +33,11 @@ type Transport interface {
 // Client talks to the GitHub REST API with a static token (v1; GitHub App
 // installation tokens are a later follow-up).
 type Client struct {
-	BaseURL   string
-	Token     string
-	Transport Transport
-	Timeout   time.Duration
+	BaseURL       string
+	Token         string
+	TokenProvider func(ctx context.Context) (string, error)
+	Transport     Transport
+	Timeout       time.Duration
 }
 
 // NewClient reads AEGIS_GITHUB_TOKEN; an empty token fails closed on use.
@@ -49,7 +50,15 @@ func NewClient() *Client {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body any, workItemID, authorityChain string) ([]byte, int, error) {
-	if c.Token == "" {
+	tok := c.Token
+	if c.TokenProvider != nil {
+		var err error
+		tok, err = c.TokenProvider(ctx)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	if tok == "" {
 		return nil, 0, fmt.Errorf("github outbound token not configured")
 	}
 	base := c.BaseURL
@@ -69,7 +78,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, workItem
 	if err != nil {
 		return nil, 0, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(HeaderWorkItem, workItemID)
