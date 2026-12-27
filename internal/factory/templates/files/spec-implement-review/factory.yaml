@@ -22,11 +22,15 @@ blueprint:
     implement:
       worker: implement
       prompt: Implement the specification and run the tests.
-      x-aegis: {maxEntries: 3}
+      x-aegis:
+        maxEntries: 3
+        maxAddedLines: 1500
       to: review
     review:
       worker: review
-      prompt: Review the change against the acceptance criteria.
+      prompt: Review the change against the acceptance criteria with fresh eyes.
+      x-aegis:
+        contextMode: blind_review
       to:
         - stage: end
           when: The change meets the acceptance criteria.

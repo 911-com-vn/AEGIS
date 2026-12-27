@@ -348,6 +348,12 @@ func (s *Service) svcHandleTerminalRun(ctx context.Context, wi *WorkItem, sr Sta
 	if _, err := s.svcAppendEvent(ctx, wi.ID, "stage.completed", "foreman", "system:foreman", sr.ID, "", "", payload); err != nil {
 		return err
 	}
+	if touched := VerifyForbiddenTouched(out); len(touched) > 0 {
+		_, _ = s.svcAppendEvent(ctx, wi.ID, "stage.policy_violation", "system", "system:foreman", sr.ID, "", "", map[string]any{
+			"stage_run_id": sr.ID, "run_id": sr.RunID, "stage": sr.Stage, "forbidden_touched": touched,
+		})
+		s.svcAudit(ctx, *wi, "system:foreman", "stage.policy_violation", sr.RunID, "denied", "forbidden_paths="+strings.Join(touched, ","))
+	}
 	s.svcAudit(ctx, *wi, "system:foreman", "stage.completed", sr.RunID, "ok", "")
 	return s.svcAfterStage(ctx, wi, &sr, c, snap, "system:foreman")
 }
@@ -490,7 +496,7 @@ func (s *Service) svcTransitionEval(ctx context.Context, wi *WorkItem, sr *Stage
 		}
 		return s.svcEnterTarget(ctx, wi, c, snap, candidates[0].Target, ev.ID, actorID)
 	}
-	chosen, open := blueprint.RouteByData(candidates, blueprint.ParseOutput(sr.OutputText).Outputs)
+	chosen, open := blueprint.RouteByData(candidates, MergeTrustedOutputs(sr.OutputText, sr.OutputJSON))
 	if chosen != nil {
 		ev, err := s.svcEvidence(ctx, wi, EvidenceTransition, MethodData, sr.Stage, candidates,
 			map[string]any{"to": chosen.Target, "rule_index": chosen.Index}, "x-aegis.if on output "+chosen.If.Output, nil, "", "", "")
@@ -639,7 +645,7 @@ func (s *Service) svcHandleForemanTerminal(ctx context.Context, wi *WorkItem, sr
 		if err != nil {
 			return fmt.Errorf("transition subject %q: %w", sr.SubjectStageRunID, err)
 		}
-		_, candidates = blueprint.RouteByData(candidates, blueprint.ParseOutput(subject.OutputText).Outputs)
+		_, candidates = blueprint.RouteByData(candidates, MergeTrustedOutputs(subject.OutputText, subject.OutputJSON))
 	}
 	gateName := ""
 	if strings.HasPrefix(sr.Purpose, PurposeGateWhen+":") {

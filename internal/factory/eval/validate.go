@@ -30,14 +30,15 @@ type Label struct {
 
 // DeterministicRule is one local check of an x-aegis.evaluator: deterministic scorer (B6).
 type DeterministicRule struct {
-	Type       string `json:"type"`                 // regex_match | json_schema | exit_code | required_artifact
-	Pattern    string `json:"pattern,omitempty"`   // regex_match
-	Artifact   string `json:"artifact,omitempty"`  // required_artifact
-	Schema     string `json:"schema,omitempty"`    // json_schema (compact JSON schema object / string)
-	ExitCode   *int   `json:"exit_code,omitempty"` // exit_code
-	PassLabel  string `json:"pass_label,omitempty"`
-	FailLabel  string `json:"fail_label,omitempty"`
-	Reason     string `json:"reason,omitempty"`
+	Type          string `json:"type"`                      // regex_match | json_schema | exit_code | required_artifact | diff_max_added | forbidden_paths_clean
+	Pattern       string `json:"pattern,omitempty"`         // regex_match
+	Artifact      string `json:"artifact,omitempty"`        // required_artifact
+	Schema        string `json:"schema,omitempty"`          // json_schema (compact JSON schema object / string)
+	ExitCode      *int   `json:"exit_code,omitempty"`       // exit_code
+	MaxAddedLines *int   `json:"max_added_lines,omitempty"` // diff_max_added
+	PassLabel     string `json:"pass_label,omitempty"`
+	FailLabel     string `json:"fail_label,omitempty"`
+	Reason        string `json:"reason,omitempty"`
 }
 
 // JudgeDecl is the {provider, model, route} declaration in x-aegis.judge / judgeDefaults.
@@ -267,10 +268,11 @@ func stripF18Extensions(files []definition.File) ([]definition.File, []definitio
 }
 
 func splitF18Frontmatter(content string) (fm, body, rest string, ok bool) {
-	if !strings.HasPrefix(content, "---\n") {
+	norm := strings.ReplaceAll(content, "\r\n", "\n")
+	if !strings.HasPrefix(norm, "---\n") {
 		return "", "", content, false
 	}
-	rest = content[4:]
+	rest = norm[4:]
 	idx := strings.Index(rest, "\n---\n")
 	if idx < 0 {
 		return "", "", content, false
@@ -324,6 +326,13 @@ func checkEvaluatorShape(v any) string {
 				if s, _ := rm["schema"].(string); s == "" {
 					return fmt.Sprintf("evaluator.rules[%d].schema is required", i)
 				}
+			case "diff_max_added":
+				n, ok := floatVal(rm["max_added_lines"])
+				if !ok || n < 1 || math.Trunc(n) != n {
+					return fmt.Sprintf("evaluator.rules[%d].max_added_lines must be a positive integer", i)
+				}
+			case "forbidden_paths_clean":
+				// Checks trusted _verify.forbidden_ok == true.
 			default:
 				return fmt.Sprintf("unknown evaluator rule type %q", typ)
 			}
@@ -463,6 +472,10 @@ func compileScorer(slug string, sc definition.Scorer, content string, def *Compi
 						if ec, ok := floatVal(r["exit_code"]); ok {
 							v := int(ec)
 							rule.ExitCode = &v
+						}
+						if ma, ok := floatVal(r["max_added_lines"]); ok {
+							v := int(ma)
+							rule.MaxAddedLines = &v
 						}
 						out.Rules = append(out.Rules, rule)
 					}

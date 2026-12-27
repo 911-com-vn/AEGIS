@@ -85,6 +85,7 @@ import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } 
 import { syncCodexStaging } from './codex_staging.mjs';
 import { formatAcpMcpServers, gatewayMcpServer, RUN_TOKEN_ENV } from './mcp_adapter.mjs';
 import { prepareWorkspace } from './executors/workitem_workspace.mjs';
+import { runHarnessVerify } from './executors/verify_commands.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
 import { buildSafeChildEnv, pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
@@ -723,6 +724,7 @@ const initPromise = (async () => {
           for (const raw of eventBackpressure.drain()) outbox.send(evSubject, raw);
         };
 
+        let runCwd = process.cwd();
         const recordRunStep = (kind, summary, detail) => {
           if (!d.session_id) return;
           try {
@@ -801,11 +803,16 @@ const initPromise = (async () => {
             recordRunStep('completed', `exit=${e.code ?? 0}`, JSON.stringify(rollup));
             runtimeBreaker.recordSuccess();
             lastRunEndedAt = Date.now();
+            const verifySpec = d.context?.verify;
+            const harnessVerify = (e.code ?? 0) === 0 && verifySpec
+              ? runHarnessVerify({ cwd: runCwd, verifySpec })
+              : null;
             emitEnv('completed', {
               status: 'COMPLETED',
               exit_code: e.code ?? 0,
               ...(e.usage ? { usage: e.usage } : {}),
               ...(rollup.inputTokens > 0 || rollup.outputTokens > 0 || Object.keys(rollup.bySubagent).length > 0 ? { subagent_rollup: rollup } : {}),
+              ...(harnessVerify ? { harness_verify: harnessVerify } : {}),
             });
             console.log(`aegis-node: run ${run_id} ${runCancel.cancelled ? 'cancelled' : 'completed'} (engine=${engine}, seq=${seq})`);
           } else if (kind === 'failed' || kind === 'error') {
@@ -1002,7 +1009,7 @@ const initPromise = (async () => {
         if (setupCommands.length && !runsInContainer(engine)) {
           emitEnv('run.note', { kind: 'workspace', detail: `setupCommands skipped: engine ${engine} runs on the host` });
         }
-        const runCwd = checkout?.dir && !d.context?.cwd ? checkout.dir : requestedCwd;
+        runCwd = checkout?.dir && !d.context?.cwd ? checkout.dir : requestedCwd;
         // Last point before anything is started for this run.
         if (runCancel.cancelled) {
           emitEnv('cancelled');
@@ -1371,7 +1378,16 @@ const initPromise = (async () => {
             onEvent: ({ type, ...rest }) => emitEnv(type, rest),
           });
           if (result.ok) {
-            emitEnv('completed', { status: 'COMPLETED', exit_code: 0, attempts: result.attempts });
+            const verifySpec = d.context?.verify;
+            const harnessVerify = verifySpec
+              ? runHarnessVerify({ cwd: runCwd, verifySpec })
+              : null;
+            emitEnv('completed', {
+              status: 'COMPLETED',
+              exit_code: 0,
+              attempts: result.attempts,
+              ...(harnessVerify ? { harness_verify: harnessVerify } : {}),
+            });
             console.log(`aegis-node: run ${run_id} completed (engine=${engine}, seq=${seq}, attempts=${result.attempts})`);
           } else {
             emitEnv('failed', {

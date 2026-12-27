@@ -27,9 +27,11 @@ type File struct {
 }
 
 var all = []Template{
-	{ID: "spec-implement-review", Name: "Spec, implement, review", Description: "A specification a human signs off, then implementation and review until the review passes."},
-	{ID: "bug-fix", Name: "Bug fix", Description: "Reproduce with a failing test, fix, and verify."},
+	{ID: "spec-implement-review", Name: "Spec, implement, review", Description: "A specification a human signs off, then implementation and blind review until the review passes."},
+	{ID: "bug-fix", Name: "Bug fix", Description: "Reproduce with a failing test, fix within an insertions budget, and verify with a blind reviewer."},
 	{ID: "issue-triage", Name: "Issue triage", Description: "Classify an issue and propose the next step without changing code."},
+	{ID: "night-shift-queue", Name: "Night-shift queue", Description: "Overnight autonomous factory with harness verification, insertions diff cap, forbidden paths, and blind fresh-eyes review."},
+	{ID: "weekly-gardening", Name: "Weekly gardening", Description: "Scheduled read-only scan against docs/architecture.md and docs/style.md that proposes up to 5 small cleanup tickets without editing code."},
 }
 
 // List returns the shipped templates.

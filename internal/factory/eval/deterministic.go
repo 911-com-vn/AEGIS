@@ -142,6 +142,28 @@ func evalRule(rule DeterministicRule, ev EvalEvidence) (bool, string) {
 			return true, "json_schema ok"
 		}
 		return false, "json_schema failed: " + why
+	case "diff_max_added":
+		if rule.MaxAddedLines == nil || *rule.MaxAddedLines <= 0 {
+			return false, "diff_max_added missing positive max_added_lines"
+		}
+		verify, _ := ev.JSON["_verify"].(map[string]any)
+		added, ok := floatVal(verify["diff_added"])
+		if !ok {
+			return false, "diff_max_added missing _verify.diff_added"
+		}
+		if int(added) <= *rule.MaxAddedLines {
+			return true, fmt.Sprintf("diff_max_added(%d <= %d) ok", int(added), *rule.MaxAddedLines)
+		}
+		return false, fmt.Sprintf("diff_max_added exceeded (%d > %d)", int(added), *rule.MaxAddedLines)
+	case "forbidden_paths_clean":
+		verify, _ := ev.JSON["_verify"].(map[string]any)
+		if verify == nil {
+			return false, "forbidden_paths_clean missing _verify"
+		}
+		if okFlag, ok := verify["forbidden_ok"].(bool); ok && okFlag {
+			return true, "forbidden_paths_clean ok"
+		}
+		return false, fmt.Sprintf("forbidden_paths_clean failed: %v", verify["forbidden_touched"])
 	default:
 		return false, "unknown rule type " + rule.Type
 	}

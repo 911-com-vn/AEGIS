@@ -40,6 +40,10 @@ var (
 		"gvisor":    true,
 		"microvm":   true,
 	}
+	allowedContextMode = map[string]bool{
+		"full":         true,
+		"blind_review": true,
+	}
 	allowedSelfImpMode = map[string]bool{
 		"definition_pr":    true,
 		"console_proposal": true,
@@ -89,6 +93,7 @@ var (
 		"reasoningLevel": true,
 		"isolation":      true,
 		"egressBroker":   true,
+		"contextMode":    true,
 	}
 	allowedScorerXAegisKeys = map[string]bool{
 		"budget":          true,
@@ -104,9 +109,14 @@ var (
 		"budget": true,
 	}
 	allowedStageXAegisKeys = map[string]bool{
-		"taskClass":  true,
-		"complexity": true,
-		"maxEntries": true,
+		"taskClass":        true,
+		"complexity":       true,
+		"maxEntries":       true,
+		"verifyCommands":   true,
+		"verifyTimeoutSec": true,
+		"maxAddedLines":    true,
+		"forbiddenPaths":   true,
+		"contextMode":      true,
 	}
 	allowedEdgeXAegisKeys = map[string]bool{
 		"if": true,
@@ -352,6 +362,22 @@ func validateBlueprintStagesXAegis(tree *Tree, doc *parsedDoc, basePtr string, s
 		stPtr := basePtr + "/" + escapeJSONPointer(name)
 		if raw, exists := st["x-aegis"]; exists {
 			diags = append(diags, validateXAegisMap(tree, doc, stPtr+"/x-aegis", raw, allowedStageXAegisKeys, "stage", opts)...)
+			if xa, ok := raw.(map[string]any); ok {
+				if cm, _ := xa["contextMode"].(string); cm == "blind_review" && tree != nil {
+					workerName, _ := st["worker"].(string)
+					if workerName == "" && tree.Factory.Blueprint != nil {
+						workerName = tree.Factory.Blueprint.Worker
+					}
+					if w, ok := tree.Workers[workerName]; ok {
+						prof, _ := w.XAegis["profile"].(string)
+						if prof != "readonly" {
+							line, col := lookupNodePos(doc, stPtr+"/x-aegis/contextMode")
+							diags = append(diags, newWarning(WarnBlindReviewNotReadonly, doc.Path, line, col, stPtr+"/x-aegis/contextMode",
+								fmt.Sprintf("stage %q uses blind_review without x-aegis.profile: readonly on worker %q", name, workerName)))
+						}
+					}
+				}
+			}
 		}
 		diags = append(diags, validateStartEdgesXAegis(doc, stPtr+"/start", st["start"])...)
 		if edges, ok := st["to"].([]any); ok {
@@ -478,6 +504,54 @@ func validateXAegisMap(tree *Tree, doc *parsedDoc, ptr string, raw any, allowed 
 			if n, ok := toInt64(val); !ok || n < 1 || n > 10 {
 				line, col := lookupNodePos(doc, kPtr)
 				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.maxEntries must be an integer from 1 to 10"))
+			}
+		case "verifyCommands":
+			arr, ok := val.([]any)
+			if !ok || len(arr) == 0 || len(arr) > 10 {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.verifyCommands must be an array of 1 to 10 non-empty strings"))
+				continue
+			}
+			for i, item := range arr {
+				s, ok := item.(string)
+				if !ok || strings.TrimSpace(s) == "" || len(s) > 512 {
+					itemPtr := fmt.Sprintf("%s/%d", kPtr, i)
+					line, col := lookupNodePos(doc, itemPtr)
+					diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, itemPtr, "x-aegis.verifyCommands entries must be non-empty strings of length <= 512"))
+				}
+			}
+		case "verifyTimeoutSec":
+			if n, ok := toInt64(val); !ok || n < 10 || n > 1800 {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.verifyTimeoutSec must be an integer from 10 to 1800"))
+			}
+		case "maxAddedLines":
+			if n, ok := toInt64(val); !ok || n < 1 || n > 100000 {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.maxAddedLines must be an integer from 1 to 100000"))
+			}
+		case "forbiddenPaths":
+			arr, ok := val.([]any)
+			if !ok || len(arr) == 0 || len(arr) > 32 {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.forbiddenPaths must be an array of 1 to 32 glob patterns"))
+				continue
+			}
+			for i, item := range arr {
+				s, ok := item.(string)
+				t := strings.TrimSpace(s)
+				norm := strings.ReplaceAll(t, "\\", "/")
+				if !ok || t == "" || len(t) > 256 || strings.HasPrefix(norm, "/") || hasParentTraversal(norm) {
+					itemPtr := fmt.Sprintf("%s/%d", kPtr, i)
+					line, col := lookupNodePos(doc, itemPtr)
+					diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, itemPtr, "x-aegis.forbiddenPaths entries must be relative glob patterns without '..' (len <= 256)"))
+				}
+			}
+		case "contextMode":
+			s, ok := val.(string)
+			if !ok || !allowedContextMode[s] {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.contextMode must be 'full' or 'blind_review'"))
 			}
 		case "workspaceId":
 			s, ok := val.(string)
@@ -694,6 +768,13 @@ func validateEvaluatorObject(doc *parsedDoc, ptr string, raw any) []Diagnostic {
 				line, col := lookupNodePos(doc, itemPtr+"/schema")
 				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, itemPtr+"/schema", fmt.Sprintf("evaluator.rules[%d].schema is required", i)))
 			}
+		case "diff_max_added":
+			if n, ok := toInt64(rm["max_added_lines"]); !ok || n < 1 {
+				line, col := lookupNodePos(doc, itemPtr+"/max_added_lines")
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, itemPtr+"/max_added_lines", fmt.Sprintf("evaluator.rules[%d].max_added_lines must be a positive integer", i)))
+			}
+		case "forbidden_paths_clean":
+			// No extra fields required; checks _verify.forbidden_ok == true.
 		default:
 			line, col := lookupNodePos(doc, itemPtr+"/type")
 			diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, itemPtr+"/type", fmt.Sprintf("unknown evaluator rule type %q", typ)))
@@ -749,6 +830,15 @@ func isReservedSystemDB(name string) bool {
 	default:
 		return false
 	}
+}
+
+func hasParentTraversal(normPath string) bool {
+	for _, seg := range strings.Split(normPath, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func validateRegressionGate(tree *Tree, doc *parsedDoc, ptr string, raw any) []Diagnostic {

@@ -551,6 +551,11 @@ func (s *Service) finishDeterministic(ctx context.Context, r ScorerResult, sc *C
 	if strings.HasPrefix(r.Reasoning, "{") && marshalUnmarshal(r.Reasoning, &inputs) == nil {
 		ev = EvalEvidence(inputs)
 	}
+	if ev.JSON == nil && s.cfg.Transcripts != nil && r.RunID != "" {
+		if _, outJSON, err := s.cfg.Transcripts.Transcript(ctx, r.RunID); err == nil && len(outJSON) > 0 {
+			ev.JSON = outJSON
+		}
+	}
 	res, err := EvaluateDeterministic(sc, ev)
 	now := s.cfg.Now().UTC()
 	if err != nil {

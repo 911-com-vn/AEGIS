@@ -1,0 +1,245 @@
+package workitem
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/aegis/aegis/internal/factory/blueprint"
+)
+
+const verifyOutputKey = "_verify"
+
+// HarnessVerifyPayloadFromJSON decodes raw JSON bytes from a trusted NATS
+// terminal envelope and extracts harness_verify via HarnessVerifyPayload.
+func HarnessVerifyPayloadFromJSON(raw []byte) map[string]any {
+	if len(raw) == 0 {
+		return nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil
+	}
+	return HarnessVerifyPayload(m)
+}
+
+// HarnessVerifyPayload extracts the daemon-produced harness_verify structure
+// from a trusted NATS terminal run envelope. Returns nil when absent or
+// malformed so legacy runs keep exact nil outputJSON semantics.
+func HarnessVerifyPayload(evData map[string]any) map[string]any {
+	if len(evData) == 0 {
+		return nil
+	}
+	raw, ok := evData["harness_verify"].(map[string]any)
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	clean := sanitizeHarnessVerify(raw)
+	if len(clean) == 0 {
+		return nil
+	}
+	return map[string]any{verifyOutputKey: clean}
+}
+
+func sanitizeHarnessVerify(raw map[string]any) map[string]any {
+	out := make(map[string]any, 10)
+	if v, ok := toInt(raw["exit_code"]); ok {
+		out["exit_code"] = v
+	}
+	if v, ok := toInt(raw["runtime_ms"]); ok {
+		if v < 0 {
+			v = 0
+		}
+		out["runtime_ms"] = v
+	}
+	if v, ok := toInt(raw["diff_added"]); ok {
+		if v < 0 {
+			v = 0
+		}
+		out["diff_added"] = v
+	}
+	if v, ok := toInt(raw["diff_deleted"]); ok {
+		if v < 0 {
+			v = 0
+		}
+		out["diff_deleted"] = v
+	}
+	if v, ok := toInt(raw["max_added_lines"]); ok {
+		if v < 0 {
+			v = 0
+		}
+		out["max_added_lines"] = v
+	}
+	if v, ok := raw["diff_ok"].(bool); ok {
+		out["diff_ok"] = v
+	}
+	if v, ok := raw["forbidden_ok"].(bool); ok {
+		out["forbidden_ok"] = v
+	}
+	if v, ok := raw["passed"].(bool); ok {
+		out["passed"] = v
+	}
+	if touched := stringSlice(raw["forbidden_touched"]); len(touched) > 0 {
+		out["forbidden_touched"] = touched
+	} else if _, exists := raw["forbidden_touched"]; exists {
+		out["forbidden_touched"] = []string{}
+	}
+	if tail, ok := raw["output_tail"].(string); ok && tail != "" {
+		if len(tail) > 4096 {
+			tail = tail[len(tail)-4096:]
+		}
+		out["output_tail"] = strings.ToValidUTF8(tail, "")
+	}
+	return out
+}
+
+// AttachTrustedVerify strips any agent-forged _verify key from agentJSON and
+// attaches the daemon-supplied _verify object from trustedJSON (if present).
+func AttachTrustedVerify(agentJSON, trustedJSON map[string]any) map[string]any {
+	out := make(map[string]any, len(agentJSON)+1)
+	for k, v := range agentJSON {
+		if k == verifyOutputKey {
+			continue
+		}
+		out[k] = v
+	}
+	if trustedJSON != nil {
+		if raw, ok := trustedJSON[verifyOutputKey].(map[string]any); ok && len(raw) > 0 {
+			out[verifyOutputKey] = sanitizeHarnessVerify(raw)
+		}
+	}
+	return out
+}
+
+// MergeTrustedOutputs merges agent-declared outputs with trusted daemon
+// harness_verify outputs. Any agent-forged key with prefix "verify." is always
+// stripped so an agent can never spoof verify.passed or diff/policy gates.
+func MergeTrustedOutputs(outputText string, outputJSON map[string]any) map[string]any {
+	agentOutputs := blueprint.ParseOutput(outputText).Outputs
+	merged := make(map[string]any, len(agentOutputs)+8)
+	for k, v := range agentOutputs {
+		if strings.HasPrefix(strings.ToLower(k), "verify.") {
+			continue
+		}
+		merged[k] = v
+	}
+	if outputJSON == nil {
+		return merged
+	}
+	verify, ok := outputJSON[verifyOutputKey].(map[string]any)
+	if !ok || len(verify) == 0 {
+		return merged
+	}
+	if v, ok := verify["passed"].(bool); ok {
+		merged["verify.passed"] = v
+	}
+	if v, ok := toInt(verify["exit_code"]); ok {
+		merged["verify.exit_code"] = v
+	}
+	if v, ok := toInt(verify["runtime_ms"]); ok {
+		merged["verify.runtime_ms"] = v
+	}
+	if v, ok := toInt(verify["diff_added"]); ok {
+		merged["verify.diff_added"] = v
+	}
+	if v, ok := toInt(verify["diff_deleted"]); ok {
+		merged["verify.diff_deleted"] = v
+	}
+	if v, ok := verify["diff_ok"].(bool); ok {
+		merged["verify.diff_ok"] = v
+	}
+	if v, ok := verify["forbidden_ok"].(bool); ok {
+		merged["verify.forbidden_ok"] = v
+	}
+	touched := stringSlice(verify["forbidden_touched"])
+	merged["verify.forbidden_touched_count"] = len(touched)
+	return merged
+}
+
+// VerifyForbiddenTouched returns the list of forbidden paths reported by the
+// trusted harness verifier, or nil when none were touched.
+func VerifyForbiddenTouched(outputJSON map[string]any) []string {
+	if outputJSON == nil {
+		return nil
+	}
+	verify, ok := outputJSON[verifyOutputKey].(map[string]any)
+	if !ok {
+		return nil
+	}
+	if okFlag, hasFlag := verify["forbidden_ok"].(bool); hasFlag && okFlag {
+		return nil
+	}
+	return stringSlice(verify["forbidden_touched"])
+}
+
+// BuildVerifyContext constructs the taskCtx["verify"] spec dispatched to
+// node-daemon when a stage declares any harness verification gate.
+func BuildVerifyContext(spec blueprint.StageSpec, wi WorkItem) map[string]any {
+	if len(spec.VerifyCommands) == 0 && spec.MaxAddedLines <= 0 && len(spec.ForbiddenPaths) == 0 {
+		return nil
+	}
+	out := map[string]any{}
+	if len(spec.VerifyCommands) > 0 {
+		out["commands"] = append([]string(nil), spec.VerifyCommands...)
+	}
+	timeoutSec := spec.VerifyTimeoutSec
+	if timeoutSec <= 0 {
+		timeoutSec = 300
+	}
+	out["timeout_sec"] = timeoutSec
+	if spec.MaxAddedLines > 0 {
+		out["max_added_lines"] = spec.MaxAddedLines
+	}
+	if len(spec.ForbiddenPaths) > 0 {
+		out["forbidden_paths"] = append([]string(nil), spec.ForbiddenPaths...)
+	}
+	if sha, _ := wi.SourceRef["ref"].(string); workspaceRef.MatchString(sha) {
+		out["base_ref"] = sha
+	}
+	return out
+}
+
+// IsTrustedVerifyOutputKey reports whether a blueprint condition output key
+// belongs to the system-owned verify.* namespace.
+func IsTrustedVerifyOutputKey(key string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(key)), "verify.")
+}
+
+func toInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		if n == float64(int(n)) {
+			return int(n), true
+		}
+		return 0, false
+	default:
+		return 0, false
+	}
+}
+
+func stringSlice(v any) []string {
+	switch s := v.(type) {
+	case []string:
+		out := make([]string, 0, len(s))
+		for _, item := range s {
+			if t := strings.TrimSpace(item); t != "" {
+				out = append(out, t)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(s))
+		for _, item := range s {
+			if t := strings.TrimSpace(fmt.Sprint(item)); t != "" && item != nil {
+				out = append(out, t)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
