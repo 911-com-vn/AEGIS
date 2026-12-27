@@ -1,0 +1,57 @@
+# Turns on auto-merge (squash) for every non-draft PR into main, and keeps those
+# PRs up to date, because main requires an up-to-date branch.
+#
+# Needs the repository secret AUTOMERGE_TOKEN: a fine-grained token for this
+# repository with Contents and Pull requests (read and write). GITHUB_TOKEN
+# cannot be used, since what it merges or pushes starts no further workflows.
+name: Auto-merge
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  enable:
+    if: >-
+      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enable auto-merge
+        env:
+          GH_TOKEN: ${{ secrets.AUTOMERGE_TOKEN }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::AUTOMERGE_TOKEN is not set; auto-merge is left off."
+            exit 0
+          fi
+          gh pr merge --auto --squash "$PR"
+
+  update-branches:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: auto-merge-update-branches
+      cancel-in-progress: true
+    steps:
+      - name: Update the branches of PRs waiting to merge
+        env:
+          GH_TOKEN: ${{ secrets.AUTOMERGE_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::AUTOMERGE_TOKEN is not set; branches are not updated."
+            exit 0
+          fi
+          prs=$(gh pr list -R "$REPO" --base main --limit 100 --json number,autoMergeRequest \
+            --jq '.[] | select(.autoMergeRequest != null) | .number')
+          for n in $prs; do
+            gh api -X PUT "repos/$REPO/pulls/$n/update-branch" ||
+              echo "::warning::could not update PR $n (a conflict, or already up to date)"
+          done
