@@ -6,21 +6,32 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
   fast-checks:
     name: Lint + Go tests + Node unit
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, aegis-local]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
       # A service container cannot be given arguments, and the node's stream
-      # needs JetStream (-js).
+      # needs JetStream (-js). On self-hosted runners where local AEGIS NATS
+      # already listens on 4222, reuse it; otherwise start an isolated CI container.
       - name: Start NATS with JetStream
-        run: docker run -d --name nats -p 4222:4222 nats:2.10-alpine -js
+        run: |
+          if (echo > /dev/tcp/127.0.0.1/4222) >/dev/null 2>&1; then
+            echo "Reusing existing NATS listener on 127.0.0.1:4222"
+          else
+            docker rm -f aegis-ci-nats >/dev/null 2>&1 || true
+            docker run -d --name aegis-ci-nats -p 4222:4222 nats:2.10-alpine -js
+          fi
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -83,9 +94,13 @@ jobs:
           done
           make healthcheck
 
+      - name: Cleanup CI NATS container
+        if: always()
+        run: docker rm -f aegis-ci-nats >/dev/null 2>&1 || true
+
   graph-gate:
     name: Knowledge graph gates (zero import cycles, R15)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, aegis-local]
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -94,7 +109,7 @@ jobs:
         with:
           node-version: '22'
       - name: Install gitnexus
-        run: npm install -g gitnexus
+        run: command -v gitnexus >/dev/null 2>&1 || npm install -g gitnexus
       - name: Index repository
         run: gitnexus analyze .
       - name: Zero import cycles (R15)
@@ -103,7 +118,7 @@ jobs:
         run: gitnexus check --cycles --repo AEGIS
   migrations:
     name: Migrations bootstrap a clean database
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, aegis-local]
     timeout-minutes: 10
     services:
       postgres:
@@ -121,8 +136,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: true
+
       - name: Install postgresql-client
-        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+        run: command -v psql >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y postgresql-client)
 
       # The whole point: prove the migration set can build a database from
       # EMPTY. db/migrations/0010 could not (its sentinel INSERT referenced
@@ -192,7 +213,7 @@ jobs:
 
   factory-e2e:
     name: Factory end to end (gateway + NATS TLS + node)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, aegis-local]
     timeout-minutes: 15
     services:
       postgres:
@@ -221,8 +242,12 @@ jobs:
 
       - name: Install psql, redis-server and nats-server
         run: |
-          sudo apt-get update && sudo apt-get install -y postgresql-client redis-server
-          go install github.com/nats-io/nats-server/v2@v2.14.6
+          if ! command -v psql >/dev/null 2>&1 || ! command -v redis-server >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y postgresql-client redis-server
+          fi
+          if [ ! -x "$(go env GOPATH)/bin/nats-server" ]; then
+            go install github.com/nats-io/nats-server/v2@v2.14.6
+          fi
 
       - name: Factory workflow reaches done
         env:
@@ -233,7 +258,7 @@ jobs:
 
   container-tests:
     name: Container isolation tests (docker:dind)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, aegis-local]
     timeout-minutes: 20
     needs: fast-checks
     steps:
@@ -246,10 +271,14 @@ jobs:
 
       - name: Start docker:dind
         run: |
-          sudo apt-get update
-          sudo apt-get install -y docker.io
-          sudo service docker start
-          sudo docker info
+          if docker info >/dev/null 2>&1; then
+            echo "Docker daemon already running: $(docker info --format '{{.ServerVersion}}')"
+          else
+            sudo apt-get update
+            sudo apt-get install -y docker.io
+            sudo service docker start
+            sudo docker info
+          fi
 
       - name: Build aegis-worker image
         run: docker build -f docker/Dockerfile.aegis-worker -t company/aegis-worker:v1.0 .
