@@ -54,12 +54,19 @@ func TestF19WebhookReplayIsIdempotent(t *testing.T) {
 
 func TestF19AdapterRegistryNotImplemented(t *testing.T) {
 	h := f19NewHarness(t)
+	// Wave 4 (#47) implemented GitLab, Teams, Jira, and Azure DevOps adapters.
 	for _, p := range []string{"gitlab", "teams", "jira", "azure_devops"} {
-		if _, err := h.registry.Get(p); !errors.Is(err, integration.ErrNotImplemented) {
-			t.Fatalf("provider %s: expected not_implemented, got %v", p, err)
+		if _, err := h.registry.Get(p); err != nil {
+			t.Fatalf("provider %s: expected registered adapter, got %v", p, err)
+		}
+	}
+	// Unknown providers must fail explicitly with ErrUnknownSource / 404.
+	for _, p := range []string{"bitbucket", "pagerduty"} {
+		if _, err := h.registry.Get(p); !errors.Is(err, integration.ErrUnknownSource) {
+			t.Fatalf("provider %s: expected unknown_source, got %v", p, err)
 		}
 		status, raw := f19Do(t, h.app, http.MethodPost, "/api/v1/webhooks/"+p, []byte(`{}`), nil)
-		if status != http.StatusNotImplemented || !strings.Contains(string(raw), "not_implemented") {
+		if status != http.StatusNotFound || !strings.Contains(string(raw), "unknown_source") {
 			t.Fatalf("provider %s route: status=%d body=%s", p, status, raw)
 		}
 	}
