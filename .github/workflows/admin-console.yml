@@ -39,6 +39,5 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
-      - name: T9 lint
-        run: bash scripts/lint-t9.sh || true
-        continue-on-error: true
+      - name: UI token & theme lint
+        run: pnpm run check:ui

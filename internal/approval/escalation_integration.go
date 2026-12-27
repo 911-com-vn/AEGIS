@@ -15,6 +15,7 @@ package approval
 import (
 	"context"
 	"log"
+	"sync"
 	"time"
 )
 
@@ -22,6 +23,7 @@ import (
 // (reminder → manager → auto_deny). Stored in-memory in this F5
 // release; F5.1+ persists this alongside the approval row.
 type StageStore struct {
+	mu     sync.Mutex
 	stages map[string]Stage
 }
 
@@ -31,6 +33,8 @@ func NewStageStore() *StageStore {
 
 // Get returns the current stage for id, defaulting to StageReminder.
 func (s *StageStore) Get(id string) Stage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if st, ok := s.stages[id]; ok {
 		return st
 	}
@@ -39,12 +43,16 @@ func (s *StageStore) Get(id string) Stage {
 
 // Set records a stage transition.
 func (s *StageStore) Set(id string, st Stage) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.stages[id] = st
 }
 
 // ListPendingIDs returns the IDs of approvals that are non-terminal
 // (i.e. the worker should still consider them).
 func (s *StageStore) ListNonTerminal() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	out := []string{}
 	for id, st := range s.stages {
 		if st != StageAutoDeny {
@@ -58,9 +66,9 @@ func (s *StageStore) ListNonTerminal() []string {
 // ApprovalSource interface. Returns Pending approvals along with
 // their current stage (from the in-memory stage store) and base time.
 type SourceFromStore struct {
-	Store     PendingLister
-	Stages    *StageStore
-	BaseTime  func(approvalID string) time.Time
+	Store    PendingLister
+	Stages   *StageStore
+	BaseTime func(approvalID string) time.Time
 }
 
 // PendingLister is the minimal projection the worker needs from the
@@ -77,10 +85,19 @@ func (s *SourceFromStore) Pending(ctx context.Context) ([]ApprovalRef, error) {
 	}
 	out := make([]ApprovalRef, 0, len(ids))
 	for _, id := range ids {
+		var base time.Time
+		if s.BaseTime != nil {
+			base = s.BaseTime(id)
+		}
+		// Skip entries whose creation timestamp could not be resolved so a
+		// transient lookup error never treats epoch zero as an overdue 24h approval.
+		if base.IsZero() {
+			continue
+		}
 		out = append(out, ApprovalRef{
 			ID:    id,
 			Stage: s.Stages.Get(id),
-			Base:  s.BaseTime(id),
+			Base:  base,
 		})
 	}
 	return out, nil

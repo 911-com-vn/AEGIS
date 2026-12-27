@@ -172,16 +172,17 @@ if ($newMigrations.Count -gt 0) {
         foreach ($m in $newMigrations) {
             $fullPath = Join-Path $repoRoot $m
             $sha = (Get-FileHash $fullPath -Algorithm SHA256).Hash.ToLower()
-            $ver = ([System.IO.Path]::GetFileName($m)).Substring(0, 4)
+            $fname = [System.IO.Path]::GetFileName($m)
+            $ver = $fname.Substring(0, 4)
             Write-Host "Applying $m to aegis..." -ForegroundColor Cyan
             & $psql "$dsn" -v ON_ERROR_STOP=1 -f "$fullPath"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-            & $psql "$dsn" -v ON_ERROR_STOP=1 -c "INSERT INTO schema_migrations (version, checksum, applied_at) VALUES ('$ver', '$sha', NOW()) ON CONFLICT (version) DO NOTHING;"
+            & $psql "$dsn" -v ON_ERROR_STOP=1 -c "INSERT INTO schema_migrations (version, filename, checksum, applied_at) VALUES ('$ver', '$fname', '$sha', NOW()) ON CONFLICT (filename) DO NOTHING;"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             if ($testDsn -ne $dsn) {
                 Write-Host "Applying $m to aegis_test..." -ForegroundColor Cyan
                 & $psql "$testDsn" -f "$fullPath" 2>&1 | Out-Host
-                & $psql "$testDsn" -c "INSERT INTO schema_migrations (version, checksum, applied_at) VALUES ('$ver', '$sha', NOW()) ON CONFLICT (version) DO NOTHING;" 2>&1 | Out-Host
+                & $psql "$testDsn" -c "INSERT INTO schema_migrations (version, filename, checksum, applied_at) VALUES ('$ver', '$fname', '$sha', NOW()) ON CONFLICT (filename) DO NOTHING;" 2>&1 | Out-Host
             }
         }
         Write-Host '[DB] Migrations applied and recorded in schema_migrations.' -ForegroundColor Green

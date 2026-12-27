@@ -167,12 +167,38 @@ func (s *gateHookedApprovalStore) Update(ctx context.Context, a capability.Appro
 	if err := s.approvalStoreWithPending.Update(ctx, a); err != nil {
 		return err
 	}
+	s.fireGateHook(ctx, a)
+	return nil
+}
+
+func (s *gateHookedApprovalStore) UpdateWithHook(ctx context.Context, a capability.Approval, hook func(context.Context) error) error {
+	if uh, ok := s.approvalStoreWithPending.(interface {
+		UpdateWithHook(ctx context.Context, a capability.Approval, hook func(context.Context) error) error
+	}); ok {
+		if err := uh.UpdateWithHook(ctx, a, hook); err != nil {
+			return err
+		}
+		s.fireGateHook(ctx, a)
+		return nil
+	}
+	if err := s.approvalStoreWithPending.Update(ctx, a); err != nil {
+		return err
+	}
+	if hook != nil {
+		if err := hook(ctx); err != nil {
+			return err
+		}
+	}
+	s.fireGateHook(ctx, a)
+	return nil
+}
+
+func (s *gateHookedApprovalStore) fireGateHook(ctx context.Context, a capability.Approval) {
 	if s.hook != nil && a.Action == "factory.gate" {
 		if err := s.hook(ctx, a); err != nil {
 			log.Printf("gatewayd: F16 gate hook for approval %s failed (tick will reconcile): %v", a.ID, err)
 		}
 	}
-	return nil
 }
 
 // sharedSecret reads an env var or returns the dev-mode default. Used for
@@ -667,7 +693,7 @@ func main() {
 		automationStore = automation.NewInMemoryAutomationStore()
 		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - automation schedules are LOST on restart")
 	}
-	var followupDisp *router.FollowupDispatcher
+	var followupDisp atomic.Pointer[router.FollowupDispatcher]
 	var reviewTurnCounter atomic.Int64
 
 	// F16: work item runtime (blueprint driver + gates + evidence). Wired only
@@ -859,9 +885,9 @@ func main() {
 			}
 		})
 		runHooks.add(func(ev gateway.RunEvent) {
-			if ev.Terminal && strings.HasPrefix(ev.RunID, "run_") && followupDisp != nil {
+			if fd := followupDisp.Load(); ev.Terminal && strings.HasPrefix(ev.RunID, "run_") && fd != nil {
 				fctx, fcancel := context.WithTimeout(context.Background(), 15*time.Second)
-				if _, _, ferr := followupDisp.DrainCompletedRun(fctx, ev.RunID); ferr != nil {
+				if _, _, ferr := fd.DrainCompletedRun(fctx, ev.RunID); ferr != nil {
 					log.Printf("gatewayd: follow-up drain %s: %v", ev.RunID, ferr)
 				}
 				fcancel()
@@ -1247,7 +1273,7 @@ func main() {
 	source := &approval.SourceFromStore{
 		Store:    storeAdapter,
 		Stages:   stageStore,
-		BaseTime: func(string) time.Time { return time.Now() },
+		BaseTime: escalationBaseTime(storeAdapter),
 	}
 	sink := &approval.SinkFromCallback{
 		Set: func(_ context.Context, id string, st approval.Stage) error {
@@ -1259,41 +1285,7 @@ func main() {
 	// middleware writes to. It used to be a separate NoopLedger, which meant
 	// the auto-deny path recorded nothing even once the main ledger was real.
 	escLedger := auditLedger
-	transition := func(ctx context.Context, id string, from, to approval.Stage) {
-		// On StageAutoDeny: pull the approval, deny it, and publish a
-		// run.cancel on NATS. F4 design D4 + F7 interceptor.
-		if to != approval.StageAutoDeny {
-			return
-		}
-		ap, err := storeAdapter.Get(ctx, id)
-		if err != nil {
-			log.Printf("escalation-worker: auto-deny lookup %s: %v", id, err)
-			return
-		}
-		// P1-F5: pass a real ctx to ap.Deny (was nil; bypasses any
-		// context-aware validation in cap.Approval.Deny).
-		_ = ap.Deny("system:escalation", "24h auto-deny (F5 escalation chain)", ctx)
-		_ = storeAdapter.Update(ctx, ap)
-		if router.ApprovalCardHook != nil {
-			router.ApprovalCardHook(ctx, ap, "expired")
-		}
-		if ap.RunID != "" && ap.Action != "mcp.tool" { // one refused tool call does not end a run
-			_ = router.EmitRunCancel(ctx, ap.WorkspaceID, ap.RunID)
-		}
-		// F5 escalation transition MUST be audit-logged per the F0-F11
-		// review item C5. The event is appended to the same ledger that
-		// records HTTP requests; VerifyChain (cmd/aegis-cli audit
-		// verify) can confirm byte-by-byte integrity.
-		_, _ = escLedger.Append(ctx, audit.Event{
-			OccurredAt:  time.Now(),
-			WorkspaceID: ap.WorkspaceID,
-			PrincipalID: "system:escalation",
-			Action:      "approval.auto_deny",
-			Outcome:     "auto_deny",
-			ApprovalID:  ap.ID,
-		})
-		log.Printf("escalation-worker: %s auto-deny at stage %s (originating principal %s)", id, from, ap.PrincipalID)
-	}
+	transition := escalationTransition(storeAdapter, escLedger, permNotifier)
 	approval.LogIfNothingToDo(source)
 	worker := approval.WireWorker(source, sink, transition)
 	// P1-F5: pass the MAIN shutdown context (not context.Background)
@@ -1468,14 +1460,15 @@ func main() {
 			if q, qerr := queue.New(cfg.RedisAddr); qerr == nil {
 				fuEnq = q
 			}
-			followupDisp = &router.FollowupDispatcher{
+			fd := &router.FollowupDispatcher{
 				OpsDB:     opsDB,
 				Followups: followups,
 				Runs:      runStore,
 				Enqueuer:  fuEnq,
 				SteerPub:  pub,
 			}
-			router.FollowupSteerHook = followupDisp.SteerIfActive
+			followupDisp.Store(fd)
+			router.FollowupSteerHook = fd.SteerIfActive
 			go func() {
 				t := time.NewTicker(5 * time.Second)
 				defer t.Stop()
@@ -1485,7 +1478,7 @@ func main() {
 						return
 					case <-t.C:
 						dctx, dcancel := context.WithTimeout(mainCtx, 15*time.Second)
-						followupDisp.DrainPendingTick(dctx)
+						fd.DrainPendingTick(dctx)
 						dcancel()
 					}
 				}
@@ -1560,36 +1553,6 @@ func main() {
 				log.Printf("aegis-gateway: loaded non-secret state snapshot (%d revoked sessions, cutoff=%d)", len(snap.RevokedSessions), snap.CutoffUnix)
 			}
 			log.Printf("aegis-gateway: telemetry enabled=%v (respects DO_NOT_TRACK)", metrics.TelemetryEnabled(os.Getenv))
-			var quitCoord cluster.QuitCoordinator
-			defer func() {
-				if !quitCoord.Begin() {
-					return
-				}
-				router.DefaultDrainController.Start("gateway_shutdown", time.Now().UTC())
-				sessions, principals := router.SnapshotRevokedIDs()
-				snap := cluster.NonSecretStateSnapshot{
-					WrittenAt:         time.Now().UTC(),
-					RevokedSessions:   sessions,
-					RevokedPrincipals: principals,
-					CutoffUnix:        time.Now().Unix(),
-				}
-				_ = cluster.WriteStateSnapshot("data/state_snapshot.json", snap)
-				if opsDB != nil {
-					sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
-					_ = opsDB.SaveStateSnapshot(sctx, snap)
-					scancel()
-				}
-				waveSize, waves := router.DrainActiveTunnelsWave(router.DefaultIngressDrainPerSec)
-				if waves > 0 {
-					log.Printf("aegis-gateway: shutdown drain plan: waveSize=%d waves=%d (close=%d)", waveSize, waves, router.WSCloseServiceRestart)
-				}
-				if statusWebhookNotifier != nil {
-					wctx, wcancel := context.WithTimeout(context.Background(), 3*time.Second)
-					_ = statusWebhookNotifier.SendStatusWebhook(wctx, "cluster", "gatewayd", "draining", "gateway shutdown")
-					wcancel()
-				}
-				router.DefaultDrainController.MarkComplete()
-			}()
 			if orphaned, oerr := cluster.SweepOrphanedRuns(runStore, waitingRuns(runStore, time.Now()), 30*time.Minute, time.Now()); oerr != nil {
 				log.Printf("aegis-gateway: boot orphan sweep failed: %v", oerr)
 			} else if len(orphaned) > 0 {
@@ -1744,6 +1707,38 @@ func main() {
 		errCh <- app.Listen(cfg.HTTPAddr, listenCfg)
 	}()
 
+	var quitCoord cluster.QuitCoordinator
+	runShutdownDrain := func() {
+		if !quitCoord.Begin() {
+			return
+		}
+		router.DefaultDrainController.Start("gateway_shutdown", time.Now().UTC())
+		sessions, principals := router.SnapshotRevokedIDs()
+		snap := cluster.NonSecretStateSnapshot{
+			WrittenAt:         time.Now().UTC(),
+			RevokedSessions:   sessions,
+			RevokedPrincipals: principals,
+			CutoffUnix:        time.Now().Unix(),
+		}
+		_ = cluster.WriteStateSnapshot("data/state_snapshot.json", snap)
+		if opsDB != nil {
+			sctx, scancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = opsDB.SaveStateSnapshot(sctx, snap)
+			scancel()
+		}
+		waveSize, waves := router.DrainActiveTunnelsWave(router.DefaultIngressDrainPerSec)
+		if waves > 0 {
+			log.Printf("aegis-gateway: shutdown drain plan: waveSize=%d waves=%d (close=%d)", waveSize, waves, router.WSCloseServiceRestart)
+		}
+		if statusWebhookNotifier != nil {
+			wctx, wcancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = statusWebhookNotifier.SendStatusWebhook(wctx, "cluster", "gatewayd", "draining", "gateway shutdown")
+			wcancel()
+		}
+		router.DefaultDrainController.MarkComplete()
+	}
+	defer runShutdownDrain()
+
 	select {
 	case <-ctx.Done():
 		log.Print("aegis-gateway: shutdown signal received")
@@ -1752,6 +1747,10 @@ func main() {
 			log.Fatalf("aegis-gateway: listen error: %v", err)
 		}
 	}
+
+	// Drain active node tunnels and persist non-secret state snapshot BEFORE
+	// app.Shutdown() tears down the HTTP/WebSocket listener.
+	runShutdownDrain()
 
 	if err := app.Shutdown(); err != nil {
 		log.Printf("aegis-gateway: shutdown error: %v", err)
