@@ -2,10 +2,11 @@ package router
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,25 +16,16 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-type spyInterruptNats struct {
-	mu       sync.Mutex
-	subjects []string
-	payloads []string
-}
-
-func (s *spyInterruptNats) Publish(subject string, data []byte) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.subjects = append(s.subjects, subject)
-	s.payloads = append(s.payloads, string(data))
-	return nil
-}
-
 func TestRunAwaitAndInterruptRoutes(t *testing.T) {
-	oldNats := natsCancelClient
-	spy := &spyInterruptNats{}
-	natsCancelClient = spy
-	defer func() { natsCancelClient = oldNats }()
+	oldRequest := requestRunInterrupt
+	defer func() { requestRunInterrupt = oldRequest }()
+	var asked []string
+	var answer bool
+	var answerErr error
+	requestRunInterrupt = func(_ context.Context, ws, run string) (bool, error) {
+		asked = append(asked, ws+"/"+run)
+		return answer, answerErr
+	}
 
 	app := fiber.New()
 	idp := auth.NewMockProvider([]byte("wave1-secret-32-bytes-long-test!"), "iss", "aud")
@@ -53,6 +45,11 @@ func TestRunAwaitAndInterruptRoutes(t *testing.T) {
 		TaskID:      "tsk_2",
 		WorkspaceID: "ws_w1",
 		Status:      cluster.RunRunning,
+	})
+	runs.SetRecord(cluster.RunRecord{
+		RunID:       "run_queued_1",
+		WorkspaceID: "ws_w1",
+		Status:      cluster.RunQueued,
 	})
 	runs.SetRecord(cluster.RunRecord{
 		RunID:       "run_other_ws",
@@ -106,17 +103,38 @@ func TestRunAwaitAndInterruptRoutes(t *testing.T) {
 		t.Fatalf("interrupt other ws: status=%d, want 404", st)
 	}
 
-	// 4. Interrupt live run publishes NATS interrupt and leaves run RUNNING.
-	st, out = do(http.MethodPost, "/api/v1/runs/run_live_1/interrupt", nil)
-	if st != http.StatusOK || out["interrupted"] != true {
-		t.Fatalf("interrupt live: status=%d body=%+v", st, out)
+	// A huge timeout is capped, not overflowed into a negative one.
+	if got := awaitTimeout(math.MaxInt64); got != mcpAwaitMax {
+		t.Fatalf("awaitTimeout(max) = %v", got)
 	}
-	if gotStatus, _ := runs.Get("run_live_1"); gotStatus != cluster.RunRunning {
-		t.Fatalf("interrupt must not cancel run; status = %q", gotStatus)
+
+	// 4. An interrupt succeeds only if the node confirms it, and does not cancel.
+	for _, tc := range []struct {
+		run    string
+		answer bool
+		err    error
+		status int
+		body   string
+	}{
+		{"run_live_1", true, nil, http.StatusOK, ""},
+		{"run_live_1", false, nil, http.StatusConflict, "run_not_interruptible"},
+		{"run_live_1", false, errInterruptNoAnswer, http.StatusGatewayTimeout, "interrupt_not_confirmed"},
+		{"run_live_1", false, errInterruptUnwired, http.StatusServiceUnavailable, "interrupt_not_delivered"},
+		{"run_queued_1", true, nil, http.StatusConflict, "run_not_started"},
+	} {
+		answer, answerErr = tc.answer, tc.err
+		st, out = do(http.MethodPost, "/api/v1/runs/"+tc.run+"/interrupt", nil)
+		if st != tc.status || (tc.body != "" && out["error"] != tc.body) || (out["interrupted"] == true) != (st == http.StatusOK) {
+			t.Fatalf("interrupt %+v: status=%d body=%+v", tc, st, out)
+		}
 	}
-	spy.mu.Lock()
-	defer spy.mu.Unlock()
-	if len(spy.subjects) != 1 || spy.subjects[0] != "aegis.v1.ws_w1.run.interrupt" || spy.payloads[0] != "run_live_1" {
-		t.Fatalf("unexpected NATS publish: subjects=%v payloads=%v", spy.subjects, spy.payloads)
+	if st, out = do(http.MethodPost, "/api/v1/runs/run_done_1/interrupt", nil); out["already_terminal"] != true {
+		t.Fatalf("interrupt finished run: status=%d body=%+v", st, out)
+	}
+	if len(asked) != 4 || asked[0] != "ws_w1/run_live_1" {
+		t.Fatalf("nodes asked about %v", asked)
+	}
+	if got, _ := runs.Get("run_live_1"); got != cluster.RunRunning {
+		t.Fatalf("interrupt must not cancel run; status = %q", got)
 	}
 }

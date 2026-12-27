@@ -489,6 +489,28 @@ export async function stopContainer(name, opts) {
   return (await docker(['rm', '-f', name])).ok;
 }
 
+// Runs inside the container. The agent is a child of agent-run.mjs, which is
+// PID 1 or, in a warm sandbox, one process among others; `docker kill` reaches
+// only PID 1, which ignores SIGINT. No double quotes: this crosses WSL.
+export const INTERRUPT_AGENT_SCRIPT = [
+  `const fs = require('node:fs');`,
+  `const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };`,
+  `const procs = fs.readdirSync('/proc').filter((d) => /^[0-9]+$/.test(d)).map((d) => ({`,
+  `  pid: Number(d),`,
+  `  script: read('/proc/' + d + '/cmdline').split(String.fromCharCode(0))[1] || '',`,
+  `  ppid: Number(read('/proc/' + d + '/stat').split(') ').pop().split(' ')[1]),`,
+  `}));`,
+  `const runs = new Set(procs.filter((p) => p.script.endsWith('/agent-run.mjs')).map((p) => p.pid));`,
+  `let sent = 0;`,
+  `for (const p of procs) if (runs.has(p.ppid)) { try { process.kill(p.pid, 'SIGINT'); sent += 1; } catch {} }`,
+  `process.exit(sent ? 0 : 3);`,
+].join(' ');
+
+/** Send SIGINT to the agent in a container. True once it was sent. */
+export async function interruptContainer(name, { docker = runDocker } = {}) {
+  return (await docker(['exec', name, 'node', '-e', INTERRUPT_AGENT_SCRIPT])).ok;
+}
+
 export async function spawnContainer(dockerArgs) {
   const { spawn } = await import('node:child_process');
   const spec = resolveDockerCommand(dockerArgs);

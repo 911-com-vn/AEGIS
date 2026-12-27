@@ -142,3 +142,39 @@ echo after
   assert.deepEqual(seqs, seqs.map((_, i) => i + 1), 'every event once, in order');
   assert.equal(events.at(-1).type, 'completed');
 });
+
+test('an interrupt stops the agent, is confirmed, and is not reported as success', { timeout: 60_000 }, async (t) => {
+  const dir = tempDir(t);
+  let gateway, daemon;
+  t.after(async () => { daemon?.kill('SIGKILL'); await gateway?.close(); });
+  const address = await freeAddress();
+  gateway = await startNats(t, dir, address);
+  const bin = join(dir, 'bin');
+  mkdirSync(bin);
+  writeFileSync(join(bin, 'agy'), '#!/bin/sh\n[ "$1" = models ] && exit 0\necho working\nsleep 50\n', { mode: 0o755 });
+  mkdirSync(join(dir, 'workspace'));
+  let log = '';
+  daemon = spawn(process.execPath, [join(import.meta.dirname, '../../node-daemon/daemon.mjs'), '--node-id=node_1',
+    '--gateway-url=ws://127.0.0.1:1', `--workspace-mount=${join(dir, 'workspace')}:/app/workspaces`], {
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir, AEGIS_NATS_URL: address.url, AEGIS_AGENT_SESSIONS: join(dir, 'sessions') },
+  });
+  for (const out of [daemon.stdout, daemon.stderr]) out.on('data', (d) => { log += d; });
+  t.after(() => { if (!t.passed) console.log(log); });
+  await until('the daemon connects', () => log.includes('NATS connected'), 20_000);
+
+  const events = [];
+  gateway.subscribe('aegis.v1.ws_1.run.node_1.run_1.*', { callback: (_err, m) => { if (!m.subject.endsWith('.dispatch')) events.push(m.json()); } });
+  gateway.publish('aegis.v1.ws_1.run.node_1.run_1.dispatch', JSON.stringify({ workspace_id: 'ws_1', run_id: 'run_1', task_id: 'tsk_1', engine: 'agy', prompt: 'hi' }));
+  await until('the agent works', () => events.some((e) => JSON.stringify(e).includes('working')), 20_000);
+
+  // As internal/router/approve.go sends it.
+  const answers = [];
+  gateway.subscribe('_INBOX.test', { callback: (_err, m) => answers.push(m.string()) });
+  const interrupt = (id) => gateway.publish('aegis.v1.ws_1.run.interrupt', JSON.stringify({ interrupt: id, reply_to: '_INBOX.test' }));
+  interrupt('run_elsewhere');
+  interrupt('run_1');
+  await until('the end of the run', () => events.some((e) => ['completed', 'failed'].includes(e.type)), 20_000);
+  assert.deepEqual(answers, ['interrupted'], 'only the node holding the run answers');
+  assert.equal(events.at(-1).type, 'failed');
+  assert.equal(events.at(-1).error, 'interrupted');
+});

@@ -308,6 +308,11 @@ func AwaitRun(ctx context.Context, runs cluster.RunStore, hub *stream.Hub, p aut
 	}
 }
 
+// awaitTimeout caps ms before converting it, so a huge value cannot overflow.
+func awaitTimeout(ms int64) time.Duration {
+	return time.Duration(min(ms, mcpAwaitMax.Milliseconds())) * time.Millisecond
+}
+
 func (t RunTools) await(ctx context.Context, p auth.Principal, raw json.RawMessage) (any, error) {
 	var a struct {
 		RunID     string `json:"run_id"`

@@ -88,7 +88,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Gửi chỉ dẫn khi run đang chạy | 🟡 | Chỉ engine ACP có hỗ trợ steering |
 | Xếp hàng tin nhắn tiếp theo (follow-up) | ✅ | Xử lý mỗi 5 giây |
 | Hủy run, task hoặc work item | ✅ | Node dừng agent hoặc container; run còn trong hàng đợi không được gửi đi. Hủy một run cũng hủy mọi run mà agent của nó đã giao. Node mất kết nối NATS đúng lúc hủy sẽ đọc lại lệnh khi nối lại; gateway cũng gửi lại nếu run đã hủy vẫn báo hoạt động |
-| Chờ kết quả (`/await`), ngắt (`/interrupt`) | ⬜ | Trả 501 |
+| Chờ kết quả (`/await`), ngắt (`/interrupt`) | ✅ | Chờ tối đa 10 phút. Ngắt gửi SIGINT đến agent (ACP: `session/cancel`) và chỉ báo thành công khi node xác nhận; run kết thúc ở `FAILED` với lỗi `interrupted` |
 
 ### 4.2. Engine và cô lập
 

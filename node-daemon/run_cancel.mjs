@@ -40,7 +40,7 @@ export function createRunCancelRegistry(opts = {}) {
     begin(runId) {
       pruneEarly();
       const controller = new AbortController();
-      const entry = { runId, controller, stopper: null };
+      const entry = { runId, controller, stopper: null, interrupter: null, interrupted: false };
       active.set(runId, entry);
       if (early.delete(runId)) controller.abort();
       return {
@@ -51,6 +51,13 @@ export function createRunCancelRegistry(opts = {}) {
           entry.stopper = fn;
           if (controller.signal.aborted) stop(entry);
         },
+        /** An interrupt stopped the agent, so its exit is not a success. */
+        get interrupted() { return entry.interrupted; },
+        /**
+         * Set how to interrupt what is running now; null when nothing can be.
+         * fn returns whether the agent was reached.
+         */
+        onInterrupt(fn) { entry.interrupter = fn; },
         /** The run reached a terminal event. */
         end() {
           if (active.get(runId) === entry) active.delete(runId);
@@ -70,6 +77,26 @@ export function createRunCancelRegistry(opts = {}) {
       entry.controller.abort();
       stop(entry);
       return 'stopping';
+    },
+    /**
+     * Ask the agent of a run to stop, as Ctrl-C does.
+     * 'unknown' means that this node does not hold the run.
+     * @returns {Promise<'interrupted'|'not_interruptible'|'unknown'>}
+     */
+    async interrupt(runId) {
+      const entry = active.get(runId);
+      if (!entry) return 'unknown';
+      if (!entry.interrupter || entry.controller.signal.aborted) return 'not_interruptible';
+      const before = entry.interrupted;
+      // Set first: the agent may exit before the interrupter returns.
+      entry.interrupted = true;
+      try {
+        if (await entry.interrupter()) return 'interrupted';
+      } catch (err) {
+        log(`aegis-node: interrupting run ${runId} failed: ${err?.message ?? err}`);
+      }
+      entry.interrupted = before;
+      return 'not_interruptible';
     },
   };
 }

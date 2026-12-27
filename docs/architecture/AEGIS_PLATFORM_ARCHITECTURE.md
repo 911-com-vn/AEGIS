@@ -465,10 +465,10 @@ Mọi endpoint dưới `/api/v1`. Auth: OIDC/JWT (human), capability token (agen
 | Method | Path | Mục đích | Human | Agent | Trạng thái (`bb27177`) |
 |---|---|---|:---:|:---:|---|
 | `POST` | `/runs` | Dispatch → `run_id` | ✅ | ✅ | ✅ Đã nối (xem lưu ý `principal_id` ở §20.2) |
-| `POST` | `/runs/{id}/await` | **Chặn** đến khi xong → `RunResult` | ✅ | ✅ | ⬜ Trả `501` |
+| `POST` | `/runs/{id}/await` | **Chặn** đến khi xong → `RunResult` | ✅ | ✅ | ✅ |
 | `GET` | `/runs/{id}` | Trạng thái + metadata | ✅ | ✅ | ✅ Giới hạn theo workspace |
 | `GET` | `/runs/{id}/events` | SSE, hỗ trợ `Last-Event-ID` | ✅ | ✅ | ✅ Đã nối |
-| `POST` | `/runs/{id}/interrupt` | SIGINT | ✅ | ✅ subtree mình | ⬜ Trả `501` |
+| `POST` | `/runs/{id}/interrupt` | SIGINT | ✅ | ✅ subtree mình | ✅ |
 | `POST` | `/runs/{id}/cancel` | Huỷ run đang chạy / trong hàng đợi | ✅ | ✅ | ✅ Đã nối (`RunCancelledHook` đồng bộ `stage_runs`/`work_items`) |
 | `GET` | `/tasks/{id}` | Cây run + ngân sách đã tiêu | ✅ | ✅ | ✅ Đã nối |
 | `POST` | `/tasks/{id}/cancel` | Huỷ **toàn bộ cây** | ✅ | ✅ task mình tạo | ✅ Đã nối |

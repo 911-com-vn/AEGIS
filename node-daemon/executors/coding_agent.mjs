@@ -110,6 +110,12 @@ export function runCodingAgent(engine, prompt, onEvent, opts = {}) {
     onEvent({ kind: 'eof', code: exitCode, ...(exitCode !== 0 && stderrTail ? { stderrTail } : {}) });
   });
   child.on('error', (e) => onEvent({ kind: 'error', error: e.message }));
+  // To the whole group, as a terminal's Ctrl-C does: the CLI may be a wrapper.
+  child.interrupt = () => {
+    if (child.exitCode !== null || child.signalCode !== null) return false;
+    if (process.platform === 'win32') return child.kill('SIGINT');
+    try { return process.kill(-child.pid, 'SIGINT'); } catch { return false; }
+  };
   child.stop = () => stopCodingAgentProcess(child, { graceMs: opts.stopGraceMs ?? 2_000 });
   return child;
 }
