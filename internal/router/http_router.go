@@ -279,7 +279,10 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 				if !canAccessWorkspace(c, rec.WorkspaceID) {
 					return c.JSON(resp) // same answer as an unknown run
 				}
-				resp["status"] = rec.Status
+				resp["status"] = runStatusToSPA(rec.Status)
+				if rec.ParentRunID != "" {
+					resp["parent_run_id"] = rec.ParentRunID
+				}
 				if rec.WorkspaceID != "" {
 					resp["workspace_id"] = rec.WorkspaceID
 				}
@@ -315,7 +318,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 					resp["created_at"] = ts.UTC().Format(time.RFC3339Nano)
 				}
 			} else if s, ok := store.Get(runID); ok {
-				resp["status"] = s
+				resp["status"] = runStatusToSPA(s)
 			}
 		}
 		return c.JSON(resp)

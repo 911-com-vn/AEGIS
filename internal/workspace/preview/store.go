@@ -128,11 +128,27 @@ func (s *PostgresStore) RegisterUpstream(_ context.Context, u Upstream) error {
 func (s *PostgresStore) GetUpstream(_ context.Context, ws, id string) (Upstream, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	u, ok := s.upstreams[wsKey(ws, id)]
-	if !ok {
+	if ws != "" {
+		u, ok := s.upstreams[wsKey(ws, id)]
+		if !ok {
+			return Upstream{}, ErrUpstreamNotRegistered
+		}
+		return u, nil
+	}
+	// When called with empty ws (e.g. tunnel-ID-only lookup from preview proxy),
+	// resolve uniquely by upstream ID across registered upstreams.
+	var found Upstream
+	matches := 0
+	for _, u := range s.upstreams {
+		if u.ID == id {
+			found = u
+			matches++
+		}
+	}
+	if matches != 1 {
 		return Upstream{}, ErrUpstreamNotRegistered
 	}
-	return u, nil
+	return found, nil
 }
 
 func (s *PostgresStore) RegisterTarget(ctx context.Context, t Target) error {
