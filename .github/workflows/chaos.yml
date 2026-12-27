@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   alerts-lint:
-    runs-on: [self-hosted, linux, aegis-local]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -60,7 +60,7 @@ jobs:
           ! grep -rEn 'cuongtranhung|github.com/cuongtranhung|aegis-company' tests/chaos/ || (echo "T9 fail"; exit 1)
 
   chaos-suite:
-    runs-on: [self-hosted, linux, aegis-local]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
