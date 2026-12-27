@@ -2,6 +2,7 @@ name: chaos
 
 on:
   push:
+    branches: [main]
     paths:
       - 'tests/chaos/**'
       - 'internal/cluster/**'
@@ -9,6 +10,7 @@ on:
       - 'internal/capability/**'
       - 'deploy/prometheus/**'
   pull_request:
+    branches: [main]
     paths:
       - 'tests/chaos/**'
       - 'internal/cluster/**'

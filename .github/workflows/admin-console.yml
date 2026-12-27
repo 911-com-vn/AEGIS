@@ -2,8 +2,10 @@ name: admin-console
 
 on:
   push:
+    branches: [main]
     paths: ['admin-console/**', 'internal/console/**', 'internal/authz/**', '.github/workflows/admin-console.yml']
   pull_request:
+    branches: [main]
     paths: ['admin-console/**', 'internal/console/**', 'internal/authz/**', '.github/workflows/admin-console.yml']
 
 concurrency:
