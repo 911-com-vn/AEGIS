@@ -12,4 +12,4 @@ END $$;
 REVOKE ALL ON TABLE audit_ledger FROM PUBLIC;
 REVOKE UPDATE, DELETE, TRUNCATE ON TABLE audit_ledger FROM aegis_audit_writer;
 GRANT SELECT, INSERT ON TABLE audit_ledger TO aegis_audit_writer;
-GRANT USAGE, SELECT ON SEQUENCE audit_ledger_seq_seq TO aegis_audit_writer;
+GRANT USAGE, SELECT ON SEQUENCE audit_ledger_ledger_seq_seq TO aegis_audit_writer;

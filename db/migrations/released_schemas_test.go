@@ -22,9 +22,22 @@ func TestReleasedMigrationsPresent(t *testing.T) {
 		"0025_ui_system_next_100.sql",
 		"0026_ops_runtime_201_300.sql",
 		"0027_arch_ui_301_500.sql",
+		"0028_factory_orchestration.sql",
+		"0029_approval_binding_fields.sql",
+		"0030_evidence_method_data.sql",
+		"0031_principals_registry.sql",
+		"0032_workspaces_registry.sql",
+		"0033_work_item_nodes.sql",
 		"0034_audit_ledger_no_truncate.sql",
 		"0035_run_started_by.sql",
 		"0036_approval_consumed_at.sql",
+		"0037_principal_roles_tags.sql",
+		"0039_run_parent.sql",
+		"0040_node_cert_revocations.sql",
+		"0041_run_state_ops_columns.sql",
+		"0042_automation_db_change_kind.sql",
+		"0043_factory_ops_controls.sql",
+		"0044_stage_runs_branch.sql",
 	}
 	for _, name := range required {
 		st, err := os.Stat(filepath.Join(".", name))

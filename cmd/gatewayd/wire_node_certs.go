@@ -216,8 +216,16 @@ func (m *nodeCertRevocationManager) IsRevoked(cert *x509.Certificate) bool {
 	m.mu.Unlock()
 	if stale {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = m.refreshCache(ctx)
+		err := m.refreshCache(ctx)
 		cancel()
+		if err != nil {
+			// Back off for nodeCertCacheTTL on transient PG errors so incoming
+			// WS frames do not each block synchronously for 2s.
+			m.mu.Lock()
+			m.lastLoaded = time.Now()
+			m.mu.Unlock()
+			log.Printf("gatewayd: node cert revocation cache refresh failed (backing off %s): %v", nodeCertCacheTTL, err)
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -228,7 +236,11 @@ func (m *nodeCertRevocationManager) IsRevoked(cert *x509.Certificate) bool {
 }
 
 func (m *nodeCertRevocationManager) registerRoutes(app *fiber.App, idp auth.IdentityProvider) {
-	g := app.Group("/api/v1/nodes/revocations", auth.RequireBearerHandler(idp), authz.RequireAdminFlag)
+	m.registerRoutesOnRouter(app.Group("/api/v1", auth.RequireBearerHandler(idp)))
+}
+
+func (m *nodeCertRevocationManager) registerRoutesOnRouter(api fiber.Router) {
+	g := api.Group("/nodes/revocations", authz.RequireAdminFlag)
 
 	g.Get("/", func(c fiber.Ctx) error {
 		items, err := m.store.List(c.Context())

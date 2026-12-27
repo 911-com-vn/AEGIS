@@ -233,8 +233,18 @@ type ChainRow struct {
 // first broken row, if any. Pure function — no I/O. Returns the
 // index of the first failing row (0-based) and the expected vs
 // computed hashes, or -1 if the chain is intact.
+//
+// When rows starts at a mid-chain sequence (rows[0].Seq > 1, e.g. via
+// `aegis-cli audit verify --from-seq N`), prev is seeded from rows[0].PrevHash
+// so continuity and hash integrity are verified across the requested slice.
 func VerifyChain(rows []ChainRow) (brokenAt int, prevHashExpected, prevHashGot []byte) {
+	if len(rows) == 0 {
+		return -1, nil, nil
+	}
 	prev := GenesisHash
+	if rows[0].Seq > 1 && len(rows[0].PrevHash) == 32 {
+		prev = rows[0].PrevHash
+	}
 	for i, r := range rows {
 		if !bytes.Equal(r.PrevHash, prev) {
 			return i, prev, r.PrevHash

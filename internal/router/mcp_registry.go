@@ -182,7 +182,15 @@ func RegisterMCPRegistryRoutes(app *fiber.App, idp auth.IdentityProvider, reg *M
 	if reg == nil {
 		return
 	}
-	g := app.Group("/api/v1/mcp/servers", auth.RequireBearerHandler(idp))
+	RegisterMCPRegistryRoutesOnAPI(app.Group("/api/v1", auth.RequireBearerHandler(idp)), reg)
+}
+
+// RegisterMCPRegistryRoutesOnAPI mounts /mcp/servers on an audit-wrapped /api/v1 router.
+func RegisterMCPRegistryRoutesOnAPI(api fiber.Router, reg *MCPServerRegistry) {
+	if api == nil || reg == nil {
+		return
+	}
+	g := api.Group("/mcp/servers")
 
 	g.Get("/", func(c fiber.Ctx) error {
 		canManage := callerCanManageMCP(c)

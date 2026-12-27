@@ -17,8 +17,7 @@ func wireWorkspaces(ctx context.Context, dsn string) func() {
 	}
 	st, err := workspace.NewPostgresStore(ctx, dsn)
 	if err != nil {
-		log.Printf("gatewayd: WARNING workspaces pg store unavailable (%v) - falling back to memory", err)
-		return func() {}
+		log.Fatalf("gatewayd: AEGIS_PG_DSN is set but workspaces pg store failed to open: %v", err)
 	}
 	router.SetAdminWorkspaceStore(st)
 	log.Printf("gatewayd: workspaces (0032) wired -> postgres")

@@ -62,7 +62,16 @@ func appendNodeAudit(ctx context.Context, ledger audit.Ledger, c fiber.Ctx, acti
 // registerNodeAdminRoutes mounts the live /api/v1/nodes admin endpoints backed
 // by cluster.Registry (list, active/standby toggle, mark offline).
 func registerNodeAdminRoutes(app *fiber.App, idp auth.IdentityProvider, reg *cluster.Registry, ledger audit.Ledger) {
-	g := app.Group("/api/v1/nodes", auth.RequireBearerHandler(idp), authz.RequireAdminFlag)
+	g := app.Group("/api/v1", auth.RequireBearerHandler(idp))
+	registerNodeAdminRoutesOnRouter(g, reg, ledger, nil)
+}
+
+// registerNodeAdminRoutesOnRouter mounts /nodes on an already-authenticated,
+// audit-wrapped /api/v1 router (app.API) so every call passes through
+// audit.RecordMiddlewareFor (R1/R3), and optionally publishes immediate NATS
+// standby signals when an operator toggles node active state.
+func registerNodeAdminRoutesOnRouter(api fiber.Router, reg *cluster.Registry, ledger audit.Ledger, onStandby func(nodeID string, active bool)) {
+	g := api.Group("/nodes", authz.RequireAdminFlag)
 
 	g.Get("/", func(c fiber.Ctx) error {
 		online := reg.Online()
@@ -86,6 +95,9 @@ func registerNodeAdminRoutes(app *fiber.App, idp auth.IdentityProvider, reg *clu
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "active boolean required"})
 		}
 		reg.SetActive(nodeID, *body.Active)
+		if onStandby != nil {
+			onStandby(nodeID, *body.Active)
+		}
 		action := "node.set_standby"
 		if *body.Active {
 			action = "node.set_active"

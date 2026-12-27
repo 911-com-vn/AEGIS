@@ -14,7 +14,7 @@
 | 7 spec thiết kế F15–F21 | ✅ Xong (F17/F19/F20 có **Spec Delta 2026-12-23.2**; thêm **F21**) |
 | **Implementation** | ✅ **F15–F21 gồm toàn bộ Spec Delta Queue (`0022`) và F21 (`0023`)** |
 | Plan implement (writing-plans) | F15–F21 đã implement theo `Spec-Rev 2026-12-23.2`; không sửa migration đã ship (R7) |
-| Test/acceptance | `go test ./...` toàn xanh với Postgres thật (`aegis_test`, 20 migration `0005`–`0023` checksum khớp), R1–R36 2/2, QA gate 181 PASS/0 FAIL/0 WARN, admin-console `build:embed` + vitest 19/19 + `tsc --noEmit` xanh |
+| Test/acceptance | `go test ./...` toàn xanh với Postgres thật (`aegis_test`, 40 migration `0005`–`0044` checksum khớp), R1–R36 2/2, QA gate 181 PASS/0 FAIL/0 WARN, admin-console `build:embed` + vitest + `tsc --noEmit` + `check:ui` xanh |
 
 **Giai đoạn hiện tại: F15–F21 + Delta Queue xong → kiểm chứng hạ tầng thật (Redis/NATS/Docker/CI Linux) và rà soát bảo mật.**
 
@@ -64,13 +64,12 @@
 | **F20-Δ4** | F20 | `2026-12-26` | ✅ | — | Đóng đề xuất không báo lại; `decision_blocked`; ngân sách task trừ chi phí giữa run | F20 `F20-Δ4` |
 | **F5-Δ1** | F5 | `2026-12-26` | ✅ | — | Webhook quyết định phê duyệt cho hệ thống ngoài; thông báo khi factory mở cổng | [thiết kế](./2026-12-26-aegis-approval-webhook-design.md) |
 | **F16-Δ8** | F16 | `2026-12-26` | ✅ | `0030` | Rẽ nhánh theo `outputs` (`x-aegis.if`); `maxEntries` cho từng bước | [spec F16](./2026-12-21-aegis-f16-work-item-blueprint-design.md) |
-| **F16-Δ9** | F16 | `2026-12-26` | ✅ | — | Ba mẫu factory; chạy thử không gửi run (console chưa làm) | [spec F16](./2026-12-21-aegis-f16-work-item-blueprint-design.md) |
+| **F16-Δ9** | F16 | `2026-12-26` | ✅ | — | Năm mẫu factory (`spec-implement-review`, `bug-fix`, `issue-triage`, `night-shift-queue`, `weekly-gardening`); chạy thử không gửi run (đã nối Admin Console) | [spec F16](./2026-12-21-aegis-f16-work-item-blueprint-design.md) |
 | **F16-Δ10** | F16 | `2026-12-26` | ✅ | `0033` | Các bước của một work item chạy trên cùng một node | [thiết kế](./2026-12-26-aegis-parallel-stages-design.md) |
 | **Ops-Δ1** | F12/F19/F20/F21 | `2026-12-26` | ✅ | `0037, 0039–0042` | PR `#29`–`#42`: `roles/tags`, `interventions` API, transactional `ws_change_outbox`, `preview_ticket` HMAC + `ArtifactPreviewModal`, `run_parent` (0039), `node_cert_revocations` (0040), `run_state` ops columns (0041), `db_change` kind (0042), cascade cancel, REST `await`/`interrupt` | `main` (`#29`–`#42`) |
 | **OF-W1** (`F16-Δ11..13`, `F17-Δ30`) | F16/F17/F18 | `2026-12-27.1` | ✅ | — | **Overnight Factory Đợt 1**: Trusted harness `verifyCommands` + `maxAddedLines` (`insertions`) + `forbiddenPaths`, `contextMode: blind_review`, nâng cấp templates (`night-shift-queue`, `weekly-gardening`, 3 Codex rules) | [spec tổng](./2026-12-27-aegis-overnight-factory-deltas-design.md) |
 | **OF-W2** (`F15-Δ1`, `F16-Δ14`, `F17-Δ31`, `F19-Δ5`, `F20-Δ5`) | F15/F16/F17/F19/F20 | `2026-12-27.1` | ✅ | `0043` | **Overnight Factory Đợt 2**: Strict 4-field ticket contract + budget prompt injection; `factories.paused` kill switch + `shiftWindow` + Morning Digest từ Postgres ledger + Admin Console UI | [spec tổng](./2026-12-27-aegis-overnight-factory-deltas-design.md) |
 | **OF-W3** (`F16-Δ15`, `F17-Δ32`) | F16/F17 | `2026-12-27.1` | ✅ | `0044` | **Overnight Factory Đợt 3**: `x-aegis.bestOf` (Best-of-3) với mechanical winner selector (`verify` → `diff_added` → `runtime_ms`), `branch_slot` + `promoteBranchSlot`, pre-warmed repo mirror cache + `validateEgressAllowlist` | [spec tổng](./2026-12-27-aegis-overnight-factory-deltas-design.md) |
-| **OF-W3** (`F16-Δ15`, `F17-Δ32`) | F16/F17 | `2026-12-27.1` | ⬜ | `0044+` *(planned)* | **Overnight Factory Đợt 3**: `x-aegis.bestOf` (Best-of-3) với mechanical winner selector (`verify` → `diff_added` → `runtime_ms`); pre-warmed repo cache + Warm Pool activation + egress allow-list Linux CI | [spec tổng](./2026-12-27-aegis-overnight-factory-deltas-design.md) |
 
 ## 2. Milestones
 
