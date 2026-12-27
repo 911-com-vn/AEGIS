@@ -47,7 +47,12 @@ export function ArtifactPreviewModal({
       setExpiresAt(res.expires_at);
     } catch (e) {
       setUrl(null);
-      setError(e instanceof Error ? e.message : String(e));
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes('artifact_not_found') || msg.includes('404')) {
+        setError('This artifact does not have a live sandbox preview target configured; use Preview / Download instead.');
+      } else {
+        setError(msg);
+      }
     } finally {
       setLoading(false);
     }
@@ -91,14 +96,23 @@ export function ArtifactPreviewModal({
               Refresh ticket
             </Button>
             {url ? (
-              <a
-                href={url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-8 items-center rounded-md border border-border px-3 text-xs hover:bg-muted"
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={loading}
+                onClick={async () => {
+                  try {
+                    // Mint a dedicated single-use ticket so opening a new tab
+                    // does not collide with the JTI already redeemed by the iframe.
+                    const fresh = await issuePreviewTicket(artifactId);
+                    window.open(fresh.preview_url, '_blank', 'noopener,noreferrer');
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : String(e));
+                  }
+                }}
               >
                 Open in new tab
-              </a>
+              </Button>
             ) : null}
             <Button size="sm" variant="ghost" onClick={onClose}>
               Close

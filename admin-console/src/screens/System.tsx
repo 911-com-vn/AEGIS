@@ -595,18 +595,21 @@ export default function System() {
                     </tr>
                   </thead>
                   <tbody>
-                    {(authJournalQuery.data?.items ?? []).map((row, idx) => (
-                      <tr key={row.id ?? idx} className="border-t">
-                        <td className="px-2 py-1 whitespace-nowrap text-muted-foreground">
-                          {row.occurred_at || row.ts
-                            ? new Date(row.occurred_at ?? row.ts!).toLocaleString()
-                            : '—'}
-                        </td>
-                        <td className="px-2 py-1 font-mono">{row.event ?? row.kind ?? row.outcome ?? '—'}</td>
-                        <td className="px-2 py-1 font-mono">{row.principal_id ?? row.actor ?? '—'}</td>
-                        <td className="px-2 py-1 text-muted-foreground">{row.reason ?? row.detail ?? '—'}</td>
-                      </tr>
-                    ))}
+                    {(authJournalQuery.data?.items ?? []).map((row, idx) => {
+                      const ts = row.at || row.occurred_at || row.ts;
+                      return (
+                        <tr key={row.id ?? idx} className="border-t">
+                          <td className="px-2 py-1 whitespace-nowrap text-muted-foreground">
+                            {ts ? new Date(ts).toLocaleString() : '—'}
+                          </td>
+                          <td className="px-2 py-1 font-mono">
+                            {row.event_type ?? row.event ?? row.kind ?? row.outcome ?? '—'}
+                          </td>
+                          <td className="px-2 py-1 font-mono">{row.principal_id ?? row.actor ?? '—'}</td>
+                          <td className="px-2 py-1 text-muted-foreground">{row.reason ?? row.detail ?? '—'}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -640,24 +643,31 @@ export default function System() {
                     </tr>
                   </thead>
                   <tbody>
-                    {(webhookHistoryQuery.data?.items ?? []).map((row, idx) => (
-                      <tr key={row.id ?? idx} className="border-t">
-                        <td className="px-2 py-1 whitespace-nowrap text-muted-foreground">
-                          {row.called_at || row.created_at
-                            ? new Date(row.called_at ?? row.created_at!).toLocaleString()
-                            : '—'}
-                        </td>
-                        <td className="px-2 py-1 font-mono">{row.rule_id ?? '—'}</td>
-                        <td className="px-2 py-1">
-                          <Badge variant={row.ok === false || (row.status_code ?? 200) >= 400 ? 'destructive' : 'success'}>
-                            {row.status_code ?? (row.ok ? 'ok' : 'err')}
-                          </Badge>
-                        </td>
-                        <td className="px-2 py-1 truncate max-w-xs text-muted-foreground">
-                          {row.error || row.url || row.target || '—'}
-                        </td>
-                      </tr>
-                    ))}
+                    {(webhookHistoryQuery.data?.items ?? []).map((row, idx) => {
+                      const ts = row.received_at || row.called_at || row.created_at;
+                      const outcome = row.outcome;
+                      const isOk = outcome
+                        ? outcome === 'accepted' || outcome === 'ok' || outcome === 'deduped'
+                        : row.ok !== false && (row.status_code ?? 200) < 400;
+                      const statusLabel = outcome ?? row.status_code ?? (row.ok ? 'ok' : 'err');
+                      const targetText = row.skip_reason || row.error || row.source || row.url || row.target || '—';
+                      return (
+                        <tr key={row.call_id ?? row.id ?? idx} className="border-t">
+                          <td className="px-2 py-1 whitespace-nowrap text-muted-foreground">
+                            {ts ? new Date(ts).toLocaleString() : '—'}
+                          </td>
+                          <td className="px-2 py-1 font-mono">{row.rule_id ?? '—'}</td>
+                          <td className="px-2 py-1">
+                            <Badge variant={isOk ? 'success' : 'destructive'}>
+                              {statusLabel}
+                            </Badge>
+                          </td>
+                          <td className="px-2 py-1 truncate max-w-xs text-muted-foreground">
+                            {targetText}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

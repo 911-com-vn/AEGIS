@@ -35,7 +35,7 @@ export function WorkspaceDetailDrawer({
   const [description, setDescription] = useState('');
   const [sharedLimit, setSharedLimit] = useState('');
   const [defaultLimit, setDefaultLimit] = useState('');
-  const [period, setPeriod] = useState('monthly');
+  const [period, setPeriod] = useState<'month' | 'week'>('month');
   const [confirmArchive, setConfirmArchive] = useState(false);
 
   const wsId = workspace?.id ?? '';
@@ -59,7 +59,8 @@ export function WorkspaceDetailDrawer({
     if (!spendQuery.data) return;
     setSharedLimit(spendQuery.data.shared_limit_usd != null ? String(spendQuery.data.shared_limit_usd) : '');
     setDefaultLimit(spendQuery.data.default_limit_usd != null ? String(spendQuery.data.default_limit_usd) : '');
-    setPeriod(spendQuery.data.period || 'monthly');
+    const rawPeriod = spendQuery.data.period;
+    setPeriod(rawPeriod === 'week' || rawPeriod === 'weekly' ? 'week' : 'month');
   }, [spendQuery.data]);
 
   const leasesQuery = useQuery({
@@ -100,8 +101,8 @@ export function WorkspaceDetailDrawer({
   const saveSpend = useMutation({
     mutationFn: () =>
       updateWorkspaceSpendLimits(wsId, {
-        shared_limit_usd: sharedLimit.trim() === '' ? null : Number(sharedLimit),
-        default_limit_usd: defaultLimit.trim() === '' ? null : Number(defaultLimit),
+        shared_limit_usd: sharedLimit.trim() === '' ? 0 : Number(sharedLimit),
+        default_limit_usd: defaultLimit.trim() === '' ? 0 : Number(defaultLimit),
         period,
       }),
     onSuccess: () => {
@@ -243,12 +244,11 @@ export function WorkspaceDetailDrawer({
                 <select
                   aria-label="Spend limit period"
                   value={period}
-                  onChange={(e) => setPeriod(e.target.value)}
+                  onChange={(e) => setPeriod(e.target.value === 'week' ? 'week' : 'month')}
                   className="h-8 w-full rounded-md border border-border bg-background px-2 text-xs"
                 >
-                  <option value="daily">daily</option>
-                  <option value="weekly">weekly</option>
-                  <option value="monthly">monthly</option>
+                  <option value="month">month</option>
+                  <option value="week">week</option>
                 </select>
               </label>
             </div>
