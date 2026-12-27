@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/hex"
@@ -50,6 +51,16 @@ func SetCapabilityJWTIssuer(issuer *capability.JWTIssuer) {
 	tokenIssuerOnce.Do(func() {})
 	tokenIssuerInst = issuer
 	tokenIssuerErr = nil
+}
+
+// VerifyCapabilityToken verifies a signed capability JWT (such as
+// X-Aegis-Capability on F20 artifact uploads) against the active issuer.
+func VerifyCapabilityToken(ctx context.Context, raw string) (capability.Claims, error) {
+	issuer, err := getTokenIssuer()
+	if err != nil || issuer == nil {
+		return capability.Claims{}, fmt.Errorf("capability issuer unavailable: %w", err)
+	}
+	return issuer.Verify(ctx, raw)
 }
 
 func newTokenID() string {

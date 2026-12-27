@@ -13,6 +13,7 @@ import (
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/factory/artifact"
 	"github.com/aegis/aegis/internal/factory/definition"
+	"github.com/aegis/aegis/internal/factory/eval"
 	"github.com/aegis/aegis/internal/factory/metrics"
 	"github.com/aegis/aegis/internal/factory/selfimprove"
 	"github.com/aegis/aegis/internal/factory/worker"
@@ -24,16 +25,24 @@ import (
 
 // wireSelfImprove builds F20 self-improvement, metrics and artifacts.
 func wireSelfImprove(pool *pgxpool.Pool, defStore *definition.PostgresStore, wiStore *workitem.PostgresStore,
-	workerSvc *worker.Service, ledger audit.Ledger, taskBudget budget.TaskBudget, wiEnq queue.Enqueuer) *router.F20Deps {
+	workerSvc *worker.Service, evalSvc *eval.Service, ledger audit.Ledger, taskBudget budget.TaskBudget, wiEnq queue.Enqueuer) *router.F20Deps {
 	// ---- F20: Self-improvement + Metrics + Artifacts ----
 	siStore := selfimprove.NewPostgresStore(pool)
+	members := &f20MemberProvider{pool: pool}
+	var benchRunner selfimprove.BenchmarkRunner
+	if evalSvc != nil {
+		benchRunner = &f20EvalBenchmarkAdapter{evalSvc: evalSvc, defs: defStore}
+	}
 	siEngine := &selfimprove.Engine{
-		Store:    siStore,
-		Resolve:  f20ConfigResolver(defStore),
-		Enqueuer: wiEnq,
-		Budget:   taskBudget,
-		Ledger:   ledger,
-		Prepare:  workerSvc,
+		Store:     siStore,
+		Resolve:   f20ConfigResolver(defStore),
+		Enqueuer:  wiEnq,
+		Budget:    taskBudget,
+		Ledger:    ledger,
+		Prepare:   workerSvc,
+		Members:   members,
+		Benchmark: benchRunner,
+		PRAdapter: newF20GitPRAdapterFromEnv(),
 	}
 	metricsSvc := metrics.NewService(metrics.NewPostgresSource(pool), metrics.NewPostgresSnapshotStore(pool))
 	// AEGIS_ARTIFACT_DIR or ./data/artifacts.
@@ -47,14 +56,18 @@ func wireSelfImprove(pool *pgxpool.Pool, defStore *definition.PostgresStore, wiS
 		log.Printf("gatewayd: F20 artifact blobs -> S3 (%s)", os.Getenv("AEGIS_ARTIFACT_S3_BUCKET"))
 	}
 	artifactSvc := &artifact.Service{
-		Store:  artifact.NewPostgresArtifactStore(pool),
-		Blobs:  blobs,
-		Ledger: ledger,
+		Store:           artifact.NewPostgresArtifactStore(pool),
+		Blobs:           blobs,
+		Ledger:          ledger,
+		PRs:             &pgPRUpserter{pool: pool},
+		PRRepoAllowlist: f20PRRepoAllowlistFromEnv(),
 	}
 	f20Deps := &router.F20Deps{
 		Factories: defStore, WorkItems: wiStore,
 		Metrics: metricsSvc, SelfImprove: siEngine, SelfImproveStore: siStore,
-		Artifacts: artifactSvc,
+		Reviewers:          members,
+		Artifacts:          artifactSvc,
+		CapabilityVerifier: newF20CapabilityVerifier(),
 	}
 	return f20Deps
 }
