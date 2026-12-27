@@ -29,6 +29,8 @@ import { runCodingAgent } from './executors/coding_agent.mjs';
 import { runDeepSeek } from './executors/deepseek.mjs';
 import { runMockEngine } from './executors/mock_engine.mjs';
 import { runACPAgent, checkACPAgentCached, createNatsPermissionRequester, resolveACPPreset, buildOpenCodeConfigEnv } from './executors/acp.mjs';
+import { createStagingLeaseManager } from './staging_lease.mjs';
+import { preparePromptEnvelope } from './envelope_spillover.mjs';
 import { createSubagentTracker, shouldDeferDoneForSubagent } from './executors/subagent_tracker.mjs';
 import { scrubAgyEnvironment } from './agy_env_sanitizer.mjs';
 import { createRunTemp, defaultTempRoot, sweepProviderTemp } from './provider_temp.mjs';
@@ -236,6 +238,9 @@ let tunnel;
 let nats;
 let active = true;
 const activeAcpRuns = new Map();
+const stagingLeases = createStagingLeaseManager({
+  leaseDir: join(process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions', 'leases'),
+});
 const runCancels = createRunCancelRegistry({ log: (m) => console.warn(m) });
 const initPromise = (async () => {
   const removedTmp = sweepProviderTemp(defaultTempRoot());
@@ -1094,6 +1099,9 @@ const initPromise = (async () => {
             emitEnv('run.note', { kind: 'mcp', detail: `injected ${mcpNames.length} MCP server(s): ${mcpNames.join(', ')}`, mcp_servers: mcpNames });
           }
           console.log(`aegis-node: run ${run_id} engine=acp (JSON-RPC${acpPreset ? ' preset=' + acpPreset : ''}${acpFlavor ? ' flavor=' + acpFlavor : ''}${acpModel ? ' model=' + acpModel : ''}${acpMcpServers.length ? ' mcp=' + acpMcpServers.length : ''})`);
+          const stagingLease = d.session_id
+            ? await stagingLeases.acquire(d.session_id, { runId: run_id })
+            : null;
           let acpHandle = null;
           acpHandle = runACPAgent(prompt, (e) => {
             onAgentEvent(e);
@@ -1104,7 +1112,6 @@ const initPromise = (async () => {
                 trackedChildPids.delete(acpHandle.pid);
                 exitTracker.markExited(acpHandle.pid, e.code ?? (e.kind === 'eof' ? 0 : 1));
               }
-              runTmp.cleanup();
             }
           }, {
             cwd: runCwd,
@@ -1115,6 +1122,11 @@ const initPromise = (async () => {
             mcpServers: acpMcpServers,
             env: acpEnv,
             skipOversized: true,
+            resources: {
+              staged_runtime: { cleanup: () => runTmp.cleanup() },
+              ...(stagingLease ? { staging_lease: stagingLease } : {}),
+            },
+            onPhaseEvent: (ev) => emitEnv('run.note', { kind: 'phase', ...ev }),
             onPermission,
             onToolHook: (u) => handleHookEventLine(JSON.stringify({ name: 'ACPUpdate', payload: u }), {
               engine, runId: run_id, taskId, workspaceId: workspace_id, emitTurn: () => {},
@@ -1304,9 +1316,16 @@ const initPromise = (async () => {
               engine === 'claude' && d.session_id && !isClaudeUuid.test(String(d.session_id))
                 ? ''
                 : (d.session_id || '');
+            const sessionsRoot = process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions';
+            const promptEnvelope = preparePromptEnvelope(prompt, {
+              hostDir: join(sessionsRoot, 'envelopes'),
+              containerDir: '/home/agent/.sessions/envelopes',
+              runId: run_id,
+              attempt,
+            });
             const baseEnv = {
               AEGIS_ENGINE: engine,
-              AEGIS_PROMPT: prompt,
+              ...promptEnvelope.env,
               AEGIS_SESSION_ID: containerSessionId,
               ...(effectiveToolArgs.length ? { AEGIS_TOOL_ARGS: JSON.stringify(effectiveToolArgs) } : {}),
               // F17 §8.1: per-run selectors; empty means engine default.
@@ -1383,6 +1402,7 @@ const initPromise = (async () => {
                 : null;
               return await watched;
             } finally {
+              promptEnvelope.cleanup();
               runCancel.onInterrupt(null);
               if (hookTail) { try { hookTail.stop(); } catch { /* best effort */ } }
               // W13: a claimed warm sandbox is single-use: destroy it after the
