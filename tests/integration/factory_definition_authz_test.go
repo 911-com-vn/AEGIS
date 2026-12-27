@@ -28,6 +28,7 @@ import (
 
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/router"
 	"github.com/gofiber/fiber/v3"
@@ -303,7 +304,12 @@ func fxHuman(workspaces ...string) auth.Principal {
 }
 
 func fxAgent(workspaces ...string) auth.Principal {
-	return auth.Principal{ID: "agt_007", Kind: auth.KindAgent, Workspaces: workspaces}
+	return auth.Principal{
+		ID:         "agt_007",
+		Kind:       auth.KindAgent,
+		Workspaces: workspaces,
+		Flags:      []string{authz.ScopeFactoryRead, authz.ScopeFactoryWrite},
+	}
 }
 
 // fxDo performs a request and returns the status and the raw body.
