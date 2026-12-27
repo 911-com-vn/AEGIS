@@ -66,6 +66,8 @@ type cronOptions struct {
 	source         string
 	authorityChain string
 	maxSpread      time.Duration
+	isFactoryPaused func(ctx context.Context, factoryID string) bool
+	onSkip          func(ctx context.Context, automationID, reason string)
 }
 
 func WithCronAdmission(a *integration.Admission, source, chain string) CronOption {
@@ -75,6 +77,16 @@ func WithCronAdmission(a *integration.Admission, source, chain string) CronOptio
 // WithCronSpread enables deterministic schedule spread jitter (#23) during CronTick.
 func WithCronSpread(maxSpread time.Duration) CronOption {
 	return func(o *cronOptions) { o.maxSpread = maxSpread }
+}
+
+// WithFactoryPauseChecker skips firing cron automations for paused factories (F15-Δ1).
+func WithFactoryPauseChecker(fn func(ctx context.Context, factoryID string) bool) CronOption {
+	return func(o *cronOptions) { o.isFactoryPaused = fn }
+}
+
+// WithCronSkipRecorder records skip_reason when a due cron automation is skipped.
+func WithCronSkipRecorder(fn func(ctx context.Context, automationID, reason string)) CronOption {
+	return func(o *cronOptions) { o.onSkip = fn }
 }
 
 // cronParser supports 5-field cron expressions and @descriptors in UTC.
@@ -133,6 +145,12 @@ func CronTick(ctx context.Context, store CronStore, create CronCreateFunc, locke
 	fired := 0
 	for _, a := range rows {
 		if !a.Enabled {
+			continue
+		}
+		if a.FactoryID != "" && cfg.isFactoryPaused != nil && cfg.isFactoryPaused(ctx, a.FactoryID) {
+			if cfg.onSkip != nil {
+				cfg.onSkip(ctx, a.ID, "factory_paused")
+			}
 			continue
 		}
 		expr := cronScheduleExpr(a.TriggerSpec)

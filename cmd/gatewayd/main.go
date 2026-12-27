@@ -1130,6 +1130,7 @@ func main() {
 		// All nil when AEGIS_PG_DSN is unset, so nothing mounts in dev.
 		FactoryStore:           factoryStore,
 		FactoryGit:             factoryGit,
+		FactoryDigest:          newFactoryDigestSource(opsPool),
 		WorkItemService:        workItemSvc,
 		WorkerService:          workerSvc,
 		FactoryPlanner:         newFactoryPlanner(workerSvc, reg),
@@ -1221,7 +1222,7 @@ func main() {
 						log.Printf("gatewayd: automation tick: %v", terr)
 					}
 					if cronStore != nil && workItemSvc != nil {
-						if _, terr := automation.CronTick(context.Background(), cronStore, f20CronCreate(workItemSvc), automationLocker, now, automation.WithCronSpread(15*time.Second)); terr != nil {
+						if _, terr := automation.CronTick(context.Background(), cronStore, f20CronCreate(workItemSvc), automationLocker, now, automation.WithCronSpread(15*time.Second), factoryPauseCronOption(factoryStore)); terr != nil {
 							log.Printf("gatewayd: F19 cron tick: %v", terr)
 						}
 					}

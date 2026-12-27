@@ -144,6 +144,10 @@ export interface FactorySummary {
   last_sync_at?: string | null;
   last_sync_commit?: string | null;
   last_sync_error?: string | null;
+  paused?: boolean;
+  paused_at?: string | null;
+  paused_by?: string;
+  pause_reason?: string;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -272,6 +276,69 @@ export function createFactory(input: CreateFactoryInput) {
 
 export function getFactory(factoryId: string) {
   return apiFetch<FactoryDetail>(api(`/factories/${encodeURIComponent(factoryId)}`));
+}
+
+export interface MorningDigestDecision {
+  work_item_id: string;
+  title: string;
+  state: string;
+  stage?: string;
+  detail: string;
+}
+
+export interface MorningDigestPR {
+  work_item_id: string;
+  title: string;
+  pr_url: string;
+  branch?: string;
+  diff_added: number;
+  diff_deleted: number;
+  verify_passed?: boolean;
+}
+
+export interface MorningDigest {
+  factory_id: string;
+  factory_name: string;
+  paused: boolean;
+  window_hours: number;
+  generated_at: string;
+  decisions: MorningDigestDecision[];
+  prs: MorningDigestPR[];
+  totals: {
+    work_items: number;
+    prs_ready: number;
+    parked: number;
+    done: number;
+    cost_usd?: number;
+    compute_minutes?: number;
+  };
+  markdown: string;
+}
+
+export function pauseFactory(factoryId: string, reason?: string) {
+  return apiFetch<{ factory: FactorySummary }>(
+    api(`/factories/${encodeURIComponent(factoryId)}/pause`),
+    {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason ?? '' }),
+    },
+  );
+}
+
+export function resumeFactory(factoryId: string) {
+  return apiFetch<{ factory: FactorySummary }>(
+    api(`/factories/${encodeURIComponent(factoryId)}/resume`),
+    {
+      method: 'POST',
+    },
+  );
+}
+
+export function getFactoryDigest(factoryId: string, hours = 12) {
+  const qs = buildQuery({ hours, format: 'json' });
+  return apiFetch<MorningDigest>(
+    api(`/factories/${encodeURIComponent(factoryId)}/digest${qs}`),
+  );
 }
 
 export function listFactoryDefinitions(

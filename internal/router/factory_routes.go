@@ -49,6 +49,12 @@ type FactoryStore interface {
 	UpdateSyncState(ctx context.Context, factoryID string, update definition.SyncStateUpdate) error
 }
 
+// FactoryPauseStore is the optional F15-Δ1 kill-switch surface satisfied by
+// *definition.PostgresStore without breaking existing FactoryStore fakes.
+type FactoryPauseStore interface {
+	SetPaused(ctx context.Context, factoryID string, paused bool, actorID, reason string) (definition.Factory, error)
+}
+
 // FactoryGitFetcher resolves and validates git-backed definitions (T9).
 type FactoryGitFetcher interface {
 	ValidateGit(ctx context.Context, req definition.GitDefinitionRequest) (*definition.GitDefinition, error)
@@ -98,6 +104,8 @@ func RegisterFactoryRoutesWithMaterializer(g fiber.Router, ledger audit.Ledger, 
 	g.Post("/factories/:id/definitions/validate", authz.RequireScope(authz.ScopeFactoryRead), factoryHandler(func(c fiber.Ctx) error { return factoryValidate(c, store, git) }))
 	g.Post("/factories/:id/definitions/apply", authz.RequireScope(authz.ScopeFactoryWrite), factoryHandler(func(c fiber.Ctx) error { return factoryApply(c, ledger, store, git, materializer) }))
 	g.Post("/factories/:id/definitions/sync", authz.RequireScope(authz.ScopeFactoryWrite), factoryHandler(func(c fiber.Ctx) error { return factorySync(c, ledger, store, git, materializer) }))
+	g.Post("/factories/:id/pause", authz.RequireScope(authz.ScopeFactoryWrite), factoryHandler(func(c fiber.Ctx) error { return factorySetPaused(c, ledger, store, true) }))
+	g.Post("/factories/:id/resume", authz.RequireScope(authz.ScopeFactoryWrite), factoryHandler(func(c fiber.Ctx) error { return factorySetPaused(c, ledger, store, false) }))
 }
 
 func factoryMaterializeSnapshot(ctx context.Context, materializer FactoryAutomationMaterializer, snap definition.Snapshot) {
@@ -345,6 +353,10 @@ func factoryDTO(f definition.Factory) fiber.Map {
 		"active":       nil,
 		"last_sync_at": f.LastSyncAt, "last_sync_commit": f.LastSyncCommit,
 		"last_sync_error": f.LastSyncError,
+		"paused":          f.Paused,
+		"paused_at":       f.PausedAt,
+		"paused_by":       f.PausedBy,
+		"pause_reason":    f.PauseReason,
 		"created_by":      f.CreatedBy, "created_at": f.CreatedAt, "updated_at": f.UpdatedAt,
 	}
 }

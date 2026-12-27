@@ -187,6 +187,22 @@ func (s *Service) svcEnterTarget(ctx context.Context, wi *WorkItem, c *blueprint
 
 // svcRunStage dispatches one leaf stage.
 func (s *Service) svcRunStage(ctx context.Context, wi *WorkItem, st blueprint.StageSpec, snap definition.Snapshot, decisionID, actorID string, attempt int) error {
+	// F15-Δ1 / F19-Δ5: defer new stage dispatches when factory is paused or
+	// outside its configured shiftWindow (running stages still finish cleanly).
+	if s.cfg.Factory != nil {
+		if fac, ferr := s.cfg.Factory.GetFactory(ctx, wi.FactoryID); ferr == nil && fac.Paused {
+			_, _ = s.svcAppendEvent(ctx, wi.ID, "work_item.deferred", "system", actorID, "", "", decisionID, map[string]any{
+				"stage": st.Name, "reason": "factory_paused", "pause_reason": fac.PauseReason,
+			})
+			return nil
+		}
+	}
+	if win := ParseShiftWindow(snap); win.Enabled && !win.IsDispatchOpen(s.cfg.Now()) {
+		_, _ = s.svcAppendEvent(ctx, wi.ID, "work_item.deferred", "system", actorID, "", "", decisionID, map[string]any{
+			"stage": st.Name, "reason": "outside_shift_window", "dispatch_start": win.DispatchStart, "dispatch_cutoff": win.DispatchCutoff, "timezone": win.Timezone,
+		})
+		return nil
+	}
 	wi.CurrentStage = st.Name
 	if err := s.cfg.Store.Save(ctx, *wi); err != nil {
 		return err

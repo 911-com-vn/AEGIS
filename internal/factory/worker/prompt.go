@@ -226,6 +226,31 @@ func buildGroundingBlock(grounding string) string {
 	return groundingOpen + content + groundingClose
 }
 
+func formatExecutionBudget(b ExecutionBudget) string {
+	var lines []string
+	if b.StageTimeoutMinutes > 0 {
+		if b.Attempt > 0 && b.MaxEntries > 0 {
+			lines = append(lines, fmt.Sprintf("- Time budget: %d min (attempt %d/%d). Pace your work accordingly.", b.StageTimeoutMinutes, b.Attempt, b.MaxEntries))
+		} else {
+			lines = append(lines, fmt.Sprintf("- Time budget: %d min. Pace your work accordingly.", b.StageTimeoutMinutes))
+		}
+	}
+	if b.MaxAddedLines > 0 {
+		lines = append(lines, fmt.Sprintf("- Diff budget: at most %d added lines (insertions).", b.MaxAddedLines))
+	}
+	if len(b.ForbiddenPaths) > 0 {
+		lines = append(lines, "- Never touch forbidden paths: "+strings.Join(b.ForbiddenPaths, ", ")+".")
+	}
+	if b.HasHarnessVerify {
+		lines = append(lines, "- Verification runs independently after your turn; your claim alone does not pass the gate.")
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	lines = append(lines, "- If blocked >20 min or missing a product decision, document what you tried and the exact question in NOTES.md and stop.")
+	return "## Execution Budget & Boundaries\n" + strings.Join(lines, "\n")
+}
+
 // composePrompt builds the complete worker prompt with the fixed five-block
 // order from §5:
 //
@@ -259,6 +284,11 @@ func composePrompt(in ComposeInput) (string, int, error) {
 	}
 	if in.StagePrompt != "" {
 		fixed = append(fixed, in.StagePrompt)
+	}
+	if in.Budget != nil {
+		if b := formatExecutionBudget(*in.Budget); b != "" {
+			fixed = append(fixed, b)
+		}
 	}
 	if catalog := formatSkillCatalog(in.Catalog); catalog != "" {
 		fixed = append(fixed, catalog)

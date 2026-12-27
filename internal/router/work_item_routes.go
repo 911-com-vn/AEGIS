@@ -53,6 +53,8 @@ func wiError(err error) error {
 		return factoryHTTPError{http.StatusUnprocessableEntity, "unknown_stage"}
 	case errors.Is(err, workitem.ErrBlueprintInvalid):
 		return factoryHTTPError{http.StatusUnprocessableEntity, "blueprint_invalid"}
+	case errors.Is(err, workitem.ErrTicketContractInvalid):
+		return factoryHTTPError{http.StatusUnprocessableEntity, "ticket_contract_invalid"}
 	case errors.Is(err, workitem.ErrWorkItemClosed):
 		return factoryHTTPError{http.StatusConflict, "work_item_closed"}
 	case errors.Is(err, workitem.ErrWorkItemTerminal):

@@ -55,6 +55,10 @@ type Factory struct {
 	LastSyncAt     *time.Time `json:"last_sync_at,omitempty"`
 	LastSyncCommit string     `json:"last_sync_commit,omitempty"`
 	LastSyncError  string     `json:"last_sync_error,omitempty"`
+	Paused         bool       `json:"paused"`
+	PausedAt       *time.Time `json:"paused_at,omitempty"`
+	PausedBy       string     `json:"paused_by,omitempty"`
+	PauseReason    string     `json:"pause_reason,omitempty"`
 	CreatedBy      string     `json:"created_by"`
 	CreatedAt      time.Time  `json:"created_at"`
 	UpdatedAt      time.Time  `json:"updated_at"`
@@ -233,6 +237,7 @@ func (s *PostgresStore) CreateFactory(ctx context.Context, in CreateFactoryInput
 		RETURNING id, workspace_id, name, alias, COALESCE(description, ''), source, sync_mode,
 		          COALESCE(git_repo, ''), git_ref, git_path, COALESCE(definition_id, ''),
 		          last_sync_at, COALESCE(last_sync_commit, ''), COALESCE(last_sync_error, ''),
+		          paused, paused_at, paused_by, pause_reason,
 		          created_by, created_at, updated_at`
 	row := s.pool.QueryRow(ctx, q,
 		in.ID, in.WorkspaceID, in.Name, in.Alias, nullableText(in.Description),
@@ -274,6 +279,7 @@ func (s *PostgresStore) CreateFactoryTx(ctx context.Context, tx pgx.Tx, in Creat
 		RETURNING id, workspace_id, name, alias, COALESCE(description, ''), source, sync_mode,
 		          COALESCE(git_repo, ''), git_ref, git_path, COALESCE(definition_id, ''),
 		          last_sync_at, COALESCE(last_sync_commit, ''), COALESCE(last_sync_error, ''),
+		          paused, paused_at, paused_by, pause_reason,
 		          created_by, created_at, updated_at`
 	row := tx.QueryRow(ctx, q,
 		in.ID, in.WorkspaceID, in.Name, in.Alias, nullableText(in.Description),
@@ -302,10 +308,50 @@ func (s *PostgresStore) GetFactory(ctx context.Context, factoryID string) (Facto
 		SELECT id, workspace_id, name, alias, COALESCE(description, ''), source, sync_mode,
 		       COALESCE(git_repo, ''), git_ref, git_path, COALESCE(definition_id, ''),
 		       last_sync_at, COALESCE(last_sync_commit, ''), COALESCE(last_sync_error, ''),
+		       paused, paused_at, paused_by, pause_reason,
 		       created_by, created_at, updated_at
 		FROM factories
 		WHERE id = $1`
 	return scanFactory(s.pool.QueryRow(ctx, q, factoryID))
+}
+
+// SetPaused toggles the factory-level kill switch (F15-Δ1).
+func (s *PostgresStore) SetPaused(ctx context.Context, factoryID string, paused bool, actorID, reason string) (Factory, error) {
+	if s.pool == nil {
+		return Factory{}, fmt.Errorf("%w: database pool is nil", ErrInvalidInput)
+	}
+	if !IsValidFactoryID(factoryID) {
+		return Factory{}, ErrNotFound
+	}
+	reason = strings.TrimSpace(reason)
+	if len(reason) > 500 {
+		reason = reason[:500]
+	}
+	var (
+		pausedAt *time.Time
+		pausedBy string
+	)
+	if paused {
+		now := time.Now().UTC()
+		pausedAt = &now
+		pausedBy = strings.TrimSpace(actorID)
+	} else {
+		reason = ""
+	}
+	const q = `
+		UPDATE factories
+		SET paused = $2,
+		    paused_at = $3,
+		    paused_by = $4,
+		    pause_reason = $5,
+		    updated_at = NOW()
+		WHERE id = $1
+		RETURNING id, workspace_id, name, alias, COALESCE(description, ''), source, sync_mode,
+		          COALESCE(git_repo, ''), git_ref, git_path, COALESCE(definition_id, ''),
+		          last_sync_at, COALESCE(last_sync_commit, ''), COALESCE(last_sync_error, ''),
+		          paused, paused_at, paused_by, pause_reason,
+		          created_by, created_at, updated_at`
+	return scanFactory(s.pool.QueryRow(ctx, q, factoryID, paused, pausedAt, pausedBy, reason))
 }
 
 // ListFactories returns factories scoped to workspaceIDs ordered by created_at DESC, id DESC.
@@ -339,6 +385,7 @@ func (s *PostgresStore) ListFactories(ctx context.Context, workspaceIDs []string
 			SELECT id, workspace_id, name, alias, COALESCE(description, ''), source, sync_mode,
 			       COALESCE(git_repo, ''), git_ref, git_path, COALESCE(definition_id, ''),
 			       last_sync_at, COALESCE(last_sync_commit, ''), COALESCE(last_sync_error, ''),
+			       paused, paused_at, paused_by, pause_reason,
 			       created_by, created_at, updated_at
 			FROM factories
 			WHERE workspace_id = ANY($1)
@@ -350,6 +397,7 @@ func (s *PostgresStore) ListFactories(ctx context.Context, workspaceIDs []string
 			SELECT id, workspace_id, name, alias, COALESCE(description, ''), source, sync_mode,
 			       COALESCE(git_repo, ''), git_ref, git_path, COALESCE(definition_id, ''),
 			       last_sync_at, COALESCE(last_sync_commit, ''), COALESCE(last_sync_error, ''),
+			       paused, paused_at, paused_by, pause_reason,
 			       created_by, created_at, updated_at
 			FROM factories
 			WHERE workspace_id = ANY($1)
@@ -720,6 +768,7 @@ func scanFactory(row rowScanner) (Factory, error) {
 		&f.ID, &f.WorkspaceID, &f.Name, &f.Alias, &f.Description, &f.Source, &f.SyncMode,
 		&f.GitRepo, &f.GitRef, &f.GitPath, &f.DefinitionID,
 		&f.LastSyncAt, &f.LastSyncCommit, &f.LastSyncError,
+		&f.Paused, &f.PausedAt, &f.PausedBy, &f.PauseReason,
 		&f.CreatedBy, &f.CreatedAt, &f.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
