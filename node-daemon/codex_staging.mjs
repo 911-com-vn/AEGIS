@@ -5,7 +5,7 @@
 
 import { readFileSync, writeFileSync, mkdirSync, existsSync, chmodSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dockerMountList } from './docker_path.mjs';
 import { containerizeMcpServers, containerOnlyMcpServers } from './claude_staging.mjs';
 import { isNpxCommand, renderCodexMcpToml } from './mcp_adapter.mjs';
@@ -22,7 +22,7 @@ export function hostAgentsSkillsDir(env = process.env) {
 }
 
 export function codexStageDir(env = process.env) {
-  return env.AEGIS_CODEX_STAGE || '/tmp/aegis-codex';
+  return env.AEGIS_CODEX_STAGE || (process.platform === 'win32' ? join(tmpdir(), 'aegis-codex') : '/tmp/aegis-codex');
 }
 
 function stripManagedBlock(toml) {

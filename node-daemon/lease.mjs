@@ -61,7 +61,9 @@ class NatsLease {
   constructor(kv) {
     this.kv = kv;
   }
-  async acquire(key, owner, ttlMs) {
+  async acquire(key, ownerOrOpts, ttlMsArg) {
+    const owner = typeof ownerOrOpts === 'object' && ownerOrOpts !== null ? ownerOrOpts.owner : ownerOrOpts;
+    const ttlMs = typeof ownerOrOpts === 'object' && ownerOrOpts !== null ? ownerOrOpts.ttlMs : ttlMsArg;
     try {
       // kv.create IS the CAS op — succeeds iff key didn't exist.
       await this.kv.create(
@@ -115,13 +117,11 @@ export async function openNatsLease({
   // Lazy-loaded to avoid a hard dependency on the NATS package for the
   // memory-only path (tests, dev).
   const { createNatsClient } = await import('./nats_client.mjs');
-  const nc = await createNatsClient({ url: natsUrl });
-  const js = nc.jetstream();
-  try {
-    await js.createKeyValue({ name: bucket });
-  } catch {
-    /* already exists */
+  const client = await createNatsClient({ url: natsUrl });
+  const js = client.js;
+  if (!js || typeof js.views?.kv !== 'function') {
+    throw new Error('NATS JetStream KV API unavailable on client.js');
   }
-  const kv = await js.keyValue(bucket);
+  const kv = await js.views.kv(bucket);
   return new NatsLease(kv);
 }

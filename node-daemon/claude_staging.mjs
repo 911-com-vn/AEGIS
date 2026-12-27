@@ -19,7 +19,7 @@
 
 import { readFileSync, mkdirSync, existsSync, statSync, chmodSync, accessSync, constants as fsConstants } from 'node:fs';
 import { join } from 'node:path';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { planDispatch } from './interceptors/select.mjs';
 import { dockerMountList } from './docker_path.mjs';
 import { worktreeEnvPaths } from './worktree.mjs';
@@ -47,7 +47,7 @@ export function stageDir(env = process.env) {
       baseStateDir: env.AEGIS_WORKTREE_STATE_DIR,
     }).stageDir;
   }
-  return '/tmp/aegis-claude';
+  return process.platform === 'win32' ? join(tmpdir(), 'aegis-claude') : '/tmp/aegis-claude';
 }
 
 /**

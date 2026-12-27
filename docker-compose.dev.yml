@@ -16,10 +16,13 @@ services:
     build:
       context: .
       dockerfile: docker/Dockerfile.aegis-worker
-    image: company/aegis-worker:v1.0
+    image: company/aegis-worker:v2.0
     command: ["node", "daemon.mjs"]
     environment:
+      # For local plaintext NATS development, run gatewayd with:
+      #   AEGIS_DEV_AUTH=1 AEGIS_DEV_ALLOW_PLAINTEXT_TAP=1
       AEGIS_NATS_URL: nats://nats:4222
+      AEGIS_WORKER_IMAGE: company/aegis-worker:v2.0
       AEGIS_NODE_TOKEN: ${AEGIS_NODE_TOKEN:-}
       AEGIS_GATEWAY_WSS_URL: ${AEGIS_GATEWAY_WSS_URL:-ws://localhost:8443/aegis/v1/tunnel}
     depends_on:
