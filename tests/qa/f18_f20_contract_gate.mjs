@@ -94,10 +94,12 @@ for (const [rel, want] of Object.entries(LEGACY_HASHES)) {
   if (txt === null) {
     ok('legacy migration exists: ' + rel, false, 'thiếu file');
   } else {
-    const got = sha256(Buffer.from(txt, 'utf8'));
-    // Normalize CRLF: hash the file bytes as stored on disk too, to avoid git autocrlf false alarms.
+    // Normalize line endings so both LF (Linux CI) and CRLF (Windows autocrlf)
+    // checkouts match the pinned legacy migration hashes without false alarms.
     const rawHash = sha256(readFileSync(join(REPO, rel)));
-    ok('legacy migration unchanged: ' + rel, got === want || rawHash === want, 'sha256=' + rawHash);
+    const lfHash = sha256(Buffer.from(txt.replace(/\r\n/g, '\n'), 'utf8'));
+    const crlfHash = sha256(Buffer.from(txt.replace(/\r?\n/g, '\r\n'), 'utf8'));
+    ok('legacy migration unchanged: ' + rel, rawHash === want || lfHash === want || crlfHash === want, 'sha256=' + rawHash);
   }
 }
 

@@ -12,12 +12,12 @@
 # This script fails the build when a promised binary is missing or cannot run.
 #
 # Usage:
-#   scripts/verify-mcp-bins.sh                      # uses company/aegis-worker:v1.0
+#   scripts/verify-mcp-bins.sh                      # uses company/aegis-worker:v2.0
 #   AEGIS_WORKER_IMAGE=company/aegis-worker:v2.0 scripts/verify-mcp-bins.sh
 
 set -euo pipefail
 
-IMAGE="${AEGIS_WORKER_IMAGE:-company/aegis-worker:v1.0}"
+IMAGE="${AEGIS_WORKER_IMAGE:-company/aegis-worker:v2.0}"
 
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   echo "verify-mcp-bins: image '$IMAGE' not found locally." >&2
