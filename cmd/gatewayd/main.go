@@ -1198,10 +1198,19 @@ func main() {
 	router.RegisterKnowledgeRoutes(app.API, opsPool)
 	router.RegisterPolicyConfigRoutes(app.API, auditLedger)
 
-	// Admin Console /api/v1/nodes & /api/v1/nodes/revocations backed by live registry + CRL/DB.
-	certRevocations.registerRoutes(app.App, app.IDP)
-	registerNodeAdminRoutes(app.App, app.IDP, reg, auditLedger)
-	registerSnapshotGCRoute(app.App, app.IDP, opsPool)
+	// Admin Console /api/v1/nodes, /api/v1/nodes/revocations & /api/v1/factories/snapshots/gc
+	// mounted on app.API so every request passes through audit.RecordMiddlewareFor (R1/R3).
+	var standbyPub atomic.Pointer[queue.NatsDispatchPublisher]
+	certRevocations.registerRoutesOnRouter(app.API)
+	registerNodeAdminRoutesOnRouter(app.API, reg, auditLedger, func(nodeID string, active bool) {
+		if pub := standbyPub.Load(); pub != nil {
+			payload, _ := json.Marshal(map[string]bool{"active": active})
+			if err := pub.PublishRaw(cluster.StandbySubject(nodeID), payload); err != nil {
+				log.Printf("gatewayd: immediate standby publish %s: %v", nodeID, err)
+			}
+		}
+	})
+	registerSnapshotGCRouteOnRouter(app.API, opsPool)
 
 	// Status endpoint for the end-to-end test console. S3-compliant:
 	// requires a Bearer token via the same auth middleware as /api/v1.
@@ -1350,6 +1359,7 @@ func main() {
 			log.Printf("aegis-gateway: dispatch publisher failed (%v) — dispatch worker disabled", err)
 		} else {
 			dispatchPub = pub
+			standbyPub.Store(pub)
 			pub.Confirms = confirmsDispatch(reg)
 			router.RegisterRunSteerRoutes(app.API, runStore, pub)
 			mcpReg := router.NewMCPServerRegistry()
@@ -1450,12 +1460,12 @@ func main() {
 					return merged
 				})
 			}
-			router.RegisterMCPRegistryRoutes(app.App, app.IDP, mcpReg)
+			router.RegisterMCPRegistryRoutesOnAPI(app.API, mcpReg)
 			oauthRelay := router.NewOAuthRelayBroker(5 * time.Minute)
 			if opsDB != nil {
 				oauthRelay.SetStore(opsDB)
 			}
-			router.RegisterOAuthRelayRoutes(app.App, app.IDP, oauthRelay)
+			router.RegisterOAuthRelayRoutesOnAPI(app.App, app.API, oauthRelay)
 			var fuEnq queue.Enqueuer
 			if q, qerr := queue.New(cfg.RedisAddr); qerr == nil {
 				fuEnq = q

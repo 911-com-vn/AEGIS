@@ -177,12 +177,22 @@ func (b *OAuthRelayBroker) gcLocked(now time.Time) {
 	}
 }
 
-// RegisterOAuthRelayRoutes mounts /api/v1/oauth/relay endpoints.
+// RegisterOAuthRelayRoutes mounts /api/v1/oauth/relay endpoints and the public
+// /oauth/relay/callback browser callback.
 func RegisterOAuthRelayRoutes(app *fiber.App, idp auth.IdentityProvider, broker *OAuthRelayBroker) {
 	if broker == nil {
 		return
 	}
-	g := app.Group("/api/v1/oauth/relay", auth.RequireBearerHandler(idp))
+	RegisterOAuthRelayRoutesOnAPI(app, app.Group("/api/v1", auth.RequireBearerHandler(idp)), broker)
+}
+
+// RegisterOAuthRelayRoutesOnAPI mounts /oauth/relay on an audit-wrapped /api/v1
+// router and /oauth/relay/callback on the root app.
+func RegisterOAuthRelayRoutesOnAPI(app *fiber.App, api fiber.Router, broker *OAuthRelayBroker) {
+	if app == nil || api == nil || broker == nil {
+		return
+	}
+	g := api.Group("/oauth/relay")
 
 	g.Post("/", func(c fiber.Ctx) error {
 		var req struct {

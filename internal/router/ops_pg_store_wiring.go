@@ -363,7 +363,7 @@ func (s *OpsPGStore) SchemaVersionStatus(ctx context.Context) (currentVersion in
 		}{
 			{24, "public.approval_cards"},
 			{25, "public.retention_policies"},
-			{26, "public.oauth_relay_sessions"},
+			{26, "public.agent_notification_levels"},
 			{27, "public.operator_presence_sessions"},
 		}
 		for _, mc := range markerChecks {

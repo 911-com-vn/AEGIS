@@ -4,8 +4,8 @@
 
 -- 24h activation check (read-only template):
 SELECT
-    COUNT(*) FILTER (WHERE status = 'DONE') AS completed_runs,
-    COUNT(*) FILTER (WHERE status IN ('ERROR', 'ORPHANED')) AS failed_runs,
+    COUNT(*) FILTER (WHERE status = 'COMPLETED') AS completed_runs,
+    COUNT(*) FILTER (WHERE status IN ('FAILED', 'ORPHANED')) AS failed_runs,
     COUNT(*) AS total_runs
 FROM run_state
 WHERE created_at >= NOW() - INTERVAL '24 hours';

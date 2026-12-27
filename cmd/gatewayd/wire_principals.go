@@ -20,8 +20,7 @@ func wirePrincipals(ctx context.Context, dsn string) func() {
 	}
 	pStore, err := identity.NewPostgresPrincipalStore(ctx, dsn)
 	if err != nil {
-		log.Printf("gatewayd: WARNING principals pg store unavailable (%v) - falling back to memory", err)
-		return func() {}
+		log.Fatalf("gatewayd: AEGIS_PG_DSN is set but principals pg store failed to open: %v", err)
 	}
 	router.SetAdminPrincipalStore(pStore)
 	if suspended, err := pStore.ListSuspendedIDs(ctx); err == nil {
@@ -32,13 +31,13 @@ func wirePrincipals(ctx context.Context, dsn string) func() {
 			log.Printf("gatewayd: hydrated %d suspended principal(s) from postgres", len(suspended))
 		}
 	} else {
-		log.Printf("gatewayd: WARNING list suspended principals: %v", err)
+		log.Fatalf("gatewayd: AEGIS_PG_DSN is set but failed to hydrate suspended principals: %v", err)
 	}
 
 	tStore, err := capability.NewPostgresTokenStore(ctx, dsn)
 	if err != nil {
-		log.Printf("gatewayd: WARNING capability token pg store unavailable (%v) - falling back to memory", err)
-		return func() { _ = pStore.Close() }
+		_ = pStore.Close()
+		log.Fatalf("gatewayd: AEGIS_PG_DSN is set but capability token pg store failed to open: %v", err)
 	}
 	router.SetAdminTokenStore(tStore)
 	log.Printf("gatewayd: principals (0031) & capability tokens (0006+0008) wired -> postgres")

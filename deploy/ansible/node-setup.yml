@@ -91,9 +91,9 @@
           EnvironmentFile=/etc/aegis-node.env
           Environment=AEGIS_NODE_ID={{ aegis_node_id | default('node_local_01') }}
           WorkingDirectory={{ aegis_install_dir }}/repo
-          ExecStart=/usr/bin/node node-daemon/daemon.mjs
-              --node-id=${AEGIS_NODE_ID}
-              --gateway-url=${AEGIS_GATEWAY_WSS_URL}
+          ExecStart=/usr/bin/node node-daemon/daemon.mjs \
+              --node-id=${AEGIS_NODE_ID} \
+              --gateway-url=${AEGIS_GATEWAY_WSS_URL} \
               --workspace-mount={{ aegis_workspace }}:/app/workspaces
           Restart=on-failure
           RestartSec=5s

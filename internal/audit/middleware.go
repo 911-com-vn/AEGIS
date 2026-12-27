@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/aegis/aegis/internal/auth"
@@ -59,9 +60,13 @@ func RecordMiddlewareFor(l Ledger, chain ChainFunc) fiber.Handler {
 		if err != nil {
 			outcome = "failed"
 		}
+		tenantID := extractSuffix(p.ID, 0)
+		if !strings.HasPrefix(tenantID, "tnt_") {
+			tenantID = "tnt_" + tenantID
+		}
 		ev := Event{
 			OccurredAt:  timeNow(),
-			TenantID:    "tnt_" + extractSuffix(p.ID, 0), // simplified; F3.5+ uses OIDC tenant claim
+			TenantID:    tenantID, // simplified; F3.5+ uses OIDC tenant claim
 			WorkspaceID: auditWorkspaceID(c),
 			PrincipalID: p.ID,
 			AuthorityChain: []string{p.ID},

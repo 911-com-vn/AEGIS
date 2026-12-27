@@ -17,8 +17,15 @@ func registerSnapshotGCRoute(app *fiber.App, idp auth.IdentityProvider, pool *pg
 	if app == nil || pool == nil {
 		return
 	}
+	registerSnapshotGCRouteOnRouter(app.Group("/api/v1", auth.RequireBearerHandler(idp)), pool)
+}
+
+func registerSnapshotGCRouteOnRouter(api fiber.Router, pool *pgxpool.Pool) {
+	if api == nil || pool == nil {
+		return
+	}
 	store := definition.NewPostgresStore(pool)
-	app.Post("/api/v1/factories/snapshots/gc", auth.RequireBearerHandler(idp), authz.RequireAdminFlag, func(c fiber.Ctx) error {
+	api.Post("/factories/snapshots/gc", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		var body struct {
 			KeepPerFactory int   `json:"keep_per_factory"`
 			OlderThanDays  int   `json:"older_than_days"`

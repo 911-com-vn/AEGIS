@@ -27,17 +27,18 @@ var ErrUnavailable = errors.New("f21 backend unavailable")
 
 // Backend holds the Postgres-backed F21 core stores and services.
 type Backend struct {
-	Connections connections.Store
-	Data        data.Store
-	DataSvc     *data.Service
+	pool          *pgxpool.Pool
+	Connections   connections.Store
+	Data          data.Store
+	DataSvc       *data.Service
 	Backups       *backups.Service
 	SnapshotStore backups.SnapshotStore
 	SecurityStore security.Store
 	Webhooks      webhooks.Store
 	SecuritySvc   *security.Service
-	Preview     preview.Store
-	Guard       *webhooks.Guard
-	Now         func() time.Time
+	Preview       preview.Store
+	Guard         *webhooks.Guard
+	Now           func() time.Time
 }
 
 // New builds the Postgres-backed F21 adapter. attachSecurity must be called
@@ -47,6 +48,7 @@ func New(pool *pgxpool.Pool) *Backend {
 		return nil
 	}
 	b := &Backend{
+		pool:        pool,
 		Connections: connections.NewPostgresStore(pool),
 		Data:        data.NewPostgresStore(pool),
 		Webhooks:    webhooks.NewPostgresStore(pool),
@@ -58,10 +60,11 @@ func New(pool *pgxpool.Pool) *Backend {
 	b.SnapshotStore = backups.NewPostgresSnapshotStore(pool)
 	b.SecurityStore = security.NewPostgresStore(pool)
 	b.Backups = &backups.Service{
-		Data:      &coreDataAdapter{store: b.Data},
-		Snapshots: b.SnapshotStore,
-		Blobs:     backups.NewFSBlobStore(""),
-		Now:       b.Now,
+		Data:        &coreDataAdapter{store: b.Data},
+		Snapshots:   b.SnapshotStore,
+		Blobs:       backups.NewFSBlobStore(""),
+		Automations: &pgAutomationCloner{pool: pool},
+		Now:         b.Now,
 	}
 	return b
 }
@@ -81,7 +84,15 @@ func (b *Backend) clock() time.Time {
 }
 
 func principalFor(ws, id string) auth.Principal {
-	return auth.Principal{ID: id, Kind: auth.KindHuman, Workspaces: []string{ws}}
+	if id == "" {
+		id = "usr_workspace"
+	}
+	return auth.Principal{
+		ID:         id,
+		Kind:       auth.KindHuman,
+		Workspaces: []string{ws},
+		Flags:      []string{"workspace_member"},
+	}
 }
 
 var (
@@ -302,11 +313,22 @@ func (b *Backend) ImportTable(ctx context.Context, workspaceID, slug, csv string
 		return router.F21ImportResult{}, ErrUnavailable
 	}
 	p := principalFor(workspaceID, "usr_importer")
+	if len(rows) > 0 && strings.TrimSpace(csv) == "" {
+		imported, rejected := 0, 0
+		for _, row := range rows {
+			if _, err := b.DataSvc.CreateRecord(ctx, p, workspaceID, slug, row); err != nil {
+				rejected++
+			} else {
+				imported++
+			}
+		}
+		return router.F21ImportResult{Imported: imported, Rejected: rejected}, nil
+	}
 	n, err := b.DataSvc.ImportCSV(ctx, p, workspaceID, slug, strings.NewReader(csv))
 	if err != nil {
 		return router.F21ImportResult{}, err
 	}
-	return router.F21ImportResult{Imported: n, Rejected: len(rows) - n}, nil
+	return router.F21ImportResult{Imported: n, Rejected: 0}, nil
 }
 
 func mapRecord(r data.Record) router.F21Record {
@@ -539,6 +561,11 @@ func (b *Backend) CreateWebhook(ctx context.Context, in router.F21OutboundWebhoo
 	if !in.Enabled {
 		in.Enabled = true
 	}
+	if ref := strings.TrimSpace(in.SecretRef); ref != "" {
+		if !strings.HasPrefix(ref, "vault:") && !strings.HasPrefix(ref, "env:") && !strings.HasPrefix(ref, "kms:") {
+			return router.F21OutboundWebhook{}, webhooks.ErrInvalidInput
+		}
+	}
 	if err := b.Webhooks.Create(ctx, webhooks.Webhook{
 		ID: in.ID, WorkspaceID: in.WorkspaceID, TargetURL: in.TargetURL,
 		EventTypes: in.EventTypes, SecretRef: in.SecretRef, Enabled: in.Enabled,
@@ -609,7 +636,8 @@ func (b *Backend) FixFinding(ctx context.Context, workspaceID, findingID, princi
 	if b == nil || b.SecuritySvc == nil {
 		return router.F21Finding{}, ErrUnavailable
 	}
-	f, _, err := b.SecuritySvc.Fix(ctx, principalFor(workspaceID, principalID), workspaceID, findingID, "")
+	factoryID := b.resolveFindingFactoryID(ctx, workspaceID, findingID)
+	f, _, err := b.SecuritySvc.Fix(ctx, principalFor(workspaceID, principalID), workspaceID, findingID, factoryID)
 	if err != nil {
 		return router.F21Finding{}, err
 	}
