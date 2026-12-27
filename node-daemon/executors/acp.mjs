@@ -34,6 +34,7 @@ import { buildEscalatingStopSteps, withControlTimeout } from '../arch_p0_wave_k.
 import { isBootstrapReady } from '../arch_p1_wave_m.mjs';
 import { createCapabilityProbeCache } from '../concurrency_wave_i.mjs';
 import { warnIfCursorHeadlessMcpDisabled } from '../system_wave_e.mjs';
+import { createRunResourceLedger, emitPhaseEvent } from './acp_lifecycle.mjs';
 
 export {
   ACP_AGENT_PRESETS,
@@ -324,6 +325,19 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
     windowsHide: true,
   });
 
+  const ledger = opts.ledger ?? createRunResourceLedger();
+  const onPhaseEvent = opts.onPhaseEvent ?? null;
+  const startupAt = Date.now();
+  let turnStartedAt = 0;
+  ledger.acquire('acp_runtime', {
+    close: () => killProcessGroup(child, 1_000),
+  });
+  if (opts.resources && typeof opts.resources === 'object') {
+    for (const slot of ['staged_runtime', 'control_bridge', 'agent_bridge', 'managed_home', 'staging_lease']) {
+      if (opts.resources[slot]) ledger.acquire(slot, opts.resources[slot]);
+    }
+  }
+
   let nextId = 1;
   const pending = new Map();
   let sessionId = null;
@@ -350,23 +364,57 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
     }
   };
 
+  const settleAndEmit = (cause, emitTerminal) => {
+    const settleStart = Date.now();
+    void ledger.settle({
+      cause,
+      hasUnrevokedRunToken: opts.hasUnrevokedRunToken !== false,
+      deferStagingLease: true,
+    }).then((report) => {
+      emitPhaseEvent(onPhaseEvent, {
+        phase: 'settlement',
+        durationMs: Date.now() - settleStart,
+        outcome: report?.errors?.length === 0 ? 'ok' : 'failed',
+      });
+      try {
+        emitTerminal();
+      } finally {
+        void ledger.releaseStagingLease();
+      }
+    });
+  };
+
   const fail = (error) => {
     if (settled) return;
     settled = true;
     clearStall();
+    if (turnStartedAt > 0) {
+      emitPhaseEvent(onPhaseEvent, { phase: 'turn', durationMs: Date.now() - turnStartedAt, outcome: 'failed' });
+    } else {
+      emitPhaseEvent(onPhaseEvent, { phase: 'startup', durationMs: Date.now() - startupAt, outcome: 'failed' });
+    }
     const detail = stderrTail.trim() ? ` (stderr: ${stderrTail.trim().slice(-300)})` : '';
-    onAgentEvent({ kind: 'failed', error: `${error}${detail}` });
     for (const [, p] of pending) p.reject(new Error(error));
     pending.clear();
-    killProcessGroup(child, 1_000);
+    settleAndEmit('failed', () => {
+      onAgentEvent({ kind: 'failed', error: `${error}${detail}` });
+    });
   };
 
   const complete = (code, extra = {}) => {
     if (settled) return;
     settled = true;
     clearStall();
-    onAgentEvent({ kind: 'eof', code, ...extra });
-    killProcessGroup(child, 1_000);
+    if (turnStartedAt > 0) {
+      emitPhaseEvent(onPhaseEvent, {
+        phase: 'turn',
+        durationMs: Date.now() - turnStartedAt,
+        outcome: code === 0 ? 'ok' : 'failed',
+      });
+    }
+    settleAndEmit(code === 0 ? 'completed' : 'cancelled', () => {
+      onAgentEvent({ kind: 'eof', code, ...extra });
+    });
   };
 
   const armStallWatchdog = () => {
@@ -712,6 +760,12 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
       });
 
       const text = opts.promptText ?? String(prompt ?? '');
+      emitPhaseEvent(onPhaseEvent, {
+        phase: 'startup',
+        durationMs: Date.now() - startupAt,
+        outcome: 'ok',
+      });
+      turnStartedAt = Date.now();
       armStallWatchdog();
       const result = await request('session/prompt', {
         sessionId,
