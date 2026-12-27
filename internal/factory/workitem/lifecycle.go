@@ -275,10 +275,25 @@ func (s *Service) cancel(ctx context.Context, id, reason, actorID string) (WorkI
 		return wi, []string{}, []string{}, nil
 	}
 	runs := []string{}
+	seenRuns := map[string]bool{}
+	if allRuns, lerr := s.cfg.Store.ListStageRuns(ctx, wi.ID); lerr == nil {
+		for _, sr := range allRuns {
+			if sr.State == "queued" || sr.State == "running" {
+				_, _ = s.cfg.Store.ClaimStageRunTerminal(ctx, sr.ID, "cancelled", "", nil, "cancelled", reason)
+				if sr.RunID != "" && !seenRuns[sr.RunID] {
+					seenRuns[sr.RunID] = true
+					runs = append(runs, sr.RunID)
+				}
+			}
+		}
+	}
 	if wi.ActiveStageRunID != "" {
 		if sr, serr := s.cfg.Store.GetStageRun(ctx, wi.ActiveStageRunID); serr == nil && (sr.State == "queued" || sr.State == "running") {
 			_, _ = s.cfg.Store.ClaimStageRunTerminal(ctx, sr.ID, "cancelled", "", nil, "cancelled", reason)
-			runs = append(runs, sr.RunID)
+			if sr.RunID != "" && !seenRuns[sr.RunID] {
+				seenRuns[sr.RunID] = true
+				runs = append(runs, sr.RunID)
+			}
 		}
 		wi.ActiveStageRunID = ""
 	}

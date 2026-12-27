@@ -99,6 +99,7 @@ type StageRun struct {
 	Kind       string `json:"kind"`
 	// SubjectStageRunID is the stage run a foreman turn is judging.
 	SubjectStageRunID string         `json:"subject_stage_run_id,omitempty"`
+	Branch            string         `json:"branch,omitempty"`
 	Purpose           string         `json:"purpose,omitempty"`
 	Worker            string         `json:"worker"`
 	Attempt           int            `json:"attempt"`

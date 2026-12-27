@@ -121,14 +121,16 @@ var (
 		"budget": true,
 	}
 	allowedStageXAegisKeys = map[string]bool{
-		"taskClass":        true,
-		"complexity":       true,
-		"maxEntries":       true,
-		"verifyCommands":   true,
-		"verifyTimeoutSec": true,
-		"maxAddedLines":    true,
-		"forbiddenPaths":   true,
-		"contextMode":      true,
+		"taskClass":            true,
+		"complexity":           true,
+		"maxEntries":           true,
+		"verifyCommands":       true,
+		"verifyTimeoutSec":     true,
+		"maxAddedLines":        true,
+		"forbiddenPaths":       true,
+		"contextMode":          true,
+		"bestOf":               true,
+		"bestOfWhenComplexity": true,
 	}
 	allowedEdgeXAegisKeys = map[string]bool{
 		"if": true,
@@ -564,6 +566,17 @@ func validateXAegisMap(tree *Tree, doc *parsedDoc, ptr string, raw any, allowed 
 			if !ok || !allowedContextMode[s] {
 				line, col := lookupNodePos(doc, kPtr)
 				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.contextMode must be 'full' or 'blind_review'"))
+			}
+		case "bestOf":
+			if n, ok := toInt64(val); !ok || n < 1 || n > 3 {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.bestOf must be an integer from 1 to 3"))
+			}
+		case "bestOfWhenComplexity":
+			s, ok := val.(string)
+			if !ok || !allowedComplexity[s] {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.bestOfWhenComplexity must be one of easy, medium, hard"))
 			}
 		case "workspaceId":
 			s, ok := val.(string)

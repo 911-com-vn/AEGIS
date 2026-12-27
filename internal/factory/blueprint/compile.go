@@ -126,6 +126,10 @@ func compileScope(src SnapshotSource, order map[string][]string, worker string, 
 		if n, ok := number(st.XAegis["maxAddedLines"]); ok {
 			spec.MaxAddedLines = int(n)
 		}
+		if n, ok := number(st.XAegis["bestOf"]); ok {
+			spec.BestOf = int(n)
+		}
+		spec.BestOfWhenComplexity = xaegisString(st.XAegis, "bestOfWhenComplexity")
 
 		if st.Prompt != nil {
 			if st.Prompt.File != "" {
