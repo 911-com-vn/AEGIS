@@ -137,6 +137,11 @@ func (f *factoryScoring) DispatchTrial(ctx context.Context, req eval.TrialDispat
 		}
 	}
 	sourceRef := map[string]any{"benchmark_run_id": req.BenchmarkRunID, "trial_id": req.TrialID, "models": models}
+	if req.PracticeDBURL != "" {
+		sourceRef["practice_db_url"] = req.PracticeDBURL
+	} else if pURL, ok := req.Context["aegis_practice_db_url"].(string); ok && pURL != "" {
+		sourceRef["practice_db_url"] = pURL
+	}
 	if repo, ref := startingRepo(req.Task.StartingRepoRefs); repo != "" {
 		sourceRef["repo"], sourceRef["ref"] = repo, ref
 	}

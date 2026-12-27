@@ -27,10 +27,14 @@ import (
 
 // Signature schemes supported by webhooks/<name>.yaml (§2.2, §5.1).
 const (
-	SchemeGitHub            = "github"
-	SchemeLinear            = "linear"
-	SchemeSlack             = "slack"
-	SchemeAegisV1           = "aegis-v1"
+	SchemeGitHub           = "github"
+	SchemeLinear           = "linear"
+	SchemeSlack            = "slack"
+	SchemeGitLab           = "gitlab"
+	SchemeAzureDevOps      = "azure_devops"
+	SchemeJira             = "jira"
+	SchemeTeams            = "teams"
+	SchemeAegisV1          = "aegis-v1"
 	SchemeToken             = "token"
 	SchemeURLToken          = "url-token"
 	SchemeStandardWebhooks  = "standard-webhooks"
@@ -83,8 +87,9 @@ func NewVerifier(scheme string, secret []byte) (*Verifier, error) {
 		return nil, ErrSecretUnconfigured
 	}
 	switch scheme {
-	case SchemeGitHub, SchemeLinear, SchemeSlack, SchemeAegisV1,
-		SchemeToken, SchemeURLToken, SchemeStandardWebhooks, SchemeStripe,
+	case SchemeGitHub, SchemeLinear, SchemeSlack,
+		SchemeGitLab, SchemeAzureDevOps, SchemeJira, SchemeTeams,
+		SchemeAegisV1, SchemeToken, SchemeURLToken, SchemeStandardWebhooks, SchemeStripe,
 		SchemeSentry, SchemePagerDuty, SchemeVercel:
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedScheme, scheme)
@@ -108,6 +113,32 @@ func (v *Verifier) Verify(headers http.Header, rawBody []byte, query url.Values)
 	switch v.Scheme {
 	case SchemeGitHub:
 		return verifyPrefixedHMAC(headers.Get("X-Hub-Signature-256"), "sha256=", v.Secret, rawBody)
+	case SchemeGitLab:
+		tok := headers.Get("X-Gitlab-Token")
+		if tok == "" {
+			return ErrMissingSignature
+		}
+		if !constantTimeEqual(tok, string(v.Secret)) {
+			return ErrBadSignature
+		}
+		return nil
+	case SchemeAzureDevOps:
+		return verifyPrefixedHMAC(headers.Get("X-ADO-Signature"), "sha256=", v.Secret, rawBody)
+	case SchemeJira:
+		return verifyPrefixedHMAC(headers.Get("X-Hub-Signature"), "sha256=", v.Secret, rawBody)
+	case SchemeTeams:
+		auth := strings.TrimSpace(headers.Get("Authorization"))
+		b64 := strings.TrimPrefix(auth, "HMAC ")
+		if b64 == auth || b64 == "" {
+			return ErrMissingSignature
+		}
+		mac := hmac.New(sha256.New, v.Secret)
+		_, _ = mac.Write(rawBody)
+		want := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+		if !hmac.Equal([]byte(b64), []byte(want)) {
+			return ErrBadSignature
+		}
+		return nil
 	case SchemeAegisV1:
 		return verifyPrefixedHMAC(headers.Get("X-AEGIS-Signature"), "v1=", v.Secret, rawBody)
 	case SchemePagerDuty:
@@ -556,6 +587,14 @@ func SchemeForSource(source string) (string, bool) {
 		return SchemeLinear, true
 	case "slack":
 		return SchemeSlack, true
+	case "gitlab":
+		return SchemeGitLab, true
+	case "azure_devops":
+		return SchemeAzureDevOps, true
+	case "jira":
+		return SchemeJira, true
+	case "teams", "microsoft_teams":
+		return SchemeTeams, true
 	default:
 		return "", false
 	}

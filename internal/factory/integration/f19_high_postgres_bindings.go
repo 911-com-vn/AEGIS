@@ -55,7 +55,7 @@ func (s *PostgresWebhookBindingStore) GetByConnection(ctx context.Context, conne
 	const q = `SELECT ` + pgWebhookBindingCols + `
 		FROM workspace_connections wc
 		JOIN org_connections oc ON oc.id = wc.connection_id
-		WHERE oc.id = $1 AND oc.provider IN ('github','linear','slack')`
+		WHERE oc.id = $1 AND oc.provider IN ('github','linear','slack','gitlab','azure_devops','jira','teams','microsoft_teams')`
 	rows, err := s.pool.Query(ctx, q, connectionID)
 	if err != nil {
 		return WebhookBinding{}, err

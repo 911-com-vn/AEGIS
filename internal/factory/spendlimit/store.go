@@ -179,9 +179,10 @@ func (s *PostgresStore) GetPolicy(ctx context.Context, workspaceID string) (Poli
 		return Policy{}, errors.New("spendlimit: nil pool")
 	}
 	p := Policy{WorkspaceID: workspaceID, Period: PeriodMonth, Overrides: map[string]Override{}}
-	err := s.pool.QueryRow(ctx, `SELECT dept_id, shared_limit_usd, default_limit_usd, period
+	err := s.pool.QueryRow(ctx, `SELECT dept_id, shared_limit_usd, default_limit_usd, period,
+		COALESCE(updated_by,''), COALESCE(updated_at, to_timestamp(0))
 		FROM spend_pools WHERE workspace_id=$1`, workspaceID).Scan(
-		&p.DeptID, &p.SharedLimitUSD, &p.DefaultLimitUSD, &p.Period)
+		&p.DeptID, &p.SharedLimitUSD, &p.DefaultLimitUSD, &p.Period, &p.UpdatedBy, &p.UpdatedAt)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return Policy{}, err
 	}
@@ -231,6 +232,15 @@ func (s *PostgresStore) PutPolicy(ctx context.Context, p Policy, updatedBy strin
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
+	if len(ids) == 0 {
+		if _, err = tx.Exec(ctx, `DELETE FROM principal_spend_limits WHERE workspace_id = $1`, p.WorkspaceID); err != nil {
+			return Policy{}, err
+		}
+	} else {
+		if _, err = tx.Exec(ctx, `DELETE FROM principal_spend_limits WHERE workspace_id = $1 AND NOT (principal_id = ANY($2))`, p.WorkspaceID, ids); err != nil {
+			return Policy{}, err
+		}
+	}
 	for _, id := range ids {
 		o := p.Overrides[id]
 		_, err = tx.Exec(ctx, `
