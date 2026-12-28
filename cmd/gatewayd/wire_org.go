@@ -16,10 +16,14 @@ func registerOrgRoutes(api fiber.Router, pool *pgxpool.Pool, ledger audit.Ledger
 		return
 	}
 	var st org.Store
+	var gSt org.GrantsStore
 	if pool != nil {
 		st = org.NewPostgresStore(pool)
+		gSt = org.NewPostgresGrantsStore(pool)
 	} else {
 		st = org.NewMemoryStore()
+		gSt = org.NewMemoryGrantsStore()
 	}
 	router.RegisterOrgMembersAndTeamsRoutes(api, st, ledger)
+	router.RegisterOrgGrantsRoutes(api, gSt, ledger)
 }

@@ -13,6 +13,7 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
+import { PrincipalPermissionsPanel } from '~/components/PrincipalPermissionsPanel';
 import { emitToast } from '~/components/ToastHost';
 import { describeFlag } from '~/lib/flag_catalog';
 import { t, type Locale } from '~/i18n/messages';
@@ -446,6 +447,12 @@ export function PrincipalDetailDrawer({
             </Button>
           </div>
         </section>
+
+        <PrincipalPermissionsPanel
+          principalId={principal.id}
+          principalKind={principal.kind}
+          workspaces={principal.workspaces ?? []}
+        />
 
         <ConfirmDialog
           open={revokeTokenId !== null}

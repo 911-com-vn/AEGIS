@@ -107,3 +107,81 @@ export const removeTeamMember = (wsId: string, teamId: string, principalId: stri
     ),
     { method: 'DELETE' },
   );
+
+// ---- Wave Org-2: Scoped Permission Grants & Agent Interaction Policies ----
+
+export interface PermissionDefinition {
+  key: string;
+  group: string;
+  description: string;
+  default_for_agent: boolean;
+  high_privilege: boolean;
+}
+
+export interface PermissionGrant {
+  id: string;
+  workspace_id: string;
+  principal_kind: string;
+  principal_id: string;
+  permission_key: string;
+  scope: Record<string, unknown>;
+  granted_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InteractionPolicy {
+  workspace_id: string;
+  agent_id: string;
+  overrides: Record<string, boolean>;
+  effective: Record<string, boolean>;
+  updated_by?: string;
+  updated_at?: string;
+}
+
+export const getPermissionCatalog = () =>
+  apiFetch<{ permissions: PermissionDefinition[]; interaction_keys: string[] }>(
+    api('/permission-catalog'),
+  );
+
+export const listPrincipalGrants = (wsId: string, principalId: string) =>
+  apiFetch<{ workspace_id: string; principal_id: string; grants: PermissionGrant[] }>(
+    api(`/workspaces/${encodeURIComponent(wsId)}/principals/${encodeURIComponent(principalId)}/grants`),
+  );
+
+export const upsertPrincipalGrant = (
+  wsId: string,
+  principalId: string,
+  payload: { permission_key: string; principal_kind?: string; scope?: Record<string, unknown> },
+) =>
+  apiFetch<{ grant: PermissionGrant }>(
+    api(`/workspaces/${encodeURIComponent(wsId)}/principals/${encodeURIComponent(principalId)}/grants`),
+    { method: 'PUT', body: JSON.stringify(payload) },
+  );
+
+export const revokePrincipalGrant = (wsId: string, principalId: string, permKey: string) =>
+  apiFetch<{ ok: boolean }>(
+    api(
+      `/workspaces/${encodeURIComponent(wsId)}/principals/${encodeURIComponent(principalId)}/grants/${encodeURIComponent(permKey)}`,
+    ),
+    { method: 'DELETE' },
+  );
+
+export const getAgentInteractionPolicy = (wsId: string, agentId: string) =>
+  apiFetch<{ policy: InteractionPolicy }>(
+    api(
+      `/workspaces/${encodeURIComponent(wsId)}/agents/${encodeURIComponent(agentId)}/interaction-permissions`,
+    ),
+  );
+
+export const patchAgentInteractionPolicy = (
+  wsId: string,
+  agentId: string,
+  overrides: Record<string, boolean | null>,
+) =>
+  apiFetch<{ policy: InteractionPolicy }>(
+    api(
+      `/workspaces/${encodeURIComponent(wsId)}/agents/${encodeURIComponent(agentId)}/interaction-permissions`,
+    ),
+    { method: 'PATCH', body: JSON.stringify({ overrides }) },
+  );
