@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // node-daemon/daemon.mjs — AEGIS Node Daemon entrypoint (arch §11.1)
 //
 // P2-F1 wiring: this was an unwired stub until now. The daemon
@@ -87,8 +87,8 @@ import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './ru
 import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { syncCodexStaging } from './codex_staging.mjs';
 import { formatAcpMcpServers, gatewayMcpServer, RUN_TOKEN_ENV } from './mcp_adapter.mjs';
-import { prepareWorkspace } from './executors/workitem_workspace.mjs';
-import { runHarnessVerifyAsync } from './executors/verify_commands.mjs';
+import { prepareWorkspace, temporaryHarness } from './executors/workitem_workspace.mjs';
+import { runHarnessVerify, wantsVerify } from './executors/verify_commands.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
 import { buildSafeChildEnv, pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
@@ -101,9 +101,11 @@ import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.
 import { parseStandbyPayload, shouldSpawn, standbySubject } from './standby_gate.mjs';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+
+const DEFAULT_WORKER_IMAGE = 'company/aegis-worker:v2.0';
 
 // The worker image must exist locally for a container-placed engine.
 // This is the cheap dispatch-time gate; the deep binary check INSIDE the image
@@ -198,7 +200,7 @@ if (warmPoolTarget > 0) {
   }
   warmPool = createDockerWarmPool({
     size: warmPoolTarget,
-    image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0',
+    image: process.env.AEGIS_WORKER_IMAGE || DEFAULT_WORKER_IMAGE,
     workspaceMount: argv['workspace-mount'],
     agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
     claudeConfigMount: warmClaudeMount,
@@ -720,6 +722,7 @@ const initPromise = (async () => {
             }
             ended = true;
             runCancel.end();
+            void disposeHarness();
           }
           seq += 1;
           let payload = type === 'stdout' ? scrubDeep(extra, scrub) : extra;
@@ -750,6 +753,8 @@ const initPromise = (async () => {
         };
 
         let runCwd = process.cwd();
+        let verify = null;
+        let disposeHarness = async () => {};
         const recordRunStep = (kind, summary, detail) => {
           if (!d.session_id) return;
           try {
@@ -834,7 +839,6 @@ const initPromise = (async () => {
             if (eof.recordSuccess) runtimeBreaker.recordSuccess();
             if (eof.recordFailure) runtimeBreaker.recordFailure();
             lastRunEndedAt = Date.now();
-            const verifySpec = d.context?.verify;
             const basePayload = {
               status: eof.status,
               exit_code: eof.exitCode,
@@ -842,23 +846,15 @@ const initPromise = (async () => {
               ...(e.usage ? { usage: e.usage } : {}),
               ...(rollup.inputTokens > 0 || rollup.outputTokens > 0 || Object.keys(rollup.bySubagent).length > 0 ? { subagent_rollup: rollup } : {}),
             };
-            if (eof.type === 'completed' && verifySpec) {
+            if (eof.type === 'completed' && verify) {
               // Run harness verify off the synchronous event-loop turn so NATS
               // heartbeats, cancel/steer, and sibling runs remain responsive.
               activeRunsCount += 1;
               void (async () => {
                 try {
-                  const harnessVerify = await runHarnessVerifyAsync({ cwd: runCwd, verifySpec });
-                  emitEnv(eof.type, {
-                    ...basePayload,
-                    ...(harnessVerify ? { harness_verify: harnessVerify } : {}),
-                  });
+                  const harnessVerify = await verify();
+                  emitEnv(eof.type, { ...basePayload, harness_verify: harnessVerify });
                   console.log(`aegis-node: run ${run_id} ${eof.type} (engine=${engine}, exit=${eof.exitCode}, seq=${seq})`);
-                } catch (err) {
-                  emitEnv(eof.type, {
-                    ...basePayload,
-                    harness_verify: { passed: false, exit_code: 1, output_tail: String(err?.message ?? err) },
-                  });
                 } finally {
                   activeRunsCount = Math.max(0, activeRunsCount - 1);
                 }
@@ -948,7 +944,7 @@ const initPromise = (async () => {
         // Fail fast with a clear run.failed event instead.
         const preflight = preflightDispatch(engine, {
           env: process.env,
-          image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0',
+          image: process.env.AEGIS_WORKER_IMAGE || DEFAULT_WORKER_IMAGE,
           imagePresent: dockerImagePresent,
         });
         if (!preflight.ok) {
@@ -1062,6 +1058,33 @@ const initPromise = (async () => {
           emitEnv('run.note', { kind: 'workspace', detail: `setupCommands skipped: engine ${engine} runs on the host` });
         }
         runCwd = checkout?.dir && !d.context?.cwd ? checkout.dir : requestedCwd;
+        // Set up before the agent starts: afterwards its checkout, and the
+        // configuration in it, are its own.
+        if (wantsVerify(d.context?.verify)) {
+          const failed = (err) => ({ passed: false, exit_code: 1, output_tail: `verify_failed: ${err?.message ?? err}` });
+          const own = Boolean(checkout?.harness) && runCwd === checkout.dir;
+          let harness;
+          let setupError;
+          try {
+            harness = own ? { repo: checkout.harness } : await temporaryHarness(runCwd);
+            if (harness.dispose) disposeHarness = harness.dispose;
+          } catch (err) {
+            setupError = err;
+          }
+          verify = async () => {
+            if (setupError) return failed(setupError);
+            try {
+              return await runHarnessVerify({
+                repo: harness.repo, dir: runCwd, spec: d.context.verify, isolation,
+                image: process.env.AEGIS_VERIFY_IMAGE || process.env.AEGIS_WORKER_IMAGE || DEFAULT_WORKER_IMAGE,
+                // Beside the checkout, which is known to be mountable.
+                ...(own ? { tmp: dirname(checkout.harness) } : {}),
+              });
+            } catch (err) {
+              return failed(err);
+            }
+          };
+        }
         // Last point before anything is started for this run.
         if (runCancel.cancelled) {
           emitEnv('cancelled');
@@ -1384,7 +1407,7 @@ const initPromise = (async () => {
                 }
                 const agentArgs = buildAgentRunArgs({
                   name: `aegis-${run_id}-a${attempt}`,
-                  image: process.env.AEGIS_WORKER_IMAGE || 'company/aegis-worker:v2.0',
+                  image: process.env.AEGIS_WORKER_IMAGE || DEFAULT_WORKER_IMAGE,
                   workspaceMount: checkout?.mount ?? argv['workspace-mount'],
                   agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
                   claudeConfigMount,
@@ -1445,10 +1468,7 @@ const initPromise = (async () => {
             onEvent: ({ type, ...rest }) => emitEnv(type, rest),
           });
           if (result.ok) {
-            const verifySpec = d.context?.verify;
-            const harnessVerify = verifySpec
-              ? await runHarnessVerifyAsync({ cwd: runCwd, verifySpec })
-              : null;
+            const harnessVerify = verify ? await verify() : null;
             emitEnv('completed', {
               status: 'COMPLETED',
               exit_code: 0,

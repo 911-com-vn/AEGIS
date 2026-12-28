@@ -1,6 +1,6 @@
 # Kế hoạch: dùng AEGIS để phát triển AEGIS
 
-**Ngày:** 2026-12-28 · **Đối chiếu:** `main` tại `a1fc6d2` · **Trạng thái:** chờ duyệt
+**Ngày:** 2026-12-28 · **Đối chiếu:** `main` tại `a1fc6d2` · **Trạng thái:** đã duyệt 2026-12-28; bước 0 xong
 
 ## 1. Mục tiêu
 
@@ -35,6 +35,7 @@ phát hiện → sửa trong container → kiểm chứng → PR nháp → ngư�
 | G2 | Không factory nào bật được kiểm tra đỏ/xanh và phân loại rủi ro: `ProveRedGreen`, `RiskSort` có trong `StageSpec` nhưng bộ biên dịch không đọc và validator không cho phép khóa | `blueprint/compile.go`, `definition/xaegis.go` | 0 |
 | G3 | Image worker không có Go, nên agent không build hay test được AEGIS | `docker/Dockerfile.aegis-worker` | 0 |
 | G4 | Bản sao lấy từ checkout có sẵn trên node, không lấy từ GitHub, nên có thể cũ hơn `main` | `workitem_workspace.mjs`, `repo_cache.mjs` | 0 |
+| G4b | Harness chạy `git` trên máy node, trong bản sao mà agent sửa được `.git/config`. Bộ lọc của git cho phép agent chạy lệnh trên node (đã tái hiện được) | `verify_commands.mjs` | 0 |
 | G5 | Code agent viết nằm lại trên node: không có bước đẩy nhánh hay mở PR. `CreatePullRequest` chỉ được F20 gọi, `CreateBranch` và `CommitFile` không ai gọi | `integration/github/client.go` | 1 |
 | G6 | PR bị đóng mà không merge thì không để lại dấu vết | `integration/merge.go` | 1, 3 |
 | G7 | Bộ nhớ có API nhưng không được ghi tự động và không được đưa vào prompt | `BuildPreRunMemoryBlock` chỉ được route xem trước gọi | 3 |
@@ -198,15 +199,15 @@ Khi agent làm việc, container vẫn cần mạng để gọi model. Cho tới
 lừa có thể gửi nội dung repo ra ngoài. Repo đang public nên thiệt hại thấp; nếu chuyển lại private
 thì phải có broker trước bước 2.
 
-## 6. Cần chủ dự án quyết
+## 6. Quyết định của chủ dự án (2026-12-28)
 
-| # | Câu hỏi | Khuyến nghị |
+| # | Câu hỏi | Quyết định |
 |---|---|---|
-| Q1 | Trần chi phí model | 5 USD mỗi việc, 20 USD mỗi ngày trong bước 2; xem lại sau 2 tuần |
-| Q2 | Ai được duyệt và được giao việc cho AEGIS | Chỉ chủ repo trong giai đoạn đầu |
-| Q3 | Máy chạy bản điều phối | Máy WSL hiện có, không đăng ký làm runner của repo public |
-| Q4 | Model cho bước sửa và bước review | Hai nhà cung cấp khác nhau, để không cùng điểm mù |
-| Q5 | Repo public hay private | Quyết trước bước 2, vì ảnh hưởng tới egress broker và chi phí CI |
+| Q1 | Trần chi phí model | 5 USD mỗi việc, 20 USD mỗi ngày |
+| Q2 | Ai được giao việc và duyệt | Cấu hình được trong hệ thống; lúc đầu chỉ chủ repo |
+| Q3 | Máy chạy bản điều phối | Máy WSL hiện có, không làm runner cho repo public |
+| Q4 | Model | Bước sửa và bước review dùng hai nhà cung cấp khác nhau |
+| Q5 | Repo | Public |
 
 ## 7. Thứ tự bắt đầu
 

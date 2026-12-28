@@ -31,7 +31,7 @@
 
 # Admin Console SPA build output (Task 13: go:embed picks this up)
 /admin-console/dist/
-/admin-console/node_modules/
+/admin-console/node_modules
 /admin-console/playwright-report/
 /admin-console/test-results/
 /admin-console/*.tsbuildinfo
@@ -45,7 +45,7 @@
 .worktrees/
 
 # Node dependencies (admin-console has its own rule above; this covers the rest)
-node_modules/
+node_modules
 
 # Python envs and secrets - never commit
 .venv/

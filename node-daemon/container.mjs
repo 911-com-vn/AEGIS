@@ -356,6 +356,9 @@ export function buildAgentRunArgs(opts) {
     'run', '--rm',
     `--name=${opts.name}`,
     ...DEFAULT_FLAGS,
+    // For compilers: they run the tests they build. The workspace already
+    // allows running programs, so this gives an agent nothing new.
+    '--tmpfs=/var/tmp:rw,exec,nosuid,size=3g',
     ...isolationRuntimeArgs(opts.isolation),
     `--network=${network}`,
     `-v=${dockerMountSpec(opts.workspaceMount)}`,
@@ -364,6 +367,29 @@ export function buildAgentRunArgs(opts) {
     ...envArgs,
     opts.image,
     'node', '/app/agent-run.mjs',
+  ];
+}
+
+/**
+ * Args for a container that checks what an agent wrote. It has no network, no
+ * credentials, and no mount but the commit under test and a build cache that
+ * lives as long as the verification. /tmp may run programs, because compilers
+ * put the tests they build there.
+ * @param {{name: string, image: string, isolation?: string, dir: string, cache?: string, command: string[]}} opts
+ */
+export function buildVerifyArgs({ name, image, isolation, dir, cache, command }) {
+  return [
+    'run', '--rm', `--name=${name}`,
+    ...DEFAULT_FLAGS.filter((f) => !f.startsWith('--tmpfs=')),
+    '--tmpfs=/tmp:rw,exec,nosuid,size=2g',
+    ...isolationRuntimeArgs(isolation),
+    '--network=none',
+    `-v=${dockerMountSpec(`${dir}:/app/workspaces`)}`,
+    ...(cache ? [`-v=${dockerMountSpec(`${cache}:/cache`)}`, '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/cache'] : []),
+    '-e=HOME=/tmp',
+    '-w=/app/workspaces',
+    image,
+    ...command,
   ];
 }
 

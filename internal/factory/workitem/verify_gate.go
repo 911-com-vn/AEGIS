@@ -3,12 +3,15 @@ package workitem
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/aegis/aegis/internal/factory/blueprint"
 )
 
 const verifyOutputKey = "_verify"
+
+var reFullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // HarnessVerifyPayloadFromJSON decodes raw JSON bytes from a trusted NATS
 // terminal envelope and extracts harness_verify via HarnessVerifyPayload.
@@ -99,6 +102,14 @@ func sanitizeHarnessVerify(raw map[string]any) map[string]any {
 	}
 	if s, ok := raw["base_sha"].(string); ok && s != "" {
 		out["base_sha"] = strings.TrimSpace(s)
+	}
+	for _, key := range []string{"commit_sha", "tree_sha"} {
+		if s, _ := raw[key].(string); reFullSHA.MatchString(s) {
+			out[key] = s
+		}
+	}
+	if v, ok := toInt(raw["files_changed"]); ok && v >= 0 {
+		out["files_changed"] = v
 	}
 	if s, ok := raw["prove_reason"].(string); ok && s != "" {
 		out["prove_reason"] = strings.TrimSpace(s)

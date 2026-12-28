@@ -126,6 +126,10 @@ var (
 		"maxEntries":           true,
 		"verifyCommands":       true,
 		"verifyTimeoutSec":     true,
+		"proveRedGreen":        true,
+		"proveTestCommand":     true,
+		"riskSort":             true,
+		"riskShadowMode":       true,
 		"maxAddedLines":        true,
 		"forbiddenPaths":       true,
 		"contextMode":          true,
@@ -538,6 +542,16 @@ func validateXAegisMap(tree *Tree, doc *parsedDoc, ptr string, raw any, allowed 
 			if n, ok := toInt64(val); !ok || n < 10 || n > 1800 {
 				line, col := lookupNodePos(doc, kPtr)
 				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.verifyTimeoutSec must be an integer from 10 to 1800"))
+			}
+		case "proveRedGreen", "riskSort", "riskShadowMode":
+			if _, ok := val.(bool); !ok {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, fmt.Sprintf("x-aegis.%s must be true or false", k)))
+			}
+		case "proveTestCommand":
+			if s, ok := val.(string); !ok || strings.TrimSpace(s) == "" || len(s) > 512 {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.proveTestCommand must be a non-empty string of length <= 512"))
 			}
 		case "maxAddedLines":
 			if n, ok := toInt64(val); !ok || n < 1 || n > 100000 {

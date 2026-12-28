@@ -132,7 +132,13 @@ const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
 if (args[0] !== 'run') process.exit(0);
 const mounted = args.find((a) => a.startsWith('-v=') && a.endsWith(':/app/workspaces'));
-const env = { ...process.env, AEGIS_WORKDIR: mounted.slice(3, -':/app/workspaces'.length) };
+const dir = mounted.slice(3, -':/app/workspaces'.length);
+if (args.includes('--network=none')) {
+  // A verification: the command follows the image.
+  const at = args.lastIndexOf('-w=/app/workspaces') + 2;
+  process.exit(spawnSync(args[at], args.slice(at + 1), { cwd: dir, env: { PATH: process.env.PATH }, stdio: 'inherit' }).status ?? 1);
+}
+const env = { ...process.env, AEGIS_WORKDIR: dir };
 for (const a of args) {
   if (a.startsWith('-e=')) { const kv = a.slice(3); const i = kv.indexOf('='); env[kv.slice(0, i)] = kv.slice(i + 1); }
 }
@@ -697,6 +703,12 @@ test('stage outputs pick the next stage without a foreman turn', { timeout: 120_
 });
 
 test('each shipped template is dry run without a single run, then runs to done', { timeout: 240_000 }, async () => {
+  // A template that limits the change needs a repository to measure it in.
+  const source = join(work, 'workspace', 'acme', 'app');
+  mkdirSync(source, { recursive: true });
+  const git = (...args) => execFileSync('git', ['-C', source, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args]);
+  git('init', '-q');
+  git('commit', '-qm', 'init', '--allow-empty');
   const { items } = await api('GET', '/api/v1/factory-templates');
   assert.equal(items.length, 5);
   for (const { id } of items) {
