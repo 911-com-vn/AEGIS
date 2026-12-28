@@ -23,6 +23,19 @@ const (
 	untrustedClose = "</aegis-untrusted-transcript>"
 )
 
+func noRedirectPolicy(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+var defaultJudgeHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     90 * time.Second,
+	},
+	CheckRedirect: noRedirectPolicy,
+}
+
 var judgeSecretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----`),
 	regexp.MustCompile(`(?i)\b(sk|rk|xai)[-_][A-Za-z0-9_-]{16,}\b`),
@@ -200,22 +213,18 @@ func (j *HTTPJudgeCaller) Call(ctx context.Context, spec JudgeSpec, prompt Judge
 	if timeout <= 0 {
 		timeout = 120 * time.Second
 	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
 	var client *http.Client
 	if j.Client == nil {
-		client = &http.Client{
-			Timeout: timeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		}
-	} else {
+		client = defaultJudgeHTTPClient
+	} else if j.Client.CheckRedirect == nil {
 		cp := *j.Client
-		if cp.CheckRedirect == nil {
-			cp.CheckRedirect = func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			}
-		}
+		cp.CheckRedirect = noRedirectPolicy
 		client = &cp
+	} else {
+		client = j.Client
 	}
 	maxTokens := spec.MaxOutputTokens
 	if maxTokens <= 0 {
@@ -230,7 +239,7 @@ func (j *HTTPJudgeCaller) Call(ctx context.Context, spec JudgeSpec, prompt Judge
 			{"role": "user", "content": prompt.User},
 		},
 	})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, spec.BaseURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, spec.BaseURL, bytes.NewReader(body))
 	if err != nil {
 		return JudgeOutput{}, &JudgeError{Code: ErrCodeJudgeProviderError, Retryable: false, Err: err}
 	}
