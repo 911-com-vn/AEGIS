@@ -32,6 +32,24 @@ func fqNewID(prefix string) string {
 	return prefix + "_" + hex.EncodeToString(b[:])
 }
 
+// fqScopedQuery builds explicit workspace-only or workspace+factory SQL so
+// PostgreSQL prepared statements (plan_cache_mode=auto) never degrade from
+// composite (workspace_id, factory_id, ts DESC) index scans into generic-plan
+// Bitmap/Seq scans on execution #6+ (as happens with `($2 = '' OR factory_id = $2)`).
+func fqScopedQuery(selectFrom, orderLimit, wsCol, fidCol, ws, filterFID string, extraArgs ...any) (string, []any) {
+	if filterFID != "" {
+		args := make([]any, 0, 2+len(extraArgs))
+		args = append(args, ws, filterFID)
+		args = append(args, extraArgs...)
+		return selectFrom + " WHERE " + wsCol + " = $1 AND " + fidCol + " = $2 " + orderLimit, args
+	}
+	args := make([]any, 0, 1+len(extraArgs))
+	args = append(args, ws)
+	args = append(args, extraArgs...)
+	ol := strings.ReplaceAll(orderLimit, "$3", "$2")
+	return selectFrom + " WHERE " + wsCol + " = $1 " + ol, args
+}
+
 // validateWatcherWebhookURL enforces HTTPS-only and blocks loopback/RFC1918/link-local
 // SSRF targets when configuring metrics_webhook_url (P0-1).
 func validateWatcherWebhookURL(raw string) error {
@@ -143,14 +161,14 @@ func RegisterFactoryQualityRoutes(api fiber.Router, pool *pgxpool.Pool, ledger a
 		if filterFID == "default" {
 			filterFID = ""
 		}
-		rows, err := pool.Query(c.Context(), `
+		prCardsSQL, prCardsArgs := fqScopedQuery(`
 			SELECT id, work_item_id, pr_number, repo, why_summary, proof_json,
 			       review_score, review_rounds, reviewer_model, builder_model,
 			       risk_level, risk_reasons_json, undo_plan, files_changed,
 			       added_lines, deleted_lines, rendered_markdown, created_at
-			FROM factory_pr_cards
-			WHERE workspace_id = $1 AND ($2 = '' OR factory_id = $2)
-			ORDER BY created_at DESC LIMIT 50`, ws, filterFID)
+			FROM factory_pr_cards`,
+			"ORDER BY created_at DESC LIMIT 50", "workspace_id", "factory_id", ws, filterFID)
+		rows, err := pool.Query(c.Context(), prCardsSQL, prCardsArgs...)
 		if err != nil {
 			return internalErr(c, "list_pr_cards", err)
 		}
@@ -252,13 +270,13 @@ func RegisterFactoryQualityRoutes(api fiber.Router, pool *pgxpool.Pool, ledger a
 		if filterFID == "default" {
 			filterFID = ""
 		}
-		rows, err := pool.Query(c.Context(), `
+		riskSQL, riskArgs := fqScopedQuery(`
 			SELECT id, work_item_id, stage_run_id, pr_number, repo, risk_level, shadow_mode,
 			       total_lines, added_lines, deleted_lines, deleted_test_lines, reasons_json,
 			       evaluated_from_sha, created_at
-			FROM factory_risk_assessments
-			WHERE workspace_id = $1 AND ($2 = '' OR factory_id = $2)
-			ORDER BY created_at DESC LIMIT 50`, ws, filterFID)
+			FROM factory_risk_assessments`,
+			"ORDER BY created_at DESC LIMIT 50", "workspace_id", "factory_id", ws, filterFID)
+		rows, err := pool.Query(c.Context(), riskSQL, riskArgs...)
 		if err != nil {
 			return internalErr(c, "list_risk_assessments", err)
 		}
@@ -326,30 +344,28 @@ func RegisterFactoryQualityRoutes(api fiber.Router, pool *pgxpool.Pool, ledger a
 		batch.Queue(`
 			SELECT human_review_hourly_usd, target_merged_rate_pct, max_touches_threshold
 			FROM factory_scoreboard_settings WHERE workspace_id = $1`, ws)
-		batch.Queue(`
-			SELECT COUNT(*) FROM work_items
-			WHERE workspace_id = $1 AND ($2 = '' OR factory_id = $2)`, ws, filterFID)
-		batch.Queue(`
+		qWI, aWI := fqScopedQuery(`SELECT COUNT(*) FROM work_items`, "", "workspace_id", "factory_id", ws, filterFID)
+		batch.Queue(qWI, aWI...)
+		qSpend, aSpend := fqScopedQuery(`
 			SELECT COALESCE(SUM(tb.spent_cents), 0)
 			FROM task_budget tb
-			JOIN work_items wi ON wi.budget_task_id = tb.task_id
-			WHERE wi.workspace_id = $1 AND ($2 = '' OR wi.factory_id = $2)`, ws, filterFID)
-		batch.Queue(`
+			JOIN work_items wi ON wi.budget_task_id = tb.task_id`, "", "wi.workspace_id", "wi.factory_id", ws, filterFID)
+		batch.Queue(qSpend, aSpend...)
+		qPR, aPR := fqScopedQuery(`
 			SELECT id, COALESCE(title,''), COALESCE(head_branch,''), kickoff_at, merged_at,
 			       COALESCE(human_touchpoints, 0), COALESCE(reverted_by_pr, ''), revert_detected_at
-			FROM factory_pull_requests
-			WHERE workspace_id = $1 AND ($2 = '' OR factory_id = $2)
-			ORDER BY opened_at DESC LIMIT $3`, ws, filterFID, prLimit)
-		batch.Queue(`
+			FROM factory_pull_requests`, "ORDER BY opened_at DESC LIMIT $3", "workspace_id", "factory_id", ws, filterFID, prLimit)
+		batch.Queue(qPR, aPR...)
+		qMod, aMod := fqScopedQuery(`
 			SELECT COALESCE(NULLIF(pc.builder_model, ''), 'unknown'),
 			       COALESCE(tb.spent_cents, 0),
 			       (fpr.merged_at IS NOT NULL)
 			FROM factory_pr_cards pc
 			LEFT JOIN work_items wi ON wi.id = pc.work_item_id
 			LEFT JOIN task_budget tb ON tb.task_id = wi.budget_task_id
-			LEFT JOIN factory_pull_requests fpr ON fpr.work_item_id = pc.work_item_id
-			WHERE pc.workspace_id = $1 AND ($2 = '' OR pc.factory_id = $2)
-			ORDER BY pc.created_at DESC LIMIT 500`, ws, filterFID)
+			LEFT JOIN factory_pull_requests fpr ON fpr.work_item_id = pc.work_item_id`,
+			"ORDER BY pc.created_at DESC LIMIT 500", "pc.workspace_id", "pc.factory_id", ws, filterFID)
+		batch.Queue(qMod, aMod...)
 
 		br := pool.SendBatch(c.Context(), batch)
 		defer br.Close()
@@ -476,11 +492,11 @@ func RegisterFactoryQualityRoutes(api fiber.Router, pool *pgxpool.Pool, ledger a
 		if filterFID == "default" {
 			filterFID = ""
 		}
-		rows, err := pool.Query(c.Context(), `
+		racesSQL, racesArgs := fqScopedQuery(`
 			SELECT id, name, is_private, job_ids_json, candidates_json, status, winner_candidate, created_by, created_at, completed_at
-			FROM factory_model_races
-			WHERE workspace_id = $1 AND ($2 = '' OR factory_id = $2)
-			ORDER BY created_at DESC LIMIT 20`, ws, filterFID)
+			FROM factory_model_races`,
+			"ORDER BY created_at DESC LIMIT 20", "workspace_id", "factory_id", ws, filterFID)
+		rows, err := pool.Query(c.Context(), racesSQL, racesArgs...)
 		if err != nil {
 			return internalErr(c, "list_model_races", err)
 		}
@@ -769,14 +785,14 @@ func RegisterFactoryQualityRoutes(api fiber.Router, pool *pgxpool.Pool, ledger a
 		if filterFID == "default" {
 			filterFID = ""
 		}
-		rows, err := pool.Query(c.Context(), `
+		watchesSQL, watchesArgs := fqScopedQuery(`
 			SELECT id, work_item_id, repo, pr_number, merge_commit_sha, risk_level,
 			       touched_paths_json, undo_plan, rollout_stage, status,
 			       baseline_metrics, latest_metrics, anomaly_summary, explanation_text,
 			       human_agreed, started_at, expires_at, closed_at
-			FROM factory_post_merge_watches
-			WHERE workspace_id = $1 AND ($2 = '' OR factory_id = $2)
-			ORDER BY started_at DESC LIMIT 50`, ws, filterFID)
+			FROM factory_post_merge_watches`,
+			"ORDER BY started_at DESC LIMIT 50", "workspace_id", "factory_id", ws, filterFID)
+		rows, err := pool.Query(c.Context(), watchesSQL, watchesArgs...)
 		if err != nil {
 			return internalErr(c, "list_watches", err)
 		}
