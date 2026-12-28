@@ -320,20 +320,33 @@ func (s *Service) svcHandleTerminalRun(ctx context.Context, wi *WorkItem, sr Sta
 			})
 			s.svcAudit(ctx, *wi, "system:foreman", "stage.failed", sr.RunID, "failed", sr.ErrorCode)
 		}
-		retry, err := s.svcMayRetry(ctx, sr)
+		brake, err := s.svcEvaluateLoopBrake(ctx, *wi, sr)
 		if err != nil {
 			return err
 		}
-		if st, ok := svcScope(c, *wi).Stages[sr.Stage]; ok && retry {
+		if st, ok := svcScope(c, *wi).Stages[sr.Stage]; ok && brake.AllowRetry {
 			if _, err := s.svcAppendEvent(ctx, wi.ID, "stage.retry", "system", "system:foreman", sr.ID, "", "", map[string]any{
 				"stage": sr.Stage, "error_code": sr.ErrorCode,
+				"failure_fingerprint": brake.Fingerprint, "failure_tail": brake.FailureTail,
 			}); err != nil {
 				return err
 			}
 			// Same attempt number: attempts count reworks after a rejection.
 			return s.svcRunStage(ctx, wi, st, snap, "", "system:foreman", sr.Attempt)
 		}
-		return s.svcTransition(ctx, wi, "", StateBlocked, "stage_failed", sr.Stage, "", "system", "system:foreman", map[string]any{"stage_run_id": sr.ID})
+		if brake.BrakeReason == BrakeReasonSameFailureTwice || brake.BrakeReason == BrakeReasonSpendCap {
+			_, _ = s.svcAppendEvent(ctx, wi.ID, "stage.loop_brake", "system", "system:foreman", sr.ID, "", "", map[string]any{
+				"stage": sr.Stage, "stage_run_id": sr.ID, "brake_reason": brake.BrakeReason,
+				"failure_fingerprint": brake.Fingerprint, "failure_tail": brake.FailureTail,
+			})
+			s.svcAudit(ctx, *wi, "system:foreman", "stage.loop_brake", sr.RunID, "blocked", brake.BrakeReason)
+			return s.svcTransition(ctx, wi, "", StateAwaitingHuman, brake.BrakeReason, sr.Stage, "", "system", "system:foreman", map[string]any{
+				"stage_run_id": sr.ID, "brake_reason": brake.BrakeReason, "failure_fingerprint": brake.Fingerprint,
+			})
+		}
+		return s.svcTransition(ctx, wi, "", StateBlocked, "stage_failed", sr.Stage, "", "system", "system:foreman", map[string]any{
+			"stage_run_id": sr.ID, "brake_reason": brake.BrakeReason,
+		})
 	}
 	// If stage.completed was already recorded for this stage_run (e.g. resuming
 	// after a gate decision), proceed directly to gate/transition evaluation.
