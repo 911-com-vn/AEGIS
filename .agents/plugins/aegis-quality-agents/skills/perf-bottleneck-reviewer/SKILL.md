@@ -45,7 +45,7 @@ Inspect actual hot paths end-to-end across all 5 runtime layers:
    - `cmd /c "c:\go\bin\go.exe test -bench=. -benchmem <benchmarked package>"`
    - If Node touched: `node --test node-daemon/test-fixtures/*_test.mjs`
    - If FE touched: `pnpm --dir admin-console exec tsc --noEmit`, `pnpm --dir admin-console test`, `pnpm --dir admin-console run check:ui`, `pnpm --dir admin-console run build:embed`
-6. Commit, push, and open PR with a **Before vs After** benchmark/evidence table and risk notes.
+6. Commit, push, and open PR with a **Before vs After** table that includes an explicit **`Evidence Tier`** column (`MICRO_BENCH` | `STRUCTURAL_ONLY` | `LIVE_SYSTEM`) — never present structural RTT counts or estimates as live latency, and note **"Pending independent `live-verifier` sign-off"** for every infrastructure/live-system optimization.
 
 ## 3. Mandatory Activity Report Archiving
 

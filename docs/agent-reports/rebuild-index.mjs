@@ -28,6 +28,10 @@ const AGENT_META = {
     label: "Perf & Bottleneck Reviewer",
     description: "Tìm điểm nghẽn hiệu năng & tối ưu có benchmark Before/After",
   },
+  "live-verifier": {
+    label: "Independent Live Verifier",
+    description: "Kiểm chứng & đo đạc độc lập trên hệ thống thật (Postgres EXPLAIN ANALYZE, live gatewayd, Docker, Vite)",
+  },
 };
 
 function parseFrontmatter(content) {
@@ -111,6 +115,9 @@ function formatStatus(status) {
     merged: "✅ merged",
     pr_open: "🟡 pr_open",
     audit_only: "📋 audit_only",
+    verified: "✅ verified",
+    partial: "🟠 partial",
+    failed: "🔴 failed",
     blocked: "🔴 blocked",
   };
   return map[status] || status;
