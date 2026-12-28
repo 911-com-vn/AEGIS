@@ -38,26 +38,31 @@ export function FactoryQualityPanel({
   const scoreQ = useQuery({
     queryKey: ['fq-scoreboard', ws, fid],
     queryFn: () => getFactoryScoreboard(ws, fid),
+    staleTime: 30_000,
   });
   const cardsQ = useQuery({
     queryKey: ['fq-pr-cards', ws, fid],
     queryFn: () => listFactoryPRCards(ws, fid),
     enabled: tab === 'pr_cards',
+    staleTime: 30_000,
   });
   const racesQ = useQuery({
     queryKey: ['fq-races', ws, fid],
     queryFn: () => listFactoryModelRaces(ws, fid),
     enabled: tab === 'model_race',
+    staleTime: 30_000,
   });
   const policyQ = useQuery({
     queryKey: ['fq-watcher-policy', ws, fid],
     queryFn: () => getWatcherPolicy(ws, fid),
     enabled: tab === 'watcher',
+    staleTime: 30_000,
   });
   const watchesQ = useQuery({
     queryKey: ['fq-watches', ws, fid],
     queryFn: () => listPostMergeWatches(ws, fid),
     enabled: tab === 'watcher',
+    staleTime: 30_000,
   });
 
   const policyMut = useMutation({
