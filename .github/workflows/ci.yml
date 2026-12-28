@@ -117,6 +117,7 @@ jobs:
             ! -name 'container_isolation_test.mjs' \
             ! -name 'no_root_user_test.mjs' \
             ! -name 'readonly_filesystem_test.mjs' \
+            ! -name 'verify_sandbox_test.mjs' \
             ! -name 'gateway_kill_test.mjs' | sort)
           node --test "${offline_tests[@]}"
           node tests/qa/f18_f20_contract_gate.mjs
