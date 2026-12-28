@@ -46,10 +46,14 @@ test('nothing to steal', async () => {
   assert.deepEqual(Object.keys(process.env).filter((k) => /KEY|SECRET|PASSWORD|_TOKEN/.test(k)), []);
 });
 `);
+  // Files as a container makes them: another user's, some of them private.
+  execFileSync('docker', ['run', '--rm', '--user=10001:10001', `-v=${ws.dir}:/w`, '-w=/w', image, 'sh', '-c',
+    'umask 077; mkdir private; echo x > private/file; echo y > top']);
   const command = 'node --test tests/sum.test.mjs';
   const good = await verify({ prove_red_green: true, prove_test_command: command, commands: [command] });
   assert.equal(good.passed, true, good.output_tail);
   assert.ok(good.before_exit_code > 0);
+  assert.equal(good.files_changed, 4);
 
   // What the suite leaves behind belongs to the container's user.
   const slow = await verify({ commands: ['mkdir -p a/b && touch a/b/c && chmod 700 a && sleep 60'], timeout_sec: 10 });
