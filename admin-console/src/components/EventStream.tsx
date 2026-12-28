@@ -3,7 +3,7 @@ import { EventDedup } from '~/lib/event-dedup';
 import { createStatusTransactionQueue } from '~/lib/status_transaction';
 import { isGroupedWithPrevious, paneSurfacePolarity } from '~/lib/ui_ux_wave_b';
 import { extractLinkAndFileRefs } from '~/lib/wave_f_primitives';
-import { isSafeVisualCardHTML } from '~/lib/visual_card';
+import { isSafeVisualCardHTML, sanitizeVisualCardHTML } from '~/lib/visual_card';
 import { groupEventsByDay } from '~/lib/wave_o_ui';
 import { detectTextDirection } from '~/lib/wave_g_ui';
 import { parseChatChartSpec } from '~/components/charts/WaveGCharts';
@@ -281,7 +281,7 @@ function groupConsecutiveEvents(events: SSEEvent[]): Array<{ kind: 'single'; eve
                     <div
                       data-slot="visual-card"
                       className="ml-4 mt-1 rounded border border-border bg-background p-2 text-foreground"
-                      dangerouslySetInnerHTML={{ __html: cardHtml }}
+                      dangerouslySetInnerHTML={{ __html: sanitizeVisualCardHTML(cardHtml) }}
                     />
                   ) : (
                     <span className="ml-4 text-[10px] text-destructive">Blocked unsafe visual card HTML</span>

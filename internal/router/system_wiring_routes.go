@@ -660,6 +660,9 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 		}
 		rev, err := skillLib.Publish(strings.TrimSpace(body.SkillID), payload)
 		if err != nil {
+			if errors.Is(err, worker.ErrInvalidSkillID) {
+				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+			}
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
 		storage := "memory"

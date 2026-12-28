@@ -189,3 +189,17 @@ func TestValidateWorkflowGraphRejectsCycle(t *testing.T) {
 		t.Fatalf("expected ErrInvalidInput on cyclic workflow edges, got %v", err)
 	}
 }
+
+func TestService_DoerDoesNotFollowRedirects(t *testing.T) {
+	svc := &Service{}
+	client, ok := svc.doer().(*http.Client)
+	if !ok || client == nil {
+		t.Fatalf("expected *http.Client from default doer")
+	}
+	if client.CheckRedirect == nil {
+		t.Fatal("expected CheckRedirect to be configured")
+	}
+	if err := client.CheckRedirect(nil, nil); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("CheckRedirect err = %v, want http.ErrUseLastResponse", err)
+	}
+}

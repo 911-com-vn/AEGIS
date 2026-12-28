@@ -132,10 +132,19 @@ func (s *CommentsAndChatStore) ListArtifactComments(artifactID string) []Artifac
 }
 
 func (s *CommentsAndChatStore) SetCommentResolved(artifactID, commentID string, resolved bool, actorID string) (ArtifactComment, bool) {
+	return s.SetCommentResolvedIf(artifactID, commentID, resolved, actorID, nil)
+}
+
+// SetCommentResolvedIf atomically authorizes workspace access before mutating
+// the comment state so cross-tenant callers cannot mutate victim comments.
+func (s *CommentsAndChatStore) SetCommentResolvedIf(artifactID, commentID string, resolved bool, actorID string, allow func(workspaceID string) bool) (ArtifactComment, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.comments[commentID]
 	if !ok || c.ArtifactID != artifactID {
+		return ArtifactComment{}, false
+	}
+	if allow != nil && !allow(c.WorkspaceID) {
 		return ArtifactComment{}, false
 	}
 	c.Resolved = resolved
@@ -310,8 +319,8 @@ func RegisterArtifactCommentsAndChatRoutes(
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_json"})
 		}
-		updated, found := store.SetCommentResolved(c.Params("id"), c.Params("commentId"), body.Resolved, p.ID)
-		if !found || !p.HasWorkspaceAccess(updated.WorkspaceID) {
+		updated, found := store.SetCommentResolvedIf(c.Params("id"), c.Params("commentId"), body.Resolved, p.ID, p.HasWorkspaceAccess)
+		if !found {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "comment_not_found"})
 		}
 		return c.JSON(fiber.Map{"comment": updated})
