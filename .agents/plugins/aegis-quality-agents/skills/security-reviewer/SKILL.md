@@ -13,10 +13,14 @@ description: >-
 
 Always inspect BOTH the core library AND its actual wiring in `cmd/gatewayd/` and `node-daemon/daemon.mjs`:
 
-1. **Auth, OIDC & RBAC (`cmd/gateway/`, `internal/auth/`, `internal/authz/`, `internal/router/`):**
+1. **Auth, OIDC, RBAC & Tenant Isolation (`cmd/gateway/`, `internal/auth/`, `internal/authz/`, `internal/router/`):**
    - Verify OIDC fails closed when `AEGIS_OIDC_ISSUER` is unset unless `AEGIS_DEV_AUTH=1`.
-   - Verify every `/api/v1/*` route mounts on `app.API` (`RequireBearerHandler` + `audit.RecordMiddlewareFor`, rules **R1/R3**) — no rogue `app.Group("/api/v1/...")` bypassing audit.
-   - Verify workspace scoping (`canAccessWorkspace`, `f21Scope`, `factoryLoad`) rejects cross-tenant access with uniform `404` (no existence oracle).
+   - Verify EVERY authenticated group (`/api/v1/*`, `/admin/api/*`, `/preview/*`, `/api/v1/mcp/discover`) attaches `audit.RecordMiddlewareFor` (rules **R1/R3**) — no rogue `app.Group(...)` bypassing audit.
+   - Verify Org Management mutations (`org_members_teams_routes.go`, `org_grants_routes.go`, `org_hierarchy_invites_routes.go`) enforce **`isWorkspaceOrgAdmin`** (platform admin OR active workspace `owner`/`admin`) — `KindHuman` + `HasWorkspaceAccess(ws)` alone is a privilege escalation bug.
+   - Verify workspace scoping (`canAccessWorkspace`, `f21Scope`, `factoryLoad`, `canAccessRun`, `ArtifactWorkspaceLookup`) rejects cross-tenant access and mismatched resource-to-workspace IDs (`POST /artifacts/:id/comments`, `POST /factories/:id/chats`, `GET/POST /branch-claims`) with uniform `404` (no existence oracle).
+   - Verify optional lookup/store parameters (`lookup == nil`, `factories == nil`, `artifacts == nil`, `Runs == nil`) **fail closed** (`404` unless `authz.HasAdminFlag(p)`) in standalone/no-PG mode — never fall open to `"*"`.
+   - Verify security-sensitive broker endpoints require binding IDs (e.g., non-empty `work_item_id` on `POST /internal/github-broker/credential` so low-trust workloads cannot omit `work_item_id` to skip server-side trust checks).
+   - Verify cluster-wide telemetry (`GET/POST /nodes/probes`) is gated on `authz.RequireAdminFlag`.
    - Verify principal suspension & session revocation are re-checked on `POST /runs`, `DispatchHandler`, and persisted fail-closed on Postgres.
 2. **Approval Broker & Privilege Escalation (`internal/approval/`, `internal/router/approval.go`, `cmd/gatewayd/`):**
    - Verify agents and originating humans cannot self-approve (`decision_auth.go`).
@@ -29,13 +33,15 @@ Always inspect BOTH the core library AND its actual wiring in `cmd/gatewayd/` an
    - Verify `sovereign` workspace blocks cloud model routes (`worker/service.go`, `eval/judge.go`).
    - Verify Docker container flags enforce `--read-only`, `--cap-drop=ALL`, non-root uid `10001`, `--pids-limit`, `--memory`, and valid egress allowlist.
    - Verify `verify_commands.mjs` strips credentials and disables git hooks (`core.hooksPath=/dev/null`, `core.fsmonitor=false`), and `blind_review` isolates both prompt context and `SessionID`.
-4. **Webhooks, Outbound DLP, SSRF & SQL (`internal/factory/integration/`, `internal/workspace/`, `internal/redact/`):**
+4. **Webhooks, Outbound DLP, SSRF, SQL & Frontend Sanitizers (`internal/factory/integration/`, `internal/workspace/`, `internal/redact/`, `admin-console/src/`):**
    - Verify HMAC constant-time signature checks on RAW request body; empty secret fails closed (`503` / `401`).
    - Verify connection-bound `/webhooks/:source/:connection_id` and uniform `401` on bare `/webhooks/:source` (`F19-F4`).
    - Verify outbound replies & HTTP calls pass through `internal/redact` + `integration/dlp.go` before DB persist and before network send (`R32`).
+   - Verify EVERY outbound `http.Client` (`webhooks/service.go`, `integration/registry.go` `OutboundHTTP`, `eval/judge.go`, `router_classifier.go`, `watcher`, `f21`) sets `CheckRedirect -> http.ErrUseLastResponse`, uses a DNS-rebinding-safe `DialContext`, and blocks RFC1918, loopback, link-local/metadata `169.254.0.0/16`, **CGNAT `100.64.0.0/10`**, `0.0.0.0/8`, multicast/reserved `>=224`, IPv6 ULA `fc00::/7`, `.localhost`, and `u.User != nil` (only exempting an explicit operator/E2E loopback `BaseURL` exact `host:port`, never redirects).
    - Verify `SecretRef` only allows `vault:`/`env:`/`kms:` prefixes (no raw plaintext secrets in DB).
    - Verify SQL queries are parameterized (`$1`, `$2`, ...) and tenant-scoped (`WHERE workspace_id = $1` / `factory_id = $1`).
-   - Verify `ArtifactPreviewModal` iframe omits `allow-same-origin` and uses single-use JTI tickets.
+   - Verify `ArtifactPreviewModal` iframe omits `allow-same-origin` and uses single-use JTI tickets (fail-closed `503` on Redis `IsRevoked`/`Consume` errors).
+   - Verify HTML allowlist sanitizers (`admin-console/src/lib/visual_card.ts`) block not only XSS/mXSS, but also **reverse tabnabbing** (`rel="opener"` rejected; `rel="noopener noreferrer"` unconditionally emitted on every `<a>`) and **UI redressing** (viewport-overlay Tailwind `class` tokens like `fixed`, `absolute`, `inset-*`, `z-*`, `*-screen` rejected).
 
 ## 2. Remediation & Verification Workflow
 
@@ -44,13 +50,13 @@ Always inspect BOTH the core library AND its actual wiring in `cmd/gatewayd/` an
    `git fetch origin; git -c core.autocrlf=false worktree add -b security/<topic> C:\AEGIS__sec-<topic> origin/main`
 3. Implement fail-closed fixes + **mandatory regression test** for every finding.
 4. Run security verification gates:
-   - `cmd /c "c:\go\bin\go.exe vet ./..."` & `build ./...`
+   - `cmd /c "c:\go\bin\go.exe vet ./..."`, `build ./...`, and `build -tags nats -o %TEMP%\aegis-sec-nats.exe ./cmd/gatewayd` (clean up temp binary)
    - `cmd /c "c:\go\bin\go.exe test -race -count=1 ./tests/authz/... ./tests/trust/... ./tests/chaos/... <affected packages>"`
    - `node --test tests/integration/env_allowlist_test.mjs tests/integration/secret_scrub_test.mjs tests/integration/tool_policy_test.mjs tests/integration/f20_high_node_failclosed_test.mjs`
    - `node tests/qa/f18_f20_contract_gate.mjs`
    - `node tests/lint/no_direct_broker_calls.mjs`
    - `bash tests/lint/no_dangerous_flags.sh` (S1) & `bash tests/lint/mcp_schema_clean.sh` (S11)
-5. Commit, push, and open PR with a finding table: `ID | Severity | File:Line | Attack Vector | Fix | Regression Test`.
+5. Commit, push, and open PR with a finding table: `ID | Severity | File:Line | Attack Vector | Fix | Regression Test`. Note **"Pending independent `live-verifier` red-team sign-off"**; never write reports into `docs/agent-reports/live-verifier/`.
 
 ## 3. Mandatory Activity Report Archiving
 

@@ -1,8 +1,8 @@
 {
   "name": "aegis-quality-agents",
   "displayName": "AEGIS Quality, Security, Performance & Live Verification Agents",
-  "version": "1.1.0",
-  "description": "Workspace plugin providing 4 specialist AEGIS agents (dead-code-cleaner, security-reviewer, perf-bottleneck-reviewer, and independent live-verifier) with companion skills, PR-only workflows, and chronological report archiving.",
+  "version": "1.2.0",
+  "description": "Workspace plugin providing 4 specialist AEGIS agents (dead-code-cleaner, security-reviewer, perf-bottleneck-reviewer, and independent live-verifier) with companion skills, PR-only workflows, live-verified rules, and chronological report archiving.",
   "keywords": [
     "aegis",
     "dead-code",
@@ -15,6 +15,7 @@
   "suggestedPrompts": [
     "Run dead-code-cleaner on internal/router and node-daemon to remove unused code and open a PR",
     "Run security-reviewer on internal/factory and cmd/gatewayd to audit authz/fail-closed invariants and fix findings",
-    "Run live-verifier to independently benchmark and verify recent perf/security PRs on real local Postgres, gatewayd, Docker, and Admin Console"
+    "Run perf-bottleneck-reviewer to audit SQL/pool/Node/FE bottlenecks with Evidence Tier labels and open a PR",
+    "Run live-verifier to independently benchmark and red-team recent perf/security/dead-code PRs on real local Postgres, gatewayd, Docker, and Admin Console"
   ]
 }

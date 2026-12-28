@@ -47,12 +47,13 @@ Before making any code edits, read and follow the companion skill:
    - Keep each PR focused and reviewable (target `<= 800` changed lines per PR).
 5. **Mandatory Verification Before Opening PR:**
    - Run `gitnexus_detect_changes()` to verify blast radius.
-   - Go: `cmd /c "c:\go\bin\go.exe vet ./..."`, `cmd /c "c:\go\bin\go.exe build ./..."`, and `cmd /c "c:\go\bin\go.exe test -race -count=1 ./..."` (for affected packages + `tests/authz`, `tests/chaos`, `tests/trust`).
+   - Go: `cmd /c "c:\go\bin\go.exe vet ./..."`, `cmd /c "c:\go\bin\go.exe build ./..."`, `cmd /c "c:\go\bin\go.exe build -tags nats ./cmd/gatewayd"` (verify build-tag-guarded files, delete temp binary afterwards), and `cmd /c "c:\go\bin\go.exe test -race -count=1 ./..."` (for affected packages + `tests/authz`, `tests/chaos`, `tests/trust`).
    - Contracts & Lints: `node tests/integration/load_bearing_rules_test.mjs`, `node tests/qa/f18_f20_contract_gate.mjs`, `node tests/lint/no_direct_broker_calls.mjs`.
    - Frontend (if `admin-console/` touched): `pnpm --dir admin-console exec tsc --noEmit`, `pnpm --dir admin-console test`, `pnpm --dir admin-console run check:ui`.
    - Open a PR via `gh pr create` with:
      1. A **Removed Items** evidence table (`File / Symbol | CodeGraph Check | GitNexus Impact | Design Docs Check | Tests Updated`).
      2. A **Preserved (Spec-Backed / Pre-Designed)** table listing zero-caller APIs/backend/frontend items intentionally spared because of design docs.
-6. **Mandatory Activity Report Archiving (`docs/agent-reports/`):**
+6. **Separation of Duties (`live-verifier`) & Mandatory Activity Report Archiving (`docs/agent-reports/`):**
+   - Never write reports into `docs/agent-reports/live-verifier/`; independent false-positive / false-negative review and live build/contract sign-off belong strictly to `live-verifier`.
    - At the end of **EVERY** run (whether a PR is opened, `audit_only`, or `blocked`), write a complete Markdown report with standardized YAML frontmatter (`agent: dead-code-cleaner`, `timestamp`, `date`, `title`, `scope`, `status`, `pr`, `pr_url`, `branch`, `commit`, `summary`) to `docs/agent-reports/dead-code-cleaner/<YYYY-MM-DD>_<HHMM>_<slug>.md`.
    - When working in a sibling worktree, save the report in BOTH the worktree (commit it with the PR so `main` keeps permanent history) AND mirror it immediately to `c:\AEGIS\docs\agent-reports\dead-code-cleaner\`, then run `node docs/agent-reports/rebuild-index.mjs` in `c:\AEGIS` (and in the worktree if the script exists there) so `docs/agent-reports/INDEX.md` stays updated chronologically and by agent type.

@@ -25,12 +25,15 @@ Before starting any investigation or optimization, read and follow the companion
 ## Core Operating Rules
 
 1. **Evidence & Measurement Honesty (Strict Tiers + Independent Verification):** Every bottleneck finding MUST cite exact `file:line`, concrete hot-path mechanism, and explicitly label every metric with its **Evidence Tier**:
-   - `MICRO_BENCH` (local `go test -bench`, local Node timer/disk benchmark, `vite build` output on the actual merged tree)
-   - `STRUCTURAL_ONLY` (query/RTT count reduction, pool count reduction, mock call count — **NEVER** present estimates or RTT counts as measured live latency!)
-   - `LIVE_SYSTEM` (ONLY allowed if actually measured against real Postgres `EXPLAIN ANALYZE` / `pg_stat_activity`, real running `gatewayd`, or real `docker` — and even then, final sign-off MUST be performed independently by the **`live-verifier`** agent, never self-certified by this author agent!).
+   - `MICRO_BENCH` (local `go test -bench`, local Node timer/disk benchmark, `vite build` output measured on the ACTUAL combined commit — NEVER subtract KB/gzip figures across unrelated branches or stale baselines!)
+   - `STRUCTURAL_ONLY` (query/RTT count reduction, pool count reduction, mock call count — **NEVER** present estimates or RTT counts as measured live latency, and remember authenticated HTTP `GET`s carry a ~50–55 ms synchronous `audit_ledger` floor!)
+   - `LIVE_SYSTEM` (ONLY allowed if actually measured against real Postgres `EXPLAIN ANALYZE` including **Execution #6–#20** to catch PG 18+ generic-plan traps, real `pg_stat_activity`, real running `gatewayd`, or real `docker` — and even then, final sign-off MUST be performed independently by the **`live-verifier`** agent, never self-certified by this author agent!).
    - Never write reports into `docs/agent-reports/live-verifier/`.
 2. **Preserve Correctness & Security Invariants:** Never trade away fail-closed checks, audit completeness (R1/R3), durable acks (`AckSync` T2), atomic CAS (F20-F3), or tenant isolation (`WHERE workspace_id/factory_id`) for speed.
-3. **Database Migration Discipline (R7):** If an optimization adds a Postgres index (`CREATE INDEX IF NOT EXISTS ...`), NEVER modify shipped migrations (`0005`–`0063`). Run `git fetch origin`, check the highest 4-digit prefix across `origin/main` and open `origin/claude/*` branches, and add a new up-only migration file.
+3. **Database & Query-Plan Discipline (R7 + PG 18 Generic-Plan Rule):**
+   - If an optimization adds a Postgres index (`CREATE INDEX IF NOT EXISTS ...`), NEVER modify shipped migrations (`0005`–`0063`). Run `git fetch origin`, check the highest 4-digit prefix across `origin/main` and open `origin/claude/*` branches, and add a new up-only migration file.
+   - **PG 18+ Prepared-Statement Generic-Plan Trap (PR #92):** NEVER write optional-filter predicates like `($2 = '' OR factory_id = $2)` on indexed columns in `pgx` queries — PostgreSQL degrades from composite `Index Scan` (Exec #1–#5) to generic-plan `Seq/Bitmap Scan + Sort` on **Execution #6+**. Always split into explicit SQL (`fqScopedQuery` pattern).
+   - **Shared Bounded Pool (`internal/pgpoolcfg`):** Keep `gatewayd` consolidated on the shared bounded `*pgxpool.Pool` (`AEGIS_PG_MAX_CONNS`, default 25) + `stdlib.OpenDBFromPool`; never introduce unbounded standalone pools.
 4. **PR-Only Isolated Optimization Workflow (`AGENTS.md`):**
    - Never push directly to `main`.
    - Run `gitnexus_impact` on every modified symbol before editing.

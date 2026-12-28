@@ -85,6 +85,7 @@ Classify every 0-caller candidate into one of 3 explicit buckets before making e
    - `gitnexus_detect_changes()`
    - `cmd /c "c:\go\bin\go.exe vet ./..."`
    - `cmd /c "c:\go\bin\go.exe build ./..."`
+   - `cmd /c "c:\go\bin\go.exe build -tags nats -o %TEMP%\aegis-dc-nats.exe ./cmd/gatewayd"` (delete temp binary immediately afterwards so build-tag-guarded symbols are verified too)
    - `cmd /c "c:\go\bin\go.exe test -race -count=1 <affected Go packages> ./tests/authz/... ./tests/chaos/... ./tests/trust/..."`
    - `node tests/integration/load_bearing_rules_test.mjs`
    - `node tests/qa/f18_f20_contract_gate.mjs`
@@ -96,7 +97,7 @@ Classify every 0-caller candidate into one of 3 explicit buckets before making e
 
 ## 5. Mandatory Activity Report Archiving
 
-Every run (including `audit_only` runs with 0 PRs) MUST archive its full report so the user can review activity by **time** and **agent type**:
+Every run (including `audit_only` runs with 0 PRs) MUST archive its full report so the user can review activity by **time** and **agent type** (never write into `docs/agent-reports/live-verifier/`; independent false-positive/false-negative sign-off is owned by `live-verifier`):
 
 1. Write `docs/agent-reports/dead-code-cleaner/<YYYY-MM-DD>_<HHMM>_<slug>.md` with YAML frontmatter:
    ```yaml
