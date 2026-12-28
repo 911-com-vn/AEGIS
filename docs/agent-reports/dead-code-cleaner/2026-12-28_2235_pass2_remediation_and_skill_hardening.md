@@ -5,10 +5,10 @@ date: "2026-12-28"
 title: "Dead-Code Cleanup (Pass 2) & Skill Hardening"
 scope: "internal/router/, internal/factory/{integration,eval,selfimprove}/, internal/console/, internal/{approval,auth,budget}/, .agents/plugins/aegis-quality-agents/"
 status: "pr_open"
-pr: ""
-pr_url: ""
+pr: "96"
+pr_url: "https://github.com/911-com-vn/AEGIS/pull/96"
 branch: "chore/dead-code-pass2-and-skill-hardening"
-commit: ""
+commit: "7021527"
 summary: "Removed 2 PR #83 orphaned Register*Routes shims, 8 zero-caller exported internal/ symbols (incl. Pass 1 cascading orphan ErrPayloadTooLarge), 6 prod var _= lines + redundant func max, hardened dead-code-cleaner skill & agent, and archived live-verifier review; 100% local tests & contracts GREEN."
 ---
 
