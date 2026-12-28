@@ -221,7 +221,14 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
   const commands = list(spec.commands);
   const maxAdded = Math.max(0, Math.trunc(Number(spec.max_added_lines) || 0));
 
-  const snap = await snapshot({ repo, dir });
+  const asContainerUser = (where, command) => exec(buildVerifyArgs({
+    name: `aegis-files-${randomBytes(8).toString('hex')}`, image, isolation, dir: where, command: ['sh', '-c', command],
+  }), { timeoutMs: 60_000 });
+  // The agent may have made files that only its own user can read.
+  const snap = await snapshot({ repo, dir }).catch(async () => {
+    await asContainerUser(dir, 'find . -user "$(id -u)" -exec chmod a+rwX {} +');
+    return snapshot({ repo, dir });
+  });
   const paths = snap.files.map((f) => f.path);
   const touched = matchForbiddenPaths(paths, list(spec.forbidden_paths));
   const out = {
@@ -297,9 +304,10 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
         if (exitCode !== 0) output.push(suite.output);
       }
     } finally {
-      // The container's user may own what is left in there.
+      // What the commands created belongs to the container's user.
       await rm(work, { recursive: true, force: true }).catch(async () => {
-        await exec(buildVerifyArgs({ name: `aegis-clean-${randomBytes(8).toString('hex')}`, image, isolation, dir: work, command: ['sh', '-c', 'rm -rf -- ./*'] }), { timeoutMs: 60_000 });
+        await chmod(work, 0o777);
+        await asContainerUser(work, 'rm -rf -- ./*');
         await rm(work, { recursive: true, force: true }).catch(() => {});
       });
     }
