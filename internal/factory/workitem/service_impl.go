@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -53,11 +52,6 @@ var untrustedSourceRefKeys = []string{
 	"provider", "repo", "number", "kind", "issue_id", "identifier",
 	"team_id", "channel", "thread_ts", "url", "delivery_id",
 	"verified_target", "verified_reply_target",
-}
-
-var validStages = map[string]bool{
-	StateQueued: true, StateRunning: true, StateAwaitingGate: true, StateAwaitingHuman: true,
-	StateBlocked: true, StateDone: true, StateCancelled: true, StateFailed: true,
 }
 
 func (s *Service) create(ctx context.Context, in CreateInput) (WorkItem, bool, error) {
@@ -351,15 +345,4 @@ func (s *Service) svcCompile(ctx context.Context, wi WorkItem) (*blueprint.Compi
 func svcEvidenceInputsSHA(parts ...string) string {
 	sort.Strings(parts)
 	return definition.Hash([]definition.File{{Path: "inputs", Content: strings.Join(parts, "\x00")}})
-}
-
-func svcErrorIsCode(err error, code string) bool {
-	if err == nil {
-		return false
-	}
-	var ce *blueprint.CompileError
-	if errors.As(err, &ce) && ce.Code == code {
-		return true
-	}
-	return strings.Contains(err.Error(), code)
 }

@@ -2,7 +2,6 @@ package workitem
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"strings"
@@ -16,7 +15,6 @@ import (
 )
 
 const (
-	gateActionOpen = "gate_open"
 	gateActionSkip = "gate_skip"
 )
 
@@ -744,14 +742,6 @@ func (s *Service) svcHandleForemanTerminal(ctx context.Context, wi *WorkItem, sr
 	}
 }
 
-func (s *Service) svcAdvanceFromStage(ctx context.Context, wi *WorkItem, stage string, c *blueprint.Compiled, snap definition.Snapshot, actorID string) error {
-	if stage == "" {
-		stage = wi.CurrentStage
-	}
-	sr := &StageRun{WorkItemID: wi.ID, Stage: stage, Kind: KindStage}
-	return s.svcAfterStage(ctx, wi, sr, c, snap, actorID)
-}
-
 func (s *Service) svcPollPendingGates(ctx context.Context, wi *WorkItem, c *blueprint.Compiled, snap definition.Snapshot) error {
 	if s.cfg.Approvals == nil {
 		return nil
@@ -790,5 +780,3 @@ func mustID(prefix string) string {
 	}
 	return id
 }
-
-var _ = json.Marshal

@@ -28,14 +28,6 @@ func nullStr(s string) any {
 	return s
 }
 
-func strFrom(v any) string {
-	if v == nil {
-		return ""
-	}
-	s, _ := v.(string)
-	return s
-}
-
 func strPtrFrom(v *string) string {
 	if v == nil {
 		return ""
@@ -55,38 +47,6 @@ func nullBool(p *bool) any {
 		return nil
 	}
 	return *p
-}
-
-func floatPtrFrom(v any) *float64 {
-	if v == nil {
-		return nil
-	}
-	var f float64
-	switch n := v.(type) {
-	case float64:
-		f = n
-	case float32:
-		f = float64(n)
-	case int64:
-		f = float64(n)
-	}
-	return &f
-}
-
-func boolPtrFrom(v any) *bool {
-	if v == nil {
-		return nil
-	}
-	b, _ := v.(bool)
-	return &b
-}
-
-func timePtrFrom(v any) *time.Time {
-	if v == nil {
-		return nil
-	}
-	t, _ := v.(time.Time)
-	return &t
 }
 
 func jsonBytes(v any) []byte {

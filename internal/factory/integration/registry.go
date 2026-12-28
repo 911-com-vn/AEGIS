@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -319,18 +318,6 @@ func AdapterErrorStatus(err error) int {
 	default:
 		return http.StatusInternalServerError
 	}
-}
-
-// readAllBounded reads up to max bytes, returning ErrPayloadTooLarge if bigger.
-func readAllBounded(r io.Reader, max int64) ([]byte, error) {
-	b, err := io.ReadAll(io.LimitReader(r, max+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(b)) > max {
-		return nil, ErrPayloadTooLarge
-	}
-	return b, nil
 }
 
 var ErrPayloadTooLarge = errors.New("payload_too_large")
