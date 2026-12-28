@@ -637,7 +637,7 @@ func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched que
 	// on initial navigation); only /admin/api/* (the data plane) is
 	// gated. Internal-admin deployment must keep /admin behind a VPN
 	// or SSO gateway per the existing F4 design D3.
-	apiV1 := app.Group("/admin/api", auth.RequireBearerHandler(idp), authz.RequireAdminFlag)
+	apiV1 := app.Group("/admin/api", auth.RequireBearerHandler(idp), authz.RequireAdminFlag, audit.RecordMiddlewareFor(ledger, authorityChain))
 	apiV1.Get("/runs", func(c fiber.Ctx) error {
 		items, err := listRunSummaries(c, runs, approvalDeps)
 		if err != nil {

@@ -14,6 +14,26 @@ const TAG_ATTRS: Record<string, Set<string>> = {
 };
 const VOID_TAGS = new Set(['br', 'hr']);
 
+const ALLOWED_REL_TOKENS = new Set(['noopener', 'noreferrer', 'nofollow']);
+const UNSAFE_CLASS_BASE_RE = /^(?:fixed|absolute|sticky|inset(?:-[xy])?-.+|top-.+|bottom-.+|left-.+|right-.+|z-.+|w-screen|h-screen|min-h-screen|max-h-screen|opacity-0|pointer-events-.+)$/i;
+
+function isSafeClassAttr(raw: string): boolean {
+  const tokens = raw.trim().split(/\s+/).filter(Boolean);
+  for (const tok of tokens) {
+    // Strip Tailwind responsive/state/important prefixes (e.g., md:!fixed, hover:z-50).
+    const base = tok.split(':').pop()?.replace(/^!+/, '') ?? '';
+    if (!/^[a-zA-Z0-9_/-]+$/.test(base) || UNSAFE_CLASS_BASE_RE.test(base)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isSafeRelAttr(raw: string): boolean {
+  const tokens = raw.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return tokens.length > 0 && tokens.every((t) => ALLOWED_REL_TOKENS.has(t));
+}
+
 function isSafeHref(raw: string): boolean {
   const decoded = raw
     .replace(/&#x([0-9a-f]+);?/gi, (_, h) => {
@@ -98,12 +118,15 @@ function parseAndSanitize(html: string): { safe: boolean; sanitized: string } {
         val = attrSrc.slice(vStart, pos);
       }
       if (name === 'href' && !isSafeHref(val)) return { safe: false, sanitized: '' };
+      if (name === 'rel' && !isSafeRelAttr(val)) return { safe: false, sanitized: '' };
+      if (name === 'class' && !isSafeClassAttr(val)) return { safe: false, sanitized: '' };
       if (name === 'target' && val !== '_blank' && val !== '_self') return { safe: false, sanitized: '' };
       if ((name === 'colspan' || name === 'rowspan') && !/^\d{1,3}$/.test(val)) return { safe: false, sanitized: '' };
       if (name === 'dir' && !/^(ltr|rtl|auto)$/i.test(val)) return { safe: false, sanitized: '' };
+      if (tag === 'a' && name === 'rel') continue;
       attrs.push([name, val]);
     }
-    if (tag === 'a' && !attrs.some(([k]) => k === 'rel')) attrs.push(['rel', 'noopener noreferrer']);
+    if (tag === 'a') attrs.push(['rel', 'noopener noreferrer']);
     const attrStr = attrs.map(([k, v]) => ` ${k}="${escAttr(v)}"`).join('');
     out += VOID_TAGS.has(tag) ? `<${tag}${attrStr} />` : `<${tag}${attrStr}>`;
     i = gt + 1;

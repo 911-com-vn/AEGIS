@@ -82,6 +82,9 @@ func RegisterOrgHierarchyAndInviteRoutes(
 		if p.Kind != auth.KindHuman {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_cannot_modify_org_chart"})
 		}
+		if !isWorkspaceOrgAdmin(c.Context(), p, ws, memberStore) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "org_admin_required"})
+		}
 		var body struct {
 			SubordinateID string `json:"subordinate_id"`
 			ManagerID     string `json:"manager_id"`
@@ -111,6 +114,9 @@ func RegisterOrgHierarchyAndInviteRoutes(
 		}
 		if p.Kind != auth.KindHuman {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_cannot_modify_org_chart"})
+		}
+		if !isWorkspaceOrgAdmin(c.Context(), p, ws, memberStore) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "org_admin_required"})
 		}
 		if err := hStore.RemoveManager(c.Context(), ws, c.Params("subordinateId")); err != nil {
 			if errors.Is(err, org.ErrNotFound) {
@@ -142,6 +148,9 @@ func RegisterOrgHierarchyAndInviteRoutes(
 		}
 		if p.Kind != auth.KindHuman {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_cannot_create_invites"})
+		}
+		if !isWorkspaceOrgAdmin(c.Context(), p, ws, memberStore) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "org_admin_required"})
 		}
 		var body struct {
 			AllowedJoinTypes string   `json:"allowed_join_types"`
@@ -182,6 +191,9 @@ func RegisterOrgHierarchyAndInviteRoutes(
 		}
 		if p.Kind != auth.KindHuman {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_cannot_revoke_invites"})
+		}
+		if !isWorkspaceOrgAdmin(c.Context(), p, ws, memberStore) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "org_admin_required"})
 		}
 		if err := hStore.RevokeInvite(c.Context(), ws, c.Params("id")); err != nil {
 			if errors.Is(err, org.ErrNotFound) {
@@ -284,6 +296,9 @@ func RegisterOrgHierarchyAndInviteRoutes(
 			}
 			if p.Kind != auth.KindHuman {
 				return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_cannot_review_join_requests"})
+			}
+			if !isWorkspaceOrgAdmin(c.Context(), p, ws, memberStore) {
+				return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "org_admin_required"})
 			}
 			jr, claimSecret, err := hStore.ReviewJoinRequest(c.Context(), ws, c.Params("id"), approve, p.ID)
 			if err != nil {

@@ -1201,7 +1201,7 @@ func main() {
 	router.RegisterPolicyConfigRoutes(app.API, auditLedger)
 	registerWorkItemWatchdogRoutes(app.API, opsPool, auditLedger)
 	registerMCPGovernanceRoutes(app.API, auditLedger)
-	registerCommentsAndChatRoutes(app.API, workItemSvc, auditLedger)
+	registerCommentsAndChatRoutes(app.API, workItemSvc, factoryStore, opsPool, auditLedger)
 	registerChatConnectorAndProbeRoutes(app.API)
 	registerPrivacyIdentityRoutes(app.API, opsPool, auditLedger)
 	registerRuntimeRecoveryRoutes(app.API, opsPool, auditLedger)

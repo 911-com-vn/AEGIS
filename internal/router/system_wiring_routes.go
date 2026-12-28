@@ -752,13 +752,21 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 	api.Get("/branch-claims", func(c fiber.Ctx) error {
 		if d.OpsDB != nil {
 			if items, err := d.OpsDB.ListBranchClaims(c.Context()); err == nil {
-				return c.JSON(fiber.Map{"items": items, "storage": "postgres"})
+				visible := make([]PGBranchClaim, 0, len(items))
+				for _, item := range items {
+					if canAccessRun(c, d.Runs, item.OwnerRunID) {
+						visible = append(visible, item)
+					}
+				}
+				return c.JSON(fiber.Map{"items": visible, "storage": "postgres"})
 			}
 		}
 		branchClaimsMu.Lock()
 		items := make([]PGBranchClaim, 0, len(branchClaimsMem))
 		for _, v := range branchClaimsMem {
-			items = append(items, v)
+			if canAccessRun(c, d.Runs, v.OwnerRunID) {
+				items = append(items, v)
+			}
 		}
 		branchClaimsMu.Unlock()
 		sort.Slice(items, func(i, j int) bool { return items[i].ClaimedAt.After(items[j].ClaimedAt) })
@@ -775,6 +783,9 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 		}
 		if strings.TrimSpace(body.Repo) == "" || strings.TrimSpace(body.Branch) == "" || strings.TrimSpace(body.OwnerRunID) == "" {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "repo, branch, and owner_run_id required"})
+		}
+		if !canAccessRun(c, d.Runs, strings.TrimSpace(body.OwnerRunID)) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "run_not_found"})
 		}
 		if d.OpsDB != nil {
 			claim, err := d.OpsDB.ClaimBranch(c.Context(), body.Repo, body.Branch, body.OwnerRunID)

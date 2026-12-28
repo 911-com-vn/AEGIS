@@ -26,6 +26,9 @@ describe('visual_card allowlist sanitizer', () => {
     ['nested angle bracket parser differential', '<div title="<script>">hi</div>'],
     ['html comment', '<div>ok<!-- hidden --></div>'],
     ['unclosed tag', '<div class="x"'],
+    ['reverse tabnabbing rel=opener', '<a href="https://evil.test" target="_blank" rel="opener">click</a>'],
+    ['UI redressing fixed overlay class', '<div class="fixed inset-0 z-50 bg-red-500">overlay</div>'],
+    ['UI redressing responsive important fixed class', '<div class="md:!fixed top-0 left-0">overlay</div>'],
   ])('rejects unsafe payload: %s', (_label, payload) => {
     expect(isSafeVisualCardHTML(payload)).toBe(false);
     expect(sanitizeVisualCardHTML(payload)).toBe('');

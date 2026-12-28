@@ -17,7 +17,7 @@ import (
 //   - GET /permission-catalog
 //   - GET/PUT/DELETE /workspaces/:ws/principals/:id/grants
 //   - GET/PATCH /workspaces/:ws/agents/:id/interaction-permissions
-func RegisterOrgGrantsRoutes(api fiber.Router, store org.GrantsStore, ledger audit.Ledger) {
+func RegisterOrgGrantsRoutes(api fiber.Router, store org.GrantsStore, memberStore org.Store, ledger audit.Ledger) {
 	if api == nil || store == nil {
 		return
 	}
@@ -77,6 +77,9 @@ func RegisterOrgGrantsRoutes(api fiber.Router, store org.GrantsStore, ledger aud
 		if p.Kind != auth.KindHuman {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_cannot_modify_grants"})
 		}
+		if !isWorkspaceOrgAdmin(c.Context(), p, ws, memberStore) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "org_admin_required"})
+		}
 		var body struct {
 			PrincipalKind string         `json:"principal_kind"`
 			PermissionKey string         `json:"permission_key"`
@@ -111,6 +114,9 @@ func RegisterOrgGrantsRoutes(api fiber.Router, store org.GrantsStore, ledger aud
 		if p.Kind != auth.KindHuman {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_cannot_modify_grants"})
 		}
+		if !isWorkspaceOrgAdmin(c.Context(), p, ws, memberStore) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "org_admin_required"})
+		}
 		if err := store.RevokeGrant(c.Context(), ws, c.Params("id"), c.Params("permKey")); err != nil {
 			if errors.Is(err, org.ErrNotFound) {
 				return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "grant_not_found"})
@@ -140,6 +146,9 @@ func RegisterOrgGrantsRoutes(api fiber.Router, store org.GrantsStore, ledger aud
 		}
 		if p.Kind != auth.KindHuman {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_cannot_modify_interaction_policy"})
+		}
+		if !isWorkspaceOrgAdmin(c.Context(), p, ws, memberStore) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "org_admin_required"})
 		}
 		var body struct {
 			Overrides map[string]*bool `json:"overrides"`

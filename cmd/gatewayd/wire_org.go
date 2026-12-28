@@ -28,6 +28,6 @@ func registerOrgRoutes(api fiber.Router, pool *pgxpool.Pool, ledger audit.Ledger
 		hSt = org.NewMemoryHierarchyStore()
 	}
 	router.RegisterOrgMembersAndTeamsRoutes(api, st, ledger)
-	router.RegisterOrgGrantsRoutes(api, gSt, ledger)
+	router.RegisterOrgGrantsRoutes(api, gSt, st, ledger)
 	router.RegisterOrgHierarchyAndInviteRoutes(api, hSt, st, ledger)
 }
