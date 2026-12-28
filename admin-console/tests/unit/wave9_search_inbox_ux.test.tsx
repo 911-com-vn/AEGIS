@@ -29,8 +29,8 @@ describe('Paperclip Wave 9 UI (#16 Lazy History & #17 Mobile Bottom Nav)', () =>
       </MemoryRouter>,
     );
     expect(screen.getByTestId('mobile-bottom-nav')).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Inbox' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Factories' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Chat' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Mobile Inbox' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Mobile Factories' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Mobile Chat' })).toBeTruthy();
   });
 });

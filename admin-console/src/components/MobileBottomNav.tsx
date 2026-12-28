@@ -23,6 +23,7 @@ export function MobileBottomNav() {
         <NavLink
           key={item.to}
           to={item.to}
+          aria-label={`Mobile ${item.label}`}
           className={({ isActive }) =>
             `min-h-[44px] min-w-[44px] px-2.5 rounded-full flex items-center justify-center text-xs font-medium transition-colors ${
               isActive
