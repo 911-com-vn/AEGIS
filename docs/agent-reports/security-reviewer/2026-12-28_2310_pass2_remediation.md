@@ -5,10 +5,10 @@ date: "2026-12-28"
 title: "Security Hardening & Red-Team Remediation (Pass 2)"
 scope: "internal/router/, internal/factory/integration/, cmd/gatewayd/, admin-console/src/lib/visual_card.ts"
 status: "pr_open"
-pr: ""
-pr_url: ""
+pr: "97"
+pr_url: "https://github.com/911-com-vn/AEGIS/pull/97"
 branch: "security/audit-pass2"
-commit: ""
+commit: "84175b8"
 summary: "Closed all 8 independent red-team findings (LV-SEC-1 through LV-SEC-8: 3 HIGH, 1 MEDIUM-HIGH, 3 MEDIUM, 1 LOW-MEDIUM) with fail-closed regression tests; 10/10 Go -race, 42/42 Node security, 181/181 F18-F20, R14/S1/S11, and XSS fuzzer 100% GREEN."
 ---
 
