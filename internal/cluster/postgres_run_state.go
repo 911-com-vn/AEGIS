@@ -7,8 +7,20 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
+)
+
+const (
+	// maxCachedRunStates bounds PostgresRunStore.last so a long-lived gateway
+	// cannot leak unbounded memory across completed runs.
+	maxCachedRunStates = 10_000
+
+	runStoreMaxOpenConns    = 25
+	runStoreMaxIdleConns    = 10
+	runStoreConnMaxLifetime = 30 * time.Minute
+	runStoreConnMaxIdleTime = 5 * time.Minute
 )
 
 // PostgresRunStore is the durable RunStore.
@@ -31,9 +43,12 @@ type PostgresRunStore struct {
 
 type lastWritten struct {
 	status, task, workspace string
+	lane                    string
 	engine, model, nodeID   string
 	costUSD                 float64
 	durationMS              int64
+	createdAt               time.Time
+	cachedAt                time.Time
 }
 
 // NewPostgresRunStore opens the pool and verifies it can reach the database, so
@@ -43,11 +58,55 @@ func NewPostgresRunStore(ctx context.Context, dsn string) (*PostgresRunStore, er
 	if err != nil {
 		return nil, fmt.Errorf("cluster/pg: open: %w", err)
 	}
+	db.SetMaxOpenConns(runStoreMaxOpenConns)
+	db.SetMaxIdleConns(runStoreMaxIdleConns)
+	db.SetConnMaxLifetime(runStoreConnMaxLifetime)
+	db.SetConnMaxIdleTime(runStoreConnMaxIdleTime)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("cluster/pg: ping: %w", err)
 	}
 	return &PostgresRunStore{db: db, last: map[string]lastWritten{}}, nil
+}
+
+// recordLastLocked updates the bounded in-memory cache for runID. Caller holds s.mu.
+func (s *PostgresRunStore) recordLastLocked(rec RunRecord) {
+	if s.last == nil {
+		s.last = map[string]lastWritten{}
+	}
+	if _, exists := s.last[rec.RunID]; !exists && len(s.last) >= maxCachedRunStates {
+		for id, v := range s.last {
+			if Terminal(v.status) {
+				delete(s.last, id)
+				if len(s.last) < maxCachedRunStates {
+					break
+				}
+			}
+		}
+		if len(s.last) >= maxCachedRunStates {
+			var oldestID string
+			var oldestAt time.Time
+			for id, v := range s.last {
+				if oldestID == "" || v.cachedAt.Before(oldestAt) {
+					oldestID, oldestAt = id, v.cachedAt
+				}
+			}
+			delete(s.last, oldestID)
+		}
+	}
+	prev := s.last[rec.RunID]
+	lane, createdAt := rec.Lane, rec.CreatedAt
+	if lane == "" {
+		lane = prev.lane
+	}
+	if createdAt.IsZero() {
+		createdAt = prev.createdAt
+	}
+	s.last[rec.RunID] = lastWritten{
+		status: rec.Status, task: rec.TaskID, workspace: rec.WorkspaceID, lane: lane,
+		engine: rec.Engine, model: rec.Model, nodeID: rec.NodeID,
+		costUSD: rec.CostUSD, durationMS: rec.DurationMS, createdAt: createdAt, cachedAt: time.Now(),
+	}
 }
 
 // Close releases the pool.
@@ -116,16 +175,7 @@ func (s *PostgresRunStore) SetRecord(rec RunRecord) {
 		return
 	}
 	s.mu.Lock()
-	s.last[rec.RunID] = lastWritten{
-		status:     rec.Status,
-		task:       rec.TaskID,
-		workspace:  rec.WorkspaceID,
-		engine:     rec.Engine,
-		model:      rec.Model,
-		nodeID:     rec.NodeID,
-		costUSD:    rec.CostUSD,
-		durationMS: rec.DurationMS,
-	}
+	s.recordLastLocked(rec)
 	s.mu.Unlock()
 }
 
@@ -205,7 +255,32 @@ func (s *PostgresRunStore) Record(runID string) (RunRecord, bool) {
 		}
 		return RunRecord{}, false
 	}
+	s.mu.Lock()
+	s.recordLastLocked(rec)
+	s.mu.Unlock()
 	return rec, true
+}
+
+// CachedRecord returns a recently cached RunRecord when populated within maxAge,
+// avoiding a synchronous Postgres SELECT on every streaming stdout event while
+// picking up cross-gateway cancels within maxAge.
+func (s *PostgresRunStore) CachedRecord(runID string, maxAge time.Duration) (RunRecord, bool) {
+	if runID == "" {
+		return RunRecord{}, false
+	}
+	if maxAge > 0 {
+		s.mu.Lock()
+		v, ok := s.last[runID]
+		s.mu.Unlock()
+		if ok && !v.cachedAt.IsZero() && time.Since(v.cachedAt) < maxAge {
+			return RunRecord{
+				RunID: runID, TaskID: v.task, WorkspaceID: v.workspace, Status: v.status,
+				Lane: v.lane, Engine: v.engine, Model: v.model, NodeID: v.nodeID,
+				CostUSD: v.costUSD, DurationMS: v.durationMS, CreatedAt: v.createdAt,
+			}, true
+		}
+	}
+	return s.Record(runID)
 }
 
 // ListByTask returns every run attributed to a task, oldest first.

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aegis/aegis/internal/auth"
@@ -25,6 +26,8 @@ import (
 
 var ErrUnavailable = errors.New("f21 backend unavailable")
 
+const maxProxyResponseBytes = 32 << 20 // 32 MiB upper bound on upstream preview body
+
 // Backend holds the Postgres-backed F21 core stores and services.
 type Backend struct {
 	pool          *pgxpool.Pool
@@ -39,6 +42,27 @@ type Backend struct {
 	Preview       preview.Store
 	Guard         *webhooks.Guard
 	Now           func() time.Time
+
+	proxyClientOnce sync.Once
+	proxyClient     *http.Client
+}
+
+func (b *Backend) proxyHTTPClient() *http.Client {
+	b.proxyClientOnce.Do(func() {
+		g := b.Guard
+		if g == nil {
+			g = &webhooks.Guard{}
+		}
+		tr := g.SafeTransport()
+		tr.MaxIdleConns = 64
+		tr.MaxIdleConnsPerHost = 16
+		tr.IdleConnTimeout = 60 * time.Second
+		b.proxyClient = &http.Client{
+			Transport: tr,
+			Timeout:   15 * time.Second,
+		}
+	})
+	return b.proxyClient
 }
 
 // New builds the Postgres-backed F21 adapter. attachSecurity must be called
@@ -732,19 +756,17 @@ func (b *Backend) Proxy(ctx context.Context, tunnelID, reqPath, method string, h
 		}
 		req.Header.Set(k, v)
 	}
-	g := b.Guard
-	if g == nil {
-		g = &webhooks.Guard{}
-	}
-	client := &http.Client{Transport: g.SafeTransport(), Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := b.proxyHTTPClient().Do(req)
 	if err != nil {
 		return router.F21ProxyResponse{}, err
 	}
 	defer resp.Body.Close()
-	out, err := io.ReadAll(resp.Body)
+	out, err := io.ReadAll(io.LimitReader(resp.Body, maxProxyResponseBytes+1))
 	if err != nil {
 		return router.F21ProxyResponse{}, err
+	}
+	if len(out) > maxProxyResponseBytes {
+		return router.F21ProxyResponse{}, errors.New("upstream preview response exceeds 32 MiB limit")
 	}
 	h := map[string]string{}
 	for k, v := range resp.Header {
