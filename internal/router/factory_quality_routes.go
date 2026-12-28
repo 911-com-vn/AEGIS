@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -309,57 +310,37 @@ func RegisterFactoryQualityRoutes(api fiber.Router, pool *pgxpool.Pool, ledger a
 			filterFID = ""
 		}
 
-		cfg := metrics.ScoreboardConfig{HumanReviewHourlyUSD: 120, TargetMergedRatePct: 50, MaxTouchesThreshold: 2.0}
-		if err := pool.QueryRow(c.Context(), `
+		prLimit := 2000
+		if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				if n > 5000 {
+					n = 5000
+				}
+				prLimit = n
+			}
+		}
+
+		// Batch all 5 Scoreboard reads into a single Postgres round-trip and cap
+		// PR rows to avoid unbounded full-history scans.
+		batch := &pgx.Batch{}
+		batch.Queue(`
 			SELECT human_review_hourly_usd, target_merged_rate_pct, max_touches_threshold
-			FROM factory_scoreboard_settings WHERE workspace_id = $1`, ws).
-			Scan(&cfg.HumanReviewHourlyUSD, &cfg.TargetMergedRatePct, &cfg.MaxTouchesThreshold); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return internalErr(c, "get_scoreboard_settings", err)
-		}
-
-		var totalStarted int
-		if err := pool.QueryRow(c.Context(), `
+			FROM factory_scoreboard_settings WHERE workspace_id = $1`, ws)
+		batch.Queue(`
 			SELECT COUNT(*) FROM work_items
-			WHERE workspace_id = $1 AND ($2 = '' OR factory_id = $2)`, ws, filterFID).Scan(&totalStarted); err != nil {
-			return internalErr(c, "count_work_items", err)
-		}
-
-		// P1-1: Join authoritative task_budget.spent_cents via work_items.budget_task_id
-		// (1 cent = 10 tenths since TenthsPerUSD = 1000).
-		var totalSpendCents int64
-		if err := pool.QueryRow(c.Context(), `
+			WHERE workspace_id = $1 AND ($2 = '' OR factory_id = $2)`, ws, filterFID)
+		batch.Queue(`
 			SELECT COALESCE(SUM(tb.spent_cents), 0)
 			FROM task_budget tb
 			JOIN work_items wi ON wi.budget_task_id = tb.task_id
-			WHERE wi.workspace_id = $1 AND ($2 = '' OR wi.factory_id = $2)`, ws, filterFID).Scan(&totalSpendCents); err != nil {
-			return internalErr(c, "sum_task_budget", err)
-		}
-
-		prs := make([]metrics.PullRequest, 0)
-		prRows, err := pool.Query(c.Context(), `
+			WHERE wi.workspace_id = $1 AND ($2 = '' OR wi.factory_id = $2)`, ws, filterFID)
+		batch.Queue(`
 			SELECT id, COALESCE(title,''), COALESCE(head_branch,''), kickoff_at, merged_at,
 			       COALESCE(human_touchpoints, 0), COALESCE(reverted_by_pr, ''), revert_detected_at
 			FROM factory_pull_requests
-			WHERE workspace_id = $1 AND ($2 = '' OR factory_id = $2)`, ws, filterFID)
-		if err != nil {
-			return internalErr(c, "list_prs_scoreboard", err)
-		}
-		defer prRows.Close()
-		for prRows.Next() {
-			var pr metrics.PullRequest
-			if err := prRows.Scan(&pr.ID, &pr.Title, &pr.HeadBranch, &pr.KickoffAt, &pr.MergedAt,
-				&pr.HumanTouchpoints, &pr.RevertedByPR, &pr.RevertDetectedAt); err != nil {
-				return internalErr(c, "scan_prs_scoreboard", err)
-			}
-			prs = append(prs, pr)
-		}
-		if err := prRows.Err(); err != nil {
-			return internalErr(c, "rows_prs_scoreboard", err)
-		}
-
-		// P1-2: Populate per-model attempt samples from factory_pr_cards for Cheap Model Trap visibility.
-		samples := make([]metrics.ModelAttemptSample, 0)
-		mRows, err := pool.Query(c.Context(), `
+			WHERE workspace_id = $1 AND ($2 = '' OR factory_id = $2)
+			ORDER BY opened_at DESC LIMIT $3`, ws, filterFID, prLimit)
+		batch.Queue(`
 			SELECT COALESCE(NULLIF(pc.builder_model, ''), 'unknown'),
 			       COALESCE(tb.spent_cents, 0),
 			       (fpr.merged_at IS NOT NULL)
@@ -368,9 +349,50 @@ func RegisterFactoryQualityRoutes(api fiber.Router, pool *pgxpool.Pool, ledger a
 			LEFT JOIN task_budget tb ON tb.task_id = wi.budget_task_id
 			LEFT JOIN factory_pull_requests fpr ON fpr.work_item_id = pc.work_item_id
 			WHERE pc.workspace_id = $1 AND ($2 = '' OR pc.factory_id = $2)
-			LIMIT 500`, ws, filterFID)
+			ORDER BY pc.created_at DESC LIMIT 500`, ws, filterFID)
+
+		br := pool.SendBatch(c.Context(), batch)
+		defer br.Close()
+
+		cfg := metrics.ScoreboardConfig{HumanReviewHourlyUSD: 120, TargetMergedRatePct: 50, MaxTouchesThreshold: 2.0}
+		if err := br.QueryRow().Scan(&cfg.HumanReviewHourlyUSD, &cfg.TargetMergedRatePct, &cfg.MaxTouchesThreshold); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return internalErr(c, "get_scoreboard_settings", err)
+		}
+
+		var totalStarted int
+		if err := br.QueryRow().Scan(&totalStarted); err != nil {
+			return internalErr(c, "count_work_items", err)
+		}
+
+		var totalSpendCents int64
+		if err := br.QueryRow().Scan(&totalSpendCents); err != nil {
+			return internalErr(c, "sum_task_budget", err)
+		}
+
+		prs := make([]metrics.PullRequest, 0)
+		prRows, err := br.Query()
+		if err != nil {
+			return internalErr(c, "list_prs_scoreboard", err)
+		}
+		for prRows.Next() {
+			var pr metrics.PullRequest
+			if err := prRows.Scan(&pr.ID, &pr.Title, &pr.HeadBranch, &pr.KickoffAt, &pr.MergedAt,
+				&pr.HumanTouchpoints, &pr.RevertedByPR, &pr.RevertDetectedAt); err != nil {
+				prRows.Close()
+				return internalErr(c, "scan_prs_scoreboard", err)
+			}
+			prs = append(prs, pr)
+		}
+		if err := prRows.Err(); err != nil {
+			prRows.Close()
+			return internalErr(c, "rows_prs_scoreboard", err)
+		}
+		prRows.Close()
+
+		// P1-2: Populate per-model attempt samples from factory_pr_cards for Cheap Model Trap visibility.
+		samples := make([]metrics.ModelAttemptSample, 0)
+		mRows, err := br.Query()
 		if err == nil {
-			defer mRows.Close()
 			for mRows.Next() {
 				var model string
 				var spendCents int64
@@ -385,6 +407,7 @@ func RegisterFactoryQualityRoutes(api fiber.Router, pool *pgxpool.Pool, ledger a
 					})
 				}
 			}
+			mRows.Close()
 		}
 
 		humanMinutes := float64(len(prs)) * 15.0
