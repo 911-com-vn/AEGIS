@@ -26,6 +26,7 @@ const GROUP_LABELS_VI: Record<Group, string> = {
 
 export interface FactoryMetricsProps {
   factoryId?: string;
+  workspaceId?: string;
   embedded?: boolean;
 }
 
@@ -42,7 +43,7 @@ export function displayLocalized(value: unknown, embedded: boolean): string {
   return display(value);
 }
 
-export default function FactoryMetrics({ factoryId: factoryIdProp, embedded = false }: FactoryMetricsProps = {}) {
+export default function FactoryMetrics({ factoryId: factoryIdProp, workspaceId: workspaceIdProp, embedded = false }: FactoryMetricsProps = {}) {
   const { id } = useParams<{ id: string }>();
   const factoryId = factoryIdProp ?? id ?? '';
   const [days, setDays] = useState(30);
@@ -155,7 +156,7 @@ export default function FactoryMetrics({ factoryId: factoryIdProp, embedded = fa
           {embedded ? `Độ bao phủ: ${notes.join(', ')}` : `Coverage: ${notes.join(', ')}`}
         </p>
       )}
-      <FactoryQualityPanel workspaceId="ws_default" factoryId={factoryId || 'default'} />
+      <FactoryQualityPanel workspaceId={workspaceIdProp || 'ws_default'} factoryId={factoryId || 'default'} />
     </div>
   );
 }

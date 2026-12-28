@@ -9,9 +9,9 @@
 //     control-plane NATS envelope (never parsed from agent stdout).
 
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 
 const SAFE_ENV_KEEP = /^(PATH|LANG|LC_[A-Z_]+|TERM|TMPDIR|SYSTEMROOT|COMSPEC|PATHEXT)$/i;
 const SAFE_GIT = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
@@ -220,6 +220,12 @@ function execShellCommand(command, { cwd, env, timeoutMs, runSync, platform }) {
 }
 
 const TEST_FILE_RE = /(?:^|\/)(?:tests?|test-fixtures)\/|(_test\.go|\.(?:test|spec)\.[cm]?[jt]sx?|_test\.py)$/i;
+const SAFE_GIT_REF_RE = /^[A-Za-z0-9][A-Za-z0-9._/@~^-]{0,127}$/;
+
+function isSafeGitRef(ref) {
+  const s = String(ref || '').trim();
+  return Boolean(s && !s.includes('..') && SAFE_GIT_REF_RE.test(s));
+}
 
 /**
  * Execute Red-Before / Green-After verification on a detached worktree at baseRef.
@@ -251,8 +257,14 @@ export function runRedBeforeGreenAfter({
     return result;
   }
 
+  const resolvedBaseRef = baseRef || 'origin/main';
+  if (!isSafeGitRef(resolvedBaseRef)) {
+    result.reason = 'unsafe_base_ref';
+    return result;
+  }
+
   let baseSha = '';
-  const mb = runSync('git', [...SAFE_GIT, 'merge-base', baseRef || 'origin/main', 'HEAD'], { cwd, env, encoding: 'utf8', timeout: 15_000 });
+  const mb = runSync('git', [...SAFE_GIT, 'merge-base', resolvedBaseRef, 'HEAD'], { cwd, env, encoding: 'utf8', timeout: 15_000 });
   if (mb?.status === 0 && (mb.stdout || '').trim()) {
     baseSha = mb.stdout.trim();
   } else {
@@ -291,10 +303,23 @@ export function runRedBeforeGreenAfter({
       result.output_tail = tailBytes(`${addWt?.stdout || ''}${addWt?.stderr || ''}`);
       return result;
     }
+    const realCwd = realpathSync(cwd);
     for (const rel of files) {
-      if (rel.startsWith('/') || rel.split('/').includes('..')) continue;
+      if (rel.startsWith('/') || rel.startsWith('\\') || rel.includes(':') || rel.split('/').includes('..')) {
+        result.reason = 'unsafe_test_file_path';
+        return result;
+      }
       const src = join(cwd, rel);
       if (!existsSync(src)) continue;
+      if (lstatSync(src).isSymbolicLink()) {
+        result.reason = 'symlink_test_file_forbidden';
+        return result;
+      }
+      const realSrc = realpathSync(src);
+      if (!realSrc.startsWith(realCwd + sep)) {
+        result.reason = 'symlink_test_file_forbidden';
+        return result;
+      }
       const dst = join(tmpWt, rel);
       mkdirSync(dirname(dst), { recursive: true });
       copyFileSync(src, dst);
@@ -348,6 +373,9 @@ export function runTamperProofRiskSort({
   });
 
   const ref = baseRef || 'origin/main';
+  if (!isSafeGitRef(ref) || !isSafeGitRef(headRef)) {
+    return failClosed('unsafe_git_ref');
+  }
   const show = runSync('git', [...SAFE_GIT, 'show', `${ref}:factory/risk.py`], {
     cwd,
     env,

@@ -103,3 +103,27 @@ test('runTamperProofRiskSort fails closed to high when risk.py missing on base',
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('P0-2: unsafe git refs starting with dash or containing .. are rejected fail-closed', () => {
+  const dir = makeTempRepo();
+  try {
+    const proveRes = runRedBeforeGreenAfter({
+      cwd: dir,
+      testCmd: 'node tests/existing.test.mjs',
+      testFiles: ['tests/existing.test.mjs'],
+      baseRef: '--output=/tmp/pwned',
+    });
+    assert.equal(proveRes.red_before_ok, false);
+    assert.equal(proveRes.reason, 'unsafe_base_ref');
+
+    const riskRes = runTamperProofRiskSort({
+      cwd: dir,
+      baseRef: '--ext-diff',
+      headRef: 'HEAD',
+    });
+    assert.equal(riskRes.risk_level, 'high');
+    assert.ok(riskRes.reasons.includes('unsafe_git_ref'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

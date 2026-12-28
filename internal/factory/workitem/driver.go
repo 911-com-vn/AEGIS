@@ -324,6 +324,11 @@ func (s *Service) svcHandleTerminalRun(ctx context.Context, wi *WorkItem, sr Sta
 		if err != nil {
 			return err
 		}
+		if rec, ok := s.cfg.Store.(interface {
+			RecordStageRunBrake(ctx context.Context, stageRunID, fingerprint, tail, brakeReason string) error
+		}); ok {
+			_ = rec.RecordStageRunBrake(ctx, sr.ID, brake.Fingerprint, brake.FailureTail, brake.BrakeReason)
+		}
 		if st, ok := svcScope(c, *wi).Stages[sr.Stage]; ok && brake.AllowRetry {
 			if _, err := s.svcAppendEvent(ctx, wi.ID, "stage.retry", "system", "system:foreman", sr.ID, "", "", map[string]any{
 				"stage": sr.Stage, "error_code": sr.ErrorCode,
@@ -386,6 +391,11 @@ func (s *Service) svcHandleTerminalRun(ctx context.Context, wi *WorkItem, sr Sta
 			"stage_run_id": sr.ID, "run_id": sr.RunID, "stage": sr.Stage, "forbidden_touched": touched,
 		})
 		s.svcAudit(ctx, *wi, "system:foreman", "stage.policy_violation", sr.RunID, "denied", "forbidden_paths="+strings.Join(touched, ","))
+	}
+	if s.cfg.RecordRiskAssessment != nil {
+		if verifyMap, ok := out[verifyOutputKey].(map[string]any); ok && verifyMap["risk_level"] != nil {
+			s.cfg.RecordRiskAssessment(ctx, *wi, sr, verifyMap)
+		}
 	}
 	s.svcAudit(ctx, *wi, "system:foreman", "stage.completed", sr.RunID, "ok", "")
 	return s.svcAfterStage(ctx, wi, &sr, c, snap, "system:foreman")

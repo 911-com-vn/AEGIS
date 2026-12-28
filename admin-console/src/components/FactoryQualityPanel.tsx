@@ -14,6 +14,7 @@ import {
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
+import { Input } from '~/components/ui/input';
 import { emitToast } from '~/components/ToastHost';
 
 const LADDER_LEVELS: Array<WatcherPolicy['autonomy_level']> = ['watch', 'explain', 'suggest', 'act'];
@@ -27,6 +28,10 @@ export function FactoryQualityPanel({
 }) {
   const qc = useQueryClient();
   const [tab, setTab] = useState<'scoreboard' | 'pr_cards' | 'model_race' | 'watcher'>('scoreboard');
+  const [raceName, setRaceName] = useState(`Monthly 10-Job Race (${new Date().toISOString().slice(0, 7)})`);
+  const [raceJobsInput, setRaceJobsInput] = useState('wi_01, wi_02, wi_03');
+  const [candA, setCandA] = useState('claude:sonnet');
+  const [candB, setCandB] = useState('codex:gpt-5');
   const ws = workspaceId || 'ws_default';
   const fid = factoryId || 'default';
 
@@ -74,15 +79,20 @@ export function FactoryQualityPanel({
   });
 
   const raceMut = useMutation({
-    mutationFn: () =>
-      createFactoryModelRace(ws, fid, {
-        name: `Monthly 10-Job Race (${new Date().toISOString().slice(0, 7)})`,
-        job_ids: ['job_01', 'job_02', 'job_03', 'job_04', 'job_05'],
-        candidates: [
-          { label: 'claude-sonnet', engine: 'claude', model: 'sonnet' },
-          { label: 'codex-gpt5', engine: 'codex', model: 'gpt-5' },
-        ],
-      }),
+    mutationFn: () => {
+      const job_ids = raceJobsInput.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 10);
+      const parseCand = (raw: string, fallback: string) => {
+        const [eng, ...rest] = (raw || fallback).split(':');
+        const engine = (eng || 'claude').trim();
+        const model = (rest.join(':') || engine).trim();
+        return { label: `${engine}-${model}`, engine, model };
+      };
+      return createFactoryModelRace(ws, fid, {
+        name: raceName.trim() || `Monthly 10-Job Race (${new Date().toISOString().slice(0, 7)})`,
+        job_ids,
+        candidates: [parseCand(candA, 'claude:sonnet'), parseCand(candB, 'codex:gpt-5')],
+      });
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['fq-races', ws, fid] });
       emitToast('Queued 10-Job Private Model Race');
@@ -159,6 +169,35 @@ export function FactoryQualityPanel({
               ))}
             </div>
           )}
+          {(sb?.by_model?.length ?? 0) > 0 && (
+            <div className="rounded-md border border-border overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-muted/50">
+                  <tr>
+                    <th className="text-left p-2">Model</th>
+                    <th className="text-right p-2">Merged / Started</th>
+                    <th className="text-right p-2">AI USD</th>
+                    <th className="text-right p-2">Human USD</th>
+                    <th className="text-right p-2">True Cost / Merged</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sb?.by_model.map((m) => (
+                    <tr key={`${m.engine}:${m.model}`} className="border-t border-border">
+                      <td className="p-2 font-mono">
+                        {m.model}{' '}
+                        {m.cheap_model_warning && <Badge variant="destructive">Cheap Model Trap</Badge>}
+                      </td>
+                      <td className="p-2 text-right font-mono">{m.merged_count}/{m.started_count} ({m.merged_rate_pct.toFixed(0)}%)</td>
+                      <td className="p-2 text-right font-mono">${m.total_ai_usd.toFixed(2)}</td>
+                      <td className="p-2 text-right font-mono">${m.total_human_usd.toFixed(2)}</td>
+                      <td className="p-2 text-right font-mono font-semibold">${m.cost_per_merged_usd.toFixed(2)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
@@ -194,8 +233,22 @@ export function FactoryQualityPanel({
       {tab === 'model_race' && (
         <div className="space-y-3">
           {racesQ.error && <QueryErrorBanner error={racesQ.error} resource="Model Races" />}
-          <div className="flex items-center justify-between">
-            <p className="text-xs text-muted-foreground">Replay up to 10 private historical jobs on prove.sh to compare true Cost-Per-Pass.</p>
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-2 items-end">
+            <div>
+              <div className="text-[11px] text-muted-foreground mb-1">Race Name</div>
+              <Input value={raceName} onChange={(e) => setRaceName(e.target.value)} placeholder="Monthly 10-Job Race" />
+            </div>
+            <div>
+              <div className="text-[11px] text-muted-foreground mb-1">Historical Job IDs (1–10, comma-separated)</div>
+              <Input value={raceJobsInput} onChange={(e) => setRaceJobsInput(e.target.value)} placeholder="wi_01, wi_02, ..." />
+            </div>
+            <div>
+              <div className="text-[11px] text-muted-foreground mb-1">Candidates (engine:model)</div>
+              <div className="flex gap-1.5">
+                <Input value={candA} onChange={(e) => setCandA(e.target.value)} placeholder="claude:sonnet" />
+                <Input value={candB} onChange={(e) => setCandB(e.target.value)} placeholder="codex:gpt-5" />
+              </div>
+            </div>
             <Button size="sm" onClick={() => raceMut.mutate()} disabled={raceMut.isPending}>
               Start Private 10-Job Race
             </Button>
