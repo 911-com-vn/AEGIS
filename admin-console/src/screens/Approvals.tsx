@@ -9,6 +9,7 @@ import {
   normalizeApproval,
 } from '~/api/approvals';
 import { listWorkspaces } from '~/api/workspaces';
+import { getOperatorInbox } from '~/api/search_inbox';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
@@ -26,7 +27,7 @@ import type { Approval, ApprovalCard, ApprovalState, RiskClass } from '~/api/typ
 
 type ApprovalFilter = ApprovalState | 'all';
 type RiskFilter = RiskClass | 'all';
-type ActiveTab = 'queue' | 'policies';
+type ActiveTab = 'queue' | 'policies' | 'inbox';
 
 const RECENT_CLOSED_KEY = 'aegis:approvals:recent_closed';
 const FATIGUE_THRESHOLD = 10;
@@ -99,7 +100,9 @@ export default function Approvals() {
   const locale = useLocale();
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab: ActiveTab = searchParams.get('tab') === 'policies' ? 'policies' : 'queue';
+  const tabParam = searchParams.get('tab');
+  const activeTab: ActiveTab =
+    tabParam === 'policies' ? 'policies' : tabParam === 'inbox' ? 'inbox' : 'queue';
 
   const [stateFilter, setStateFilter] = useState<ApprovalFilter>('pending');
   const [workspaceFilter, setWorkspaceFilter] = useState('');
@@ -146,6 +149,14 @@ export default function Approvals() {
     queryKey: ['approval-cards'],
     queryFn: () => listApprovalCards(),
     refetchInterval: 30_000,
+    retry: false,
+  });
+
+  const inboxQuery = useQuery({
+    queryKey: ['operator-inbox'],
+    queryFn: getOperatorInbox,
+    enabled: activeTab === 'inbox',
+    refetchInterval: 15_000,
     retry: false,
   });
 
@@ -254,7 +265,7 @@ export default function Approvals() {
 
   const switchTab = (tab: ActiveTab) => {
     const next = new URLSearchParams(searchParams);
-    if (tab === 'policies') next.set('tab', 'policies');
+    if (tab === 'policies' || tab === 'inbox') next.set('tab', tab);
     else next.delete('tab');
     setSearchParams(next, { replace: true });
   };
@@ -303,6 +314,19 @@ export default function Approvals() {
             }`}
           >
             {t(locale, 'approvals.tab.policies')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'inbox'}
+            onClick={() => switchTab('inbox')}
+            className={`rounded-md border px-3 py-1 text-xs ${
+              activeTab === 'inbox'
+                ? 'border-primary bg-muted font-medium'
+                : 'border-border text-muted-foreground hover:bg-muted/50'
+            }`}
+          >
+            Operator Inbox
           </button>
         </div>
       </div>
@@ -386,6 +410,58 @@ export default function Approvals() {
       <>
         {headerBar}
         <ApprovalAutoPoliciesPanel locale={locale} />
+      </>
+    );
+  }
+
+  if (activeTab === 'inbox') {
+    const inboxItems = inboxQuery.data?.items ?? [];
+    return (
+      <>
+        {headerBar}
+        <div className="space-y-3" data-testid="operator-inbox-panel">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">
+              Tổng hợp các Work Item đang chờ người vận hành, chờ duyệt cổng hoặc bị chặn ({inboxItems.length}).
+            </p>
+            <Button size="sm" variant="outline" onClick={() => void inboxQuery.refetch()}>
+              Làm mới Inbox
+            </Button>
+          </div>
+          {inboxQuery.isLoading ? (
+            <p className="text-sm text-muted-foreground">Đang tải Operator Inbox…</p>
+          ) : inboxItems.length === 0 ? (
+            <EmptyState
+              message="Hộp thư trống"
+              hint="Không có công việc nào đang chờ phản hồi hoặc bị chặn."
+            />
+          ) : (
+            <div className="space-y-2">
+              {inboxItems.map((it) => (
+                <div
+                  key={`${it.kind}-${it.id}`}
+                  className="flex items-center justify-between gap-3 rounded-md border border-border bg-card px-4 py-3 text-sm"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Badge variant={it.urgency === 'high' ? 'destructive' : 'secondary'}>
+                        {it.urgency}
+                      </Badge>
+                      <Badge variant="outline">{it.kind}</Badge>
+                      <span className="font-medium truncate">{it.title}</span>
+                    </div>
+                    <div className="text-xs text-muted-foreground font-mono">
+                      {it.id} · {it.workspace_id}
+                    </div>
+                  </div>
+                  <Button asChild size="sm" variant="outline">
+                    <Link to={it.href}>{it.action_label}</Link>
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </>
     );
   }

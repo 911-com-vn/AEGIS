@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAuthEmail, useToken, clearAuth } from '~/auth/useAuth';
 import { getAttention } from '~/api/runs';
 import { listNodes } from '~/api/nodes';
+import { searchWorkspace, type SearchHit } from '~/api/search_inbox';
 import { updatePresence } from '~/api/system';
 import { fuzzyScore, composedCommandScore, type CommandCandidate } from '~/lib/quick_open';
 import { Button } from '~/components/ui/button';
@@ -84,7 +85,36 @@ function QuickOpenPalette({
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const [recent, setRecent] = useState<string[]>([]);
+  const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const q = query.trim();
+    if (!open || q.length < 2) {
+      setSearchHits([]);
+      setSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      searchWorkspace(q)
+        .then((res) => {
+          if (!cancelled) setSearchHits(res.items ?? []);
+        })
+        .catch(() => {
+          if (!cancelled) setSearchHits([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [query, open]);
   const matches = useMemo(
     () =>
       NAV.map((n) => ({ ...n, score: composedCommandScore(query, n, recent) || fuzzyScore(query, n.label) }))
@@ -176,6 +206,42 @@ function QuickOpenPalette({
             </button>
           ))}
         </div>
+        {query.trim().length >= 2 ? (
+          <div className="border-t border-border pt-2 space-y-1" data-testid="quick-open-search-hits">
+            <div className="text-[11px] font-medium text-muted-foreground px-1">
+              {searching ? 'Đang tìm kiếm toàn workspace…' : `Kết quả Workspace (${searchHits.length})`}
+            </div>
+            {!searching && searchHits.length === 0 ? (
+              <div className="px-2 py-1 text-xs text-muted-foreground">
+                Không tìm thấy factory hoặc work item phù hợp.
+              </div>
+            ) : (
+              searchHits.slice(0, 8).map((hit) => (
+                <button
+                  key={`${hit.kind}-${hit.id}`}
+                  type="button"
+                  className="w-full flex items-center justify-between text-left rounded-md px-3 py-1.5 text-xs hover:bg-muted"
+                  onClick={() => {
+                    navigate(hit.href);
+                    onNavigate?.(hit.href, hit.title);
+                    setQuery('');
+                    onClose();
+                  }}
+                >
+                  <span className="truncate pr-2">
+                    <span className="inline-block mr-1.5 rounded bg-muted px-1 py-0.5 font-mono text-[10px]">
+                      {hit.kind}
+                    </span>
+                    <span className="font-medium">{hit.title}</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                    {hit.workspace_id}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        ) : null}
       </div>
     </div>
   );

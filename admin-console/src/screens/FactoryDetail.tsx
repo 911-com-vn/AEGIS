@@ -18,6 +18,8 @@ import { WorkItemsTab } from '~/components/factory/WorkItemsTab';
 import { WorkersTab } from '~/components/factory/WorkersTab';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
+import { emitToast } from '~/components/ToastHost';
+import { exportFactoryZip } from '~/api/paperclip_waves';
 import { slidingTabOffset } from '~/lib/wave_f_primitives';
 
 export type FactoryDetailTabKey =
@@ -58,6 +60,45 @@ export default function FactoryDetail() {
   const activeTab = parseTabParam(searchParams.get('tab'));
 
   const [showDigest, setShowDigest] = useState(false);
+
+  const exportZipMutation = useMutation({
+    mutationFn: async () => {
+      if (!factoryQuery.data) throw new Error('Chưa tải xong thông tin nhà máy');
+      const f = factoryQuery.data;
+      const manifest = JSON.stringify(
+        {
+          id: f.id,
+          name: f.name,
+          alias: f.alias,
+          workspace_id: f.workspace_id,
+          description: f.description ?? '',
+        },
+        null,
+        2,
+      );
+      return exportFactoryZip({
+        'factory.json': manifest,
+        'README.md': `# ${f.name}\n\nExported portable factory bundle (${f.id}).\n`,
+      });
+    },
+    onSuccess: ({ blob, secretsScrubbed }) => {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${factoryQuery.data?.alias || id || 'factory'}-bundle.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      emitToast(
+        `Đã xuất gói .zip (${blob.size} bytes · đã ẩn ${secretsScrubbed} secret).`,
+        'success',
+      );
+    },
+    onError: (err) => {
+      emitToast(err instanceof Error ? err.message : String(err), 'error');
+    },
+  });
 
   const factoryQuery = useQuery({
     queryKey: ['factory', id],
@@ -231,6 +272,15 @@ export default function FactoryDetail() {
                   onClick={() => setShowDigest((v) => !v)}
                 >
                   {showDigest ? 'Ẩn báo cáo sáng' : 'Báo cáo sáng (12h)'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={exportZipMutation.isPending}
+                  onClick={() => exportZipMutation.mutate()}
+                >
+                  {exportZipMutation.isPending ? 'Đang xuất .zip…' : 'Export .zip'}
                 </Button>
                 <Button asChild variant="outline" size="sm">
                   <Link to={`/admin/factories/${factory.id}/metrics`}>Chỉ số toàn trang</Link>
