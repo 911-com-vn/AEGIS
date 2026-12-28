@@ -1119,9 +1119,28 @@ func f21IsBlockedIP(ip net.IP) bool {
 	if ip == nil {
 		return true
 	}
+	if v4 := ip.To4(); v4 != nil {
+		if v4[0] == 10 || v4[0] == 127 || v4[0] == 0 || v4[0] >= 224 {
+			return true
+		}
+		if v4[0] == 169 && v4[1] == 254 {
+			return true
+		}
+		if v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31 {
+			return true
+		}
+		if v4[0] == 192 && v4[1] == 168 {
+			return true
+		}
+		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 { // CGNAT 100.64.0.0/10
+			return true
+		}
+		return false
+	}
+	low := strings.ToLower(ip.String())
 	return ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() ||
-		ip.Equal(net.IPv4(169, 254, 169, 254))
+		strings.HasPrefix(low, "fc") || strings.HasPrefix(low, "fd")
 }
 
 func f21ValidateWebhookURL(ctx context.Context, deps F21Deps, raw string) (string, error) {

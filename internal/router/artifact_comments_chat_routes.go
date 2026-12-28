@@ -235,12 +235,32 @@ func (s *CommentsAndChatStore) LinkWorkItem(threadID, workItemID string) (AgentC
 	return t, true
 }
 
+// ArtifactWorkspaceLookup resolves an artifact's owning workspace_id so
+// comments cannot bind a victim tenant's artifact ID to an attacker workspace.
+type ArtifactWorkspaceLookup interface {
+	ArtifactWorkspace(ctx context.Context, artifactID string) (string, bool, error)
+}
+
 // RegisterArtifactCommentsAndChatRoutes mounts inline document passage comments
 // and standing Agent Chat -> Work Item handoff routes (Paperclip Wave 5).
 func RegisterArtifactCommentsAndChatRoutes(
 	api fiber.Router,
 	store *CommentsAndChatStore,
 	handoff ChatHandoffFunc,
+	ledger audit.Ledger,
+) {
+	RegisterArtifactCommentsAndChatRoutesWithOwners(api, store, handoff, nil, nil, ledger)
+}
+
+// RegisterArtifactCommentsAndChatRoutesWithOwners mounts Wave 5 routes with
+// factory and artifact ownership verification so callers cannot attach comments
+// or chat threads to another tenant's resource IDs.
+func RegisterArtifactCommentsAndChatRoutesWithOwners(
+	api fiber.Router,
+	store *CommentsAndChatStore,
+	handoff ChatHandoffFunc,
+	factories SkillFactoryLookup,
+	artifacts ArtifactWorkspaceLookup,
 	ledger audit.Ledger,
 ) {
 	if api == nil || store == nil {
@@ -283,6 +303,12 @@ func RegisterArtifactCommentsAndChatRoutes(
 		}
 		if !p.HasWorkspaceAccess(body.WorkspaceID) {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "workspace_denied"})
+		}
+		if artifacts != nil {
+			artWs, found, err := artifacts.ArtifactWorkspace(c.Context(), c.Params("id"))
+			if err != nil || !found || artWs != strings.TrimSpace(body.WorkspaceID) || !p.HasWorkspaceAccess(artWs) {
+				return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "artifact_not_found"})
+			}
 		}
 		saved := store.AddComment(ArtifactComment{
 			WorkspaceID: body.WorkspaceID,
@@ -359,6 +385,12 @@ func RegisterArtifactCommentsAndChatRoutes(
 		}
 		if !p.HasWorkspaceAccess(body.WorkspaceID) {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "workspace_denied"})
+		}
+		if factories != nil {
+			fac, err := factories.GetFactory(c.Context(), c.Params("id"))
+			if err != nil || fac.WorkspaceID != strings.TrimSpace(body.WorkspaceID) || !p.HasWorkspaceAccess(fac.WorkspaceID) {
+				return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "factory_not_found"})
+			}
 		}
 		created := store.CreateThread(AgentChatThread{
 			WorkspaceID: body.WorkspaceID,

@@ -41,6 +41,10 @@ func RegisterRuntimeRecoveryRoutesWithLookup(
 			c.Locals("audit.workspace_id", wi.WorkspaceID)
 			return p, wi.WorkspaceID, true
 		}
+		if !authz.HasAdminFlag(p) {
+			_ = c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
+			return auth.Principal{}, "", false
+		}
 		return p, "*", true
 	}
 

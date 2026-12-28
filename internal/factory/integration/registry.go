@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -22,11 +23,90 @@ const (
 )
 
 var (
-	ErrNotImplemented      = errors.New("not_implemented")
-	ErrUnknownSource       = errors.New("unknown_source")
-	ErrDisabledSource      = errors.New("source_disabled")
+	ErrNotImplemented       = errors.New("not_implemented")
+	ErrUnknownSource        = errors.New("unknown_source")
+	ErrDisabledSource       = errors.New("source_disabled")
 	ErrOutboundUnconfigured = errors.New("outbound_token_unconfigured")
+	ErrOutboundSSRFBlocked  = errors.New("outbound_ssrf_blocked")
 )
+
+var (
+	defaultOutboundClientOnce sync.Once
+	defaultOutboundClient     *http.Client
+)
+
+func isBlockedOutboundIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil {
+		if v4[0] == 10 || v4[0] == 127 || v4[0] == 0 || v4[0] >= 224 {
+			return true
+		}
+		if v4[0] == 169 && v4[1] == 254 {
+			return true
+		}
+		if v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31 {
+			return true
+		}
+		if v4[0] == 192 && v4[1] == 168 {
+			return true
+		}
+		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+			return true
+		}
+		return false
+	}
+	low := strings.ToLower(ip.String())
+	return ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsPrivate() || ip.IsUnspecified() || ip.IsMulticast() ||
+		strings.HasPrefix(low, "fc") || strings.HasPrefix(low, "fd")
+}
+
+func safeOutboundDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	lowerHost := strings.ToLower(strings.TrimSpace(host))
+	if lowerHost == "" || lowerHost == "localhost" || strings.HasSuffix(lowerHost, ".localhost") ||
+		strings.HasSuffix(lowerHost, ".local") || strings.HasSuffix(lowerHost, ".internal") {
+		return nil, fmt.Errorf("%w: internal hostname %q", ErrOutboundSSRFBlocked, host)
+	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	if ip := net.ParseIP(host); ip != nil {
+		if isBlockedOutboundIP(ip) {
+			return nil, fmt.Errorf("%w: blocked ip %s", ErrOutboundSSRFBlocked, ip.String())
+		}
+		return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		return nil, fmt.Errorf("%w: dns resolution failed", ErrOutboundSSRFBlocked)
+	}
+	for _, a := range addrs {
+		if isBlockedOutboundIP(a.IP) {
+			return nil, fmt.Errorf("%w: resolves to blocked ip %s", ErrOutboundSSRFBlocked, a.IP.String())
+		}
+	}
+	return dialer.DialContext(ctx, network, net.JoinHostPort(addrs[0].IP.String(), port))
+}
+
+func getDefaultOutboundClient() *http.Client {
+	defaultOutboundClientOnce.Do(func() {
+		tr := http.DefaultTransport.(*http.Transport).Clone()
+		tr.DialContext = safeOutboundDialContext
+		defaultOutboundClient = &http.Client{
+			Transport: tr,
+			Timeout:   10 * time.Second,
+			// Never follow redirects on outbound calls carrying Authorization Bearer tokens.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+	})
+	return defaultOutboundClient
+}
 
 // Event is the normalized representation of one inbound webhook delivery.
 // EventKind is canonical "<provider>.<event>" (§5.2).
@@ -124,7 +204,7 @@ func (o *OutboundHTTP) client() OutboundTransport {
 	if o != nil && o.Transport != nil {
 		return o.Transport
 	}
-	return &http.Client{Timeout: 10 * time.Second}
+	return getDefaultOutboundClient()
 }
 
 // Do sends a JSON request after redacting the serialized body and adding the

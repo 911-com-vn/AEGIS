@@ -50,7 +50,7 @@ func fqScopedQuery(selectFrom, orderLimit, wsCol, fidCol, ws, filterFID string, 
 	return selectFrom + " WHERE " + wsCol + " = $1 " + ol, args
 }
 
-// validateWatcherWebhookURL enforces HTTPS-only and blocks loopback/RFC1918/link-local
+// validateWatcherWebhookURL enforces HTTPS-only and blocks loopback/RFC1918/CGNAT/link-local
 // SSRF targets when configuring metrics_webhook_url (P0-1).
 func validateWatcherWebhookURL(raw string) error {
 	s := strings.TrimSpace(raw)
@@ -58,15 +58,16 @@ func validateWatcherWebhookURL(raw string) error {
 		return nil
 	}
 	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return errors.New("watcher.invalid_webhook_url_https_required")
 	}
 	host := strings.ToLower(u.Hostname())
-	if host == "localhost" || strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
 		return errors.New("watcher.webhook_url_ssrf_blocked")
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		if f21IsBlockedIP(ip) {
 			return errors.New("watcher.webhook_url_ssrf_blocked")
 		}
 	}

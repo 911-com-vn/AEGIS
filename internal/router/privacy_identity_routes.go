@@ -90,6 +90,9 @@ func RegisterPrivacyIdentityRoutes(
 				"constraints": workitem.BuildTrustConstraints(st.TrustTier),
 			})
 		}
+		if !authz.HasAdminFlag(p) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
+		}
 		st := store.Get(c.Params("id"))
 		return c.JSON(fiber.Map{
 			"privacy":     st,
@@ -117,6 +120,8 @@ func RegisterPrivacyIdentityRoutes(
 				return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
 			}
 			wsID = wi.WorkspaceID
+		} else if !authz.HasAdminFlag(p) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
 		}
 		var body struct {
 			Visibility string   `json:"visibility"`
@@ -187,21 +192,24 @@ func RegisterPrivacyIdentityRoutes(
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "low_trust_credential_denied"})
 		}
 		wiID := strings.TrimSpace(body.WorkItemID)
+		if wiID == "" {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "work_item_id_required"})
+		}
 		storedTier := ""
-		if wiID != "" {
-			if lookup != nil {
-				wi, err := lookup.Get(c.Context(), wiID)
-				if err != nil || !p.HasWorkspaceAccess(wi.WorkspaceID) {
-					return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
-				}
-				st := store.Get(wi.ID)
-				if !workitem.CanAccessWorkItem(p.ID, authz.HasAdminFlag(p), wi.CreatedBy, st.Visibility, st.Members) {
-					return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
-				}
-				storedTier = st.TrustTier
-			} else {
-				storedTier = store.Get(wiID).TrustTier
+		if lookup != nil {
+			wi, err := lookup.Get(c.Context(), wiID)
+			if err != nil || !p.HasWorkspaceAccess(wi.WorkspaceID) {
+				return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
 			}
+			st := store.Get(wi.ID)
+			if !workitem.CanAccessWorkItem(p.ID, authz.HasAdminFlag(p), wi.CreatedBy, st.Visibility, st.Members) {
+				return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
+			}
+			storedTier = st.TrustTier
+		} else if !authz.HasAdminFlag(p) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
+		} else {
+			storedTier = store.Get(wiID).TrustTier
 		}
 		// Authoritative server-side trust tier always wins over caller input:
 		// a caller can never downgrade a low-trust work item to standard.

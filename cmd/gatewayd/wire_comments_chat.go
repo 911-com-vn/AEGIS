@@ -2,17 +2,34 @@ package main
 
 import (
 	"context"
+	"errors"
 
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/aegis/aegis/internal/router"
 	"github.com/gofiber/fiber/v3"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+type pgArtifactWorkspaceLookup struct{ pool *pgxpool.Pool }
+
+func (l pgArtifactWorkspaceLookup) ArtifactWorkspace(ctx context.Context, artifactID string) (string, bool, error) {
+	var ws string
+	err := l.pool.QueryRow(ctx, `SELECT workspace_id FROM artifacts WHERE id = $1`, artifactID).Scan(&ws)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return ws, true, nil
+}
 
 // registerCommentsAndChatRoutes mounts inline artifact passage comments and
 // standing Agent Chat -> Work Item handoff endpoints (Paperclip Wave 5).
-func registerCommentsAndChatRoutes(api fiber.Router, wiSvc *workitem.Service, ledger audit.Ledger) {
+func registerCommentsAndChatRoutes(api fiber.Router, wiSvc *workitem.Service, factories router.SkillFactoryLookup, pool *pgxpool.Pool, ledger audit.Ledger) {
 	if api == nil {
 		return
 	}
@@ -32,5 +49,9 @@ func registerCommentsAndChatRoutes(api fiber.Router, wiSvc *workitem.Service, le
 			return wi.ID, nil
 		}
 	}
-	router.RegisterArtifactCommentsAndChatRoutes(api, router.NewCommentsAndChatStore(), handoff, ledger)
+	var artLookup router.ArtifactWorkspaceLookup
+	if pool != nil {
+		artLookup = pgArtifactWorkspaceLookup{pool: pool}
+	}
+	router.RegisterArtifactCommentsAndChatRoutesWithOwners(api, router.NewCommentsAndChatStore(), handoff, factories, artLookup, ledger)
 }

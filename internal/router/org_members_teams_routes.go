@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -12,6 +13,33 @@ import (
 	"github.com/aegis/aegis/internal/org"
 	"github.com/gofiber/fiber/v3"
 )
+
+// isWorkspaceOrgAdmin verifies that p is a human principal with either the
+// platform admin flag or an active workspace owner/admin membership in ws.
+// Fail-closed: non-admin workspace members cannot mutate memberships, teams,
+// grants, invites, org chart, or join requests.
+func isWorkspaceOrgAdmin(ctx context.Context, p auth.Principal, ws string, memberStore org.Store) bool {
+	if p.Kind != auth.KindHuman || p.ID == "" {
+		return false
+	}
+	if authz.HasAdminFlag(p) {
+		return true
+	}
+	if memberStore == nil {
+		return false
+	}
+	members, err := memberStore.ListMembers(ctx, ws)
+	if err != nil {
+		return false
+	}
+	for _, m := range members {
+		if m.PrincipalID == p.ID && m.Status == org.StatusActive &&
+			(m.Role == org.RoleOwner || m.Role == org.RoleAdmin) {
+			return true
+		}
+	}
+	return false
+}
 
 // RegisterOrgMembersAndTeamsRoutes mounts Wave Org-1 endpoints under /api/v1:
 //   - GET/PUT/DELETE /workspaces/:ws/members
@@ -44,6 +72,10 @@ func RegisterOrgMembersAndTeamsRoutes(api fiber.Router, store org.Store, ledger 
 		}
 		if p.Kind != auth.KindHuman {
 			_ = c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_cannot_modify_org"})
+			return auth.Principal{}, "", false
+		}
+		if !isWorkspaceOrgAdmin(c.Context(), p, ws, store) {
+			_ = c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "org_admin_required"})
 			return auth.Principal{}, "", false
 		}
 		return p, ws, true

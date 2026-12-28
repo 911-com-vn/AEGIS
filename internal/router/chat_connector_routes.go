@@ -101,7 +101,7 @@ func RegisterChatConnectorAndProbeRoutes(api fiber.Router, store *ConnectorAndPr
 		return c.Status(http.StatusCreated).JSON(fiber.Map{"binding": body})
 	})
 
-	api.Get("/nodes/probes", authz.RequireScope(authz.ScopeFactoryRead), func(c fiber.Ctx) error {
+	api.Get("/nodes/probes", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		store.mu.RLock()
 		out := make([]NodeProbeReport, 0, len(store.probes))
 		for _, r := range store.probes {
