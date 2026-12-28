@@ -87,7 +87,8 @@ import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './ru
 import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { syncCodexStaging } from './codex_staging.mjs';
 import { formatAcpMcpServers, gatewayMcpServer, RUN_TOKEN_ENV } from './mcp_adapter.mjs';
-import { prepareWorkspace, temporaryHarness } from './executors/workitem_workspace.mjs';
+import { prepareWorkspace, temporaryHarness, workItemsDir } from './executors/workitem_workspace.mjs';
+import { changeSubject, createChangeExport } from './change_export.mjs';
 import { runHarnessVerify, wantsVerify } from './executors/verify_commands.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
 import { buildSafeChildEnv, pickEngineEnv } from './env_allowlist.mjs';
@@ -1486,6 +1487,17 @@ const initPromise = (async () => {
             console.log(`aegis-node: run ${run_id} ${runCancel.cancelled ? 'cancelled' : 'failed'} (engine=${engine}, reason=${result.reason}, attempts=${result.attempts})`);
           }
         }
+      },
+    });
+    const exportChange = createChangeExport({
+      baseDir: () => workItemsDir({ mount: argv['workspace-mount'], baseDir: process.env.AEGIS_WORKITEM_DIR }),
+    });
+    nats.nc.subscribe(changeSubject(argv['node-id']), {
+      callback: async (err, msg) => {
+        if (err || !msg.reply) return;
+        let request = null;
+        try { request = msg.json(); } catch { /* answered as invalid */ }
+        msg.respond(JSON.stringify(await exportChange(request)));
       },
     });
     nats.nc.subscribe(standbySubject(argv['node-id']), {

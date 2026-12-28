@@ -39,6 +39,12 @@ export function parseMount(spec) {
   return m ? { src: m[1], dst: m[2], mode: m[3] || '' } : null;
 }
 
+/** Where the clones of all work items live. */
+export function workItemsDir({ mount, baseDir }) {
+  const root = resolve(parseMount(mount)?.src ?? '');
+  return resolve(baseDir || join(dirname(root), `.aegis-workitems-${basename(root)}`));
+}
+
 async function originURL(repo) {
   return git(['-C', repo, 'remote', 'get-url', 'origin']).catch(() => '');
 }
@@ -140,7 +146,7 @@ export async function prepareWorkspace({ mount, spec, baseDir, cacheDir }) {
     return { note: 'shared workspace: the node mount is read only or unreadable' };
   }
   const root = resolve(parsed.src);
-  const base = resolve(baseDir || join(dirname(root), `.aegis-workitems-${basename(root)}`));
+  const base = workItemsDir({ mount, baseDir });
   const dir = slot
     ? join(base, spec.work_item_id, slot, name)
     : join(base, spec.work_item_id, name);

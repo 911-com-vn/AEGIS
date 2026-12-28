@@ -711,6 +711,7 @@ func main() {
 	// with Postgres, matching the other durable stores above; F16-L1 keeps every
 	// stage dispatch on the existing queue.Enqueue path (no second run system).
 	var factoryStore router.FactoryStore
+	var prs *pullRequests
 	var factoryGit router.FactoryGitFetcher
 	var workItemSvc *workitem.Service
 	var workerSvc *worker.Service
@@ -784,6 +785,7 @@ func main() {
 			}
 		}
 
+		prs = newPullRequests(pool, runStore)
 		workItemSvc = workitem.NewService(workitem.Config{
 			Store:          workitem.NewPostgresStore(pool),
 			Factory:        defStore,
@@ -819,6 +821,8 @@ func main() {
 				}
 			},
 			Grounding:      workItemGrounding,
+			Hold:           prs.hold,
+			Publish:        prs.requestFunc(),
 			GateTTLSeconds: gateTTL,
 			StageTimeout:   stageTimeout,
 		})
@@ -1210,6 +1214,10 @@ func main() {
 	registerOrgRoutes(app.API, opsPool, auditLedger)
 	registerMemoryRoutes(app.API, opsPool, auditLedger)
 	registerFactoryQualityRoutes(app.API, opsPool, auditLedger)
+	if prs != nil {
+		router.RegisterPublicationRoutes(app.API, factoryStore, prs.store, auditLedger)
+		prs.start(context.Background(), workItemSvc, cfg.NATSURL)
+	}
 
 	// Admin Console /api/v1/nodes, /api/v1/nodes/revocations & /api/v1/factories/snapshots/gc
 	// mounted on app.API so every request passes through audit.RecordMiddlewareFor (R1/R3).

@@ -122,3 +122,19 @@ func fmtDLPError(err error) error {
 	}
 	return errors.Join(ErrDLPRedactionFailed, err)
 }
+
+// SecretsIn returns the credentials found in s: provider keys, private keys,
+// logins in URLs, and the gateway's own secrets. Unlike ScrubOutbound it leaves
+// out personal data, which source code may well contain.
+func SecretsIn(s string) []string {
+	var out []string
+	for _, sec := range collectKnownSecrets() {
+		if strings.Contains(s, sec) {
+			out = append(out, sec)
+		}
+	}
+	for _, re := range extendedSecretPatterns {
+		out = append(out, re.FindAllString(s, -1)...)
+	}
+	return out
+}

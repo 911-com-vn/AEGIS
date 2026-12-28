@@ -99,6 +99,11 @@ type Config struct {
 	// Grounding, when set, retrieves workspace knowledge snippets for stage prompts (L12).
 	// Must fail-open and return "" when unconfigured or timed out.
 	Grounding func(ctx context.Context, workspaceID, query string) string
+	// Hold, when set, says why a factory may not start an agent now, or "".
+	Hold func(ctx context.Context, factoryID string) string
+	// Publish, when set, takes over the change of a finished item of a factory
+	// that publishes. It runs in the transaction of the item.
+	Publish func(ctx context.Context, p Publication) error
 	// SpendCapExceeded, when set, acts as Loop Brake #3 before launching a retry.
 	SpendCapExceeded func(ctx context.Context, wi WorkItem) (bool, error)
 	// RecordRiskAssessment, when set, persists daemon-trusted _verify risk sorter

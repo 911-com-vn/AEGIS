@@ -49,34 +49,54 @@ func NewClient() *Client {
 	}
 }
 
+type rawBodyKey struct{}
+
+// withoutRedaction sends the body of the next call unchanged.
+func withoutRedaction(ctx context.Context) context.Context {
+	return context.WithValue(ctx, rawBodyKey{}, true)
+}
+
 func (c *Client) do(ctx context.Context, method, path string, body any, workItemID, authorityChain string) ([]byte, int, error) {
+	resp, err := c.send(ctx, method, path, body, workItemID, authorityChain)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	return out, resp.StatusCode, err
+}
+
+func (c *Client) send(ctx context.Context, method, path string, body any, workItemID, authorityChain string) (*http.Response, error) {
 	tok := c.Token
 	if c.TokenProvider != nil {
 		var err error
 		tok, err = c.TokenProvider(ctx)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 	}
 	if tok == "" {
-		return nil, 0, fmt.Errorf("github outbound token not configured")
+		return nil, fmt.Errorf("github outbound token not configured")
 	}
 	base := c.BaseURL
 	if base == "" {
 		base = "https://api.github.com"
 	}
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return nil, 0, err
+	var payload []byte
+	if body != nil {
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
+			return nil, err
+		}
 	}
 	// D19.9: redact PII/secrets in string fields of the outbound JSON body.
 	var generic any
-	if err := json.Unmarshal(payload, &generic); err == nil {
+	if raw, _ := ctx.Value(rawBodyKey{}).(bool); !raw && json.Unmarshal(payload, &generic) == nil {
 		payload, _ = json.Marshal(redactValue(generic))
 	}
 	req, err := http.NewRequestWithContext(ctx, method, base+path, bytes.NewReader(payload))
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -88,13 +108,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, workItem
 	if tr == nil {
 		tr = &http.Client{Timeout: c.Timeout}
 	}
-	resp, err := tr.Do(req)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	return out, resp.StatusCode, err
+	return tr.Do(req)
 }
 
 func redactValue(v any) any {

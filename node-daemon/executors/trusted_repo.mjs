@@ -35,10 +35,10 @@ const OPTS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-
   '-c', 'core.autocrlf=false', '-c', 'diff.renames=false', '-c', 'safe.directory=*'];
 
 /** Run git in a repository of the harness. */
-export function trustedGit(repo, args, { env, timeout = 300_000 } = {}) {
+export function trustedGit(repo, args, { env, timeout = 300_000, encoding = 'utf8' } = {}) {
   return new Promise((resolve, reject) => {
     execFile('git', [...OPTS, `--git-dir=${repo}`, ...args], {
-      env: trustedEnv(env), timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
+      env: trustedEnv(env), timeout, encoding, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
     }, (err, stdout, stderr) => {
       if (err) reject(Object.assign(new Error(String(stderr || err.message).trim().slice(0, 500)), { code: err.code }));
       else resolve(stdout);

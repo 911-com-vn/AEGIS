@@ -82,6 +82,7 @@ var (
 		"egressBroker":    true,
 		"ticketContract":  true,
 		"shiftWindow":     true,
+		"publish":         true,
 	}
 	allowedWorkerDefaultsXAegisKeys = map[string]bool{
 		"budget":         true,
@@ -695,6 +696,17 @@ func validateXAegisMap(tree *Tree, doc *parsedDoc, ptr string, raw any, allowed 
 			diags = append(diags, validateTicketContract(doc, kPtr, val)...)
 		case "shiftWindow":
 			diags = append(diags, validateShiftWindow(doc, kPtr, val)...)
+		case "publish":
+			m, _ := val.(map[string]any)
+			bad := m["mode"] != "draft_pr"
+			for key, v := range m {
+				s, ok := v.(string)
+				bad = bad || !ok || (key != "mode" && (key != "base" || !publishBaseRe.MatchString(s) || strings.Contains(s, "..")))
+			}
+			if bad {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.publish must be {mode: draft_pr, base: <branch>}"))
+			}
 		case "runner", "branch", "onApprove", "onChangesRequested":
 			if s, ok := val.(string); !ok || strings.TrimSpace(s) == "" {
 				line, col := lookupNodePos(doc, kPtr)
@@ -704,6 +716,8 @@ func validateXAegisMap(tree *Tree, doc *parsedDoc, ptr string, raw any, allowed 
 	}
 	return diags
 }
+
+var publishBaseRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
 
 func validateEgressBroker(doc *parsedDoc, ptr string, raw any) []Diagnostic {
 	if raw == nil {

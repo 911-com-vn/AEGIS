@@ -42,6 +42,14 @@ if (/^# Self-improvement task/.test(prompt)) {
   const fs = require('node:fs');
   const dir = process.env.AEGIS_WORKDIR || '.';
   if (fs.existsSync(`${dir}/TRACE`)) fs.appendFileSync(`${dir}/stages.log`, `${stage}\n`);
+  // "Implement the repair." fixes a script and tests it, and does what CI or a
+  // reviewer asks for later.
+  if (/^Implement the repair\.$/m.test(prompt)) {
+    fs.mkdirSync(`${dir}/tests`, { recursive: true });
+    fs.writeFileSync(`${dir}/total.sh`, prompt.includes('say TOTAL') ? 'echo TOTAL 4\n' : 'echo 4\n');
+    fs.writeFileSync(`${dir}/tests/total_test.sh`, 'sh total.sh | grep -q 4\n');
+    if (prompt.includes('NOTES.md is missing')) fs.writeFileSync(`${dir}/NOTES.md`, 'The total was wrong.\n');
+  }
   // A stage asked for outputs.risk reports the body's "risk=<n>".
   const risk = prompt.includes('Always report outputs.risk (number).') && (prompt.match(/risk=(\d+)/) || [])[1];
   reply = fence('aegis-output', { summary: `did: ${stage}`, outputs: {

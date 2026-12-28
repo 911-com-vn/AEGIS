@@ -67,7 +67,9 @@ func newPostMergeWatcherHook(pool *pgxpool.Pool) func(ctx context.Context, in in
 			INSERT INTO factory_post_merge_watches (
 				id, workspace_id, factory_id, work_item_id, repo, pr_number,
 				merge_commit_sha, risk_level, undo_plan, rollout_stage, status, expires_at
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'1pct','watching',$10)`,
+			) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,'1pct','watching',$10
+			-- GitHub's webhook and the publisher may both report the merge.
+			WHERE NOT EXISTS (SELECT 1 FROM factory_post_merge_watches WHERE workspace_id = $2 AND repo = $5 AND pr_number = $6)`,
 			watchID, in.WorkspaceID, in.FactoryID, workItemID, in.Repo, in.PRNumber,
 			in.MergeCommitSHA, riskLevel, undoPlan, expiresAt); err != nil {
 			log.Printf("gatewayd: post-merge watch insert failed wi=%s pr=%d: %v", workItemID, in.PRNumber, err)
