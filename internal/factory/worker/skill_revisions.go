@@ -164,6 +164,13 @@ func (s *SkillStudioStore) ListEvalInputs(ws, skill string) []SkillEvalInput {
 	return out
 }
 
+func (s *SkillStudioStore) GetEvalInput(id string) (SkillEvalInput, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ev, ok := s.evalInputs[id]
+	return ev, ok
+}
+
 // RunEvalInput evaluates candidateOutput against all expected_assertions (#11).
 func (s *SkillStudioStore) RunEvalInput(id, candidateOutput string) (SkillEvalInput, bool, error) {
 	s.mu.Lock()

@@ -194,7 +194,10 @@ func RegisterOrgHierarchyAndInviteRoutes(
 	})
 
 	api.Post("/invites/:token/accept", func(c fiber.Ctx) error {
-		p, _ := auth.PrincipalFrom(c)
+		p, ok := auth.PrincipalFrom(c)
+		if !ok || p.ID == "" {
+			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
 		var body struct {
 			RequestType   string `json:"request_type"`
 			PrincipalID   string `json:"principal_id"`
@@ -203,16 +206,37 @@ func RegisterOrgHierarchyAndInviteRoutes(
 			Capabilities  string `json:"capabilities"`
 		}
 		_ = c.Bind().Body(&body)
-		pid := strings.TrimSpace(body.PrincipalID)
-		if pid == "" {
-			pid = p.ID
+
+		reqType := strings.TrimSpace(body.RequestType)
+		if p.Kind == auth.KindAgent {
+			// Agents can never accept an invite as a human to bypass join-request approval.
+			if reqType != "" && reqType != "agent" {
+				return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_cannot_accept_as_human"})
+			}
+			reqType = "agent"
+		} else {
+			if reqType == "" {
+				reqType = "human"
+			}
+			if reqType != "human" && reqType != "agent" {
+				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_request_type"})
+			}
 		}
+
+		// Always bind the accepted principal to the verified caller so callers cannot
+		// enroll arbitrary principals or forge audit attribution.
+		bodyPID := strings.TrimSpace(body.PrincipalID)
+		if bodyPID != "" && bodyPID != p.ID {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "principal_mismatch"})
+		}
+		pid := p.ID
+
 		email := strings.TrimSpace(body.EmailSnapshot)
-		if email == "" {
+		if email == "" || p.Kind == auth.KindHuman && p.Email != "" {
 			email = p.Email
 		}
 		jr, inv, err := hStore.AcceptInvite(c.Context(), c.Params("token"), org.AcceptInviteInput{
-			RequestType:   body.RequestType,
+			RequestType:   reqType,
 			PrincipalID:   pid,
 			EmailSnapshot: email,
 			AgentName:     body.AgentName,
@@ -224,8 +248,8 @@ func RegisterOrgHierarchyAndInviteRoutes(
 			}
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		// Auto-activate human membership upon accepted invite.
-		if jr.RequestType == "human" && memberStore != nil && jr.PrincipalID != "" {
+		// Auto-activate human membership ONLY when a verified human accepted a human invite.
+		if p.Kind == auth.KindHuman && jr.RequestType == "human" && memberStore != nil && jr.PrincipalID != "" {
 			_, _ = memberStore.UpsertMember(c.Context(), org.WorkspaceMembership{
 				WorkspaceID:   inv.WorkspaceID,
 				PrincipalKind: "human",

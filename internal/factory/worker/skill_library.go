@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -14,7 +15,23 @@ import (
 // (mirrors OpenBot local-skill-library.ts).
 // Revisions are stored immutably under <baseDir>/local-skills/<uuid>/<rev>/bundle.zip.
 
-var ErrLocalModification = errors.New("installed skill has local modifications; refusing overwrite")
+var (
+	ErrLocalModification = errors.New("installed skill has local modifications; refusing overwrite")
+	ErrInvalidSkillID    = errors.New("invalid skill_id")
+)
+
+func validateLocalSkillID(skillID string) error {
+	if skillID == "" || len(skillID) > 128 || strings.HasPrefix(skillID, ".") ||
+		strings.Contains(skillID, "..") || strings.ContainsAny(skillID, `/\`) {
+		return fmt.Errorf("%w: must be a safe identifier", ErrInvalidSkillID)
+	}
+	for _, r := range skillID {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.') {
+			return fmt.Errorf("%w: unsupported character %q", ErrInvalidSkillID, r)
+		}
+	}
+	return nil
+}
 
 type SkillRevision struct {
 	SkillID  string `json:"skill_id"`
@@ -47,8 +64,8 @@ func NewLocalSkillLibrary(baseDir string) *LocalSkillLibrary {
 }
 
 func (l *LocalSkillLibrary) Publish(skillID string, bundle []byte) (SkillRevision, error) {
-	if skillID == "" {
-		return SkillRevision{}, fmt.Errorf("skill_id required")
+	if err := validateLocalSkillID(skillID); err != nil {
+		return SkillRevision{}, err
 	}
 	sum := sha256.Sum256(bundle)
 	digest := hex.EncodeToString(sum[:])
@@ -56,7 +73,12 @@ func (l *LocalSkillLibrary) Publish(skillID string, bundle []byte) (SkillRevisio
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	rev := len(l.revisions[skillID]) + 1
-	p := filepath.Join(l.baseDir, "local-skills", skillID, fmt.Sprintf("%d", rev), "bundle.zip")
+	root := filepath.Clean(filepath.Join(l.baseDir, "local-skills"))
+	p := filepath.Join(root, skillID, fmt.Sprintf("%d", rev), "bundle.zip")
+	rel, err := filepath.Rel(root, p)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return SkillRevision{}, fmt.Errorf("%w: path escapes skill root", ErrInvalidSkillID)
+	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		return SkillRevision{}, err
 	}

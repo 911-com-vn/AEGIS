@@ -430,7 +430,22 @@ func RegisterMCPGovernanceRoutes(
 	}
 
 	api.Get("/mcp/policies", authz.RequireScope(authz.ScopeFactoryRead), func(c fiber.Ctx) error {
-		return c.JSON(fiber.Map{"policies": gov.ListPolicies(c.Query("workspace_id"))})
+		p, ok := auth.PrincipalFrom(c)
+		if !ok || p.ID == "" {
+			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
+		ws := strings.TrimSpace(c.Query("workspace_id"))
+		if ws != "" && !p.HasWorkspaceAccess(ws) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "workspace_not_found"})
+		}
+		all := gov.ListPolicies(ws)
+		visible := make([]MCPToolPolicy, 0, len(all))
+		for _, pol := range all {
+			if pol.WorkspaceID == "*" || p.HasWorkspaceAccess(pol.WorkspaceID) {
+				visible = append(visible, pol)
+			}
+		}
+		return c.JSON(fiber.Map{"policies": visible})
 	})
 
 	api.Put("/mcp/policies", authz.RequireAdminFlag, func(c fiber.Ctx) error {
@@ -459,7 +474,22 @@ func RegisterMCPGovernanceRoutes(
 	})
 
 	api.Get("/mcp/trust-rules", authz.RequireScope(authz.ScopeFactoryRead), func(c fiber.Ctx) error {
-		return c.JSON(fiber.Map{"trust_rules": gov.ListTrustRules(c.Query("workspace_id"))})
+		p, ok := auth.PrincipalFrom(c)
+		if !ok || p.ID == "" {
+			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
+		ws := strings.TrimSpace(c.Query("workspace_id"))
+		if ws != "" && !p.HasWorkspaceAccess(ws) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "workspace_not_found"})
+		}
+		all := gov.ListTrustRules(ws)
+		visible := make([]MCPTrustRule, 0, len(all))
+		for _, tr := range all {
+			if p.HasWorkspaceAccess(tr.WorkspaceID) {
+				visible = append(visible, tr)
+			}
+		}
+		return c.JSON(fiber.Map{"trust_rules": visible})
 	})
 
 	api.Post("/mcp/trust-rules", authz.RequireAdminFlag, func(c fiber.Ctx) error {

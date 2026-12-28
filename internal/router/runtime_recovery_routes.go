@@ -21,22 +21,65 @@ func RegisterRuntimeRecoveryRoutes(
 	deps *workitem.DependencyGraph,
 	ledger audit.Ledger,
 ) {
+	RegisterRuntimeRecoveryRoutesWithLookup(api, nil, deps, ledger)
+}
+
+// RegisterRuntimeRecoveryRoutesWithLookup mounts Wave 7 routes with workspace
+// ACL verification on every work item ID and human-only budget resume control.
+func RegisterRuntimeRecoveryRoutesWithLookup(
+	api fiber.Router,
+	lookup WorkItemLookup,
+	deps *workitem.DependencyGraph,
+	ledger audit.Ledger,
+) {
 	if api == nil || deps == nil {
 		return
 	}
 
+	resolveWorkItemWorkspace := func(c fiber.Ctx, workItemID string) (auth.Principal, string, bool) {
+		p, ok := auth.PrincipalFrom(c)
+		if !ok || p.ID == "" {
+			_ = c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+			return auth.Principal{}, "", false
+		}
+		if lookup != nil {
+			wi, err := lookup.Get(c.Context(), workItemID)
+			if err != nil || !p.HasWorkspaceAccess(wi.WorkspaceID) {
+				_ = c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
+				return auth.Principal{}, "", false
+			}
+			c.Locals("audit.workspace_id", wi.WorkspaceID)
+			return p, wi.WorkspaceID, true
+		}
+		return p, "*", true
+	}
+
 	api.Get("/work-items/:id/dependencies", authz.RequireScope(authz.ScopeWorkItemRead), func(c fiber.Ctx) error {
+		if _, _, ok := resolveWorkItemWorkspace(c, c.Params("id")); !ok {
+			return nil
+		}
 		return c.JSON(fiber.Map{"work_item_id": c.Params("id"), "depends_on": deps.Dependencies(c.Params("id"))})
 	})
 
 	api.Post("/work-items/:id/dependencies", authz.RequireScope(authz.ScopeWorkItemWrite), func(c fiber.Ctx) error {
+		p, _, ok := resolveWorkItemWorkspace(c, c.Params("id"))
+		if !ok {
+			return nil
+		}
 		var body struct {
 			DependsOnID string `json:"depends_on_id"`
 		}
 		if err := c.Bind().Body(&body); err != nil || strings.TrimSpace(body.DependsOnID) == "" {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "depends_on_id_required"})
 		}
-		if err := deps.Add(c.Params("id"), strings.TrimSpace(body.DependsOnID)); err != nil {
+		depID := strings.TrimSpace(body.DependsOnID)
+		if lookup != nil {
+			depWI, err := lookup.Get(c.Context(), depID)
+			if err != nil || !p.HasWorkspaceAccess(depWI.WorkspaceID) {
+				return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
+			}
+		}
+		if err := deps.Add(c.Params("id"), depID); err != nil {
 			if errors.Is(err, workitem.ErrDependencyCycle) || errors.Is(err, workitem.ErrSelfDependency) {
 				return c.Status(http.StatusUnprocessableEntity).JSON(fiber.Map{"error": err.Error()})
 			}
@@ -46,14 +89,20 @@ func RegisterRuntimeRecoveryRoutes(
 	})
 
 	api.Delete("/work-items/:id/dependencies/:depId", authz.RequireScope(authz.ScopeWorkItemWrite), func(c fiber.Ctx) error {
+		if _, _, ok := resolveWorkItemWorkspace(c, c.Params("id")); !ok {
+			return nil
+		}
 		deps.Remove(c.Params("id"), c.Params("depId"))
 		return c.JSON(fiber.Map{"ok": true, "depends_on": deps.Dependencies(c.Params("id"))})
 	})
 
 	api.Post("/work-items/:id/budget-resume", authz.RequireScope(authz.ScopeWorkItemWrite), func(c fiber.Ctx) error {
-		p, ok := auth.PrincipalFrom(c)
+		p, wsID, ok := resolveWorkItemWorkspace(c, c.Params("id"))
 		if !ok {
-			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+			return nil
+		}
+		if p.Kind != auth.KindHuman {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_cannot_resume_budget"})
 		}
 		var body struct {
 			SpentTenths    int64 `json:"spent_tenths"`
@@ -70,7 +119,7 @@ func RegisterRuntimeRecoveryRoutes(
 		if ledger != nil {
 			_, _ = ledger.Append(c.Context(), audit.Event{
 				OccurredAt:  now,
-				WorkspaceID: "*",
+				WorkspaceID: wsID,
 				PrincipalID: p.ID,
 				Action:      "work_item.budget.resume",
 				Command:     c.Params("id"),

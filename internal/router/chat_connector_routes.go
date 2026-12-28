@@ -62,10 +62,16 @@ func RegisterChatConnectorAndProbeRoutes(api fiber.Router, store *ConnectorAndPr
 	}
 
 	api.Get("/connectors/chat", authz.RequireScope(authz.ScopeFactoryRead), func(c fiber.Ctx) error {
+		p, ok := auth.PrincipalFrom(c)
+		if !ok || p.ID == "" {
+			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
 		store.mu.RLock()
 		out := make([]ChatConnectorBinding, 0, len(store.bindings))
 		for _, b := range store.bindings {
-			out = append(out, b)
+			if p.HasWorkspaceAccess(b.WorkspaceID) {
+				out = append(out, b)
+			}
 		}
 		store.mu.RUnlock()
 		return c.JSON(fiber.Map{"bindings": out})
@@ -105,7 +111,7 @@ func RegisterChatConnectorAndProbeRoutes(api fiber.Router, store *ConnectorAndPr
 		return c.JSON(fiber.Map{"probes": out})
 	})
 
-	api.Post("/nodes/:id/probes", func(c fiber.Ctx) error {
+	api.Post("/nodes/:id/probes", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		var body NodeProbeReport
 		if err := c.Bind().Body(&body); err != nil || strings.TrimSpace(body.Engine) == "" {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "engine_required"})
