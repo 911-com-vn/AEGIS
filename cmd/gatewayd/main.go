@@ -1200,6 +1200,7 @@ func main() {
 	registerWorkItemWatchdogRoutes(app.API, opsPool, auditLedger)
 	registerMCPGovernanceRoutes(app.API, auditLedger)
 	registerCommentsAndChatRoutes(app.API, workItemSvc, auditLedger)
+	registerPrivacyIdentityRoutes(app.API, opsPool, auditLedger)
 
 	// Admin Console /api/v1/nodes, /api/v1/nodes/revocations & /api/v1/factories/snapshots/gc
 	// mounted on app.API so every request passes through audit.RecordMiddlewareFor (R1/R3).
