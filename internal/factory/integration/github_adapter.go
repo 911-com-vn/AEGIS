@@ -207,11 +207,3 @@ func boolValue(obj map[string]any, key string) bool {
 	b, _ := obj[key].(bool)
 	return b
 }
-
-func appendHeader(h http.Header, key, value string) http.Header {
-	if h == nil {
-		h = http.Header{}
-	}
-	h.Set(key, strings.TrimSpace(value))
-	return h
-}

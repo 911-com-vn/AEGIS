@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"sync"
 	"time"
 
@@ -609,11 +608,4 @@ func jsonArray(items []string) []byte {
 	}
 	b, _ := json.Marshal(items)
 	return b
-}
-
-// sortedStrings is used to make fan-out order deterministic.
-func sortedStrings(in []string) []string {
-	out := append([]string(nil), in...)
-	sort.Strings(out)
-	return out
 }
