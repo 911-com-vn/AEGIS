@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 // node-daemon/daemon.mjs — AEGIS Node Daemon entrypoint (arch §11.1)
 //
 // P2-F1 wiring: this was an unwired stub until now. The daemon
@@ -92,7 +92,7 @@ import { runHarnessVerifyAsync } from './executors/verify_commands.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
 import { buildSafeChildEnv, pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
-import { preflightDispatch, probeRepoToolRequirements } from './preflight.mjs';
+import { preflightDispatch, probeRepoToolRequirements, createCachedImageProbe } from './preflight.mjs';
 import { hasAuthProbe, loadAuthCredentialEnvelope, probeAuthStatus } from './auth_probe.mjs';
 import { buildSelfImprovePrompt } from './executors/self_improve.mjs';
 import { handleHookEventLine, startHookEventTail } from './hook_events.mjs';
@@ -109,14 +109,17 @@ import { spawnSync } from 'node:child_process';
 // This is the cheap dispatch-time gate; the deep binary check INSIDE the image
 // stays in CI (scripts/verify-mcp-bins.sh), because probing the image per
 // dispatch would cost a `docker run` each time.
-function dockerImagePresent(image) {
+function rawDockerImagePresent(image) {
   try {
-    const r = spawnSync('docker', ['image', 'inspect', image], { stdio: 'ignore' });
+    const r = spawnSync('docker', ['image', 'inspect', image], { stdio: 'ignore', timeout: 10_000 });
     return r.status === 0;
   } catch {
     return false;
   }
 }
+
+const cachedDockerImagePresent = createCachedImageProbe(rawDockerImagePresent, { ttlMs: 60_000 });
+function dockerImagePresent(image) { return cachedDockerImagePresent(image); }
 
 // Crockford base32 ULID alphabet for envelope event_id (arch §5.1).
 const ULID_ALPH = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';

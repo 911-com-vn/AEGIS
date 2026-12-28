@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,7 +24,25 @@ const (
 	runStoreMaxIdleConns    = 10
 	runStoreConnMaxLifetime = 30 * time.Minute
 	runStoreConnMaxIdleTime = 5 * time.Minute
+
+	defaultRunListAllLimit = 2000
+	maxRunListAllLimit     = 10000
 )
+
+func runListAllLimit() int {
+	raw := strings.TrimSpace(os.Getenv("AEGIS_RUN_LIST_MAX"))
+	if raw == "" {
+		return defaultRunListAllLimit
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return defaultRunListAllLimit
+	}
+	if n > maxRunListAllLimit {
+		return maxRunListAllLimit
+	}
+	return n
+}
 
 // PostgresRunStore is the durable RunStore.
 //
@@ -327,16 +348,27 @@ func (s *PostgresRunStore) ListByTask(taskID string) ([]RunRecord, error) {
 	return out, nil
 }
 
-// ListAll returns every run the store knows about, newest first. Used by the
-// gateway admin endpoint GET /api/v1/runs so the admin console can render the
-// full list without a workspace/task key. Errors are returned (not swallowed)
-// for the same reason ListByTask returns them: a render that silently shows
-// "no runs" on an unreadable database would hide an outage.
+// ListAll returns up to runListAllLimit() most-recently-updated runs, newest
+// first. Bounded on purpose so 10-second Admin Console polls (/api/v1/attention,
+// /api/v1/runs) use the 0059 composite index and never transfer unbounded
+// historical run_state tables into gateway RAM.
 func (s *PostgresRunStore) ListAll() ([]RunRecord, error) {
+	return s.ListRecent(runListAllLimit())
+}
+
+// ListRecent returns at most limit runs ordered by updated_at DESC, run_id ASC.
+func (s *PostgresRunStore) ListRecent(limit int) ([]RunRecord, error) {
+	if limit <= 0 {
+		limit = defaultRunListAllLimit
+	}
+	if limit > maxRunListAllLimit {
+		limit = maxRunListAllLimit
+	}
 	rows, err := s.db.QueryContext(context.Background(), `
 		SELECT `+runColumns+`
 		  FROM run_state
-		 ORDER BY updated_at DESC, run_id ASC`)
+		 ORDER BY updated_at DESC, run_id ASC
+		 LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("cluster/pg: list all: %w", err)
 	}

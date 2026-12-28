@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useRef, useState } from 'react';
+import { lazy, Suspense, type KeyboardEvent, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -10,17 +10,28 @@ import {
 } from '~/api/factories';
 import { DelayedLoadingStatus } from '~/components/DelayedLoadingStatus';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
-import { AutomationsTab } from '~/components/factory/AutomationsTab';
-import { DefinitionTab } from '~/components/factory/DefinitionTab';
-import { EvalTab } from '~/components/factory/EvalTab';
-import { OperationsTab } from '~/components/factory/OperationsTab';
 import { WorkItemsTab } from '~/components/factory/WorkItemsTab';
-import { WorkersTab } from '~/components/factory/WorkersTab';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { emitToast } from '~/components/ToastHost';
 import { exportFactoryZip } from '~/api/paperclip_waves';
 import { slidingTabOffset } from '~/lib/wave_f_primitives';
+
+const DefinitionTab = lazy(() =>
+  import('~/components/factory/DefinitionTab').then((m) => ({ default: m.DefinitionTab })),
+);
+const WorkersTab = lazy(() =>
+  import('~/components/factory/WorkersTab').then((m) => ({ default: m.WorkersTab })),
+);
+const EvalTab = lazy(() =>
+  import('~/components/factory/EvalTab').then((m) => ({ default: m.EvalTab })),
+);
+const AutomationsTab = lazy(() =>
+  import('~/components/factory/AutomationsTab').then((m) => ({ default: m.AutomationsTab })),
+);
+const OperationsTab = lazy(() =>
+  import('~/components/factory/OperationsTab').then((m) => ({ default: m.OperationsTab })),
+);
 
 export type FactoryDetailTabKey =
   | 'work-items'
@@ -372,18 +383,20 @@ export default function FactoryDetail() {
               aria-labelledby={`tab-${activeTab}`}
             >
               {activeTab === 'work-items' && <WorkItemsTab factory={factory} />}
-              {activeTab === 'definition' && (
-                <DefinitionTab
-                  factory={factory}
-                  onDefinitionChanged={() =>
-                    void queryClient.invalidateQueries({ queryKey: ['factory', factory.id] })
-                  }
-                />
-              )}
-              {activeTab === 'workers' && <WorkersTab factory={factory} />}
-              {activeTab === 'eval' && <EvalTab factory={factory} />}
-              {activeTab === 'automations' && <AutomationsTab factory={factory} />}
-              {activeTab === 'operations' && <OperationsTab factory={factory} />}
+              <Suspense fallback={<div className="py-6 text-sm text-muted-foreground">Đang tải tab…</div>}>
+                {activeTab === 'definition' && (
+                  <DefinitionTab
+                    factory={factory}
+                    onDefinitionChanged={() =>
+                      void queryClient.invalidateQueries({ queryKey: ['factory', factory.id] })
+                    }
+                  />
+                )}
+                {activeTab === 'workers' && <WorkersTab factory={factory} />}
+                {activeTab === 'eval' && <EvalTab factory={factory} />}
+                {activeTab === 'automations' && <AutomationsTab factory={factory} />}
+                {activeTab === 'operations' && <OperationsTab factory={factory} />}
+              </Suspense>
             </div>
           </>
         )}

@@ -89,6 +89,36 @@ function preflightHost(engine, spec, resolveBin, checks, ctx = {}) {
 }
 
 /**
+ * Wrap an image-presence probe (e.g. `docker image inspect`) with a short
+ * positive-only TTL cache. Caches ONLY `true` results so repeated container
+ * dispatches skip 150-600ms synchronous Docker IPC stalls, while `false` is
+ * NEVER cached so R8 fail-fast stays immediate and `docker pull` takes effect
+ * on the very next dispatch.
+ */
+export function createCachedImageProbe(probe, { ttlMs = 60_000, maxEntries = 64, now = Date.now } = {}) {
+  const cache = new Map();
+  return (image) => {
+    const key = String(image || '').trim();
+    if (!key) return false;
+    const t = now();
+    const exp = cache.get(key);
+    if (exp !== undefined && t < exp) {
+      return true;
+    }
+    if (exp !== undefined) cache.delete(key);
+    const ok = Boolean(probe(key));
+    if (ok && ttlMs > 0) {
+      if (cache.size >= maxEntries) {
+        const oldest = cache.keys().next().value;
+        if (oldest !== undefined) cache.delete(oldest);
+      }
+      cache.set(key, t + ttlMs);
+    }
+    return ok;
+  };
+}
+
+/**
  * Preflight an engine that runs inside the worker container (claude, codex).
  * @returns {{ok: boolean, checks: object[]}}
  */
