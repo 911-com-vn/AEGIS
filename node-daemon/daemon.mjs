@@ -1,4 +1,4 @@
-#!/usr/bin/env node
+﻿#!/usr/bin/env node
 // node-daemon/daemon.mjs — AEGIS Node Daemon entrypoint (arch §11.1)
 //
 // P2-F1 wiring: this was an unwired stub until now. The daemon
@@ -118,7 +118,8 @@ function rawDockerImagePresent(image) {
   }
 }
 
-const dockerImagePresent = createCachedImageProbe(rawDockerImagePresent, { ttlMs: 60_000 });
+const cachedDockerImagePresent = createCachedImageProbe(rawDockerImagePresent, { ttlMs: 60_000 });
+function dockerImagePresent(image) { return cachedDockerImagePresent(image); }
 
 // Crockford base32 ULID alphabet for envelope event_id (arch §5.1).
 const ULID_ALPH = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
