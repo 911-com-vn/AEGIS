@@ -112,6 +112,10 @@ func RegisterPrivacyIdentityRoutes(
 			if err != nil || !p.HasWorkspaceAccess(wi.WorkspaceID) {
 				return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
 			}
+			existing := store.Get(wi.ID)
+			if !workitem.CanAccessWorkItem(p.ID, authz.HasAdminFlag(p), wi.CreatedBy, existing.Visibility, existing.Members) {
+				return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
+			}
 			wsID = wi.WorkspaceID
 		}
 		var body struct {
@@ -121,6 +125,14 @@ func RegisterPrivacyIdentityRoutes(
 		}
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_json"})
+		}
+		vis := strings.TrimSpace(body.Visibility)
+		if vis != "" && vis != workitem.VisibilityWorkspace && vis != workitem.VisibilityPrivate {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_visibility"})
+		}
+		tier := strings.TrimSpace(body.TrustTier)
+		if tier != "" && tier != workitem.TrustTierStandard && tier != workitem.TrustTierLow {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_trust_tier"})
 		}
 		members := make([]workitem.WorkItemMember, 0, len(body.MemberIDs))
 		for _, mid := range body.MemberIDs {
@@ -136,8 +148,8 @@ func RegisterPrivacyIdentityRoutes(
 		}
 		saved := store.Set(WorkItemPrivacyState{
 			WorkItemID: wiID,
-			Visibility: strings.TrimSpace(body.Visibility),
-			TrustTier:  strings.TrimSpace(body.TrustTier),
+			Visibility: vis,
+			TrustTier:  tier,
 			Members:    members,
 		})
 		if ledger != nil {
@@ -170,11 +182,30 @@ func RegisterPrivacyIdentityRoutes(
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_json"})
 		}
-		tier := strings.TrimSpace(body.TrustTier)
-		if tier == "" && body.WorkItemID != "" {
-			tier = store.Get(body.WorkItemID).TrustTier
+		reqTier := strings.TrimSpace(body.TrustTier)
+		if reqTier != "" && reqTier != workitem.TrustTierStandard && reqTier != workitem.TrustTierLow {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "low_trust_credential_denied"})
 		}
-		if tier == workitem.TrustTierLow {
+		wiID := strings.TrimSpace(body.WorkItemID)
+		storedTier := ""
+		if wiID != "" {
+			if lookup != nil {
+				wi, err := lookup.Get(c.Context(), wiID)
+				if err != nil || !p.HasWorkspaceAccess(wi.WorkspaceID) {
+					return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
+				}
+				st := store.Get(wi.ID)
+				if !workitem.CanAccessWorkItem(p.ID, authz.HasAdminFlag(p), wi.CreatedBy, st.Visibility, st.Members) {
+					return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
+				}
+				storedTier = st.TrustTier
+			} else {
+				storedTier = store.Get(wiID).TrustTier
+			}
+		}
+		// Authoritative server-side trust tier always wins over caller input:
+		// a caller can never downgrade a low-trust work item to standard.
+		if storedTier == workitem.TrustTierLow || reqTier == workitem.TrustTierLow {
 			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "low_trust_credential_denied"})
 		}
 		return c.JSON(fiber.Map{

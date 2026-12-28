@@ -6,9 +6,9 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func registerSkillsAndBundleRoutes(api fiber.Router) {
+func registerSkillsAndBundleRoutes(api fiber.Router, factories router.SkillFactoryLookup) {
 	if api == nil {
 		return
 	}
-	router.RegisterSkillsAndBundleRoutes(api, worker.NewSkillStudioStore())
+	router.RegisterSkillsAndBundleRoutesWithFactory(api, worker.NewSkillStudioStore(), factories)
 }

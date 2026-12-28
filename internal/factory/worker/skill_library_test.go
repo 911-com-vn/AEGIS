@@ -31,3 +31,12 @@ func TestLocalSkillLibraryImmutableRevisionsAndProtection(t *testing.T) {
 		t.Fatalf("upgrade failed: %+v err=%v", inst, err)
 	}
 }
+
+func TestLocalSkillLibrary_RejectsPathTraversal(t *testing.T) {
+	lib := NewLocalSkillLibrary(t.TempDir())
+	for _, bad := range []string{"", "..", "../escape", "a/../../b", `a\..\b`, ".hidden", "skill with space"} {
+		if _, err := lib.Publish(bad, []byte("evil")); !errors.Is(err, ErrInvalidSkillID) {
+			t.Fatalf("Publish(%q) err=%v, want ErrInvalidSkillID", bad, err)
+		}
+	}
+}

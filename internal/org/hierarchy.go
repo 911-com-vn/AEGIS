@@ -307,6 +307,9 @@ func (s *MemoryHierarchyStore) AcceptInvite(_ context.Context, rawToken string, 
 	if reqType == "" {
 		reqType = "human"
 	}
+	if reqType != "human" && reqType != "agent" {
+		return JoinRequest{}, WorkspaceInvite{}, ErrInviteInvalid
+	}
 	if inv.AllowedJoinTypes != "both" && inv.AllowedJoinTypes != reqType {
 		return JoinRequest{}, WorkspaceInvite{}, ErrInviteInvalid
 	}
@@ -568,6 +571,9 @@ func (s *PostgresHierarchyStore) AcceptInvite(ctx context.Context, rawToken stri
 	if reqType == "" {
 		reqType = "human"
 	}
+	if reqType != "human" && reqType != "agent" {
+		return JoinRequest{}, WorkspaceInvite{}, ErrInviteInvalid
+	}
 	if inv.AllowedJoinTypes != "both" && inv.AllowedJoinTypes != reqType {
 		return JoinRequest{}, WorkspaceInvite{}, ErrInviteInvalid
 	}
@@ -664,10 +670,13 @@ func (s *PostgresHierarchyStore) ReviewJoinRequest(ctx context.Context, workspac
 		SET status = $3, reviewed_by = $4, reviewed_at = NOW(),
 		    claim_secret_hash = COALESCE($5, claim_secret_hash),
 		    claim_secret_expires_at = COALESCE($6, claim_secret_expires_at)
-		WHERE workspace_id = $1 AND id = $2
+		WHERE workspace_id = $1 AND id = $2 AND status = 'pending_approval'
 		RETURNING id, invite_id, workspace_id, request_type, status, principal_id, email_snapshot, agent_name, capabilities, reviewed_by, reviewed_at, created_at
 	`, workspaceID, reqID, newStatus, reviewerID, claimHash, claimExp).Scan(
 		&jr.ID, &jr.InviteID, &jr.WorkspaceID, &jr.RequestType, &jr.Status, &jr.PrincipalID, &jr.EmailSnapshot, &jr.AgentName, &jr.Capabilities, &jr.ReviewedBy, &jr.ReviewedAt, &jr.CreatedAt,
 	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return JoinRequest{}, "", ErrJoinAlreadyFinal
+	}
 	return jr, claimSecret, err
 }

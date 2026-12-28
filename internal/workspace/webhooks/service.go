@@ -39,7 +39,15 @@ func (s *Service) doer() HTTPDoer {
 	if s.Doer != nil {
 		return s.Doer
 	}
-	return &http.Client{Transport: s.guard().SafeTransport(), Timeout: 10 * time.Second}
+	return &http.Client{
+		Transport: s.guard().SafeTransport(),
+		Timeout:   10 * time.Second,
+		// Never follow redirects on outbound signed webhook deliveries (prevents
+		// HTTPS->HTTP downgrade and leaking signatures to redirected targets).
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 func (s *Service) sleep(ctx context.Context, d time.Duration) error {

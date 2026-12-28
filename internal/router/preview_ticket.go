@@ -248,12 +248,20 @@ func previewTicketOrBearerMiddleware(idp auth.IdentityProvider, nowFn func() tim
 		if err != nil {
 			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": err.Error(), "code": "preview.ticket_invalid"})
 		}
-		if revoked, _ := currentPreviewTicketStore().IsRevoked(c.Context(), claims.JTI); revoked {
+		revoked, rerr := currentPreviewTicketStore().IsRevoked(c.Context(), claims.JTI)
+		if rerr != nil {
+			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": "preview ticket: revocation store unavailable", "code": "preview.ticket_store_unavailable"})
+		}
+		if revoked {
 			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "preview ticket: revoked", "code": "preview.ticket_revoked"})
 		}
 		// Strip ?ticket= from URL immediately via 302 after setting scoped HttpOnly cookie.
 		if queryTok != "" {
-			if ok, cerr := currentPreviewTicketStore().Consume(c.Context(), claims.JTI); cerr == nil && !ok {
+			ok, cerr := currentPreviewTicketStore().Consume(c.Context(), claims.JTI)
+			if cerr != nil {
+				return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": "preview ticket: replay store unavailable", "code": "preview.ticket_store_unavailable"})
+			}
+			if !ok {
 				return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "preview ticket: already redeemed", "code": "preview.ticket_replayed"})
 			}
 			maxAge := int(claims.Exp - now.UTC().Unix())
