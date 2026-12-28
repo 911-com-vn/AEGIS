@@ -214,22 +214,33 @@ func (s *PostgresStore) UpdateScan(ctx context.Context, sc Scan) error {
 }
 
 func (s *PostgresStore) CreateFindings(ctx context.Context, findings []Finding) error {
+	if len(findings) == 0 {
+		return nil
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	b := &pgx.Batch{}
 	for _, f := range findings {
-		_, err := tx.Exec(ctx, `INSERT INTO security_findings
+		b.Queue(`INSERT INTO security_findings
 			(id, scan_id, workspace_id, severity, rule_id, title, description, file_path,
 			 line_no, status, fix_work_item_id, ignore_reason, updated_by, updated_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),NULLIF($9,0),$10,
 			        NULLIF($11,''),NULLIF($12,''),NULLIF($13,''),$14)`,
 			f.ID, f.ScanID, f.WorkspaceID, f.Severity, f.RuleID, f.Title, f.Description,
 			f.FilePath, f.LineNo, f.Status, f.FixWorkItemID, f.IgnoreReason, f.UpdatedBy, f.UpdatedAt)
-		if err != nil {
+	}
+	br := tx.SendBatch(ctx, b)
+	for i := 0; i < b.Len(); i++ {
+		if _, err := br.Exec(); err != nil {
+			_ = br.Close()
 			return err
 		}
+	}
+	if err := br.Close(); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }

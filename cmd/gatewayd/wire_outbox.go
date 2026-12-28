@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"time"
 
@@ -11,11 +12,17 @@ import (
 
 // wireOutboxDispatcher starts the F19 ws_change_outbox poller (SKIP LOCKED)
 // when AEGIS_PG_DSN and Redis are configured.
-func wireOutboxDispatcher(ctx context.Context, dsn, redisAddr string, store automation.AutomationStore, locker automation.OccurrenceLocker) func() {
-	if dsn == "" || store == nil {
+func wireOutboxDispatcher(ctx context.Context, dsn string, sharedDB *sql.DB, redisAddr string, store automation.AutomationStore, locker automation.OccurrenceLocker) func() {
+	if (dsn == "" && sharedDB == nil) || store == nil {
 		return func() {}
 	}
-	obStore, err := automation.NewPostgresOutboxStore(ctx, dsn)
+	var obStore *automation.PostgresOutboxStore
+	var err error
+	if sharedDB != nil {
+		obStore = automation.NewPostgresOutboxStoreWithDB(sharedDB)
+	} else {
+		obStore, err = automation.NewPostgresOutboxStore(ctx, dsn)
+	}
 	if err != nil {
 		log.Printf("gatewayd: WARNING outbox store unavailable (%v) - db_change trigger disabled", err)
 		return func() {}

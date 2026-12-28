@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aegis/aegis/internal/pgpoolcfg"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -15,11 +16,17 @@ import (
 type PostgresAutomationStore struct {
 	// A pool, not one connection: the HTTP API, the scheduler and the outbox
 	// dispatcher use the store at the same time.
-	db *pgxpool.Pool
+	db       *pgxpool.Pool
+	ownsPool bool
+}
+
+// NewPostgresAutomationStoreWithPool wraps an externally managed shared pool.
+func NewPostgresAutomationStoreWithPool(pool *pgxpool.Pool) *PostgresAutomationStore {
+	return &PostgresAutomationStore{db: pool, ownsPool: false}
 }
 
 func NewPostgresAutomationStore(ctx context.Context, dsn string) (*PostgresAutomationStore, error) {
-	db, err := pgxpool.New(ctx, dsn)
+	db, err := pgpoolcfg.NewPool(ctx, dsn, pgpoolcfg.DefaultStoreMaxConns, "AEGIS_PG_STORE_MAX_CONNS")
 	if err != nil {
 		return nil, fmt.Errorf("automation/pg: connect: %w", err)
 	}
@@ -27,11 +34,13 @@ func NewPostgresAutomationStore(ctx context.Context, dsn string) (*PostgresAutom
 		db.Close()
 		return nil, fmt.Errorf("automation/pg: ping: %w", err)
 	}
-	return &PostgresAutomationStore{db: db}, nil
+	return &PostgresAutomationStore{db: db, ownsPool: true}, nil
 }
 
 func (s *PostgresAutomationStore) Close(context.Context) error {
-	s.db.Close()
+	if s.ownsPool && s.db != nil {
+		s.db.Close()
+	}
 	return nil
 }
 

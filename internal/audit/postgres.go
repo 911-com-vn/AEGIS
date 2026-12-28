@@ -11,12 +11,19 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aegis/aegis/internal/pgpoolcfg"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // PostgresLedger implements Ledger via PostgreSQL.
 type PostgresLedger struct {
-	db *sql.DB
+	db     *sql.DB
+	ownsDB bool
+}
+
+// NewPostgresLedgerWithDB wraps an externally managed *sql.DB without taking ownership.
+func NewPostgresLedgerWithDB(db *sql.DB) *PostgresLedger {
+	return &PostgresLedger{db: db, ownsDB: false}
 }
 
 func NewPostgresLedger(ctx context.Context, dsn string) (*PostgresLedger, error) {
@@ -24,10 +31,12 @@ func NewPostgresLedger(ctx context.Context, dsn string) (*PostgresLedger, error)
 	if err != nil {
 		return nil, fmt.Errorf("open: %w", err)
 	}
+	pgpoolcfg.ConfigureSQLDB(db, int(pgpoolcfg.DefaultStoreMaxConns))
 	if err := db.PingContext(ctx); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("ping: %w", err)
 	}
-	return &PostgresLedger{db: db}, nil
+	return &PostgresLedger{db: db, ownsDB: true}, nil
 }
 
 func (p *PostgresLedger) Append(ctx context.Context, ev Event) (int64, error) {
@@ -319,7 +328,12 @@ func (p *PostgresLedger) ReplayChain(ctx context.Context, afterSeq int64, limit 
 	return out, rows.Err()
 }
 
-func (p *PostgresLedger) Close() error { return p.db.Close() }
+func (p *PostgresLedger) Close() error {
+	if !p.ownsDB || p.db == nil {
+		return nil
+	}
+	return p.db.Close()
+}
 
 func nullable(s string) any {
 	if s == "" {

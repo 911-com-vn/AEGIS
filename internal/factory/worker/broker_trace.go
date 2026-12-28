@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/aegis/aegis/internal/pgpoolcfg"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -212,7 +213,7 @@ func NewPostgresBrokerTraceStoreFromEnv() (BrokerTraceStore, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := pgpoolcfg.NewPool(ctx, dsn, pgpoolcfg.DefaultStoreMaxConns, "AEGIS_PG_STORE_MAX_CONNS")
 	if err != nil {
 		return nil, err
 	}

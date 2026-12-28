@@ -12,6 +12,7 @@ import (
 
 	// pgx stdlib driver, registered for database/sql. Same choice as
 	// internal/audit so the gateway needs one driver, not two.
+	"github.com/aegis/aegis/internal/pgpoolcfg"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -40,7 +41,14 @@ var ErrApprovalConflict = errors.New("approval: conflict")
 // db/migrations/0008_drop_immutable_triggers.sql (updated_at + the removal of
 // the BEFORE UPDATE triggers that made decision persistence impossible).
 type PostgresApprovalStore struct {
-	db *sql.DB
+	db     *sql.DB
+	ownsDB bool
+}
+
+// NewPostgresApprovalStoreWithDB wraps an externally managed *sql.DB (such as
+// a stdlib adapter over gatewayd's shared pgxpool) without taking ownership.
+func NewPostgresApprovalStoreWithDB(db *sql.DB) *PostgresApprovalStore {
+	return &PostgresApprovalStore{db: db, ownsDB: false}
 }
 
 // NewPostgresApprovalStore opens the pool and verifies it can reach the
@@ -51,15 +59,21 @@ func NewPostgresApprovalStore(ctx context.Context, dsn string) (*PostgresApprova
 	if err != nil {
 		return nil, fmt.Errorf("approval/pg: open: %w", err)
 	}
+	pgpoolcfg.ConfigureSQLDB(db, int(pgpoolcfg.DefaultStoreMaxConns))
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("approval/pg: ping: %w", err)
 	}
-	return &PostgresApprovalStore{db: db}, nil
+	return &PostgresApprovalStore{db: db, ownsDB: true}, nil
 }
 
-// Close releases the pool.
-func (s *PostgresApprovalStore) Close() error { return s.db.Close() }
+// Close releases the pool when owned by this store.
+func (s *PostgresApprovalStore) Close() error {
+	if !s.ownsDB || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
 
 // approvalColumns is shared by Get and List so the two can never drift apart.
 const approvalColumns = `approval_id, task_id, run_id, principal_id, workspace_id,
