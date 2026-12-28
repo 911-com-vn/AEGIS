@@ -88,7 +88,7 @@ import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } 
 import { syncCodexStaging } from './codex_staging.mjs';
 import { formatAcpMcpServers, gatewayMcpServer, RUN_TOKEN_ENV } from './mcp_adapter.mjs';
 import { prepareWorkspace } from './executors/workitem_workspace.mjs';
-import { runHarnessVerify } from './executors/verify_commands.mjs';
+import { runHarnessVerifyAsync } from './executors/verify_commands.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
 import { buildSafeChildEnv, pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
@@ -832,19 +832,38 @@ const initPromise = (async () => {
             if (eof.recordFailure) runtimeBreaker.recordFailure();
             lastRunEndedAt = Date.now();
             const verifySpec = d.context?.verify;
-            const harnessVerify = eof.type === 'completed' && verifySpec
-              ? runHarnessVerify({ cwd: runCwd, verifySpec })
-              : null;
-            const extraPayload = {
+            const basePayload = {
               status: eof.status,
               exit_code: eof.exitCode,
               ...(eof.error ? { error: eof.error } : {}),
               ...(e.usage ? { usage: e.usage } : {}),
               ...(rollup.inputTokens > 0 || rollup.outputTokens > 0 || Object.keys(rollup.bySubagent).length > 0 ? { subagent_rollup: rollup } : {}),
-              ...(harnessVerify ? { harness_verify: harnessVerify } : {}),
             };
-            emitEnv(eof.type, extraPayload);
-            console.log(`aegis-node: run ${run_id} ${eof.type} (engine=${engine}, exit=${eof.exitCode}, seq=${seq})`);
+            if (eof.type === 'completed' && verifySpec) {
+              // Run harness verify off the synchronous event-loop turn so NATS
+              // heartbeats, cancel/steer, and sibling runs remain responsive.
+              activeRunsCount += 1;
+              void (async () => {
+                try {
+                  const harnessVerify = await runHarnessVerifyAsync({ cwd: runCwd, verifySpec });
+                  emitEnv(eof.type, {
+                    ...basePayload,
+                    ...(harnessVerify ? { harness_verify: harnessVerify } : {}),
+                  });
+                  console.log(`aegis-node: run ${run_id} ${eof.type} (engine=${engine}, exit=${eof.exitCode}, seq=${seq})`);
+                } catch (err) {
+                  emitEnv(eof.type, {
+                    ...basePayload,
+                    harness_verify: { passed: false, exit_code: 1, output_tail: String(err?.message ?? err) },
+                  });
+                } finally {
+                  activeRunsCount = Math.max(0, activeRunsCount - 1);
+                }
+              })();
+            } else {
+              emitEnv(eof.type, basePayload);
+              console.log(`aegis-node: run ${run_id} ${eof.type} (engine=${engine}, exit=${eof.exitCode}, seq=${seq})`);
+            }
           } else if (kind === 'failed' || kind === 'error') {
             recordRunStep('failed', e.error || 'failed');
             if (kind === 'error' && !runCancel.cancelled) runtimeBreaker.recordFailure();
@@ -1425,7 +1444,7 @@ const initPromise = (async () => {
           if (result.ok) {
             const verifySpec = d.context?.verify;
             const harnessVerify = verifySpec
-              ? runHarnessVerify({ cwd: runCwd, verifySpec })
+              ? await runHarnessVerifyAsync({ cwd: runCwd, verifySpec })
               : null;
             emitEnv('completed', {
               status: 'COMPLETED',
