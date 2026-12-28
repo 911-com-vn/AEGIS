@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -203,6 +204,43 @@ func resolveOutboundToken(ctx context.Context, out *OutboundHTTP, workspaceID, s
 func (o *OutboundHTTP) client() OutboundTransport {
 	if o != nil && o.Transport != nil {
 		return o.Transport
+	}
+	// When an operator or E2E harness explicitly configures BaseURL to a
+	// loopback stub (via loopbackAPIBase / AEGIS_INTEGRATION_API_BASE_URL),
+	// allow dialing ONLY that exact host:port while still blocking redirects
+	// and all other loopback/private/metadata SSRF targets.
+	if o != nil && strings.TrimSpace(o.BaseURL) != "" {
+		if u, err := url.Parse(strings.TrimSpace(o.BaseURL)); err == nil && u.Host != "" {
+			host := strings.ToLower(u.Hostname())
+			if host == "127.0.0.1" || host == "localhost" || host == "::1" {
+				allowedAddr := net.JoinHostPort(u.Hostname(), u.Port())
+				if u.Port() == "" {
+					if strings.EqualFold(u.Scheme, "https") {
+						allowedAddr = net.JoinHostPort(u.Hostname(), "443")
+					} else {
+						allowedAddr = net.JoinHostPort(u.Hostname(), "80")
+					}
+				}
+				tr := http.DefaultTransport.(*http.Transport).Clone()
+				tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+					if strings.EqualFold(addr, allowedAddr) {
+						return (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext(ctx, network, addr)
+					}
+					return safeOutboundDialContext(ctx, network, addr)
+				}
+				timeout := o.Timeout
+				if timeout <= 0 {
+					timeout = 10 * time.Second
+				}
+				return &http.Client{
+					Transport: tr,
+					Timeout:   timeout,
+					CheckRedirect: func(*http.Request, []*http.Request) error {
+						return http.ErrUseLastResponse
+					},
+				}
+			}
+		}
 	}
 	return getDefaultOutboundClient()
 }

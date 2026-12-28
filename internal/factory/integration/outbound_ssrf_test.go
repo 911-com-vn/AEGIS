@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -43,5 +44,33 @@ func TestOutboundHTTP_DefaultClientBlocksRedirectsAndSSRF(t *testing.T) {
 		if !errors.Is(err, ErrOutboundSSRFBlocked) {
 			t.Fatalf("OutboundHTTP.Do(%q) err = %v, want ErrOutboundSSRFBlocked", target, err)
 		}
+	}
+
+	// Explicit loopback BaseURL (used by E2E harness) allows ONLY its exact host:port
+	// while still refusing redirects and all other SSRF targets.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redir" {
+			http.Redirect(w, r, "https://evil.example/steal", http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+
+	loopOut := &OutboundHTTP{BaseURL: srv.URL}
+	resp, err := loopOut.Do(context.Background(), http.MethodPost, srv.URL+"/ok", "tok", map[string]string{"a": "b"}, "wi_1", "chain", nil)
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("explicit loopback BaseURL /ok = (%v, %v), want 201", resp, err)
+	}
+	_ = resp.Body.Close()
+
+	resp, err = loopOut.Do(context.Background(), http.MethodPost, srv.URL+"/redir", "tok", map[string]string{"a": "b"}, "wi_1", "chain", nil)
+	if err != nil || resp.StatusCode != http.StatusFound {
+		t.Fatalf("explicit loopback BaseURL /redir must not follow redirect: (%v, %v), want 302", resp, err)
+	}
+	_ = resp.Body.Close()
+
+	if _, err := loopOut.Do(context.Background(), http.MethodPost, "https://169.254.169.254/latest/meta-data/", "tok", nil, "wi_1", "chain", nil); !errors.Is(err, ErrOutboundSSRFBlocked) {
+		t.Fatalf("explicit loopback BaseURL must still block metadata IP, got %v", err)
 	}
 }
