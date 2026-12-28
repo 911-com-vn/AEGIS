@@ -270,7 +270,11 @@ func title(r Row) string {
 }
 
 func body(r Row) string {
-	return r.Card.RenderMarkdown() + fmt.Sprintf(`
+	closes := ""
+	if r.Closes > 0 {
+		closes = fmt.Sprintf("\nFixes #%d\n", r.Closes)
+	}
+	return r.Card.RenderMarkdown() + closes + fmt.Sprintf(`
 ---
 Written by an AEGIS agent and checked by the harness. It needs a person to review and merge it.
 

@@ -1,0 +1,66 @@
+# AEGIS phát triển AEGIS
+
+Factory `aegis-self` nhận lỗi CI của `main` và các issue gắn nhãn `aegis`, sửa trong container, kiểm
+chứng trong sandbox không có mạng, rồi mở PR nháp. Người duyệt đánh dấu ready và merge; AEGIS không
+bao giờ tự merge.
+
+## Chuẩn bị (một lần)
+
+Bản AEGIS điều phối phải **tách khỏi bản đang sửa**: thư mục code riêng, database, Redis và NATS
+riêng. Không đăng ký máy này làm runner của repo public.
+
+1. Lấy code ở một commit ổn định vào thư mục riêng, ví dụ `~/aegis-control`. Chỉ cập nhật bằng tay,
+   sau khi bản mới đã chạy ổn.
+2. Build hai image ở thư mục đó, và build lại image thứ hai khi `go.mod` hoặc file lock đổi:
+   ```bash
+   docker build -f docker/Dockerfile.aegis-worker     -t company/aegis-worker:v2.0 .
+   docker build -f docker/Dockerfile.aegis-worker-dev -t company/aegis-worker-dev:v1 .
+   ```
+3. Tạo thư mục làm việc cho agent với một bản clone. Node tự lấy `main` mới nhất cho từng việc:
+   ```bash
+   mkdir -p ~/aegis-work/911-com-vn
+   git clone https://github.com/911-com-vn/AEGIS.git ~/aegis-work/911-com-vn/AEGIS
+   ```
+4. Tạo fine-grained token GitHub **chỉ cho repo này**: Contents và Pull requests (đọc, ghi), Issues,
+   Actions và Checks (đọc). Token chỉ đặt ở gateway.
+
+| Biến | Ở đâu | Giá trị |
+|---|---|---|
+| `AEGIS_GITHUB_TOKEN` | gateway | Token ở bước 4. Thiếu nó thì việc xong sẽ dừng ở `publish_unavailable` |
+| `AEGIS_PG_DSN`, `AEGIS_REDIS_ADDR`, `AEGIS_NATS_URL` | gateway | Dịch vụ riêng của bản điều phối. NATS phải có TLS và mật khẩu |
+| `AEGIS_WORKER_IMAGE` | node | `company/aegis-worker-dev:v1` |
+| `--workspace-mount` | node | `~/aegis-work:/app/workspaces` |
+| Khóa của Claude và của Codex | node | Hai nhà cung cấp: Claude sửa, Codex review |
+
+Chạy migration (đến `0064`) trước khi khởi động gateway.
+
+## Bật
+
+```bash
+curl -X POST $AEGIS/api/v1/factories -H "Authorization: Bearer $TOKEN" -d '{
+  "workspace_id": "ws_default", "name": "aegis-self", "alias": "aegis-self",
+  "source": "managed", "template": "aegis-self", "repository": "911-com-vn/AEGIS"}'
+
+curl -X PUT $AEGIS/api/v1/factories/$FACTORY/autonomy -H "Authorization: Bearer $TOKEN" -d '{
+  "assigners": ["<login GitHub>"], "reviewers": ["<login GitHub>"],
+  "daily_limit_usd": 20, "max_open_prs": 5}'
+```
+
+`assigners` là những người mà nhãn `aegis` của họ khởi động việc. `reviewers` là những người mà yêu
+cầu "Request changes" của họ được gửi lại cho agent. Danh sách rỗng nghĩa là không ai cả.
+
+## Hằng ngày
+
+- **PR nháp chờ duyệt:** đọc thẻ bằng chứng ở đầu PR. Muốn sửa thì dùng "Request changes"; AEGIS sửa
+  tối đa 2 lần. Đóng PR thì nên để lại một bình luận nói lý do.
+- **Việc bị `blocked`:** xem lý do trên trang work item. Hay gặp: `stage_entry_limit` (sửa 3 lần chưa
+  qua kiểm chứng), `publish_failed` (có file vùng cấm hoặc chuỗi giống khóa bí mật).
+- **Dừng khẩn cấp:** `POST /api/v1/factories/$FACTORY/pause`. Run đang chạy vẫn chạy nốt; hủy chúng ở
+  trang Runs.
+
+## Giới hạn cần biết
+
+- Trần theo ngày tính theo chi phí mà CLI báo về, theo ngày UTC. Run đang chạy có thể vượt trần.
+- Sandbox không có Postgres và mạng, nên lỗi chỉ hiện ở job Postgres hoặc end-to-end sẽ không tái hiện
+  được. Việc đó sẽ dừng và chờ người.
+- Khi agent làm việc, container của nó có mạng để gọi model.

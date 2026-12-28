@@ -375,9 +375,9 @@ export function buildAgentRunArgs(opts) {
  * credentials, and no mount but the commit under test and a build cache that
  * lives as long as the verification. /tmp may run programs, because compilers
  * put the tests they build there.
- * @param {{name: string, image: string, isolation?: string, dir: string, cache?: string, command: string[]}} opts
+ * @param {{name: string, image: string, isolation?: string, dir: string, cache?: string, env?: Record<string, string>, command: string[]}} opts
  */
-export function buildVerifyArgs({ name, image, isolation, dir, cache, command }) {
+export function buildVerifyArgs({ name, image, isolation, dir, cache, env = {}, command }) {
   return [
     'run', '--rm', `--name=${name}`,
     ...DEFAULT_FLAGS.filter((f) => !f.startsWith('--tmpfs=')),
@@ -387,6 +387,7 @@ export function buildVerifyArgs({ name, image, isolation, dir, cache, command })
     `-v=${dockerMountSpec(`${dir}:/app/workspaces`)}`,
     ...(cache ? [`-v=${dockerMountSpec(`${cache}:/cache`)}`, '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/cache'] : []),
     '-e=HOME=/tmp',
+    ...Object.entries(env).map(([k, v]) => `-e=${k}=${v}`),
     '-w=/app/workspaces',
     image,
     ...command,

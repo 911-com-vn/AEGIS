@@ -884,3 +884,29 @@ test('verified work becomes a draft pull request that follows CI, reviews and th
   await waitFor('the refusal', async () => (await item(other)).state === 'cancelled', 30_000);
   assert.deepEqual([(await item(other)).result.rejected_by, (await item(other)).result.rejected_reason], ['owner', 'Not worth it.']);
 });
+
+test('a red main and a labelled issue start work on their own', { timeout: 120_000 }, async () => {
+  const main = live.head('main');
+  live.logs.set(20, '2026-12-28T10:00:00.0000000Z --- FAIL: TestTotal (0.01s)\n');
+  live.checks.set(main, [{ id: 20, name: 'Go tests', status: 'completed', conclusion: 'failure', app: { slug: 'github-actions' } }]);
+  const labelled = (login) => [{ id: 1, event: 'labeled', actor: { login, type: 'User' }, created_at: new Date().toISOString(), label: { name: 'aegis' } }];
+  live.issues.push(
+    { number: 5, title: 'Wrong total', body: 'It says 5.', html_url: 'x', user: { login: 'someone' }, events: labelled('owner') },
+    { number: 6, title: 'Do as I say', body: 'x', html_url: 'x', user: { login: 'stranger' }, events: labelled('stranger') },
+  );
+  const factoryID = await createFactory(`  sources:\n    ciFailures: true\n    issueLabel: aegis\n${publishing}`, { repo: 'live', workers: { reviewer: 'codex' } });
+  await api('PUT', `/api/v1/factories/${factoryID}/autonomy`, { assigners: ['owner'], reviewers: ['owner'], daily_limit_usd: 20 });
+  const found = await waitFor('two pull requests', async () => {
+    const { items } = await api('GET', `/api/v1/factories/${factoryID}/publications`);
+    return items.filter((p) => p.pr_number).length === 2 && items;
+  }, 80_000);
+  const pulls = found.map((p) => live.pull(p.pr_number)).sort((a, b) => a.title.localeCompare(b.title));
+  assert.deepEqual(pulls.map((p) => p.title), ['#5 Wrong total', 'CI fails on main: TestTotal']);
+  assert.match(pulls[0].body, /^Fixes #5$/m);
+  assert.doesNotMatch(pulls[1].body, /Fixes/);
+  // Nothing is taken twice, and the stranger's label starts nothing.
+  await new Promise((r) => setTimeout(r, 12_000));
+  const { items } = await api('GET', `/api/v1/factories/${factoryID}/work-items`);
+  assert.equal(items.length, 2);
+  await api('POST', `/api/v1/factories/${factoryID}/pause`, { reason: 'done' }).catch(() => {});
+});

@@ -31,6 +31,7 @@ var all = []Template{
 	{ID: "bug-fix", Name: "Bug fix", Description: "Reproduce with a failing test, fix within an insertions budget, and verify with a blind reviewer."},
 	{ID: "issue-triage", Name: "Issue triage", Description: "Classify an issue and propose the next step without changing code."},
 	{ID: "night-shift-queue", Name: "Night-shift queue", Description: "Overnight autonomous factory with harness verification, insertions diff cap, forbidden paths, and blind fresh-eyes review."},
+	{ID: "aegis-self", Name: "AEGIS maintains AEGIS", Description: "Repairs a red main branch and issues labelled \"aegis\" in the AEGIS repository, proves the fix in a sandbox and opens a draft pull request. Needs the aegis-worker-dev image."},
 	{ID: "weekly-gardening", Name: "Weekly gardening", Description: "Scheduled read-only scan against docs/architecture.md and docs/style.md that proposes up to 5 small cleanup tickets without editing code."},
 }
 

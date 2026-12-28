@@ -83,6 +83,7 @@ var (
 		"ticketContract":  true,
 		"shiftWindow":     true,
 		"publish":         true,
+		"sources":         true,
 	}
 	allowedWorkerDefaultsXAegisKeys = map[string]bool{
 		"budget":         true,
@@ -696,6 +697,17 @@ func validateXAegisMap(tree *Tree, doc *parsedDoc, ptr string, raw any, allowed 
 			diags = append(diags, validateTicketContract(doc, kPtr, val)...)
 		case "shiftWindow":
 			diags = append(diags, validateShiftWindow(doc, kPtr, val)...)
+		case "sources":
+			m, ok := val.(map[string]any)
+			for key, v := range m {
+				_, isBool := v.(bool)
+				label, isText := v.(string)
+				ok = ok && ((key == "ciFailures" && isBool) || (key == "issueLabel" && isText && len(label) > 0 && len(label) <= 50))
+			}
+			if !ok {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.sources must be {ciFailures: true|false, issueLabel: <label>}"))
+			}
 		case "publish":
 			m, _ := val.(map[string]any)
 			bad := m["mode"] != "draft_pr"

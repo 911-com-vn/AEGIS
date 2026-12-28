@@ -2,10 +2,14 @@ package github
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 )
 
 // Failure is a check that failed, with the part of its log that says why.
@@ -110,4 +114,103 @@ func (c *Client) ClosedBy(ctx context.Context, repo string, number int) (string,
 		return "", err
 	}
 	return out.ClosedBy.Login, nil
+}
+
+// LastGreen returns the newest commit of a branch whose workflow runs all
+// passed, among the recent ones.
+func (c *Client) LastGreen(ctx context.Context, repo, branch string) (string, error) {
+	var out struct {
+		Runs []struct {
+			HeadSHA    string `json:"head_sha"`
+			Conclusion string `json:"conclusion"`
+		} `json:"workflow_runs"`
+	}
+	q := url.Values{"branch": {branch}, "event": {"push"}, "status": {"completed"}, "per_page": {"100"}}
+	if err := c.call(ctx, http.MethodGet, "/repos/"+repo+"/actions/runs?"+q.Encode(), nil, &out, ""); err != nil {
+		return "", err
+	}
+	red := map[string]bool{}
+	for _, r := range out.Runs {
+		red[r.HeadSHA] = red[r.HeadSHA] || r.Conclusion != "success"
+	}
+	for _, r := range out.Runs { // newest first
+		if !red[r.HeadSHA] {
+			return r.HeadSHA, nil
+		}
+	}
+	return "", nil
+}
+
+// Commit is one commit of a comparison.
+type Commit struct{ SHA, Message string }
+
+// Compare lists the commits after base up to head, oldest first.
+func (c *Client) Compare(ctx context.Context, repo, base, head string) ([]Commit, error) {
+	var out struct {
+		Commits []struct {
+			SHA    string `json:"sha"`
+			Commit struct {
+				Message string `json:"message"`
+			} `json:"commit"`
+		} `json:"commits"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/repos/"+repo+"/compare/"+base+"..."+head, nil, &out, ""); err != nil {
+		return nil, err
+	}
+	commits := make([]Commit, 0, len(out.Commits))
+	for _, x := range out.Commits {
+		commits = append(commits, Commit{SHA: x.SHA, Message: x.Commit.Message})
+	}
+	return commits, nil
+}
+
+// Issue is an open issue.
+type Issue struct {
+	Number      int             `json:"number"`
+	Title       string          `json:"title"`
+	Body        string          `json:"body"`
+	HTMLURL     string          `json:"html_url"`
+	User        Actor           `json:"user"`
+	PullRequest json.RawMessage `json:"pull_request"`
+}
+
+// IssuesLabelled lists the open issues with a label, oldest first.
+func (c *Client) IssuesLabelled(ctx context.Context, repo, label string) ([]Issue, error) {
+	q := url.Values{"labels": {label}, "state": {"open"}, "direction": {"asc"}, "per_page": {"50"}}
+	var all []Issue
+	if err := c.call(ctx, http.MethodGet, "/repos/"+repo+"/issues?"+q.Encode(), nil, &all, ""); err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(i Issue) bool { return len(i.PullRequest) > 0 }), nil
+}
+
+// Labelling says who put a label on an issue.
+type Labelling struct {
+	ID        int64     `json:"id"`
+	Event     string    `json:"event"`
+	Actor     Actor     `json:"actor"`
+	CreatedAt time.Time `json:"created_at"`
+	Label     struct {
+		Name string `json:"name"`
+	} `json:"label"`
+}
+
+// LastLabelling returns the newest time a label was put on an issue, or nil.
+func (c *Client) LastLabelling(ctx context.Context, repo string, number int, label string) (*Labelling, error) {
+	var last *Labelling
+	for page := 1; page <= 10; page++ {
+		var events []Labelling
+		if err := c.call(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/issues/%d/events?per_page=100&page=%d", repo, number, page), nil, &events, ""); err != nil {
+			return nil, err
+		}
+		for i := range events {
+			if events[i].Event == "labeled" && strings.EqualFold(events[i].Label.Name, label) {
+				last = &events[i]
+			}
+		}
+		if len(events) < 100 {
+			break
+		}
+	}
+	return last, nil
 }

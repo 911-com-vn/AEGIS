@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS factory_publications (
     merge_sha      TEXT        NOT NULL DEFAULT '',
     ci_state       TEXT        NOT NULL DEFAULT '',      -- '', pending, success, failure
     revisions      INT         NOT NULL DEFAULT 0,       -- times it went back to the agent
+    closes         INT         NOT NULL DEFAULT 0,       -- the issue that asked for it
     seen_review_id BIGINT      NOT NULL DEFAULT 0,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()

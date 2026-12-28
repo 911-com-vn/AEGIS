@@ -152,13 +152,13 @@ async function openToContainer(path) {
  * Run commands one after the other on a checkout, in one container.
  * @returns {Promise<{code: number, output: string, unavailable: boolean}>}
  */
-export async function runInSandbox({ dir, cache, commands, image, isolation, timeoutMs, exec = docker }) {
+export async function runInSandbox({ dir, cache, commands, env, image, isolation, timeoutMs, exec = docker }) {
   await openToContainer(dir);
   await openToContainer(cache);
   const name = `aegis-verify-${randomBytes(8).toString('hex')}`;
   // Each command is one argument, so none of them is parsed twice.
   const script = 'for c in "$@"; do echo "\\$ $c"; sh -c "$c" || exit $?; done';
-  const r = await exec(buildVerifyArgs({ name, image, isolation, dir, cache, command: ['sh', '-c', script, 'verify', ...commands] }), {
+  const r = await exec(buildVerifyArgs({ name, image, isolation, dir, cache, env, command: ['sh', '-c', script, 'verify', ...commands] }), {
     timeoutMs,
     onTimeout: () => exec(['kill', name], { timeoutMs: 20_000 }),
   });
@@ -245,35 +245,39 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
     try {
       const make = async (name) => { const p = join(work, name); await mkdir(p); return p; };
       const cache = await make('cache');
-      const run = (where, cmds) => runInSandbox({ dir: where, cache, commands: cmds, image, isolation, timeoutMs: left(), exec });
+      const run = (where, cmds, env) => runInSandbox({ dir: where, cache, commands: cmds, env, image, isolation, timeoutMs: left(), exec });
       const head = await make('head');
       await checkout({ repo, commit: snap.commit, dir: head });
 
       if (spec.prove_red_green) {
         proof = { proof_mode: 'red_green', before_exit_code: -1, after_exit_code: -1, red_before_ok: false, green_after_ok: false, prove_reason: '' };
-        const command = String(spec.prove_test_command ?? '').trim() || commands[0] || '';
         const wanted = list(spec.prove_test_files);
         const tests = snap.files.filter((f) => f.status !== 'D' && (wanted.length ? wanted.includes(f.path) : TEST_FILE_RE.test(f.path))).map((f) => f.path);
-        if (!command) proof.prove_reason = 'missing_prove_test_command';
-        else if (!tests.length) proof.prove_reason = 'no_test_files_changed';
+        // Without a new test, the suite itself has to fail before the change and
+        // pass with it: that is how a red branch is repaired.
+        const single = String(spec.prove_test_command ?? '').trim();
+        const proving = tests.length && single ? [single] : commands.length ? commands : [single].filter(Boolean);
+        const env = { AEGIS_TEST_FILES: tests.join('\n') };
+        if (!proving.length) proof.prove_reason = 'missing_prove_test_command';
         else {
           const before = await make('base');
           await checkout({ repo, commit: snap.base, dir: before });
-          await checkout({ repo, commit: snap.commit, dir: before, paths: tests });
-          const red = await run(before, [command]);
+          if (tests.length) await checkout({ repo, commit: snap.commit, dir: before, paths: tests });
+          const red = await run(before, proving, env);
           proof.before_exit_code = red.code;
           if (red.unavailable) {
             proof.prove_reason = 'verify_sandbox_unavailable';
             output.push(red.output);
           } else if (red.code === 0) {
-            proof.prove_reason = 'lazy_test_passed_on_base';
-            output.push(`REFUSED: the new test also passes without the change\n${red.output}`);
+            proof.prove_reason = tests.length ? 'lazy_test_passed_on_base' : 'no_test_files_changed';
+            output.push(tests.length ? `REFUSED: the new test also passes without the change\n${red.output}`
+              : 'REFUSED: add a test that fails without the change');
           } else if (red.code === 124) {
             proof.prove_reason = 'timeout_on_base';
             output.push(red.output);
           } else {
             proof.red_before_ok = true;
-            const green = await run(head, [command]);
+            const green = await run(head, proving, env);
             proof.after_exit_code = green.code;
             proof.green_after_ok = green.code === 0;
             if (!proof.green_after_ok) {

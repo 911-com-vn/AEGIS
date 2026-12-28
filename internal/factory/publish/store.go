@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/integration"
 	"github.com/aegis/aegis/internal/factory/workitem"
 )
@@ -48,6 +49,7 @@ type Row struct {
 	MergeSHA     string                     `json:"merge_sha,omitempty"`
 	CIState      string                     `json:"ci_state,omitempty"`
 	Revisions    int                        `json:"revisions"`
+	Closes int `json:"closes,omitempty"`
 	SeenReviewID int64                      `json:"-"`
 	CreatedAt    time.Time                  `json:"created_at"`
 	UpdatedAt    time.Time                  `json:"updated_at"`
@@ -65,13 +67,13 @@ type Settings struct {
 type PostgresStore struct{ Pool *pgxpool.Pool }
 
 const columns = `work_item_id, workspace_id, factory_id, repo, base_branch, branch, stage, run_id, base_sha, commit_sha, tree_sha,
-	card, forbidden, state, attempts, last_error, head_sha, pr_number, pr_url, merge_sha, ci_state, revisions, seen_review_id, created_at, updated_at`
+	card, forbidden, state, attempts, last_error, head_sha, pr_number, pr_url, merge_sha, ci_state, revisions, seen_review_id, closes, created_at, updated_at`
 
 func scan(row pgx.Row) (Row, error) {
 	var r Row
 	var card, forbidden []byte
 	err := row.Scan(&r.WorkItemID, &r.WorkspaceID, &r.FactoryID, &r.Repo, &r.Base, &r.Branch, &r.Stage, &r.RunID, &r.BaseSHA, &r.CommitSHA, &r.TreeSHA,
-		&card, &forbidden, &r.State, &r.Attempts, &r.LastError, &r.HeadSHA, &r.PRNumber, &r.PRURL, &r.MergeSHA, &r.CIState, &r.Revisions, &r.SeenReviewID, &r.CreatedAt, &r.UpdatedAt)
+		&card, &forbidden, &r.State, &r.Attempts, &r.LastError, &r.HeadSHA, &r.PRNumber, &r.PRURL, &r.MergeSHA, &r.CIState, &r.Revisions, &r.SeenReviewID, &r.Closes, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return Row{}, err
 	}
@@ -97,13 +99,13 @@ func (s *PostgresStore) Request(ctx context.Context, r Row) error {
 	}
 	_, err = exec(ctx, `
 		INSERT INTO factory_publications (work_item_id, workspace_id, factory_id, repo, base_branch, branch, stage, run_id,
-			base_sha, commit_sha, tree_sha, card, forbidden)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+			base_sha, commit_sha, tree_sha, card, forbidden, closes)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 		ON CONFLICT (work_item_id) DO UPDATE SET
 			stage = EXCLUDED.stage, run_id = EXCLUDED.run_id, base_sha = EXCLUDED.base_sha, commit_sha = EXCLUDED.commit_sha,
 			tree_sha = EXCLUDED.tree_sha, card = EXCLUDED.card, forbidden = EXCLUDED.forbidden,
 			state = 'pending', attempts = 0, last_error = '', ci_state = '', next_at = NOW(), updated_at = NOW()`,
-		r.WorkItemID, r.WorkspaceID, r.FactoryID, r.Repo, r.Base, r.Branch, r.Stage, r.RunID, r.BaseSHA, r.CommitSHA, r.TreeSHA, card, forbidden)
+		r.WorkItemID, r.WorkspaceID, r.FactoryID, r.Repo, r.Base, r.Branch, r.Stage, r.RunID, r.BaseSHA, r.CommitSHA, r.TreeSHA, card, forbidden, r.Closes)
 	return err
 }
 
@@ -224,3 +226,6 @@ func (s *PostgresStore) SpentTodayUSD(ctx context.Context, factoryID string) (fl
 		WHERE wi.factory_id = $1 AND sr.created_at >= date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`, factoryID).Scan(&usd)
 	return usd, err
 }
+
+// BaseOf returns the branch a factory publishes to, or "" if it does not.
+func BaseOf(tree *definition.Tree) string { return workitem.ParsePublishSettings(tree).Base }

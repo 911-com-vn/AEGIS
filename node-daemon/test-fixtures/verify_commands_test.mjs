@@ -114,6 +114,11 @@ test('red before, green after', async (t) => {
   const spec = { prove_red_green: true, prove_test_command: 'sh tests/sum_test.sh', commands: ['test -f sum.sh', 'echo done'] };
   assert.equal((await verify(ws, spec)).prove_reason, 'no_test_files_changed');
 
+  // A change without a new test has to repair a suite that was red.
+  ws.put({ 'sum.sh': 'echo 4\n' });
+  const repair = await verify(ws, { prove_red_green: true, commands: ['[ "$(sh sum.sh)" = 4 ]'] });
+  assert.deepEqual([repair.passed, repair.red_before_ok, repair.green_after_ok], [true, true, true]);
+
   ws.put({ ...FIX, 'sum.sh': 'echo 6\n' });
   assert.equal((await verify(ws, spec)).prove_reason, 'test_failed_on_head');
 
@@ -122,7 +127,9 @@ test('red before, green after', async (t) => {
   assert.deepEqual([lazy.passed, lazy.prove_reason, lazy.before_exit_code], [false, 'lazy_test_passed_on_base', 0]);
 
   ws.put(FIX);
-  const good = await verify(ws, spec);
+  const calls = [];
+  const good = await verify(ws, spec, fakeDocker(calls));
+  assert.ok(calls[0].includes('-e=AEGIS_TEST_FILES=tests/sum_test.sh'));
   assert.deepEqual([good.passed, good.red_before_ok, good.green_after_ok, good.suite_ok, good.output_tail], [true, true, true, true, '']);
 });
 

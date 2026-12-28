@@ -14,6 +14,7 @@ import (
 
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/factory/artifact"
+	"github.com/aegis/aegis/internal/factory/intake"
 	"github.com/aegis/aegis/internal/factory/integration"
 	"github.com/aegis/aegis/internal/factory/integration/github"
 	"github.com/aegis/aegis/internal/factory/publish"
@@ -70,11 +71,12 @@ func (p *pullRequests) requestFunc() func(context.Context, workitem.Publication)
 		return nil
 	}
 	return func(ctx context.Context, pub workitem.Publication) error {
+		issue, _ := pub.WorkItem.SourceRef["issue"].(float64)
 		return p.store.Request(ctx, publish.Row{
 			WorkItemID: pub.WorkItem.ID, WorkspaceID: pub.WorkItem.WorkspaceID, FactoryID: pub.WorkItem.FactoryID,
 			Repo: pub.Repo, Base: pub.Base, Branch: pub.Branch, Stage: pub.Stage, RunID: pub.RunID,
 			BaseSHA: pub.BaseSHA, CommitSHA: pub.CommitSHA, TreeSHA: pub.TreeSHA,
-			Forbidden: pub.Forbidden, Card: p.card(pub),
+			Forbidden: pub.Forbidden, Card: p.card(pub), Closes: int(issue),
 		})
 	}
 }
@@ -184,6 +186,11 @@ func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsU
 		publisher.Poll = time.Duration(n) * time.Second
 	}
 	go publisher.Run(ctx, min(10*time.Second, max(publisher.Poll, time.Second)))
+	poll := 5 * time.Minute
+	if publisher.Poll > 0 {
+		poll = 10 * publisher.Poll
+	}
+	go (&intake.Intake{Store: intake.PostgresStore{PostgresStore: p.store}, Items: items, GitHub: p.github}).Run(ctx, poll)
 	log.Printf("gatewayd: finished work of factories with x-aegis.publish becomes draft pull requests")
 }
 
