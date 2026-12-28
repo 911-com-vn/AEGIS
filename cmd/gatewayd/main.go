@@ -1200,6 +1200,7 @@ func main() {
 	registerWorkItemWatchdogRoutes(app.API, opsPool, auditLedger)
 	registerMCPGovernanceRoutes(app.API, auditLedger)
 	registerCommentsAndChatRoutes(app.API, workItemSvc, auditLedger)
+	registerChatConnectorAndProbeRoutes(app.API)
 	registerPrivacyIdentityRoutes(app.API, opsPool, auditLedger)
 	registerRuntimeRecoveryRoutes(app.API, auditLedger)
 
