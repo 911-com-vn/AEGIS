@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { listKnowledgeRecords, type KnowledgeRecordItem } from '~/api/knowledge';
+import { listWorkspaces } from '~/api/workspaces';
 import { MemoryReviewPanel } from '~/components/MemoryReviewPanel';
 import { FactoryMemoryPanel } from '~/components/FactoryMemoryPanel';
+import { TaskSessionsPanel } from '~/components/TaskSessionsPanel';
 import { EmptyState } from '~/components/EmptyState';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { Badge } from '~/components/ui/badge';
@@ -15,6 +17,15 @@ export default function Knowledge() {
   const [search, setSearch] = useState('');
   const [vault, setVault] = useState<string>('all');
   const [selected, setSelected] = useState<KnowledgeRecordItem | null>(null);
+  const [memoryWs, setMemoryWs] = useState('ws_default');
+
+  const wsQuery = useQuery({
+    queryKey: ['workspaces'],
+    queryFn: listWorkspaces,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const workspaces = wsQuery.data?.items ?? [];
 
   const query = useQuery({
     queryKey: ['knowledge-records', vault, search],
@@ -121,7 +132,29 @@ export default function Knowledge() {
         </aside>
       ) : null}
 
-      <FactoryMemoryPanel />
+      <div className="flex items-center justify-between gap-2 flex-wrap border-t border-border pt-4">
+        <div className="text-sm font-semibold">Workspace Memory Control Plane</div>
+        <select
+          aria-label="Select memory workspace"
+          className="h-8 rounded-md border border-border bg-background px-2 text-xs font-mono"
+          value={memoryWs}
+          onChange={(e) => setMemoryWs(e.target.value)}
+        >
+          {workspaces.length > 0 ? (
+            workspaces.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.display_name} ({w.id})
+              </option>
+            ))
+          ) : (
+            <option value="ws_default">ws_default</option>
+          )}
+        </select>
+      </div>
+
+      <FactoryMemoryPanel workspaceId={memoryWs} />
+
+      <TaskSessionsPanel workspaceId={memoryWs} />
 
       <MemoryReviewPanel />
     </div>

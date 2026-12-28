@@ -127,3 +127,40 @@ export const upsertMemoryBinding = (
     api(`/workspaces/${encodeURIComponent(wsId)}/memory-bindings`),
     { method: 'PUT', body: JSON.stringify(payload) },
   );
+
+// ---- Wave Mem-2: Agent Task Sessions & Context Delta ----
+
+export interface AgentTaskSession {
+  id: string;
+  workspace_id: string;
+  agent_id: string;
+  adapter_type: string;
+  task_key: string;
+  session_display_id?: string;
+  last_run_id?: string;
+  run_count: number;
+  cumulative_input_tokens: number;
+  rotated_at?: string | null;
+  updated_at: string;
+  rotation_advice: {
+    should_rotate: boolean;
+    reason: string;
+    policy: {
+      native_context_management: string;
+      max_session_runs: number;
+      max_raw_input_tokens: number;
+      max_session_age_hours: number;
+    };
+  };
+}
+
+export const listTaskSessions = (wsId: string) =>
+  apiFetch<{ workspace_id: string; sessions: AgentTaskSession[] }>(
+    api(`/workspaces/${encodeURIComponent(wsId)}/task-sessions`),
+  );
+
+export const rotateTaskSession = (wsId: string, sessionId: string) =>
+  apiFetch<{ session: AgentTaskSession }>(
+    api(`/workspaces/${encodeURIComponent(wsId)}/task-sessions/${encodeURIComponent(sessionId)}/rotate`),
+    { method: 'POST' },
+  );

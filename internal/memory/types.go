@@ -30,8 +30,9 @@ const (
 )
 
 var (
-	ErrNotFound     = errors.New("memory: not found")
-	ErrInvalidInput = errors.New("memory: invalid input")
+	ErrNotFound        = errors.New("memory: not found")
+	ErrInvalidInput    = errors.New("memory: invalid input")
+	ErrLockedImmutable = errors.New("memory: locked entry cannot be modified by agent")
 )
 
 type Provenance struct {

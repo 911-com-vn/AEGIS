@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createMemory,
@@ -8,6 +8,7 @@ import {
   patchMemory,
   upsertMemoryBinding,
 } from '~/api/memory';
+import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
@@ -18,11 +19,13 @@ import { emitToast } from '~/components/ToastHost';
  * Wave Mem-1: Multi-Tier Factory & Agent Shared Memory Pool (Provenance +
  * Locked/User-Saved LRU Protection) & Pluggable Memory Provider Bindings.
  */
-export function FactoryMemoryPanel() {
+export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
   const qc = useQueryClient();
-  const [wsId, setWsId] = useState('ws_default');
+  const wsId = workspaceId.trim();
   const [scopeFilter, setScopeFilter] = useState('');
-  const [searchQ, setSearchQ] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
+  const [includeArchived, setIncludeArchived] = useState(false);
 
   const [newScopeKind, setNewScopeKind] = useState<'workspace' | 'factory' | 'agent'>('factory');
   const [newScopeId, setNewScopeId] = useState('fac_core_backend');
@@ -32,22 +35,38 @@ export function FactoryMemoryPanel() {
   const [newLocked, setNewLocked] = useState(false);
 
   const [bindTargetKind, setBindTargetKind] = useState<'workspace' | 'factory' | 'agent'>('workspace');
-  const [bindTargetId, setBindTargetId] = useState('ws_default');
+  const [bindTargetId, setBindTargetId] = useState(wsId || 'ws_default');
   const [bindProvider, setBindProvider] = useState('postgres_builtin');
+  const [bindAutoHydrate, setBindAutoHydrate] = useState(true);
+  const [bindAutoCapture, setBindAutoCapture] = useState(false);
+
+  useEffect(() => {
+    if (bindTargetKind === 'workspace' && wsId) {
+      setBindTargetId(wsId);
+    }
+  }, [wsId, bindTargetKind]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQ(searchInput.trim()), 200);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
 
   const memoriesQuery = useQuery({
-    queryKey: ['memory-pool', wsId, scopeFilter, searchQ],
+    queryKey: ['memory-pool', wsId, scopeFilter, debouncedQ, includeArchived],
     queryFn: () =>
       listMemories(wsId, {
         scope_kind: scopeFilter || undefined,
-        q: searchQ.trim() || undefined,
+        q: debouncedQ || undefined,
+        include_archived: includeArchived,
       }),
+    enabled: wsId.length > 0,
     retry: false,
   });
 
   const bindingsQuery = useQuery({
     queryKey: ['memory-bindings', wsId],
     queryFn: () => listMemoryBindings(wsId),
+    enabled: wsId.length > 0,
     retry: false,
   });
 
@@ -66,7 +85,7 @@ export function FactoryMemoryPanel() {
       setNewContent('');
       setNewLocked(false);
       void qc.invalidateQueries({ queryKey: ['memory-pool', wsId] });
-      emitToast('Đã lưu bản ghi Memory mới.', 'success');
+      emitToast('Saved new memory entry.', 'success');
     },
     onError: (err) => emitToast(err instanceof Error ? err.message : String(err), 'error'),
   });
@@ -76,7 +95,7 @@ export function FactoryMemoryPanel() {
       patchMemory(wsId, id, { locked, archived }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['memory-pool', wsId] });
-      emitToast('Đã cập nhật trạng thái Memory.', 'success');
+      emitToast('Updated memory entry.', 'success');
     },
     onError: (err) => emitToast(err instanceof Error ? err.message : String(err), 'error'),
   });
@@ -85,7 +104,7 @@ export function FactoryMemoryPanel() {
     mutationFn: () => curateMemoriesLRU(wsId, { max_active: 50 }),
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['memory-pool', wsId] });
-      emitToast(`LRU Curation xong: giữ ${res.kept_count}, lưu trữ ${res.archived_count}.`, 'success');
+      emitToast(`LRU curation done: kept ${res.kept_count}, archived ${res.archived_count}.`, 'success');
     },
     onError: (err) => emitToast(err instanceof Error ? err.message : String(err), 'error'),
   });
@@ -96,12 +115,12 @@ export function FactoryMemoryPanel() {
         target_kind: bindTargetKind,
         target_id: bindTargetId.trim() || wsId,
         provider_key: bindProvider,
-        auto_hydrate: true,
-        auto_capture: false,
+        auto_hydrate: bindAutoHydrate,
+        auto_capture: bindAutoCapture,
       }),
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['memory-bindings', wsId] });
-      emitToast(`Đã cấu hình Memory Provider: ${res.binding.provider_key}.`, 'success');
+      emitToast(`Saved memory provider binding: ${res.binding.provider_key}.`, 'success');
     },
     onError: (err) => emitToast(err instanceof Error ? err.message : String(err), 'error'),
   });
@@ -118,31 +137,26 @@ export function FactoryMemoryPanel() {
         <div>
           <h2 className="text-lg font-semibold">Factory & Agent Memory Pool (Mem-1)</h2>
           <p className="text-xs text-muted-foreground">
-            Quản lý bộ nhớ 4 tầng (Workspace / Factory / Agent) có Provenance, bảo vệ bản ghi Locked và cấu hình Provider Binding.
+            Manage 4-tier Workspace / Factory / Agent memories with provenance, locked/user-saved LRU protection, and provider bindings.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Input
-            aria-label="Memory workspace ID"
-            className="h-8 w-36 text-xs font-mono"
-            value={wsId}
-            onChange={(e) => setWsId(e.target.value)}
-          />
+          <Badge variant="outline" className="font-mono">{wsId || '—'}</Badge>
           <Button
             type="button"
             size="sm"
             variant="outline"
-            disabled={curateMut.isPending}
+            disabled={!wsId || curateMut.isPending}
             onClick={() => curateMut.mutate()}
           >
-            Chạy LRU Curation
+            Run LRU Curation
           </Button>
         </div>
       </div>
 
       {/* Add Memory Form */}
       <div className="rounded border border-border bg-muted/10 p-3 space-y-2 text-xs">
-        <div className="font-semibold">Thêm Memory mới</div>
+        <div className="font-semibold">Add Memory Entry</div>
         <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
           <select
             aria-label="Memory scope kind"
@@ -157,7 +171,7 @@ export function FactoryMemoryPanel() {
           <Input
             aria-label="Memory scope ID"
             className="h-8 text-xs font-mono"
-            placeholder="fac_... hoặc agt_..."
+            placeholder="fac_... or agt_..."
             value={newScopeId}
             onChange={(e) => setNewScopeId(e.target.value)}
           />
@@ -178,7 +192,7 @@ export function FactoryMemoryPanel() {
           <Input
             aria-label="Memory title"
             className="h-8 text-xs"
-            placeholder="Tiêu đề ngắn..."
+            placeholder="Short title..."
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
           />
@@ -187,7 +201,7 @@ export function FactoryMemoryPanel() {
           <Input
             aria-label="Memory content"
             className="h-8 flex-1 text-xs"
-            placeholder="Nội dung quy tắc / bài học cần ghi nhớ cho Factory hoặc Agent..."
+            placeholder="Rule, playbook, or learned lesson to persist..."
             value={newContent}
             onChange={(e) => setNewContent(e.target.value)}
           />
@@ -197,29 +211,29 @@ export function FactoryMemoryPanel() {
               checked={newLocked}
               onChange={(e) => setNewLocked(e.target.checked)}
             />
-            Lock (bảo vệ khỏi LRU)
+            Lock (LRU protected)
           </label>
           <Button
             type="button"
             size="sm"
-            disabled={!newContent.trim() || createMut.isPending}
+            disabled={!wsId || !newContent.trim() || createMut.isPending}
             onClick={() => createMut.mutate()}
           >
-            Lưu Memory
+            Save Memory
           </Button>
         </div>
       </div>
 
       {/* Filters & Memory List */}
       <div className="space-y-2">
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <select
             aria-label="Filter memory scope"
             className="h-8 rounded-md border border-border bg-background px-2 text-xs"
             value={scopeFilter}
             onChange={(e) => setScopeFilter(e.target.value)}
           >
-            <option value="">Tất cả tầng</option>
+            <option value="">All scopes</option>
             <option value="workspace">workspace</option>
             <option value="factory">factory</option>
             <option value="agent">agent</option>
@@ -227,14 +241,26 @@ export function FactoryMemoryPanel() {
           <Input
             aria-label="Search memory pool"
             className="h-8 max-w-xs text-xs"
-            placeholder="Tìm theo tiêu đề hoặc nội dung..."
-            value={searchQ}
-            onChange={(e) => setSearchQ(e.target.value)}
+            placeholder="Search title or content..."
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
           />
+          <label className="flex items-center gap-1.5 text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={includeArchived}
+              onChange={(e) => setIncludeArchived(e.target.checked)}
+            />
+            Include archived
+          </label>
         </div>
 
-        {memories.length === 0 ? (
-          <p className="text-xs text-muted-foreground">Chưa có bản ghi Memory nào trong {wsId}.</p>
+        {memoriesQuery.error ? (
+          <QueryErrorBanner resource="memory pool" error={memoriesQuery.error} />
+        ) : memoriesQuery.isLoading ? (
+          <p className="text-xs text-muted-foreground">Loading memory pool…</p>
+        ) : memories.length === 0 ? (
+          <p className="text-xs text-muted-foreground">No memory entries found in {wsId}.</p>
         ) : (
           <div className="space-y-1.5">
             {memories.map((m) => (
@@ -248,23 +274,26 @@ export function FactoryMemoryPanel() {
                     <Badge variant="outline">{m.kind}</Badge>
                     {m.locked ? <Badge variant="default">locked</Badge> : null}
                     {m.user_saved ? <Badge variant="success">user_saved</Badge> : null}
+                    {m.archived ? <Badge variant="warning">archived</Badge> : null}
                     <span className="font-semibold">{m.title || m.id}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] text-muted-foreground">uses: {m.use_count}</span>
                     <button
                       type="button"
-                      className="underline text-primary"
+                      disabled={patchMut.isPending}
+                      className="underline text-primary disabled:opacity-50"
                       onClick={() => patchMut.mutate({ id: m.id, locked: !m.locked })}
                     >
                       {m.locked ? 'Unlock' : 'Lock'}
                     </button>
                     <button
                       type="button"
-                      className="text-destructive hover:underline"
-                      onClick={() => patchMut.mutate({ id: m.id, archived: true })}
+                      disabled={patchMut.isPending}
+                      className="text-destructive hover:underline disabled:opacity-50"
+                      onClick={() => patchMut.mutate({ id: m.id, archived: !m.archived })}
                     >
-                      Archive
+                      {m.archived ? 'Restore' : 'Archive'}
                     </button>
                   </div>
                 </div>
@@ -283,10 +312,14 @@ export function FactoryMemoryPanel() {
       {/* Memory Provider Bindings */}
       <div className="border-t border-border pt-3 space-y-2 text-xs">
         <div className="font-semibold">Memory Provider Bindings (PaperClip Control Plane)</div>
+        {bindingsQuery.error ? (
+          <QueryErrorBanner resource="memory bindings" error={bindingsQuery.error} />
+        ) : null}
         <div className="flex flex-wrap gap-2 items-end">
           <div className="space-y-1">
-            <Label className="text-[11px]">Target Kind</Label>
+            <Label htmlFor="mem-bind-target-kind" className="text-[11px]">Target Kind</Label>
             <select
+              id="mem-bind-target-kind"
               aria-label="Binding target kind"
               className="h-8 rounded-md border border-border bg-background px-2 text-xs"
               value={bindTargetKind}
@@ -298,8 +331,9 @@ export function FactoryMemoryPanel() {
             </select>
           </div>
           <div className="space-y-1">
-            <Label className="text-[11px]">Target ID</Label>
+            <Label htmlFor="mem-bind-target-id" className="text-[11px]">Target ID</Label>
             <Input
+              id="mem-bind-target-id"
               aria-label="Binding target ID"
               className="h-8 w-40 text-xs font-mono"
               value={bindTargetId}
@@ -307,8 +341,9 @@ export function FactoryMemoryPanel() {
             />
           </div>
           <div className="space-y-1">
-            <Label className="text-[11px]">Provider</Label>
+            <Label htmlFor="mem-bind-provider" className="text-[11px]">Provider</Label>
             <select
+              id="mem-bind-provider"
               aria-label="Binding provider key"
               className="h-8 rounded-md border border-border bg-background px-2 text-xs font-mono"
               value={bindProvider}
@@ -321,8 +356,30 @@ export function FactoryMemoryPanel() {
               <option value="mcp_zep">mcp_zep</option>
             </select>
           </div>
-          <Button type="button" size="sm" variant="outline" disabled={bindMut.isPending} onClick={() => bindMut.mutate()}>
-            Lưu Binding
+          <label className="flex items-center gap-1 h-8">
+            <input
+              type="checkbox"
+              checked={bindAutoHydrate}
+              onChange={(e) => setBindAutoHydrate(e.target.checked)}
+            />
+            auto_hydrate
+          </label>
+          <label className="flex items-center gap-1 h-8">
+            <input
+              type="checkbox"
+              checked={bindAutoCapture}
+              onChange={(e) => setBindAutoCapture(e.target.checked)}
+            />
+            auto_capture
+          </label>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={!wsId || bindMut.isPending}
+            onClick={() => bindMut.mutate()}
+          >
+            Save Binding
           </Button>
         </div>
         {bindings.length > 0 ? (
@@ -330,6 +387,7 @@ export function FactoryMemoryPanel() {
             {bindings.map((b) => (
               <Badge key={b.id} variant="outline" className="font-mono">
                 {b.target_kind}:{b.target_id} → {b.provider_key}
+                {!b.auto_hydrate ? ' (hydrate off)' : ''}
               </Badge>
             ))}
           </div>
