@@ -874,8 +874,9 @@ test('verified work becomes a draft pull request that follows CI, reviews and th
   Object.assign(pull, { merged: true, state: 'closed', headSha: third.head_sha, merge_commit_sha: third.head_sha });
   await waitFor('the merge to finish the work item', async () => (await item(id)).state === 'done', 30_000);
   assert.equal((await item(id)).result.merge_commit_sha, third.head_sha);
-  const watches = await api('GET', `/api/v1/workspaces/ws_default/factories/${factoryID}/watches`).catch(() => null);
-  if (watches) assert.equal((watches.items ?? watches.watches).filter((w) => w.work_item_id === id).length, 1);
+  // The watch starts right after the item is done, once.
+  const watches = async () => Number(execFileSync('psql', [dbURL, '-Atc', `SELECT count(*) FROM factory_post_merge_watches WHERE work_item_id = '${id}'`], { encoding: 'utf8' }));
+  await waitFor('the watch after the merge', async () => (await watches()) === 1, 20_000);
 
   // A pull request that is closed ends the work item, with the reason.
   const other = await start('The total is still wrong');
