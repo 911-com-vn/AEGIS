@@ -56,9 +56,10 @@ var (
 // F16 OnMergeNotification ONLY when merged=true (D19.7). It never calls any
 // merge API: merge authority belongs to the repository / branch protection.
 type MergeHandler struct {
-	Artifacts ArtifactLookup
-	WorkItems WorkItemLookup
-	Notifier  MergeNotifier
+	Artifacts        ArtifactLookup
+	WorkItems        WorkItemLookup
+	Notifier         MergeNotifier
+	PostMergeWatcher func(ctx context.Context, in MergeInput, workItemID string)
 }
 
 // Handle returns one of "ignored", "done" or "ambiguous".
@@ -90,6 +91,9 @@ func (h *MergeHandler) Handle(ctx context.Context, in MergeInput) (string, error
 	}
 	if err != nil {
 		return "ignored", err
+	}
+	if h.PostMergeWatcher != nil {
+		h.PostMergeWatcher(ctx, in, id)
 	}
 	return "done", nil
 }

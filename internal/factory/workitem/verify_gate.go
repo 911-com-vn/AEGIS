@@ -79,6 +79,42 @@ func sanitizeHarnessVerify(raw map[string]any) map[string]any {
 	if v, ok := raw["passed"].(bool); ok {
 		out["passed"] = v
 	}
+	if v, ok := raw["suite_ok"].(bool); ok {
+		out["suite_ok"] = v
+	}
+	if v, ok := raw["red_before_ok"].(bool); ok {
+		out["red_before_ok"] = v
+	}
+	if v, ok := raw["green_after_ok"].(bool); ok {
+		out["green_after_ok"] = v
+	}
+	if v, ok := toInt(raw["before_exit_code"]); ok {
+		out["before_exit_code"] = v
+	}
+	if v, ok := toInt(raw["after_exit_code"]); ok {
+		out["after_exit_code"] = v
+	}
+	if s, ok := raw["proof_mode"].(string); ok && s != "" {
+		out["proof_mode"] = strings.TrimSpace(s)
+	}
+	if s, ok := raw["base_sha"].(string); ok && s != "" {
+		out["base_sha"] = strings.TrimSpace(s)
+	}
+	if s, ok := raw["prove_reason"].(string); ok && s != "" {
+		out["prove_reason"] = strings.TrimSpace(s)
+	}
+	if s, ok := raw["risk_level"].(string); ok && (s == "low" || s == "medium" || s == "high") {
+		out["risk_level"] = s
+	}
+	if v, ok := raw["risk_shadow_mode"].(bool); ok {
+		out["risk_shadow_mode"] = v
+	}
+	if v, ok := toInt(raw["tests_lines_deleted"]); ok && v >= 0 {
+		out["tests_lines_deleted"] = v
+	}
+	if reasons := stringSlice(raw["risk_reasons"]); len(reasons) > 0 {
+		out["risk_reasons"] = reasons
+	}
 	if touched := stringSlice(raw["forbidden_touched"]); len(touched) > 0 {
 		out["forbidden_touched"] = touched
 	} else if _, exists := raw["forbidden_touched"]; exists {
@@ -153,6 +189,27 @@ func MergeTrustedOutputs(outputText string, outputJSON map[string]any) map[strin
 	}
 	touched := stringSlice(verify["forbidden_touched"])
 	merged["verify.forbidden_touched_count"] = len(touched)
+	if v, ok := verify["suite_ok"].(bool); ok {
+		merged["verify.suite_ok"] = v
+	}
+	if v, ok := verify["red_before_ok"].(bool); ok {
+		merged["verify.red_before_ok"] = v
+	}
+	if v, ok := verify["green_after_ok"].(bool); ok {
+		merged["verify.green_after_ok"] = v
+	}
+	if s, ok := verify["proof_mode"].(string); ok && s != "" {
+		merged["verify.proof_mode"] = s
+	}
+	if s, ok := verify["risk_level"].(string); ok && s != "" {
+		merged["verify.risk_level"] = s
+	}
+	if v, ok := verify["risk_shadow_mode"].(bool); ok {
+		merged["verify.risk_shadow_mode"] = v
+	}
+	if v, ok := toInt(verify["tests_lines_deleted"]); ok {
+		merged["verify.tests_lines_deleted"] = v
+	}
 	return merged
 }
 

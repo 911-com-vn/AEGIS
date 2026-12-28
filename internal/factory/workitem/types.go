@@ -113,9 +113,12 @@ type StageRun struct {
 	EndedAt           *time.Time     `json:"ended_at,omitempty"`
 	OutputJSON        map[string]any `json:"output_json,omitempty"`
 	OutputText        string         `json:"output_text,omitempty"`
-	ErrorCode         string         `json:"error_code,omitempty"`
-	ErrorMessage      string         `json:"error_message,omitempty"`
-	CreatedAt         time.Time      `json:"created_at"`
+	ErrorCode          string         `json:"error_code,omitempty"`
+	ErrorMessage       string         `json:"error_message,omitempty"`
+	FailureFingerprint string         `json:"failure_fingerprint,omitempty"`
+	FailureTail        string         `json:"failure_tail,omitempty"`
+	BrakeReason        string         `json:"brake_reason,omitempty"`
+	CreatedAt          time.Time      `json:"created_at"`
 }
 
 // Event is one row of the canonical work item timeline.
