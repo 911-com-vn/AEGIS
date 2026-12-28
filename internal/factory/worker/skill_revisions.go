@@ -102,7 +102,10 @@ func (s *SkillStudioStore) SaveRevision(ws, skill, content, note, actor string) 
 func (s *SkillStudioStore) ListRevisions(ws, skill string) []StudioSkillRevision {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]StudioSkillRevision(nil), s.revisions[ws+"|"+skill]...)
+	src := s.revisions[ws+"|"+skill]
+	out := make([]StudioSkillRevision, len(src))
+	copy(out, src)
+	return out
 }
 
 // RestoreRevision restores an older version by creating a new revision N+1 (#10).
@@ -152,7 +155,7 @@ func (s *SkillStudioStore) SaveEvalInput(in SkillEvalInput) SkillEvalInput {
 func (s *SkillStudioStore) ListEvalInputs(ws, skill string) []SkillEvalInput {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var out []SkillEvalInput
+	out := make([]SkillEvalInput, 0)
 	for _, ev := range s.evalInputs {
 		if (ws == "" || ev.WorkspaceID == ws) && (skill == "" || ev.SkillName == skill) {
 			out = append(out, ev)
@@ -209,5 +212,8 @@ func (s *SkillStudioStore) RecordInstructionRevision(factoryID, workerName, snap
 func (s *SkillStudioStore) ListInstructionRevisions(factoryID, workerName string) []WorkerInstructionRevision {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]WorkerInstructionRevision(nil), s.instructions[factoryID+"|"+workerName]...)
+	src := s.instructions[factoryID+"|"+workerName]
+	out := make([]WorkerInstructionRevision, len(src))
+	copy(out, src)
+	return out
 }

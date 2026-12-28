@@ -34,7 +34,7 @@ export function WorkItemGovernancePanel({ workItemId }: { workItemId: string }) 
   });
 
   const [visibility, setVisibility] = useState<'workspace' | 'private'>('workspace');
-  const [trustTier, setTrustTier] = useState<'standard' | 'low_trust'>('standard');
+  const [trustTier, setTrustTier] = useState<'standard' | 'low'>('standard');
   const [memberInput, setMemberInput] = useState('');
   const [depInput, setDepInput] = useState('');
   const [depError, setDepError] = useState<string | null>(null);
@@ -46,7 +46,7 @@ export function WorkItemGovernancePanel({ workItemId }: { workItemId: string }) 
     const p = privacyQuery.data?.privacy;
     if (!p) return;
     setVisibility(p.visibility === 'private' ? 'private' : 'workspace');
-    setTrustTier(p.trust_tier === 'low_trust' ? 'low_trust' : 'standard');
+    setTrustTier(p.trust_tier === 'low' ? 'low' : 'standard');
     setMemberInput((p.members ?? []).map((m) => m.principal_id).join(', '));
   }, [privacyQuery.data]);
 
@@ -130,8 +130,8 @@ export function WorkItemGovernancePanel({ workItemId }: { workItemId: string }) 
           <Badge variant={visibility === 'private' ? 'warning' : 'secondary'}>
             {visibility === 'private' ? 'Private ACL' : 'Workspace'}
           </Badge>
-          <Badge variant={trustTier === 'low_trust' ? 'destructive' : 'outline'}>
-            {trustTier === 'low_trust' ? 'Low-Trust' : 'Standard Trust'}
+          <Badge variant={trustTier === 'low' ? 'destructive' : 'outline'}>
+            {trustTier === 'low' ? 'Low-Trust' : 'Standard Trust'}
           </Badge>
         </div>
       </div>
@@ -162,12 +162,12 @@ export function WorkItemGovernancePanel({ workItemId }: { workItemId: string }) 
             id="wi-trust-tier"
             value={trustTier}
             onChange={(e) =>
-              setTrustTier(e.target.value === 'low_trust' ? 'low_trust' : 'standard')
+              setTrustTier(e.target.value === 'low' ? 'low' : 'standard')
             }
             className="flex h-9 w-full rounded-md border border-border bg-background px-2 text-xs"
           >
             <option value="standard">standard</option>
-            <option value="low_trust">low_trust</option>
+            <option value="low">low (Low-Trust)</option>
           </select>
         </div>
         <div className="space-y-1">
@@ -185,7 +185,7 @@ export function WorkItemGovernancePanel({ workItemId }: { workItemId: string }) 
       </div>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="text-[11px] text-muted-foreground">
-          {constraints && trustTier === 'low_trust'
+          {constraints && trustTier === 'low'
             ? 'Ràng buộc Low-Trust đang bật: chặn cấp token GitHub, chặn push production, bắt buộc cổng phê duyệt.'
             : 'Mức tin cậy chuẩn: áp dụng chính sách mặc định của workspace.'}
         </div>
