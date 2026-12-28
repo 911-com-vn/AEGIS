@@ -1203,6 +1203,7 @@ func main() {
 	registerChatConnectorAndProbeRoutes(app.API)
 	registerPrivacyIdentityRoutes(app.API, opsPool, auditLedger)
 	registerRuntimeRecoveryRoutes(app.API, auditLedger)
+	registerSkillsAndBundleRoutes(app.API)
 
 	// Admin Console /api/v1/nodes, /api/v1/nodes/revocations & /api/v1/factories/snapshots/gc
 	// mounted on app.API so every request passes through audit.RecordMiddlewareFor (R1/R3).
