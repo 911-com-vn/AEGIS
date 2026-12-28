@@ -232,7 +232,7 @@ func VerifyForbiddenTouched(outputJSON map[string]any) []string {
 // BuildVerifyContext constructs the taskCtx["verify"] spec dispatched to
 // node-daemon when a stage declares any harness verification gate.
 func BuildVerifyContext(spec blueprint.StageSpec, wi WorkItem) map[string]any {
-	if len(spec.VerifyCommands) == 0 && spec.MaxAddedLines <= 0 && len(spec.ForbiddenPaths) == 0 {
+	if len(spec.VerifyCommands) == 0 && spec.MaxAddedLines <= 0 && len(spec.ForbiddenPaths) == 0 && !spec.ProveRedGreen && !spec.RiskSort {
 		return nil
 	}
 	out := map[string]any{}
@@ -249,6 +249,23 @@ func BuildVerifyContext(spec blueprint.StageSpec, wi WorkItem) map[string]any {
 	}
 	if len(spec.ForbiddenPaths) > 0 {
 		out["forbidden_paths"] = append([]string(nil), spec.ForbiddenPaths...)
+	}
+	if spec.ProveRedGreen {
+		out["prove_red_green"] = true
+		if strings.TrimSpace(spec.ProveTestCommand) != "" {
+			out["prove_test_command"] = strings.TrimSpace(spec.ProveTestCommand)
+		}
+		if len(spec.ProveTestFiles) > 0 {
+			out["prove_test_files"] = append([]string(nil), spec.ProveTestFiles...)
+		}
+	}
+	if spec.RiskSort {
+		out["risk_sort"] = true
+		if spec.RiskShadowMode != nil {
+			out["risk_shadow_mode"] = *spec.RiskShadowMode
+		} else {
+			out["risk_shadow_mode"] = true
+		}
 	}
 	if sha, _ := wi.SourceRef["ref"].(string); workspaceRef.MatchString(sha) {
 		out["base_ref"] = sha

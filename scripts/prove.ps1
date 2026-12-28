@@ -11,6 +11,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+if ($BaseRef -match '\.\.' -or $BaseRef -notmatch '^[A-Za-z0-9][A-Za-z0-9._/@~^-]{0,127}$') {
+    Write-Error "ERROR: unsafe BaseRef: $BaseRef"
+    exit 2
+}
 $baseSha = (git merge-base $BaseRef HEAD 2>$null)
 if (-not $baseSha) { $baseSha = (git rev-parse HEAD~1) }
 $baseSha = $baseSha.Trim()
@@ -31,11 +35,21 @@ try {
 
     foreach ($f in ($TestFiles -split ",")) {
         $f = $f.Trim()
-        if ($f -and (Test-Path $f)) {
+        if (-not $f) { continue }
+        if ($f.StartsWith("/") -or $f.StartsWith("\") -or $f -match '(^|[\\/])\.\.([\\/]|$)' -or $f -match '^[A-Za-z]:') {
+            Write-Error "REFUSED: unsafe test file path: $f"
+            exit 2
+        }
+        if (Test-Path $f) {
+            $item = Get-Item -LiteralPath $f -Force
+            if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                Write-Error "REFUSED: symlink test file forbidden: $f"
+                exit 2
+            }
             $dst = Join-Path $tmpWt $f
             $dstDir = Split-Path -Parent $dst
             if (-not (Test-Path $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
-            Copy-Item -Path $f -Destination $dst -Force
+            Copy-Item -LiteralPath $f -Destination $dst -Force
         }
     }
 

@@ -792,8 +792,10 @@ func main() {
 			Approvals:      notifyGates(approvalStore, newFanOutNotifier(emailNotifier, webhookNotifier)),
 			Ledger:         auditLedger,
 			Resolver:       workerSvc,
-			ReplySink:      nil, // replies are relayed from the event log (wire_replies.go)
-			CancelRun:      router.EmitRunCancel,
+			ReplySink:            nil, // replies are relayed from the event log (wire_replies.go)
+			CancelRun:            router.EmitRunCancel,
+			SpendCapExceeded:     newSpendCapChecker(pool),
+			RecordRiskAssessment: newRiskAssessmentRecorder(pool),
 			RunRecorder: func(runID, taskID, workspaceID, lane, promptPreview, startedBy string) {
 				if runStore == nil || runID == "" {
 					return

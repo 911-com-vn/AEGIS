@@ -125,13 +125,25 @@ def classify_entries(entries, max_lines: int = HIGH_RISK_LINE_LIMIT):
     }
 
 
+SAFE_GIT_REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@~^-]{0,127}$")
+
+
+def validate_git_ref(ref: str) -> str:
+    val = (ref or "").strip()
+    if not val or ".." in val or not SAFE_GIT_REF_RE.match(val):
+        raise ValueError(f"unsafe_git_ref:{val!r}")
+    return val
+
+
 def collect_git_numstat(base_ref: str, head_ref: str) -> str:
-    cmd = ["git", "diff", "--numstat", f"{base_ref}...{head_ref}"]
+    safe_base = validate_git_ref(base_ref)
+    safe_head = validate_git_ref(head_ref)
+    cmd = ["git", "diff", "--numstat", f"{safe_base}...{safe_head}", "--"]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         # Fallback to two-dot diff for shallow/unborn merges
         proc = subprocess.run(
-            ["git", "diff", "--numstat", base_ref, head_ref],
+            ["git", "diff", "--numstat", safe_base, safe_head, "--"],
             capture_output=True,
             text=True,
             check=False,

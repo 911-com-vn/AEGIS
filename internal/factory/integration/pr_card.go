@@ -15,6 +15,8 @@ var (
 	ErrWhyRequired = errors.New("pr_card.why_required")
 	// ErrInvalidRiskLevel rejects unknown risk levels.
 	ErrInvalidRiskLevel = errors.New("pr_card.invalid_risk_level")
+	// ErrInvalidReviewScore rejects review scores outside 0..5.
+	ErrInvalidReviewScore = errors.New("pr_card.invalid_review_score")
 )
 
 // PREvidenceProof holds the trusted before/after verification evidence shown first
@@ -71,6 +73,9 @@ func (c PREvidenceCard) Validate() error {
 	case "low", "medium", "high":
 	default:
 		return ErrInvalidRiskLevel
+	}
+	if c.ReviewScore < 0 || c.ReviewScore > 5 || c.ReviewRounds < 0 {
+		return ErrInvalidReviewScore
 	}
 	undo := strings.TrimSpace(c.UndoPlan)
 	lowerUndo := strings.ToLower(undo)

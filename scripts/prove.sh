@@ -28,6 +28,11 @@ if [[ -z "$TEST_CMD" ]]; then
   exit 2
 fi
 
+if [[ "$BASE_REF" == *".."* || ! "$BASE_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/@~^-]{0,127}$ ]]; then
+  echo "ERROR: unsafe --base ref: $BASE_REF" >&2
+  exit 2
+fi
+
 BASE_SHA="$(git merge-base "$BASE_REF" HEAD 2>/dev/null || git rev-parse HEAD~1)"
 TMP_WT="$(mktemp -d "${TMPDIR:-/tmp}/aegis-prove.XXXXXX")"
 
@@ -50,6 +55,14 @@ fi
 IFS=',' read -r -a FILES_ARR <<< "$TEST_FILES"
 for f in "${FILES_ARR[@]}"; do
   [[ -z "$f" ]] && continue
+  if [[ "$f" == /* || "$f" == *".."* || "$f" == *":"* ]]; then
+    echo "REFUSED: unsafe test file path: $f" >&2
+    exit 2
+  fi
+  if [[ -L "$f" ]]; then
+    echo "REFUSED: symlink test file forbidden: $f" >&2
+    exit 2
+  fi
   if [[ -f "$f" ]]; then
     mkdir -p "$TMP_WT/$(dirname "$f")"
     cp "$f" "$TMP_WT/$f"

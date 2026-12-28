@@ -35,9 +35,10 @@ func wireIntegration(pool *pgxpool.Pool, defStore *definition.PostgresStore, wor
 		Automations: autoSource,
 		Creator:     workItemSvc,
 		Merge: &integration.MergeHandler{
-			Artifacts: mergeLookup,
-			WorkItems: mergeLookup,
-			Notifier:  workItemSvc,
+			Artifacts:        mergeLookup,
+			WorkItems:        mergeLookup,
+			Notifier:         workItemSvc,
+			PostMergeWatcher: newPostMergeWatcherHook(pool),
 		},
 		Admission: admission,
 	}

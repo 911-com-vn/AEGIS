@@ -39,11 +39,16 @@ type StageSpec struct {
 	ScopePath  []string          `json:"scope_path,omitempty"`
 	// MaxEntries is x-aegis.maxEntries; 0 means the service default.
 	MaxEntries int `json:"max_entries,omitempty"`
-	// Trusted harness verification controls (F16-Δ11 / F17-Δ30).
+	// Trusted harness verification controls (F16-Δ11 / F17-Δ30 + 6-Mechanism Plan).
 	VerifyCommands   []string `json:"verify_commands,omitempty"`
 	VerifyTimeoutSec int      `json:"verify_timeout_sec,omitempty"`
 	MaxAddedLines    int      `json:"max_added_lines,omitempty"`
 	ForbiddenPaths   []string `json:"forbidden_paths,omitempty"`
+	ProveRedGreen    bool     `json:"prove_red_green,omitempty"`
+	ProveTestCommand string   `json:"prove_test_command,omitempty"`
+	ProveTestFiles   []string `json:"prove_test_files,omitempty"`
+	RiskSort         bool     `json:"risk_sort,omitempty"`
+	RiskShadowMode   *bool    `json:"risk_shadow_mode,omitempty"`
 	// ContextMode is x-aegis.contextMode ("full" or "blind_review", F16-Δ12).
 	ContextMode string `json:"context_mode,omitempty"`
 	// BestOf is x-aegis.bestOf (1..3) for mechanical-winner tournament (F16-Δ15).

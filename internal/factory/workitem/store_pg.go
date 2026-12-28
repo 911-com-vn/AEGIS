@@ -467,7 +467,8 @@ func (s *PostgresStore) Save(ctx context.Context, wi WorkItem) error {
 const stageRunCols = `id, work_item_id, stage, kind, COALESCE(purpose, ''), worker, COALESCE(subject_stage_run_id, ''), COALESCE(branch, ''), attempt,
 	run_id, task_id, lane, COALESCE(session_key, ''), state, COALESCE(prompt_sha256, ''),
 	started_at, ended_at, output_json, COALESCE(output_text, ''), COALESCE(error_code, ''),
-	COALESCE(error_message, ''), created_at`
+	COALESCE(error_message, ''), COALESCE(failure_fingerprint, ''), COALESCE(failure_tail, ''),
+	COALESCE(brake_reason, ''), created_at`
 
 // CreateStageRun inserts a new stage_runs row.
 func (s *PostgresStore) CreateStageRun(ctx context.Context, sr StageRun) error {
@@ -519,12 +520,28 @@ func (s *PostgresStore) CreateStageRun(ctx context.Context, sr StageRun) error {
 		INSERT INTO stage_runs (
 			id, work_item_id, stage, kind, purpose, worker, attempt,
 			run_id, task_id, lane, session_key, state, prompt_sha256,
-			started_at, ended_at, output_json, output_text, error_code, error_message, subject_stage_run_id, branch
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+			started_at, ended_at, output_json, output_text, error_code, error_message,
+			subject_stage_run_id, branch, failure_fingerprint, failure_tail, brake_reason
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
 		sr.ID, sr.WorkItemID, sr.Stage, sr.Kind, nullableStr(sr.Purpose), sr.Worker, sr.Attempt,
 		sr.RunID, sr.TaskID, sr.Lane, nullableStr(sr.SessionKey), sr.State, nullableStr(sr.PromptSHA256),
 		sr.StartedAt, sr.EndedAt, outJSON, nullableStr(sr.OutputText), nullableStr(sr.ErrorCode), nullableStr(sr.ErrorMessage),
-		nullableStr(sr.SubjectStageRunID), sr.Branch,
+		nullableStr(sr.SubjectStageRunID), sr.Branch, sr.FailureFingerprint, sr.FailureTail, sr.BrakeReason,
+	)
+	return err
+}
+
+// RecordStageRunBrake persists loop-brake diagnostics on a failed stage run.
+func (s *PostgresStore) RecordStageRunBrake(ctx context.Context, stageRunID, fingerprint, tail, brakeReason string) error {
+	q, err := s.runner(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = q.Exec(ctx, `
+		UPDATE stage_runs
+		SET failure_fingerprint = $2, failure_tail = $3, brake_reason = $4
+		WHERE id = $1`,
+		stageRunID, fingerprint, tail, brakeReason,
 	)
 	return err
 }
@@ -1166,6 +1183,7 @@ func scanStageRun(row rowScanner) (StageRun, error) {
 		&sr.ID, &sr.WorkItemID, &sr.Stage, &sr.Kind, &sr.Purpose, &sr.Worker, &sr.SubjectStageRunID, &sr.Branch, &sr.Attempt,
 		&sr.RunID, &sr.TaskID, &sr.Lane, &sr.SessionKey, &sr.State, &sr.PromptSHA256,
 		&sr.StartedAt, &sr.EndedAt, &outRaw, &sr.OutputText, &sr.ErrorCode, &sr.ErrorMessage,
+		&sr.FailureFingerprint, &sr.FailureTail, &sr.BrakeReason,
 		&sr.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {

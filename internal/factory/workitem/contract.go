@@ -101,6 +101,9 @@ type Config struct {
 	Grounding func(ctx context.Context, workspaceID, query string) string
 	// SpendCapExceeded, when set, acts as Loop Brake #3 before launching a retry.
 	SpendCapExceeded func(ctx context.Context, wi WorkItem) (bool, error)
+	// RecordRiskAssessment, when set, persists daemon-trusted _verify risk sorter
+	// results into factory_risk_assessments upon stage completion.
+	RecordRiskAssessment func(ctx context.Context, wi WorkItem, sr StageRun, verify map[string]any)
 	GateTTLSeconds int64         // default 86400 (AEGIS_GATE_TTL_SECONDS)
 	StageTimeout   time.Duration // default 2h (AEGIS_STAGE_TIMEOUT)
 	Now            func() time.Time
