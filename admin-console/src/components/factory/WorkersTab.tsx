@@ -18,6 +18,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/com
 import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
 import { DEFAULT_WORKER_IMPORT_SPEC } from '~/lib/factoryTemplates';
+import { SkillStudioPanel } from '~/components/factory/SkillStudioPanel';
 
 const MAX_PERSONA_BYTES = 64 * 1024;
 const WORKER_NAME_REGEX = /^[A-Za-z0-9_-]{1,128}$/;
@@ -517,6 +518,12 @@ export function WorkersTab({ factory }: { factory: FactoryDetail }) {
           </form>
         </CardContent>
       </Card>
+
+      <SkillStudioPanel
+        factoryId={factory.id}
+        workspaceId={factory.workspace_id}
+        workerName={selectedWorkerName}
+      />
     </div>
   );
 }

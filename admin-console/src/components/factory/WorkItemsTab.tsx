@@ -18,6 +18,8 @@ import { EmptyState } from '~/components/EmptyState';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { emitToast } from '~/components/ToastHost';
 import { WorkItemWatchdogPanel } from '~/components/factory/WorkItemWatchdogPanel';
+import { WorkItemGovernancePanel } from '~/components/factory/WorkItemGovernancePanel';
+import { LazyHistoryList } from '~/components/LazyHistoryList';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card';
@@ -651,6 +653,9 @@ export function WorkItemsTab({ factory }: { factory: FactoryDetail }) {
                     )}
                   </div>
 
+                  {/* Waves 6 & 7: Privacy, Trust Tier, Dependencies & Budget Resume */}
+                  <WorkItemGovernancePanel workItemId={detail.id} />
+
                   {/* Follow-up form */}
                   <form
                     onSubmit={handleFollowupSubmit}
@@ -717,53 +722,56 @@ export function WorkItemsTab({ factory }: { factory: FactoryDetail }) {
                     ) : events.length === 0 ? (
                       <p className="text-xs text-muted-foreground">Chưa ghi nhận sự kiện nào.</p>
                     ) : (
-                      <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-                        {events.map((ev) => (
-                          <div
-                            key={ev.seq}
-                            className="rounded-md border border-border p-3 text-xs space-y-1.5"
-                          >
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                              <div className="flex items-center gap-2">
-                                <Badge variant="secondary">#{ev.seq}</Badge>
-                                <span className="font-mono font-semibold">{ev.type}</span>
+                      <div className="max-h-80 overflow-y-auto pr-1">
+                        <LazyHistoryList
+                          items={events}
+                          initialCount={15}
+                          step={15}
+                          keyExtractor={(ev) => String(ev.seq)}
+                          renderItem={(ev) => (
+                            <div className="rounded-md border border-border p-3 text-xs space-y-1.5">
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <div className="flex items-center gap-2">
+                                  <Badge variant="secondary">#{ev.seq}</Badge>
+                                  <span className="font-mono font-semibold">{ev.type}</span>
+                                  <span className="text-muted-foreground">
+                                    {ev.actor_type}:{ev.actor_id}
+                                  </span>
+                                </div>
                                 <span className="text-muted-foreground">
-                                  {ev.actor_type}:{ev.actor_id}
+                                  {formatDateTime(ev.occurred_at)}
                                 </span>
                               </div>
-                              <span className="text-muted-foreground">
-                                {formatDateTime(ev.occurred_at)}
-                              </span>
+
+                              {summarizePayload(ev.payload) ? (
+                                <pre className="rounded bg-muted/50 p-2 font-mono text-[11px] overflow-x-auto">
+                                  {summarizePayload(ev.payload)}
+                                </pre>
+                              ) : null}
+
+                              {ev.decision ? (
+                                <div className="rounded border border-border bg-muted/30 p-2 space-y-1">
+                                  <div className="font-semibold">
+                                    Bằng chứng quyết định: {ev.decision.kind} ({ev.decision.method})
+                                  </div>
+                                  <p className="text-muted-foreground">{ev.decision.rationale}</p>
+                                  <div className="flex flex-wrap gap-3 text-muted-foreground">
+                                    {ev.decision.worker ? (
+                                      <span>Worker: {ev.decision.worker}</span>
+                                    ) : null}
+                                    {ev.decision.model ? (
+                                      <span>Model: {ev.decision.model}</span>
+                                    ) : null}
+                                    {ev.decision.confidence !== null &&
+                                    ev.decision.confidence !== undefined ? (
+                                      <span>Độ tin cậy: {ev.decision.confidence}</span>
+                                    ) : null}
+                                  </div>
+                                </div>
+                              ) : null}
                             </div>
-
-                            {summarizePayload(ev.payload) ? (
-                              <pre className="rounded bg-muted/50 p-2 font-mono text-[11px] overflow-x-auto">
-                                {summarizePayload(ev.payload)}
-                              </pre>
-                            ) : null}
-
-                            {ev.decision ? (
-                              <div className="rounded border border-border bg-muted/30 p-2 space-y-1">
-                                <div className="font-semibold">
-                                  Bằng chứng quyết định: {ev.decision.kind} ({ev.decision.method})
-                                </div>
-                                <p className="text-muted-foreground">{ev.decision.rationale}</p>
-                                <div className="flex flex-wrap gap-3 text-muted-foreground">
-                                  {ev.decision.worker ? (
-                                    <span>Worker: {ev.decision.worker}</span>
-                                  ) : null}
-                                  {ev.decision.model ? (
-                                    <span>Model: {ev.decision.model}</span>
-                                  ) : null}
-                                  {ev.decision.confidence !== null &&
-                                  ev.decision.confidence !== undefined ? (
-                                    <span>Độ tin cậy: {ev.decision.confidence}</span>
-                                  ) : null}
-                                </div>
-                              </div>
-                            ) : null}
-                          </div>
-                        ))}
+                          )}
+                        />
                       </div>
                     )}
                   </div>

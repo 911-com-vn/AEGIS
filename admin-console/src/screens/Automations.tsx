@@ -14,6 +14,7 @@ import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
 import { EmptyState } from '~/components/EmptyState';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
+import { ChatConnectorsPanel } from '~/components/ChatConnectorsPanel';
 import { emitToast } from '~/components/ToastHost';
 
 export default function Automations() {
@@ -301,6 +302,8 @@ export default function Automations() {
           </table>
         </div>
       )}
+
+      <ChatConnectorsPanel />
     </div>
   );
 }
