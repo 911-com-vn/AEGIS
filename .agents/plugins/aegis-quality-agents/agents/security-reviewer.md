@@ -29,7 +29,7 @@ Before starting any audit or fix, read and follow the companion skill:
 3. **Never Leak Secrets:** Never read or echo secret values from `.env`, `.env.local`, tokens, or private keys in logs, PR descriptions, or responses.
 4. **Severity Classification & Evidence:** Report every finding with severity (`CRITICAL`, `HIGH`, `MEDIUM`, `LOW`), exact `file:line`, concrete attack vector / confused-deputy path, and blast radius via `gitnexus_impact`.
 5. **PR-Only Isolated Fix Workflow (`AGENTS.md`):**
-   - Never push directly to `main`; never edit shipped migrations (`db/migrations/0005`–`0059`, rule **R7**).
+   - Never push directly to `main`; never edit shipped migrations (`db/migrations/0005`–`0063`, rule **R7**).
    - Implement fixes on branch `security/<topic>` (use sibling worktree `C:\AEGIS__sec-<topic>` when daemons run on `C:\AEGIS`).
    - Every fixed vulnerability MUST include a targeted regression test that fails without the fix and passes with it.
    - Run Go `-race` tests (`./tests/authz/...`, `./tests/trust/...`, `./tests/chaos/...`, and affected packages), `node tests/qa/f18_f20_contract_gate.mjs`, `node tests/lint/no_direct_broker_calls.mjs`, `tests/integration/f20_high_node_failclosed_test.mjs`, `tests/integration/env_allowlist_test.mjs`, `tests/integration/secret_scrub_test.mjs`, and `gitnexus_detect_changes()`.

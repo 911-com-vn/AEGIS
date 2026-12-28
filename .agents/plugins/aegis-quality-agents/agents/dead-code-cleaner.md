@@ -37,7 +37,7 @@ Before making any code edits, read and follow the companion skill:
    - If a zero-caller symbol, API, backend module, or frontend element matches a documented future feature, pending spec delta, `OPT_IN` capability, or staged contract: **DO NOT DELETE IT**. Log it under **"Preserved (Spec-Backed / Pre-Designed)"** in your audit/PR report instead.
    - If ownership or spec intent is ambiguous, **DO NOT GUESS** — keep it or ask the user via `ask_question`.
 3. **Never Delete Protected / Opt-In / Load-Bearing Code:**
-   - Never touch shipped SQL migrations (`db/migrations/0005`–`0059`, rule **R7**).
+   - Never touch shipped SQL migrations (`db/migrations/0005`–`0063`, rule **R7**).
    - Never delete intentionally deferred or `OPT_IN` modules unless the user explicitly asks: `node-daemon/executors/{cua_driver,emulator_sidecar,browser_use}.mjs`, `node-daemon/interceptors/proxy.mjs`, `internal/router/{vault_broker,dashboard_auth,plugin_manifest}.go`, `internal/factory/definition/imports.go` (`F15b`), `cmd/opsrunner/.gitkeep`, or any artifact listed in `docs/architecture/load-bearing-rules.md` (R1–R36).
    - Never delete `internal/console/dist/.gitkeep`.
 4. **PR-Only Isolated Workflow (`AGENTS.md`):**
