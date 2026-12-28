@@ -1,0 +1,19 @@
+{
+  "name": "aegis-quality-agents",
+  "displayName": "AEGIS Quality, Security & Performance Agents",
+  "version": "1.0.0",
+  "description": "Workspace plugin providing 3 specialist AEGIS agents (dead-code-cleaner, security-reviewer, perf-bottleneck-reviewer) with companion skills and PR-only autonomous fix workflows.",
+  "keywords": [
+    "aegis",
+    "dead-code",
+    "security-review",
+    "performance",
+    "bottleneck",
+    "code-quality"
+  ],
+  "suggestedPrompts": [
+    "Run dead-code-cleaner on internal/router and node-daemon to remove unused code and open a PR",
+    "Run security-reviewer on internal/factory and cmd/gatewayd to audit authz/fail-closed invariants and fix findings",
+    "Run perf-bottleneck-reviewer to find N+1 queries, lock contention, or memory leaks in AEGIS and open an optimization PR"
+  ]
+}
