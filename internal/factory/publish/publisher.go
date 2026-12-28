@@ -14,6 +14,8 @@ import (
 	"github.com/aegis/aegis/internal/factory/workitem"
 )
 
+const reviewIntro = "A reviewer asked for changes on the pull request:\n\n"
+
 const (
 	maxAttempts  = 8
 	maxRevisions = 2
@@ -54,6 +56,9 @@ type Publisher struct {
 	// OnOpen and OnEnd, when set, hear about a new pull request and its outcome.
 	OnOpen func(ctx context.Context, r Row)
 	OnEnd  func(ctx context.Context, r Row, by, why string)
+	// OnCorrected, when set, hears what a person said was wrong with a change,
+	// or changed in it before the merge.
+	OnCorrected func(ctx context.Context, r Row, by, what string)
 }
 
 // Run ticks until ctx ends.
@@ -116,7 +121,7 @@ func (p *Publisher) publish(ctx context.Context, r Row) error {
 			return p.Store.Save(ctx, r, 2*p.later())
 		}
 	}
-	head, pr, err := p.push(ctx, r)
+	head, pr, err := p.push(ctx, &r)
 	if err != nil {
 		r.Attempts++
 		r.LastError = err.Error()
@@ -149,7 +154,7 @@ func (p *Publisher) publish(ctx context.Context, r Row) error {
 
 // push puts the change on its branch and makes sure there is a pull request.
 // Every step can be repeated.
-func (p *Publisher) push(ctx context.Context, r Row) (string, *github.PullRequest, error) {
+func (p *Publisher) push(ctx context.Context, r *Row) (string, *github.PullRequest, error) {
 	if r.Branch != "aegis/"+r.WorkItemID {
 		return "", nil, refuse("refusing to write to the branch %q", r.Branch)
 	}
@@ -190,20 +195,20 @@ func (p *Publisher) push(ctx context.Context, r Row) (string, *github.PullReques
 	}
 	pr, err := p.GitHub.FindPullRequest(ctx, r.Repo, r.Branch)
 	if err == nil && pr == nil {
-		pr, err = p.GitHub.OpenDraft(ctx, r.Repo, title(r), r.Branch, r.Base, body(r), r.WorkItemID)
+		pr, err = p.GitHub.OpenDraft(ctx, r.Repo, title(*r), r.Branch, r.Base, body(*r), r.WorkItemID)
 	}
 	return head, pr, err
 }
 
-func (p *Publisher) createCommit(ctx context.Context, r Row, parent string) (string, error) {
-	change, err := p.Fetch.Fetch(ctx, p.NodeOf(r.RunID), r)
+func (p *Publisher) createCommit(ctx context.Context, r *Row, parent string) (string, error) {
+	change, err := p.Fetch.Fetch(ctx, p.NodeOf(r.RunID), *r)
 	if err != nil {
 		return "", err
 	}
-	if err := checkChange(change, r); err != nil {
+	if err := checkChange(change, *r); err != nil {
 		return "", err
 	}
-	if err := p.checkSecrets(ctx, change, r); err != nil {
+	if err := p.checkSecrets(ctx, change, *r); err != nil {
 		return "", err
 	}
 	baseTree, err := p.GitHub.CommitTree(ctx, r.Repo, r.BaseSHA)
@@ -213,8 +218,10 @@ func (p *Publisher) createCommit(ctx context.Context, r Row, parent string) (str
 	if err != nil {
 		return "", err
 	}
+	r.Files = r.Files[:0]
 	entries := make([]github.TreeEntry, 0, len(change.Files))
 	for _, f := range change.Files {
+		r.Files = append(r.Files, f.Path)
 		if f.Deleted {
 			entries = append(entries, github.TreeEntry{Path: f.Path})
 			continue
@@ -235,7 +242,7 @@ func (p *Publisher) createCommit(ctx context.Context, r Row, parent string) (str
 	if tree != r.TreeSHA {
 		return "", refuse("the published files would differ from the verified ones")
 	}
-	return p.GitHub.CreateCommit(ctx, r.Repo, title(r)+"\n\nAEGIS-Work-Item: "+r.WorkItemID, tree, parent, r.WorkItemID)
+	return p.GitHub.CreateCommit(ctx, r.Repo, title(*r)+"\n\nAEGIS-Work-Item: "+r.WorkItemID, tree, parent, r.WorkItemID)
 }
 
 // checkSecrets refuses credentials that the change adds. Those that the file
@@ -304,10 +311,25 @@ func (p *Publisher) follow(ctx context.Context, r Row) error {
 		}); err != nil {
 			return err
 		}
+		if pr.Head.SHA != r.HeadSHA && p.OnCorrected != nil {
+			if commits, err := p.GitHub.Compare(ctx, r.Repo, r.HeadSHA, pr.Head.SHA); err == nil {
+				var said []string
+				for _, c := range commits {
+					// Bringing the branch up to date corrects nothing.
+					if !strings.HasPrefix(c.Message, "Merge branch ") && !strings.HasPrefix(c.Message, "Merge remote-tracking ") {
+						said = append(said, strings.TrimSpace(c.Message))
+					}
+				}
+				if len(said) > 0 {
+					p.OnCorrected(ctx, r, "", "Before the merge a person added: "+strings.Join(said, "; "))
+				}
+			}
+		}
 		return p.end(ctx, r, "", "")
 	case pr.State == "closed":
 		r.State = StateClosed
 		by, why := p.whyClosed(ctx, r)
+		r.ClosedReason = why
 		if err := p.Items.PublicationRejected(ctx, r.WorkItemID, by, why); err != nil {
 			return err
 		}
@@ -334,7 +356,10 @@ func (p *Publisher) follow(ctx context.Context, r Row) error {
 		return err
 	}
 	if feedback != "" {
-		return p.revise(ctx, r, feedback, "human", "github:"+by)
+		if p.OnCorrected != nil {
+			p.OnCorrected(ctx, r, by, feedback)
+		}
+		return p.revise(ctx, r, clip(reviewIntro+feedback), "human", "github:"+by)
 	}
 	if r.CIState == "success" || r.CIState == "failure" {
 		return p.Store.Save(ctx, r, p.later())
@@ -419,7 +444,10 @@ func (p *Publisher) requestedChanges(ctx context.Context, r *Row, settings Setti
 			parts = append(parts, fmt.Sprintf("%s:%d: %s", c.Path, c.Line, strings.TrimSpace(c.Body)))
 		}
 	}
-	return clip("A reviewer asked for changes on the pull request:\n\n" + strings.Join(parts, "\n\n")), by, nil
+	if len(parts) == 0 {
+		parts = []string{"(no text)"}
+	}
+	return strings.Join(parts, "\n\n"), by, nil
 }
 
 func (p *Publisher) whyClosed(ctx context.Context, r Row) (by, why string) {

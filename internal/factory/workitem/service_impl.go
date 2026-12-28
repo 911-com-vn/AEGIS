@@ -321,6 +321,9 @@ func (s *Service) svcTransition(ctx context.Context, wi *WorkItem, from, to, rea
 		return err
 	}
 	s.svcAudit(ctx, *wi, actorID, "work_item.transition", "", "ok", fmt.Sprintf("from=%s; to=%s; reason=%s; evidence=%s", from, to, reason, decisionID))
+	if s.cfg.OnBlocked != nil && to == StateBlocked {
+		s.cfg.OnBlocked(ctx, *wi, reason)
+	}
 	if s.cfg.OnTerminal != nil && (to == StateDone || to == StateCancelled || to == StateFailed) {
 		s.cfg.OnTerminal(*wi)
 	}

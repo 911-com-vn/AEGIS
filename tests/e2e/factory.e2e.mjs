@@ -911,3 +911,73 @@ test('a red main and a labelled issue start work on their own', { timeout: 120_0
   assert.equal(items.length, 2);
   await api('POST', `/api/v1/factories/${factoryID}/pause`, { reason: 'done' }).catch(() => {});
 });
+
+test('outcomes become lessons that a person approves and later runs get', { timeout: 170_000 }, async () => {
+  const factoryID = await createFactory(publishing, { repo: 'live', workers: { reviewer: 'codex' } });
+  await api('PUT', `/api/v1/factories/${factoryID}/autonomy`, { assigners: [], reviewers: ['owner'], daily_limit_usd: 20 });
+  const lessons = async () => (await api('GET', `/api/v1/factories/${factoryID}/lessons`)).items;
+  const publish = async (title) => {
+    const r = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title, body: 'total.sh says 5.', budget_usd: 5 });
+    const id = r.id ?? r.work_item?.id;
+    return waitFor('a pull request', async () => (await api('GET', `/api/v1/factories/${factoryID}/publications`)).items.find((p) => p.work_item_id === id && p.state === 'open'), 60_000);
+  };
+
+  // Refused, with a reason.
+  const refused = await publish('Refused');
+  assert.deepEqual(refused.files, ['tests/total_test.sh', 'total.sh']);
+  Object.assign(live.pull(refused.pr_number), { state: 'closed', headSha: refused.head_sha, closedBy: { login: 'owner' }, talk: [{ user: { login: 'owner' }, body: 'Ask before you change totals.' }] });
+  // Merged, then reverted.
+  const merged = await publish('Merged too early');
+  const pull = live.pull(merged.pr_number);
+  const mergeSha = live.git('commit-tree', `${merged.head_sha}^{tree}`, '-p', live.head('main'), '-m', `Merged too early (#${pull.number})`);
+  live.git('update-ref', 'refs/heads/main', mergeSha);
+  Object.assign(pull, { merged: true, state: 'closed', headSha: merged.head_sha, merge_commit_sha: mergeSha });
+  await waitFor('the merge', async () => (await api('GET', `/api/v1/factories/${factoryID}/publications`)).items.find((p) => p.state === 'merged'), 30_000);
+  live.git('update-ref', 'refs/heads/main', live.git('commit-tree', `${mergeSha}~1^{tree}`, '-p', mergeSha, '-m', `Revert "Merged too early"\n\nThis reverts commit ${mergeSha}.\n\nIt broke the invoices.`));
+
+  const found = await waitFor('both lessons', async () => { const l = await lessons(); return l.length === 2 && l; }, 40_000);
+  assert.deepEqual(found.map((l) => [l.lesson.kind, l.lesson.state]).sort(), [['rejected', 'candidate'], ['reverted', 'candidate']]);
+  assert.match(found.find((l) => l.lesson.kind === 'reverted').lesson.lesson, /broke the invoices/);
+  const { report, text } = await api('GET', `/api/v1/factories/${factoryID}/report`);
+  assert.deepEqual([report.trouble.map((x) => x.reason), report.refused.map((x) => x.reason), report.new_lessons], [['reverted'], ['Ask before you change totals.'], 2]);
+  assert.match(text, /Hỏng sau khi merge \(1\)/);
+
+  // Nothing reaches an agent before a person approved it.
+  const id = found.find((l) => l.lesson.kind === 'rejected').lesson.id;
+  const summary = async (p) => (await api('GET', `/api/v1/work-items/${p.work_item_id}/events`)).items.find((e) => e.type === 'stage.completed').payload.summary;
+  assert.doesNotMatch(await summary(merged), /taught/);
+  await api('PUT', `/api/v1/factories/${factoryID}/lessons/${id}`, { state: 'active', lesson: 'Ask the owner before you change a total.' });
+  // One item in five works without lessons.
+  let taught = '';
+  for (let i = 0; i < 6 && !/taught/.test(taught); i += 1) taught = await summary(await publish(`Next ${i}`));
+  assert.match(taught, /taught: Ask the owner before you change a total\./);
+  const used = (await lessons()).find((l) => l.lesson.id === id).lesson.stats;
+  assert.ok(used.uses >= 1 && used.passed === used.uses, JSON.stringify(used));
+});
+
+test('a nightly scan hands its findings to the stage that repairs them', { timeout: 170_000 }, async () => {
+  const factoryID = await createFactory(publishing.replace(/$/, `    scan:
+      worker: impl
+      prompt: Test the repository for problems.
+      to: end
+`), { repo: 'live', workers: { reviewer: 'codex' }, files: [{ path: 'automations/night/automation.md', content: `---
+displayName: Night scan
+enabled: true
+stage: scan
+triggers:
+  - provider: schedule
+    event: cron_fired
+    schedule: {name: night, cron: "* * * * *"}
+---
+
+Look for problems.
+` }] });
+  const p = await waitFor('a pull request from the scan', async () => (await api('GET', `/api/v1/factories/${factoryID}/publications`)).items.find((x) => x.pr_number), 140_000);
+  assert.equal(live.pull(p.pr_number).title, 'Total is wrong');
+  await api('POST', `/api/v1/factories/${factoryID}/pause`, { reason: 'done' });
+  const { items } = await api('GET', `/api/v1/factories/${factoryID}/work-items`);
+  assert.equal(items.filter((w) => w.title === 'Total is wrong').length, 1);
+  assert.ok(!items.some((w) => w.title === 'Nowhere to start'));
+  const scan = items.find((w) => w.title === 'Night scan');
+  assert.equal(scan.state, 'done');
+});

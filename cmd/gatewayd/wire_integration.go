@@ -97,6 +97,7 @@ func f20CronCreate(svc *workitem.Service) automation.CronCreateFunc {
 			IdempotencyKey:       "cron:" + occurrence,
 			Title:                title,
 			Body:                 a.Prompt,
+			StartStage:           a.TargetStage,
 			CreatedBy:            "usr_automation",
 			ActorType:            "system",
 		})

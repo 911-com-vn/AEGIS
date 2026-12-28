@@ -216,3 +216,36 @@ func (c *Client) LastLabelling(ctx context.Context, repo string, number int, lab
 	}
 	return last, nil
 }
+
+// CommitsSince lists the commits of a branch since a time, newest first.
+func (c *Client) CommitsSince(ctx context.Context, repo, branch string, since time.Time) ([]Commit, error) {
+	var out []struct {
+		SHA    string `json:"sha"`
+		Commit struct {
+			Message string `json:"message"`
+		} `json:"commit"`
+	}
+	q := url.Values{"sha": {branch}, "since": {since.UTC().Format(time.RFC3339)}, "per_page": {"100"}}
+	if err := c.call(ctx, http.MethodGet, "/repos/"+repo+"/commits?"+q.Encode(), nil, &out, ""); err != nil {
+		return nil, err
+	}
+	commits := make([]Commit, 0, len(out))
+	for _, x := range out {
+		commits = append(commits, Commit{SHA: x.SHA, Message: x.Commit.Message})
+	}
+	return commits, nil
+}
+
+// FirstParent returns the commit before another one on its branch.
+func (c *Client) FirstParent(ctx context.Context, repo, sha string) (string, error) {
+	var out struct {
+		Parents []struct{ SHA string } `json:"parents"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/repos/"+repo+"/git/commits/"+sha, nil, &out, ""); err != nil {
+		return "", err
+	}
+	if len(out.Parents) == 0 {
+		return "", fmt.Errorf("%w: %s has no parent", ErrNotFound, sha)
+	}
+	return out.Parents[0].SHA, nil
+}

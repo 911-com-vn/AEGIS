@@ -104,6 +104,12 @@ type Config struct {
 	// Publish, when set, takes over the change of a finished item of a factory
 	// that publishes. It runs in the transaction of the item.
 	Publish func(ctx context.Context, p Publication) error
+	// Lessons, when set, returns what the factory learned that fits this run.
+	// counted is true when the harness checks the work of the run.
+	Lessons func(ctx context.Context, wi WorkItem, stageRunID string, counted bool) string
+	// OnBlocked, when set, is told about each item that stopped and needs a
+	// person. It runs in the transaction of the item.
+	OnBlocked func(ctx context.Context, wi WorkItem, reason string)
 	// SpendCapExceeded, when set, acts as Loop Brake #3 before launching a retry.
 	SpendCapExceeded func(ctx context.Context, wi WorkItem) (bool, error)
 	// RecordRiskAssessment, when set, persists daemon-trusted _verify risk sorter

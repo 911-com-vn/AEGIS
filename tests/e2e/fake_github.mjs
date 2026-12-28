@@ -22,7 +22,7 @@ export async function startGitHub(repo, { fullName = 'acme/live' } = {}) {
 
   const routes = [
     ['GET', /^\/git\/ref\/heads\/(.+)$/, (m) => (head(m[1]) ? [200, { object: { sha: head(m[1]) } }] : NOT_FOUND)],
-    ['GET', /^\/git\/commits\/(\w+)$/, (m) => { try { return [200, { tree: { sha: text('rev-parse', '--verify', `${m[1]}^{tree}`) } }]; } catch { return NOT_FOUND; } }],
+    ['GET', /^\/git\/commits\/(\w+)$/, (m) => { try { return [200, { tree: { sha: text('rev-parse', '--verify', `${m[1]}^{tree}`) }, parents: text('rev-list', '--parents', '-n1', m[1]).split(' ').slice(1).map((sha) => ({ sha })) }]; } catch { return NOT_FOUND; } }],
     ['POST', /^\/git\/blobs$/, (_m, b) => [201, { sha: git(['hash-object', '-w', '--stdin'], Buffer.from(b.content, b.encoding)).toString().trim() }]],
     ['POST', /^\/git\/trees$/, (_m, b) => {
       const files = new Map(text('ls-tree', '-r', b.base_tree).split('\n').filter(Boolean).map((l) => { const [meta, path] = l.split('\t'); return [path, meta]; }));
@@ -52,6 +52,7 @@ export async function startGitHub(repo, { fullName = 'acme/live' } = {}) {
     ['GET', /^\/check-runs\/(\d+)\/annotations$/, (m) => [200, [...state.checks.values()].flat().find((c) => c.id === Number(m[1]))?.annotations ?? []]],
     ['GET', /^\/actions\/jobs\/(\d+)\/logs$/, (m) => [200, state.logs.get(Number(m[1])) ?? '']],
     ['GET', /^\/actions\/runs$/, (_m, _b, q) => [200, { workflow_runs: state.runs.filter((r) => (!q.get('branch') || r.head_branch === q.get('branch')) && (!q.get('status') || r.status === q.get('status'))) }]],
+    ['GET', /^\/commits$/, (_m, _b, q) => [200, text('log', `--since=${q.get('since')}`, '--format=%H%x00%B%x01', q.get('sha')).split('\x01').map((l) => l.trim()).filter(Boolean).map((l) => { const [sha, message] = l.split('\0'); return { sha, commit: { message } }; })]],
     ['GET', /^\/compare\/(\w+)\.\.\.(\w+)$/, (m) => [200, { commits: text('log', '--format=%H%x09%an%x09%s', `${m[1]}..${m[2]}`).split('\n').filter(Boolean).reverse().map((l) => { const [sha, name, message] = l.split('\t'); return { sha, commit: { message, author: { name } } }; }) }]],
     ['GET', /^\/contents\/(.+)$/, (m, _b, q) => { try { return [200, { encoding: 'base64', content: git(['show', `${q.get('ref')}:${decodeURIComponent(m[1])}`]).toString('base64') }]; } catch { return NOT_FOUND; } }],
   ];

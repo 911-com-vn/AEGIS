@@ -52,7 +52,14 @@ if (/^# Self-improvement task/.test(prompt)) {
   }
   // A stage asked for outputs.risk reports the body's "risk=<n>".
   const risk = prompt.includes('Always report outputs.risk (number).') && (prompt.match(/risk=(\d+)/) || [])[1];
-  reply = fence('aegis-output', { summary: `did: ${stage}`, outputs: {
+  // "Test the repository for problems." is a scan: it reports and changes nothing.
+  const findings = stage === 'Test the repository for problems.' ? { findings: [
+    { title: 'Total is wrong', body: 'total.sh prints 5.', files: ['total.sh'], stage: 'implement' },
+    { title: 'Nowhere to start', body: 'x', files: ['x'], stage: 'nope' },
+  ] } : {};
+  const taught = prompt.includes('approved by a person') ? ` taught: ${(prompt.match(/\[les_\w+\] ([^\n]*)/) || [])[1]}` : '';
+  reply = fence('aegis-output', { summary: `did: ${stage}${taught}`, outputs: {
+    ...findings,
     ...(risk ? { risk: Number(risk) } : {}),
     // Any yes/no a stage is asked to report is a yes.
     ...Object.fromEntries([...prompt.matchAll(/Always report outputs\.(\w+) \(boolean\)/g)].map((m) => [m[1], true])),

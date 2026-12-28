@@ -100,22 +100,21 @@ func ParseCronExpression(expr string) (cron.Schedule, error) {
 // ScheduledBefore returns the last scheduled time <= now and the next time > now.
 func ScheduledBefore(sched cron.Schedule, now time.Time) (prev, next time.Time, ok bool) {
 	now = now.UTC()
-	// Walk forward from two years before now; covers @yearly and @every.
-	t := now.AddDate(-2, 0, 0)
-	last := time.Time{}
-	for i := 0; i < 200000; i++ {
-		next = sched.Next(t)
+	const day = 24 * time.Hour
+	// A schedule can only be walked forward, so start close to now and go back
+	// further for one that fires rarely. A single long walk is far too many
+	// steps for one that fires every few minutes.
+	for _, back := range []time.Duration{time.Hour, day, 32 * day, 2 * 366 * day} {
+		last := time.Time{}
+		for next = sched.Next(now.Add(-back)); !next.IsZero() && !next.After(now); next = sched.Next(next) {
+			last = next
+		}
 		if next.IsZero() {
 			return time.Time{}, time.Time{}, false
 		}
-		if next.After(now) {
-			if last.IsZero() {
-				return time.Time{}, time.Time{}, false
-			}
+		if !last.IsZero() {
 			return last, next, true
 		}
-		last = next
-		t = next
 	}
 	return time.Time{}, time.Time{}, false
 }
@@ -178,17 +177,19 @@ func CronTick(ctx context.Context, store CronStore, create CronCreateFunc, locke
 		if interval := next.Sub(prev); interval > 0 && interval < grace {
 			grace = interval / 2
 		}
-		if now.Sub(prev) > grace {
+		// F17-Δ6 #23: Deterministic schedule spread when configured. The spread
+		// delays the start, so the window has to stay open that much longer;
+		// else the tick before is too early and the tick after too late.
+		spread := cfg.maxSpread
+		if rawSpread, ok := a.TriggerSpec["spread_seconds"].(float64); ok && rawSpread > 0 {
+			spread = time.Duration(rawSpread) * time.Second
+		}
+		if now.Sub(prev) > grace+spread {
 			continue
 		}
 		occ := CronOccurrenceID(a.ID, prev)
 		if occ == a.LastOccurrence {
 			continue
-		}
-		// F17-Δ6 #23: Deterministic schedule spread when configured.
-		spread := cfg.maxSpread
-		if rawSpread, ok := a.TriggerSpec["spread_seconds"].(float64); ok && rawSpread > 0 {
-			spread = time.Duration(rawSpread) * time.Second
 		}
 		isOnce, _ := a.TriggerSpec["once"].(bool)
 		if isOnce {

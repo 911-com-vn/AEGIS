@@ -10,13 +10,16 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/factory/artifact"
 	"github.com/aegis/aegis/internal/factory/intake"
 	"github.com/aegis/aegis/internal/factory/integration"
 	"github.com/aegis/aegis/internal/factory/integration/github"
+	"github.com/aegis/aegis/internal/factory/lessons"
 	"github.com/aegis/aegis/internal/factory/publish"
 	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/aegis/aegis/internal/natsconn"
@@ -24,14 +27,16 @@ import (
 
 // pullRequests turns finished work items into draft pull requests.
 type pullRequests struct {
-	pool   *pgxpool.Pool
-	store  *publish.PostgresStore
-	runs   cluster.RunStore
-	github *github.Client // nil without a token
+	pool    *pgxpool.Pool
+	store   *publish.PostgresStore
+	runs    cluster.RunStore
+	github  *github.Client // nil without a token
+	learned *lessons.PostgresStore
+	intake  *intake.Intake
 }
 
 func newPullRequests(pool *pgxpool.Pool, runs cluster.RunStore) *pullRequests {
-	return &pullRequests{pool: pool, store: &publish.PostgresStore{Pool: pool}, runs: runs, github: githubFromEnv()}
+	return &pullRequests{pool: pool, store: &publish.PostgresStore{Pool: pool}, runs: runs, github: githubFromEnv(), learned: &lessons.PostgresStore{Pool: pool}}
 }
 
 func (p *pullRequests) record(runID string) (cluster.RunRecord, bool) {
@@ -151,7 +156,7 @@ func (p *pullRequests) hold(ctx context.Context, factoryID string) string {
 }
 
 // start runs the publisher until ctx ends.
-func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsURL string) {
+func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsURL string, notifier approval.Notifier) {
 	if p.github == nil {
 		log.Printf("gatewayd: publishing of pull requests is off: set AEGIS_GITHUB_TOKEN or a GitHub App")
 		return
@@ -185,12 +190,32 @@ func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsU
 	if n, err := strconv.Atoi(os.Getenv("AEGIS_PUBLISH_POLL_SECONDS")); err == nil && n > 0 {
 		publisher.Poll = time.Duration(n) * time.Second
 	}
+	publisher.OnCorrected = func(ctx context.Context, r publish.Row, by, what string) {
+		p.learn(ctx, r, lessons.Corrected, "On \""+r.Card.Why+"\" a person corrected the change: "+what, what)
+	}
+	ended := publisher.OnEnd
+	publisher.OnEnd = func(ctx context.Context, r publish.Row, by, why string) {
+		ended(ctx, r, by, why)
+		if r.State == publish.StateClosed && why != "" {
+			p.learn(ctx, r, lessons.Rejected, "The change \""+r.Card.Why+"\" was refused: "+why, why)
+		}
+	}
 	go publisher.Run(ctx, min(10*time.Second, max(publisher.Poll, time.Second)))
 	poll := 5 * time.Minute
 	if publisher.Poll > 0 {
 		poll = 10 * publisher.Poll
 	}
-	go (&intake.Intake{Store: intake.PostgresStore{PostgresStore: p.store}, Items: items, GitHub: p.github}).Run(ctx, poll)
+	st := intake.PostgresStore{PostgresStore: p.store}
+	p.intake = &intake.Intake{Store: st, Items: items, GitHub: p.github}
+	aftermath := &intake.Aftermath{Store: p.store, GitHub: p.github, OnEnd: func(ctx context.Context, r publish.Row, outcome, why string) {
+		log.Printf("gatewayd: %s#%d after the merge: %s %s", r.Repo, r.PRNumber, outcome, clipLine(why, 200))
+		if outcome == intake.Reverted {
+			p.learn(ctx, r, lessons.Reverted, "The change \""+r.Card.Why+"\" was merged and then reverted: "+why, why)
+		}
+	}}
+	go p.intake.Run(ctx, poll)
+	go every(ctx, poll, func(ctx context.Context) error { return aftermath.Tick(ctx) })
+	go every(ctx, min(poll, time.Hour), func(ctx context.Context) error { return p.sendReports(ctx, st, notifier) })
 	log.Printf("gatewayd: finished work of factories with x-aegis.publish becomes draft pull requests")
 }
 
@@ -208,4 +233,121 @@ func (p *pullRequests) saveCard(ctx context.Context, r publish.Row) {
 		c.FilesChanged, c.AddedLines, c.DeletedLines, c.RenderMarkdown()); err != nil {
 		log.Printf("gatewayd: evidence card of %s: %v", r.WorkItemID, err)
 	}
+}
+
+// every runs fn now and then until ctx ends.
+func every(ctx context.Context, d time.Duration, fn func(context.Context) error) {
+	t := time.NewTicker(d)
+	defer t.Stop()
+	for {
+		if err := fn(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("gatewayd: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (p *pullRequests) learn(ctx context.Context, r publish.Row, kind, text, evidence string) {
+	if err := lessons.Capture(ctx, p.learned, lessons.Lesson{
+		WorkspaceID: r.WorkspaceID, FactoryID: r.FactoryID, Kind: kind, Text: text, Evidence: evidence,
+		WorkItemID: r.WorkItemID, EvidenceURL: r.PRURL, Files: r.Files,
+	}); err != nil {
+		log.Printf("gatewayd: lesson from %s: %v", r.WorkItemID, err)
+	}
+}
+
+// lessonsFor is workitem.Config.Lessons. A lesson is help: without it the run
+// still starts.
+func (p *pullRequests) lessonsFor(ctx context.Context, wi workitem.WorkItem, stageRunID string, counted bool) string {
+	text, err := lessons.ForRun(ctx, p.learned, wi.FactoryID, wi.ID, stageRunID, wi.Title+"\n"+wi.Body, counted)
+	if err != nil {
+		log.Printf("gatewayd: lessons for %s: %v", wi.ID, err)
+	}
+	return text
+}
+
+// onBlocked learns from work that the harness refused until the attempts ran out.
+func (p *pullRequests) onBlocked(ctx context.Context, wi workitem.WorkItem, reason string) {
+	if reason != "stage_entry_limit" {
+		return
+	}
+	tx, ok := workitem.TxFromContext(ctx)
+	if !ok {
+		return
+	}
+	var why, tail string
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(output_json->'_verify'->>'prove_reason', ''), COALESCE(output_json->'_verify'->>'output_tail', '')
+		FROM stage_runs WHERE work_item_id = $1 AND output_json ? '_verify' ORDER BY created_at DESC LIMIT 1`, wi.ID).Scan(&why, &tail); err != nil {
+		return
+	}
+	if err := lessons.Capture(ctx, p.learned, lessons.Lesson{
+		WorkspaceID: wi.WorkspaceID, FactoryID: wi.FactoryID, Kind: lessons.Stuck, WorkItemID: wi.ID, Evidence: tail,
+		Text: strings.TrimSpace("The harness refused every attempt at \"" + wi.Title + "\". " + why),
+	}); err != nil {
+		log.Printf("gatewayd: lesson from %s: %v", wi.ID, err)
+	}
+}
+
+// onFinished turns the findings of a scan into work.
+func (p *pullRequests) onFinished(wi workitem.WorkItem, items *workitem.Service) {
+	if p.intake == nil || wi.State != workitem.StateDone || wi.Source != "cron" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	runs, err := items.Store().ListStageRuns(ctx, wi.ID)
+	if err != nil || len(runs) == 0 {
+		return
+	}
+	outputs, _ := runs[len(runs)-1].OutputJSON["outputs"].(map[string]any)
+	if outputs["findings"] == nil {
+		return
+	}
+	snap, err := items.Store().Snapshot(ctx, wi.DefinitionSnapshotID)
+	if err != nil {
+		log.Printf("gatewayd: findings of %s: %v", wi.ID, err)
+		return
+	}
+	f, stages := intake.OfSnapshot(snap)
+	if err := p.intake.Findings(ctx, f, wi, outputs, stages); err != nil {
+		log.Printf("gatewayd: findings of %s: %v", wi.ID, err)
+	}
+}
+
+// sendReports sends each factory's report once a day, after midnight UTC,
+// which is the morning in Vietnam.
+func (p *pullRequests) sendReports(ctx context.Context, st intake.PostgresStore, notifier approval.Notifier) error {
+	rows, err := p.pool.Query(ctx, `UPDATE factory_autonomy_settings SET reported_on = (NOW() AT TIME ZONE 'UTC')::date
+		WHERE reported_on IS DISTINCT FROM (NOW() AT TIME ZONE 'UTC')::date RETURNING factory_id, workspace_id`)
+	if err != nil {
+		return err
+	}
+	type due struct{ factory, workspace string }
+	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (due, error) {
+		var d due
+		return d, row.Scan(&d.factory, &d.workspace)
+	})
+	if err != nil {
+		return err
+	}
+	for _, d := range all {
+		report, err := st.Report(ctx, d.factory, time.Now().Add(-24*time.Hour))
+		if err != nil {
+			return err
+		}
+		body, err := json.Marshal(map[string]any{"factory_id": d.factory, "text": report.Markdown(), "report": report})
+		if err != nil {
+			return err
+		}
+		if notifier != nil {
+			if err := notifier.Send(ctx, d.workspace, "factory.daily_report", body); err != nil {
+				log.Printf("gatewayd: daily report of %s: %v", d.factory, err)
+			}
+		}
+	}
+	return nil
 }

@@ -87,3 +87,71 @@ blueprint:
         - stage: fix
           when: Something has to change.
           x-aegis: {if: {output: approved, equals: false}}
+    tidy:
+      worker: implement
+      prompt: Make the small improvement that the work item describes. It must not change what the program does. If a finding is wrong, change nothing and say so.
+      x-aegis:
+        maxEntries: 3
+        maxAddedLines: 300
+        verifyCommands:
+          - scripts/self-verify.sh all
+        verifyTimeoutSec: 1500
+        riskSort: true
+        riskShadowMode: false
+        # What keeps the agents in check is not theirs to change.
+        forbiddenPaths:
+          - ".github/**"
+          - ".agents/**"
+          - "CLAUDE.md"
+          - "AGENTS.md"
+          - "factory/**"
+          - "scripts/self-verify.sh"
+          - "scripts/ci-plan.sh"
+          - "docker/**"
+          - "db/migrations/**"
+          - "internal/auth/**"
+          - "internal/authz/**"
+          - "internal/capability/**"
+          - "internal/approval/**"
+          - "internal/audit/**"
+          - "internal/budget/**"
+          - "internal/redact/**"
+          - "internal/router/policy_gate.go"
+          - "internal/router/decision_auth.go"
+          - "internal/router/publication_routes.go"
+          - "internal/factory/publish/**"
+          - "internal/factory/intake/**"
+          - "internal/factory/selfimprove/**"
+          - "internal/factory/templates/files/aegis-self/**"
+          - "internal/factory/workitem/verify_gate.go"
+          - "internal/factory/workitem/loop_brakes.go"
+          - "internal/factory/workitem/publication.go"
+          - "node-daemon/container.mjs"
+          - "node-daemon/change_export.mjs"
+          - "node-daemon/executors/verify_commands.mjs"
+          - "node-daemon/executors/trusted_repo.mjs"
+      to:
+        - stage: tidy_review
+          when: The harness proved the change.
+          x-aegis: {if: {output: "verify.passed", equals: true}}
+        - stage: tidy
+          when: The harness refused the change.
+          x-aegis: {if: {output: "verify.passed", equals: false}}
+    tidy_review:
+      worker: review
+      prompt: Review the improvement in this checkout, which must not change behaviour, against the work item and the results of the harness. "git diff" shows it, and "git status" the files that are new.
+      x-aegis:
+        maxEntries: 3
+        contextMode: blind_review
+      to:
+        - stage: end
+          when: The change is right.
+          x-aegis: {if: {output: approved, equals: true}}
+        - stage: tidy
+          when: Something has to change.
+          x-aegis: {if: {output: approved, equals: false}}
+    # Looks for work at night (automations/) and changes nothing.
+    scan:
+      worker: scout
+      prompt: Look through this repository for what the work item asks. Change nothing. Report "findings" in outputs as a list of at most 3 objects with title, body, files and stage.
+      to: end

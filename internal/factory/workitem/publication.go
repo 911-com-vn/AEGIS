@@ -104,6 +104,11 @@ func (s *Service) svcFinish(ctx context.Context, wi *WorkItem, c *blueprint.Comp
 		}
 	}
 	if last == nil {
+		// A scan or a triage changes nothing. But a factory in which no stage
+		// is ever checked could not publish anything, and has to say so.
+		if checksSomething(c) {
+			return s.svcComplete(ctx, wi, "nothing_to_publish", actorID, decisionID)
+		}
 		return block(reasonUnverified)
 	}
 	sha := func(k string) string { v, _ := verify[k].(string); return v }
@@ -142,6 +147,19 @@ func (s *Service) svcFinish(ctx context.Context, wi *WorkItem, c *blueprint.Comp
 		return err
 	}
 	return s.cfg.Publish(ctx, pub)
+}
+
+func checksSomething(c *blueprint.Compiled) bool {
+	var walk func(stages map[string]blueprint.StageSpec) bool
+	walk = func(stages map[string]blueprint.StageSpec) bool {
+		for _, st := range stages {
+			if BuildVerifyContext(st, WorkItem{}) != nil || (st.Scope != nil && walk(st.Scope.Stages)) {
+				return true
+			}
+		}
+		return false
+	}
+	return walk(c.Stages)
 }
 
 func forbiddenOfAll(c *blueprint.Compiled) []string {

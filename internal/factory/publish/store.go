@@ -27,32 +27,38 @@ const (
 
 // Row is one publication (factory_publications).
 type Row struct {
-	WorkItemID   string                     `json:"work_item_id"`
-	WorkspaceID  string                     `json:"workspace_id"`
-	FactoryID    string                     `json:"factory_id"`
-	Repo         string                     `json:"repo"`
-	Base         string                     `json:"base_branch"`
-	Branch       string                     `json:"branch"`
-	Stage        string                     `json:"stage"`
-	RunID        string                     `json:"run_id"`
-	BaseSHA      string                     `json:"base_sha"`
-	CommitSHA    string                     `json:"commit_sha"`
-	TreeSHA      string                     `json:"tree_sha"`
-	Card         integration.PREvidenceCard `json:"card"`
-	Forbidden    []string                   `json:"-"`
-	State        string                     `json:"state"`
-	Attempts     int                        `json:"attempts"`
-	LastError    string                     `json:"last_error,omitempty"`
-	HeadSHA      string                     `json:"head_sha,omitempty"`
-	PRNumber     int                        `json:"pr_number,omitempty"`
-	PRURL        string                     `json:"pr_url,omitempty"`
-	MergeSHA     string                     `json:"merge_sha,omitempty"`
-	CIState      string                     `json:"ci_state,omitempty"`
-	Revisions    int                        `json:"revisions"`
-	Closes int `json:"closes,omitempty"`
-	SeenReviewID int64                      `json:"-"`
-	CreatedAt    time.Time                  `json:"created_at"`
-	UpdatedAt    time.Time                  `json:"updated_at"`
+	WorkItemID  string                     `json:"work_item_id"`
+	WorkspaceID string                     `json:"workspace_id"`
+	FactoryID   string                     `json:"factory_id"`
+	Repo        string                     `json:"repo"`
+	Base        string                     `json:"base_branch"`
+	Branch      string                     `json:"branch"`
+	Stage       string                     `json:"stage"`
+	RunID       string                     `json:"run_id"`
+	BaseSHA     string                     `json:"base_sha"`
+	CommitSHA   string                     `json:"commit_sha"`
+	TreeSHA     string                     `json:"tree_sha"`
+	Card        integration.PREvidenceCard `json:"card"`
+	Forbidden   []string                   `json:"-"`
+	State       string                     `json:"state"`
+	Attempts    int                        `json:"attempts"`
+	LastError   string                     `json:"last_error,omitempty"`
+	HeadSHA     string                     `json:"head_sha,omitempty"`
+	PRNumber    int                        `json:"pr_number,omitempty"`
+	PRURL       string                     `json:"pr_url,omitempty"`
+	MergeSHA    string                     `json:"merge_sha,omitempty"`
+	CIState     string                     `json:"ci_state,omitempty"`
+	Revisions   int                        `json:"revisions"`
+	Closes      int                        `json:"closes,omitempty"`
+	Files       []string                   `json:"files"`
+	// ClosedReason is what the person said who closed the pull request.
+	ClosedReason string `json:"closed_reason,omitempty"`
+	// Aftermath says what happened in the day after the merge.
+	Aftermath    string     `json:"aftermath,omitempty"`
+	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	SeenReviewID int64      `json:"-"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 // Settings say who may work with a factory from GitHub, and what it may use.
@@ -67,17 +73,17 @@ type Settings struct {
 type PostgresStore struct{ Pool *pgxpool.Pool }
 
 const columns = `work_item_id, workspace_id, factory_id, repo, base_branch, branch, stage, run_id, base_sha, commit_sha, tree_sha,
-	card, forbidden, state, attempts, last_error, head_sha, pr_number, pr_url, merge_sha, ci_state, revisions, seen_review_id, closes, created_at, updated_at`
+	card, forbidden, state, attempts, last_error, head_sha, pr_number, pr_url, merge_sha, ci_state, revisions, seen_review_id, closes, files, closed_reason, aftermath, ended_at, created_at, updated_at`
 
 func scan(row pgx.Row) (Row, error) {
 	var r Row
-	var card, forbidden []byte
+	var card, forbidden, files []byte
 	err := row.Scan(&r.WorkItemID, &r.WorkspaceID, &r.FactoryID, &r.Repo, &r.Base, &r.Branch, &r.Stage, &r.RunID, &r.BaseSHA, &r.CommitSHA, &r.TreeSHA,
-		&card, &forbidden, &r.State, &r.Attempts, &r.LastError, &r.HeadSHA, &r.PRNumber, &r.PRURL, &r.MergeSHA, &r.CIState, &r.Revisions, &r.SeenReviewID, &r.Closes, &r.CreatedAt, &r.UpdatedAt)
+		&card, &forbidden, &r.State, &r.Attempts, &r.LastError, &r.HeadSHA, &r.PRNumber, &r.PRURL, &r.MergeSHA, &r.CIState, &r.Revisions, &r.SeenReviewID, &r.Closes, &files, &r.ClosedReason, &r.Aftermath, &r.EndedAt, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
 		return Row{}, err
 	}
-	return r, errors.Join(json.Unmarshal(card, &r.Card), json.Unmarshal(forbidden, &r.Forbidden))
+	return r, errors.Join(json.Unmarshal(card, &r.Card), json.Unmarshal(forbidden, &r.Forbidden), json.Unmarshal(files, &r.Files))
 }
 
 // Request queues a change. It joins the transaction of the work item, and for a
@@ -139,12 +145,21 @@ func (s *PostgresStore) Claim(ctx context.Context, limit int) ([]Row, error) {
 // Save stores the progress of a claimed publication and when to look again. If
 // the agent finished another version in the meantime, that one stays queued.
 func (s *PostgresStore) Save(ctx context.Context, r Row, after time.Duration) error {
-	_, err := s.Pool.Exec(ctx, `
+	if r.Files == nil {
+		r.Files = []string{}
+	}
+	files, err := json.Marshal(r.Files)
+	if err != nil {
+		return err
+	}
+	_, err = s.Pool.Exec(ctx, `
 		UPDATE factory_publications SET state = $3, attempts = $4, last_error = $5, head_sha = $6, pr_number = $7, pr_url = $8,
-			merge_sha = $9, ci_state = $10, revisions = $11, seen_review_id = $12, next_at = NOW() + make_interval(secs => $13), updated_at = NOW()
+			merge_sha = $9, ci_state = $10, revisions = $11, seen_review_id = $12, next_at = NOW() + make_interval(secs => $13),
+			files = $14, closed_reason = $15, updated_at = NOW(),
+			ended_at = CASE WHEN $3 IN ('merged', 'closed') THEN COALESCE(ended_at, NOW()) END
 		WHERE work_item_id = $1 AND commit_sha = $2`,
 		r.WorkItemID, r.CommitSHA, r.State, r.Attempts, r.LastError, r.HeadSHA, r.PRNumber, r.PRURL,
-		r.MergeSHA, r.CIState, r.Revisions, r.SeenReviewID, after.Seconds())
+		r.MergeSHA, r.CIState, r.Revisions, r.SeenReviewID, after.Seconds(), files, r.ClosedReason)
 	return err
 }
 
@@ -229,3 +244,28 @@ func (s *PostgresStore) SpentTodayUSD(ctx context.Context, factoryID string) (fl
 
 // BaseOf returns the branch a factory publishes to, or "" if it does not.
 func BaseOf(tree *definition.Tree) string { return workitem.ParsePublishSettings(tree).Base }
+
+// Merged returns the merged changes whose aftermath is still open.
+func (s *PostgresStore) Merged(ctx context.Context) ([]Row, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT `+columns+` FROM factory_publications WHERE state = 'merged' AND aftermath = '' AND ended_at > NOW() - INTERVAL '14 days' ORDER BY ended_at LIMIT 50`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Row
+	for rows.Next() {
+		r, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// SetAftermath closes the watch after a merge. It reports false if another
+// gateway did that already.
+func (s *PostgresStore) SetAftermath(ctx context.Context, workItemID, aftermath string) (bool, error) {
+	tag, err := s.Pool.Exec(ctx, `UPDATE factory_publications SET aftermath = $2, updated_at = NOW() WHERE work_item_id = $1 AND aftermath = ''`, workItemID, aftermath)
+	return err == nil && tag.RowsAffected() == 1, err
+}

@@ -155,14 +155,18 @@ func reconcileExpiredWatches(ctx context.Context, pool *pgxpool.Pool) {
 		UPDATE factory_post_merge_watches
 		SET status = 'closed', rollout_stage = 'closed', closed_at = NOW()
 		WHERE status = 'watching' AND expires_at <= NOW()
-		RETURNING workspace_id, factory_id`)
+		RETURNING workspace_id, factory_id,
+			-- Without a sample or a word from CI nobody knows whether it was clean.
+			EXISTS (SELECT 1 FROM factory_watch_samples s WHERE s.watch_id = factory_post_merge_watches.id)
+			OR EXISTS (SELECT 1 FROM factory_publications p WHERE p.work_item_id = factory_post_merge_watches.work_item_id AND p.aftermath = 'clean')`)
 	if err != nil {
 		return
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var ws, fid string
-		if err := rows.Scan(&ws, &fid); err == nil {
+		var known bool
+		if err := rows.Scan(&ws, &fid, &known); err == nil && known {
 			_, _ = pool.Exec(bg, `
 				INSERT INTO factory_watcher_policies (workspace_id, factory_id, consecutive_clean_runs)
 				VALUES ($1, $2, 1)

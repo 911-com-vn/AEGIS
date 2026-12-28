@@ -116,3 +116,63 @@ func TestNextDueAtAndLegacyIntervalUntouched(t *testing.T) {
 		t.Fatal("legacy interval DueForFire/OccurrenceID regressed")
 	}
 }
+
+func TestScheduledBeforeFindsFrequentAndRareSchedules(t *testing.T) {
+	now := time.Date(2026, 12, 28, 18, 7, 30, 0, time.UTC)
+	for expr, want := range map[string]string{
+		"* * * * *":   "2026-12-28T18:07:00Z 2026-12-28T18:08:00Z",
+		"*/5 * * * *": "2026-12-28T18:05:00Z 2026-12-28T18:10:00Z",
+		"23 18 * * *": "2026-12-27T18:23:00Z 2026-12-28T18:23:00Z",
+		"0 0 1 * *":   "2026-12-01T00:00:00Z 2027-01-01T00:00:00Z",
+		"0 0 29 2 *":  "", // the last leap day is too long ago
+		"@yearly":     "2026-01-01T00:00:00Z 2027-01-01T00:00:00Z",
+	} {
+		sched, err := ParseCronExpression(expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if prev, next, ok := ScheduledBefore(sched, now); ok {
+			got = prev.Format(time.RFC3339) + " " + next.Format(time.RFC3339)
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", expr, got, want)
+		}
+	}
+}
+
+// The gateway ticks once a minute, at whatever second it started. No schedule
+// may be lost because of that, whatever delay its spread adds.
+func TestCronTickLosesNoOccurrence(t *testing.T) {
+	at := time.Date(2026, 12, 28, 18, 23, 0, 0, time.UTC)
+	for i := range 40 {
+		id := "aut_" + string(rune('a'+i%26)) + string(rune('a'+i/26))
+		for phase := range 60 {
+			store := &onceCronStore{a: FactoryAutomation{ID: id, Enabled: true, TriggerSpec: map[string]any{"schedule": map[string]any{"cron": "23 18 * * *"}}}}
+			fired := 0
+			for minute := -2; minute <= 3; minute++ {
+				now := at.Add(time.Duration(minute)*time.Minute + time.Duration(phase)*time.Second)
+				n, err := CronTick(t.Context(), store, func(context.Context, FactoryAutomation, string, time.Time) error { return nil }, nil, now, WithCronSpread(15*time.Second))
+				if err != nil {
+					t.Fatal(err)
+				}
+				fired += n
+			}
+			if fired != 1 {
+				t.Fatalf("%s, ticking at second %d: fired %d times", id, phase, fired)
+			}
+		}
+	}
+}
+
+type onceCronStore struct{ a FactoryAutomation }
+
+func (s *onceCronStore) ListCron(context.Context) ([]FactoryAutomation, error) {
+	return []FactoryAutomation{s.a}, nil
+}
+
+func (s *onceCronStore) MarkFiredIfAbsent(_ context.Context, _, occ string, _ time.Time) (bool, error) {
+	won := s.a.LastOccurrence != occ
+	s.a.LastOccurrence = occ
+	return won, nil
+}

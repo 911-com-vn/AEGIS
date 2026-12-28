@@ -32,7 +32,7 @@ riêng. Không đăng ký máy này làm runner của repo public.
 | `--workspace-mount` | node | `~/aegis-work:/app/workspaces` |
 | Khóa của Claude và của Codex | node | Hai nhà cung cấp: Claude sửa, Codex review |
 
-Chạy migration (đến `0064`) trước khi khởi động gateway.
+Chạy migration (đến `0065`) trước khi khởi động gateway.
 
 ## Bật
 
@@ -51,6 +51,17 @@ cầu "Request changes" của họ được gửi lại cho agent. Danh sách r�
 
 ## Hằng ngày
 
+Mọi thứ dưới đây nằm ở tab **Tự chủ & Bài học** của factory trên console.
+
+- **Báo cáo** gửi một lần mỗi ngày sau 00:00 UTC (7 giờ sáng Việt Nam) qua email và webhook đã cấu hình
+  cho phê duyệt, sự kiện `factory.daily_report`.
+- **Quét ban đêm** lúc 18:23 UTC (1:23 sáng Việt Nam): lỗi, code thừa và đầu vào không an toàn, luân phiên
+  theo ngày. Mỗi lần quét tạo tối đa 3 việc nhỏ. Chỗ đã báo thì 7 ngày sau mới báo lại.
+- **Bài học** sinh ra khi PR bị đóng kèm lý do, bị yêu cầu sửa, bị hoàn tác, hoặc khi agent hết lượt mà
+  chưa qua kiểm chứng. Agent chỉ nhận bài học bạn đã duyệt; bạn sửa lời văn được trước khi duyệt. Một
+  phần năm số việc chạy không có bài học để so sánh.
+- **Sau khi merge**, AEGIS theo dõi 24 giờ. CI của `main` hỏng vì PR đó thì có một PR nháp hoàn tác
+  (`aegis/revert-<số PR>`) và một việc sửa lỗi; bạn chọn một trong hai.
 - **PR nháp chờ duyệt:** đọc thẻ bằng chứng ở đầu PR. Muốn sửa thì dùng "Request changes"; AEGIS sửa
   tối đa 2 lần. Đóng PR thì nên để lại một bình luận nói lý do.
 - **Việc bị `blocked`:** xem lý do trên trang work item. Hay gặp: `stage_entry_limit` (sửa 3 lần chưa

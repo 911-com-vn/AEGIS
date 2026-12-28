@@ -819,9 +819,13 @@ func main() {
 				if scoring != nil {
 					go scoring.scoreItem(wi.ID)
 				}
+				// Told inside the transaction that ends the item.
+				time.AfterFunc(time.Second, func() { prs.onFinished(wi, workItemSvc) })
 			},
 			Grounding:      workItemGrounding,
 			Hold:           prs.hold,
+			Lessons:        prs.lessonsFor,
+			OnBlocked:      prs.onBlocked,
 			Publish:        prs.requestFunc(),
 			GateTTLSeconds: gateTTL,
 			StageTimeout:   stageTimeout,
@@ -1215,8 +1219,8 @@ func main() {
 	registerMemoryRoutes(app.API, opsPool, auditLedger)
 	registerFactoryQualityRoutes(app.API, opsPool, auditLedger)
 	if prs != nil {
-		router.RegisterPublicationRoutes(app.API, factoryStore, prs.store, auditLedger)
-		prs.start(context.Background(), workItemSvc, cfg.NATSURL)
+		router.RegisterPublicationRoutes(app.API, factoryStore, prs.store, prs.learned, workItemSvc, auditLedger)
+		prs.start(context.Background(), workItemSvc, cfg.NATSURL, newFanOutNotifier(emailNotifier, webhookNotifier))
 	}
 
 	// Admin Console /api/v1/nodes, /api/v1/nodes/revocations & /api/v1/factories/snapshots/gc
