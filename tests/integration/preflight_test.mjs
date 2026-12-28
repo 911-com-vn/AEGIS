@@ -16,7 +16,7 @@ import { mkdtempSync, writeFileSync, chmodSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
-import { preflightDispatch, hostBinaryResolver } from '../../node-daemon/preflight.mjs';
+import { preflightDispatch, hostBinaryResolver, createCachedImageProbe } from '../../node-daemon/preflight.mjs';
 import { ENGINES } from '../../node-daemon/executors/engine_matrix.mjs';
 
 const yesImage = () => true;
@@ -80,4 +80,31 @@ test('hostBinaryResolver finds an executable, skips non-executable, null when ab
     assert.equal(resolve('not-exec'), null, 'non-executable must be skipped');
   }
   assert.equal(resolve('no-such-binary'), null);
+});
+
+test('createCachedImageProbe caches positive hits within TTL and never caches misses (R8)', () => {
+  let nowMs = 1_000;
+  let calls = 0;
+  let present = false;
+  const cached = createCachedImageProbe(() => {
+    calls += 1;
+    return present;
+  }, { ttlMs: 60_000, now: () => nowMs });
+
+  // Misses are never cached so a subsequent `docker pull` succeeds immediately.
+  assert.equal(cached('company/aegis-worker:v2.0'), false);
+  assert.equal(cached('company/aegis-worker:v2.0'), false);
+  assert.equal(calls, 2);
+
+  // Once present, 100 dispatches within TTL invoke the underlying probe only once.
+  present = true;
+  for (let i = 0; i < 100; i += 1) {
+    assert.equal(cached('company/aegis-worker:v2.0'), true);
+  }
+  assert.equal(calls, 3);
+
+  // After TTL expires, probe re-validates.
+  nowMs += 60_001;
+  assert.equal(cached('company/aegis-worker:v2.0'), true);
+  assert.equal(calls, 4);
 });
