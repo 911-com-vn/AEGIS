@@ -131,22 +131,6 @@ func ValidateFilter(provider, event string, f Filter) error {
 	return nil
 }
 
-// FilterErrorCode maps filter validation errors to machine codes.
-func FilterErrorCode(err error) string {
-	switch {
-	case errors.Is(err, ErrUnknownFilterKey):
-		return "unknown_filter_key"
-	case errors.Is(err, ErrBadMatcher):
-		return "bad_matcher"
-	case errors.Is(err, ErrConflictingMatcher):
-		return "conflicting_matcher"
-	case errors.Is(err, ErrUnsupportedEvent):
-		return "unsupported_event"
-	default:
-		return "bad_matcher"
-	}
-}
-
 func isEmptyValue(raw any) bool {
 	if raw == nil {
 		return true

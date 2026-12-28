@@ -19,13 +19,6 @@ type SkillFactoryLookup interface {
 	GetFactory(ctx context.Context, factoryID string) (definition.Factory, error)
 }
 
-// RegisterSkillsAndBundleRoutes mounts Skill Version History (#10), Saved Eval
-// Inputs (#11), Worker Instruction Revisions (#12), and Portable Factory .zip
-// Export/Import (#13) endpoints (Paperclip Wave 8).
-func RegisterSkillsAndBundleRoutes(api fiber.Router, studio *worker.SkillStudioStore) {
-	RegisterSkillsAndBundleRoutesWithFactory(api, studio, nil)
-}
-
 // RegisterSkillsAndBundleRoutesWithFactory mounts Wave 8 routes with factory
 // workspace lookup for strict multi-tenant ACL enforcement.
 func RegisterSkillsAndBundleRoutesWithFactory(api fiber.Router, studio *worker.SkillStudioStore, factories SkillFactoryLookup) {

@@ -308,20 +308,6 @@ func (r *Registry) Get(source string) (Adapter, error) {
 	return nil, ErrUnknownSource
 }
 
-// AdapterErrorStatus maps registry errors to HTTP status codes.
-func AdapterErrorStatus(err error) int {
-	switch {
-	case errors.Is(err, ErrUnknownSource), errors.Is(err, ErrDisabledSource):
-		return http.StatusNotFound
-	case errors.Is(err, ErrNotImplemented):
-		return http.StatusNotImplemented
-	default:
-		return http.StatusInternalServerError
-	}
-}
-
-var ErrPayloadTooLarge = errors.New("payload_too_large")
-
 func jsonString(obj map[string]any, key string) string {
 	v, ok := obj[key]
 	if !ok || v == nil {

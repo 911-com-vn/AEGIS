@@ -9,7 +9,6 @@ package budget
 import (
 	"context"
 	"errors"
-	"sort"
 	"sync"
 )
 
@@ -125,6 +124,3 @@ func (b *inMemBudget) TryCharge(_ context.Context, id string, amount int) error 
 	}
 	return nil
 }
-
-// sort import kept for future ordering; no-op for F6.
-var _ = sort.Strings

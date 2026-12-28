@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -103,6 +102,3 @@ func (m *MockProvider) Verify(ctx context.Context, rawToken string) (Principal, 
 
 // Compile-time check
 var _ IdentityProvider = (*MockProvider)(nil)
-
-// Keep errors import referenced (per brief).
-var _ = errors.New

@@ -33,13 +33,15 @@ Combine BOTH graph engines — never rely on only one tool or raw grep:
 
 | Step | Tool | Purpose |
 |---|---|---|
+| **0. Index Freshness Gate** | Check `.gitnexus/meta.json` `lastCommit` vs `origin/main` | **Mandatory before trusting 0-caller queries:** if GitNexus index lags `origin/main`, either refresh (`npx gitnexus analyze`) or run an explicit Go AST / Node / TS scan across BOTH exported and unexported symbols on `origin/main` — NEVER narrow to unexported-only when stale. |
 | **A. Semantic & Cross-Layer Exploration** | `codegraph` MCP -> `codegraph_explore({projectPath: "c:\\AEGIS", query: "<symbol / file / route / API path>"})` | Inspect verbatim source and cross-file call paths in one pass; catch string-based HTTP routes, frontend `src/api/*.ts` callers, React hooks/components, NATS subjects, and wiring adapters across Go / Node / TS. |
 | **B. Structural Caller & Impact Proof** | `gitnexus` MCP -> `cypher`, `context`, `impact({repo: "AEGIS", target: "<symbol>", direction: "upstream", includeTests: true})` | Find 0-caller symbols structurally, inspect 360° callers/callees/execution flows, and verify `d=1` blast radius before any edit. |
-| **C. Disagreement Resolution** | Cross-check both outputs + design docs | **Fail-closed:** if *either* CodeGraph or GitNexus shows a production reference (or dynamic dispatch / embed / contract gate), **KEEP** the symbol. |
+| **C. Disagreement Resolution & Cascading Orphan Check** | Cross-check both outputs + design docs, then re-scan dependents of removed symbols | **Fail-closed:** if *either* CodeGraph or GitNexus shows a production reference (or dynamic dispatch / embed / contract gate), **KEEP** the symbol. After deleting any dead function, immediately check whether its sentinel errors, helper types, or imports became newly orphaned (e.g., deleting `readAllBounded` orphaned `ErrPayloadTooLarge`). |
 
 Partition the requested scope (or full repo if unspecified) across AEGIS's layers:
-1. **Go (`cmd/`, `internal/`):**
-   - Use `gitnexus_cypher` / `gitnexus_context` + `codegraph_explore` to find exported/unexported functions, structs, and `Register*Routes` with 0 non-test production callers.
+1. **Go (`cmd/`, `internal/`, `tests/`):**
+   - Use `gitnexus_cypher` / `gitnexus_context` + `codegraph_explore` to find **BOTH exported AND unexported** functions, methods, sentinel `var Err*`, structs, and especially **`Register*Routes`** wrappers (including legacy shims superseded by `*WithLookup` / `*WithFactory` variants in recent security/feature PRs) with 0 non-test production callers.
+   - Check blank-identifier import-keeper lines (`var _ = <stdlib>`) across BOTH production packages (`cmd/`, `internal/`) AND `tests/` (never omit `tests/`).
    - Cross-check with `cmd /c "c:\go\bin\go.exe vet ./..."` and `staticcheck`/`deadcode` if installed.
    - Watch for interface satisfaction, `//go:embed`, reflection, JSON tags, HTTP/MCP dynamic dispatch, and future-phase specs before flagging anything dead.
 2. **Node-Daemon (`node-daemon/`):**
@@ -60,7 +62,7 @@ Classify every 0-caller candidate into one of 3 explicit buckets before making e
 
 | Path / Pattern | Why Protected |
 |---|---|
-| `db/migrations/0005`–`0059` | Shipped immutable migrations (R7) |
+| `db/migrations/0005`–`0063` | Shipped immutable migrations (R7; always check latest prefix on `origin/main`) |
 | `internal/console/dist/.gitkeep` | Required for `//go:embed all:dist` on clean checkouts |
 | `cmd/opsrunner/.gitkeep` | Intentional binary placeholder |
 | `internal/factory/definition/imports.go` | Deferred `F15b` (`imports/extends`) |

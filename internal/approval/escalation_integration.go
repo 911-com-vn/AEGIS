@@ -140,6 +140,3 @@ func LogIfNothingToDo(source ApprovalSource) {
 		log.Printf("escalation-worker: source is nil — no approvals will be scanned. This is expected in dev when the F5 stub store is wired; F5.1+ replaces it with a real Postgres-backed store.")
 	}
 }
-
-// _ = context.Background keeps the import alive for the stub fallback.
-var _ = context.Background
