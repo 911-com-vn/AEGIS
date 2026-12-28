@@ -1,22 +1,22 @@
-import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { listTaskSessions, rotateTaskSession } from '~/api/memory';
+import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
-import { Input } from '~/components/ui/input';
 import { emitToast } from '~/components/ToastHost';
 
 /**
  * Wave Mem-2: Persistent agent_task_sessions with Adapter-Aware Compaction
  * Rotation advice and 1-click Force Rotate.
  */
-export function TaskSessionsPanel() {
+export function TaskSessionsPanel({ workspaceId }: { workspaceId: string }) {
   const qc = useQueryClient();
-  const [wsId, setWsId] = useState('ws_default');
+  const wsId = workspaceId.trim();
 
   const query = useQuery({
     queryKey: ['agent-task-sessions', wsId],
     queryFn: () => listTaskSessions(wsId),
+    enabled: wsId.length > 0,
     retry: false,
   });
 
@@ -24,7 +24,7 @@ export function TaskSessionsPanel() {
     mutationFn: (sessionId: string) => rotateTaskSession(wsId, sessionId),
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['agent-task-sessions', wsId] });
-      emitToast(`Đã xoay vòng session ${res.session.id} (${res.session.adapter_type}).`, 'success');
+      emitToast(`Rotated session ${res.session.id} (${res.session.adapter_type}).`, 'success');
     },
     onError: (err) => emitToast(err instanceof Error ? err.message : String(err), 'error'),
   });
@@ -40,24 +40,23 @@ export function TaskSessionsPanel() {
         <div>
           <h2 className="text-lg font-semibold">Agent Task Sessions & Adapter Rotation (Mem-2)</h2>
           <p className="text-xs text-muted-foreground">
-            Theo dõi phiên chạy theo (Agent, Adapter, Work Item) với chính sách nén thích ứng từng engine và xoay vòng 1-click.
+            Track persistent (Agent, Adapter, Task) sessions with adapter-aware compaction advice and 1-click rotation.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Input
-            aria-label="Sessions workspace ID"
-            className="h-8 w-36 text-xs font-mono"
-            value={wsId}
-            onChange={(e) => setWsId(e.target.value)}
-          />
-          <Button size="sm" variant="outline" onClick={() => void query.refetch()}>
-            Làm mới
+          <Badge variant="outline" className="font-mono">{wsId || '—'}</Badge>
+          <Button size="sm" variant="outline" disabled={!wsId} onClick={() => void query.refetch()}>
+            Refresh
           </Button>
         </div>
       </div>
 
-      {sessions.length === 0 ? (
-        <p className="text-xs text-muted-foreground">Chưa có Agent Task Session nào trong {wsId}.</p>
+      {query.error ? (
+        <QueryErrorBanner resource="task sessions" error={query.error} />
+      ) : query.isLoading ? (
+        <p className="text-xs text-muted-foreground">Loading task sessions…</p>
+      ) : sessions.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No active Agent Task Sessions in {wsId}.</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -69,7 +68,7 @@ export function TaskSessionsPanel() {
                 <th className="py-1.5 pr-3">Runs</th>
                 <th className="py-1.5 pr-3">Input Tokens</th>
                 <th className="py-1.5 pr-3">Compaction Advice</th>
-                <th className="py-1.5 text-right">Hành động</th>
+                <th className="py-1.5 text-right">Action</th>
               </tr>
             </thead>
             <tbody>
@@ -86,7 +85,9 @@ export function TaskSessionsPanel() {
                   </td>
                   <td className="py-1.5 pr-3">
                     <Badge variant={s.rotation_advice.should_rotate ? 'destructive' : 'secondary'}>
-                      {s.rotation_advice.should_rotate ? `Rotate: ${s.rotation_advice.reason}` : s.rotation_advice.reason}
+                      {s.rotation_advice.should_rotate
+                        ? `Rotate: ${s.rotation_advice.reason}`
+                        : s.rotation_advice.reason}
                     </Badge>
                   </td>
                   <td className="py-1.5 text-right">

@@ -174,8 +174,29 @@ func ComputeContextDelta(prev ContextHashes, description string, comments []Comm
 // SessionStore persists agent_task_sessions (0057).
 type SessionStore interface {
 	ListSessions(ctx context.Context, workspaceID string) ([]AgentTaskSession, error)
+	GetSession(ctx context.Context, workspaceID, id string) (AgentTaskSession, error)
 	UpsertSession(ctx context.Context, s AgentTaskSession) (AgentTaskSession, error)
 	RotateSession(ctx context.Context, workspaceID, id string) (AgentTaskSession, error)
+}
+
+func cloneContextHashes(in ContextHashes) ContextHashes {
+	out := ContextHashes{DescriptionSHA256: in.DescriptionSHA256}
+	if len(in.CommentHashes) > 0 {
+		out.CommentHashes = make(map[string]string, len(in.CommentHashes))
+		for k, v := range in.CommentHashes {
+			out.CommentHashes[k] = v
+		}
+	}
+	return out
+}
+
+func cloneSession(s AgentTaskSession) AgentTaskSession {
+	s.ContextHashes = cloneContextHashes(s.ContextHashes)
+	if s.RotatedAt != nil {
+		t := *s.RotatedAt
+		s.RotatedAt = &t
+	}
+	return s
 }
 
 type MemorySessionStore struct {
@@ -198,12 +219,25 @@ func (s *MemorySessionStore) ListSessions(_ context.Context, workspaceID string)
 	out := make([]AgentTaskSession, 0)
 	for _, sess := range s.sessions {
 		if sess.WorkspaceID == workspaceID {
-			sess.RotationAdvice = EvaluateSessionRotation(sess, now)
-			out = append(out, sess)
+			c := cloneSession(sess)
+			c.RotationAdvice = EvaluateSessionRotation(c, now)
+			out = append(out, c)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
 	return out, nil
+}
+
+func (s *MemorySessionStore) GetSession(_ context.Context, workspaceID, id string) (AgentTaskSession, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	sess, ok := s.sessions[id]
+	if !ok || sess.WorkspaceID != workspaceID {
+		return AgentTaskSession{}, ErrNotFound
+	}
+	c := cloneSession(sess)
+	c.RotationAdvice = EvaluateSessionRotation(c, time.Now().UTC())
+	return c, nil
 }
 
 func (s *MemorySessionStore) UpsertSession(_ context.Context, in AgentTaskSession) (AgentTaskSession, error) {
@@ -214,33 +248,40 @@ func (s *MemorySessionStore) UpsertSession(_ context.Context, in AgentTaskSessio
 	if in.WorkspaceID == "" || in.AgentID == "" || in.AdapterType == "" || in.TaskKey == "" {
 		return AgentTaskSession{}, fmt.Errorf("%w: workspace_id, agent_id, adapter_type, task_key required", ErrInvalidInput)
 	}
+	if in.RunCount < 0 || in.CumulativeInputTokens < 0 {
+		return AgentTaskSession{}, fmt.Errorf("%w: counters must be non-negative", ErrInvalidInput)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now().UTC()
 	key := in.WorkspaceID + "|" + in.AgentID + "|" + in.AdapterType + "|" + in.TaskKey
 	if existingID, ok := s.byKey[key]; ok {
 		cur := s.sessions[existingID]
-		cur.SessionDisplayID = in.SessionDisplayID
-		cur.LastRunID = in.LastRunID
+		if strings.TrimSpace(in.SessionDisplayID) != "" {
+			cur.SessionDisplayID = strings.TrimSpace(in.SessionDisplayID)
+		}
+		if strings.TrimSpace(in.LastRunID) != "" {
+			cur.LastRunID = strings.TrimSpace(in.LastRunID)
+		}
 		cur.RunCount += in.RunCount
 		cur.CumulativeInputTokens += in.CumulativeInputTokens
 		if in.ContextHashes.DescriptionSHA256 != "" || len(in.ContextHashes.CommentHashes) > 0 {
-			cur.ContextHashes = in.ContextHashes
+			cur.ContextHashes = cloneContextHashes(in.ContextHashes)
 		}
 		cur.UpdatedAt = now
 		cur.RotationAdvice = EvaluateSessionRotation(cur, now)
 		s.sessions[existingID] = cur
-		return cur, nil
+		return cloneSession(cur), nil
 	}
-	if in.ID == "" {
-		in.ID = newID("ats")
-	}
+	// P0-1: Always generate ID server-side.
+	in.ID = newID("ats")
+	in.ContextHashes = cloneContextHashes(in.ContextHashes)
 	in.CreatedAt = now
 	in.UpdatedAt = now
 	in.RotationAdvice = EvaluateSessionRotation(in, now)
 	s.sessions[in.ID] = in
 	s.byKey[key] = in.ID
-	return in, nil
+	return cloneSession(in), nil
 }
 
 func (s *MemorySessionStore) RotateSession(_ context.Context, workspaceID, id string) (AgentTaskSession, error) {
@@ -300,6 +341,32 @@ func (s *PostgresSessionStore) ListSessions(ctx context.Context, workspaceID str
 	return out, rows.Err()
 }
 
+func (s *PostgresSessionStore) GetSession(ctx context.Context, workspaceID, id string) (AgentTaskSession, error) {
+	var sess AgentTaskSession
+	var rawHashes []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT id, workspace_id, agent_id, adapter_type, task_key, session_display_id, last_run_id,
+		       run_count, cumulative_input_tokens, context_hashes, rotated_at, created_at, updated_at
+		FROM agent_task_sessions
+		WHERE workspace_id = $1 AND id = $2
+	`, workspaceID, id).Scan(
+		&sess.ID, &sess.WorkspaceID, &sess.AgentID, &sess.AdapterType, &sess.TaskKey,
+		&sess.SessionDisplayID, &sess.LastRunID, &sess.RunCount, &sess.CumulativeInputTokens,
+		&rawHashes, &sess.RotatedAt, &sess.CreatedAt, &sess.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return AgentTaskSession{}, ErrNotFound
+	}
+	if err != nil {
+		return AgentTaskSession{}, err
+	}
+	if len(rawHashes) > 0 {
+		_ = json.Unmarshal(rawHashes, &sess.ContextHashes)
+	}
+	sess.RotationAdvice = EvaluateSessionRotation(sess, time.Now().UTC())
+	return sess, nil
+}
+
 func (s *PostgresSessionStore) UpsertSession(ctx context.Context, in AgentTaskSession) (AgentTaskSession, error) {
 	in.WorkspaceID = strings.TrimSpace(in.WorkspaceID)
 	in.AgentID = strings.TrimSpace(in.AgentID)
@@ -308,9 +375,11 @@ func (s *PostgresSessionStore) UpsertSession(ctx context.Context, in AgentTaskSe
 	if in.WorkspaceID == "" || in.AgentID == "" || in.AdapterType == "" || in.TaskKey == "" {
 		return AgentTaskSession{}, fmt.Errorf("%w: workspace_id, agent_id, adapter_type, task_key required", ErrInvalidInput)
 	}
-	if in.ID == "" {
-		in.ID = newID("ats")
+	if in.RunCount < 0 || in.CumulativeInputTokens < 0 {
+		return AgentTaskSession{}, fmt.Errorf("%w: counters must be non-negative", ErrInvalidInput)
 	}
+	// P0-1: Always generate ID server-side.
+	in.ID = newID("ats")
 	hashBytes, _ := json.Marshal(in.ContextHashes)
 	var saved AgentTaskSession
 	var rawHashes []byte

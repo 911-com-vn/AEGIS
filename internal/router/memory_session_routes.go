@@ -2,6 +2,7 @@ package router
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -44,27 +45,52 @@ func RegisterMemorySessionRoutes(api fiber.Router, store memory.SessionStore, le
 		}
 		items, err := store.ListSessions(c.Context(), ws)
 		if err != nil {
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			log.Printf("memory: list sessions failed ws=%s: %v", ws, err)
+			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "internal_error"})
 		}
 		return c.JSON(fiber.Map{"workspace_id": ws, "sessions": items})
 	})
 
 	api.Post("/workspaces/:ws/task-sessions/upsert", func(c fiber.Ctx) error {
-		_, ws, ok := requireWs(c)
+		p, ws, ok := requireWs(c)
 		if !ok {
 			return nil
 		}
-		var body memory.AgentTaskSession
-		if err := c.Bind().Body(&body); err != nil {
+		// P0-1: Dedicated upsert DTO — never bind ID, CreatedAt, UpdatedAt, RotatedAt.
+		var dto struct {
+			AgentID               string               `json:"agent_id"`
+			AdapterType           string               `json:"adapter_type"`
+			TaskKey               string               `json:"task_key"`
+			SessionDisplayID      string               `json:"session_display_id"`
+			LastRunID             string               `json:"last_run_id"`
+			RunCount              int                  `json:"run_count"`
+			CumulativeInputTokens int64                `json:"cumulative_input_tokens"`
+			ContextHashes         memory.ContextHashes `json:"context_hashes"`
+		}
+		if err := c.Bind().Body(&dto); err != nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_json"})
 		}
-		body.WorkspaceID = ws
-		saved, err := store.UpsertSession(c.Context(), body)
+		// P0-3: Agents may only upsert their own task sessions.
+		if p.Kind == auth.KindAgent && strings.TrimSpace(dto.AgentID) != p.ID {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_session_owner_mismatch"})
+		}
+		saved, err := store.UpsertSession(c.Context(), memory.AgentTaskSession{
+			WorkspaceID:           ws,
+			AgentID:               dto.AgentID,
+			AdapterType:           dto.AdapterType,
+			TaskKey:               dto.TaskKey,
+			SessionDisplayID:      dto.SessionDisplayID,
+			LastRunID:             dto.LastRunID,
+			RunCount:              dto.RunCount,
+			CumulativeInputTokens: dto.CumulativeInputTokens,
+			ContextHashes:         dto.ContextHashes,
+		})
 		if err != nil {
 			if errors.Is(err, memory.ErrInvalidInput) {
 				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 			}
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			log.Printf("memory: upsert session failed ws=%s: %v", ws, err)
+			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "internal_error"})
 		}
 		return c.JSON(fiber.Map{"session": saved})
 	})
@@ -74,12 +100,26 @@ func RegisterMemorySessionRoutes(api fiber.Router, store memory.SessionStore, le
 		if !ok {
 			return nil
 		}
+		// P0-3: Agents may only rotate their own sessions.
+		if p.Kind == auth.KindAgent {
+			existing, err := store.GetSession(c.Context(), ws, c.Params("id"))
+			if err != nil {
+				if errors.Is(err, memory.ErrNotFound) {
+					return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "session_not_found"})
+				}
+				return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "internal_error"})
+			}
+			if existing.AgentID != p.ID {
+				return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_session_owner_mismatch"})
+			}
+		}
 		rotated, err := store.RotateSession(c.Context(), ws, c.Params("id"))
 		if err != nil {
 			if errors.Is(err, memory.ErrNotFound) {
 				return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "session_not_found"})
 			}
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			log.Printf("memory: rotate session failed ws=%s id=%s: %v", ws, c.Params("id"), err)
+			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "internal_error"})
 		}
 		if ledger != nil {
 			_, _ = ledger.Append(c.Context(), audit.Event{
