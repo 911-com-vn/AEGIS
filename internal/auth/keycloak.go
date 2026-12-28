@@ -4,7 +4,6 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -100,4 +99,3 @@ func principalFromClaims(subject string, c keycloakClaims, exp time.Time) Princi
 }
 
 var _ IdentityProvider = (*KeycloakProvider)(nil)
-var _ = errors.New // keep import

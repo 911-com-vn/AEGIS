@@ -14,16 +14,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-// RegisterRuntimeRecoveryRoutes mounts Work Item Dependencies (#7) and
-// Budget Resume Continuation (#9) endpoints (Paperclip Wave 7).
-func RegisterRuntimeRecoveryRoutes(
-	api fiber.Router,
-	deps *workitem.DependencyGraph,
-	ledger audit.Ledger,
-) {
-	RegisterRuntimeRecoveryRoutesWithLookup(api, nil, deps, ledger)
-}
-
 // RegisterRuntimeRecoveryRoutesWithLookup mounts Wave 7 routes with workspace
 // ACL verification on every work item ID and human-only budget resume control.
 func RegisterRuntimeRecoveryRoutesWithLookup(

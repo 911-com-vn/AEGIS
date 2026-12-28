@@ -2,7 +2,6 @@ package selfimprove
 
 import (
 	"crypto/rand"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"math/big"
@@ -11,8 +10,6 @@ import (
 
 	"github.com/aegis/aegis/internal/auth"
 )
-
-var ErrReviewerNotEligible = errors.New("reviewer_not_eligible")
 
 // PoolFor filters a workspace member directory by reviewerType (§4.5).
 func PoolFor(members []Reviewer, reviewerType string, emails []string) []Reviewer {
@@ -67,11 +64,6 @@ func SelectReviewer(pool []Reviewer, seed int64) (Reviewer, error) {
 		idx = int(n.Int64())
 	}
 	return pool[idx], nil
-}
-
-// ReviewerSeedFromRand supplies an optional deterministic seed for tests.
-func ReviewerSeedFromRand(seedBytes [8]byte) int64 {
-	return int64(binary.BigEndian.Uint64(seedBytes[:]))
 }
 
 // IsEligibleDecider enforces the F20 reviewer pool guard BEFORE the F5

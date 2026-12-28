@@ -3,7 +3,6 @@ package eval
 import (
 	"context"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 )
@@ -485,6 +484,3 @@ func (s *MemoryStore) SetRunStatus(_ context.Context, runID, status string, comp
 	s.runs[runID] = run
 	return nil
 }
-
-// IsNotFound reports sentinel ErrNotFound from either store.
-func IsNotFound(err error) bool { return strings.Contains(err.Error(), ErrNotFound.Error()) }

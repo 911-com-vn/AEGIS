@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"regexp"
-	"strings"
 
 	"github.com/aegis/aegis/internal/factory/workitem"
 )
@@ -168,9 +167,4 @@ func ParseMergeInput(ev Event) MergeInput {
 		Body:           jsonString(pr, "body"),
 		MergeCommitSHA: jsonString(obj, "merge_commit_sha"),
 	}
-}
-
-// IsUnknownSourceError reports an unknown source from the adapter registry.
-func IsUnknownSourceError(err error) bool {
-	return errors.Is(err, ErrUnknownSource) || errors.Is(err, ErrDisabledSource) || strings.Contains(err.Error(), "not_implemented")
 }

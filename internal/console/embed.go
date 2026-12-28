@@ -31,9 +31,6 @@ func DistFS() fs.FS {
 	return sub
 }
 
-// DistFSRoot returns the raw embed.FS for static mounting.
-func DistFSRoot() embed.FS { return distFS }
-
 // Mount attaches the Admin Console SPA to the Fiber app at the given
 // prefix. The root path serves index.html; deeper paths serve dist
 // files; unknown paths fall back to index.html so client-side
