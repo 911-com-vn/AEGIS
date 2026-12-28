@@ -59,18 +59,18 @@ export function FactoryQualityPanel({
     mutationFn: (patch: Partial<WatcherPolicy>) => updateWatcherPolicy(ws, fid, patch),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['fq-watcher-policy', ws, fid] });
-      emitToast({ title: 'Updated Post-Merge Watcher policy', variant: 'success' });
+      emitToast('Updated Post-Merge Watcher policy');
     },
-    onError: (err: Error) => emitToast({ title: err.message, variant: 'error' }),
+    onError: (err: Error) => emitToast(err.message),
   });
 
   const undoMut = useMutation({
     mutationFn: (watchId: string) => triggerWatchUndo(ws, watchId),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['fq-watches', ws, fid] });
-      emitToast({ title: 'Manual undo triggered', variant: 'success' });
+      emitToast('Manual undo triggered');
     },
-    onError: (err: Error) => emitToast({ title: err.message, variant: 'error' }),
+    onError: (err: Error) => emitToast(err.message),
   });
 
   const raceMut = useMutation({
@@ -85,9 +85,9 @@ export function FactoryQualityPanel({
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['fq-races', ws, fid] });
-      emitToast({ title: 'Queued 10-Job Private Model Race', variant: 'success' });
+      emitToast('Queued 10-Job Private Model Race');
     },
-    onError: (err: Error) => emitToast({ title: err.message, variant: 'error' }),
+    onError: (err: Error) => emitToast(err.message),
   });
 
   const sb = scoreQ.data?.scoreboard;
@@ -124,7 +124,7 @@ export function FactoryQualityPanel({
 
       {tab === 'scoreboard' && (
         <div className="space-y-3">
-          {scoreQ.error && <QueryErrorBanner error={scoreQ.error} />}
+          {scoreQ.error && <QueryErrorBanner error={scoreQ.error} resource="Factory Scoreboard" />}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
             <div className="rounded-md border border-border p-3">
               <div className="text-xs text-muted-foreground">Cost / Merged PR</div>
@@ -164,7 +164,7 @@ export function FactoryQualityPanel({
 
       {tab === 'pr_cards' && (
         <div className="space-y-2">
-          {cardsQ.error && <QueryErrorBanner error={cardsQ.error} />}
+          {cardsQ.error && <QueryErrorBanner error={cardsQ.error} resource="PR Evidence Cards" />}
           {(cardsQ.data?.pr_cards ?? []).length === 0 ? (
             <p className="text-xs text-muted-foreground">No 10-Second PR Evidence Cards recorded yet for this factory.</p>
           ) : (
@@ -193,7 +193,7 @@ export function FactoryQualityPanel({
 
       {tab === 'model_race' && (
         <div className="space-y-3">
-          {racesQ.error && <QueryErrorBanner error={racesQ.error} />}
+          {racesQ.error && <QueryErrorBanner error={racesQ.error} resource="Model Races" />}
           <div className="flex items-center justify-between">
             <p className="text-xs text-muted-foreground">Replay up to 10 private historical jobs on prove.sh to compare true Cost-Per-Pass.</p>
             <Button size="sm" onClick={() => raceMut.mutate()} disabled={raceMut.isPending}>
@@ -217,8 +217,8 @@ export function FactoryQualityPanel({
 
       {tab === 'watcher' && (
         <div className="space-y-3">
-          {policyQ.error && <QueryErrorBanner error={policyQ.error} />}
-          {watchesQ.error && <QueryErrorBanner error={watchesQ.error} />}
+          {policyQ.error && <QueryErrorBanner error={policyQ.error} resource="Watcher Policy" />}
+          {watchesQ.error && <QueryErrorBanner error={watchesQ.error} resource="Post-Merge Watches" />}
           <div className="rounded-md border border-border p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="space-y-1">
               <div className="font-semibold">4-Step Post-Merge Autonomy Ladder (24h Window)</div>
