@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { listKnowledgeRecords, type KnowledgeRecordItem } from '~/api/knowledge';
 import { MemoryReviewPanel } from '~/components/MemoryReviewPanel';
+import { FactoryMemoryPanel } from '~/components/FactoryMemoryPanel';
 import { EmptyState } from '~/components/EmptyState';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { Badge } from '~/components/ui/badge';
@@ -119,6 +120,8 @@ export default function Knowledge() {
           </pre>
         </aside>
       ) : null}
+
+      <FactoryMemoryPanel />
 
       <MemoryReviewPanel />
     </div>
