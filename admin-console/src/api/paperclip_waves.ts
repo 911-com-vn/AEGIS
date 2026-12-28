@@ -10,7 +10,7 @@ export interface WorkItemMember {
 export interface WorkItemPrivacyState {
   work_item_id: string;
   visibility: 'workspace' | 'private' | string;
-  trust_tier: 'standard' | 'low_trust' | string;
+  trust_tier: 'standard' | 'low' | string;
   members: WorkItemMember[];
 }
 
@@ -100,9 +100,9 @@ export interface SkillEvalInput {
   skill_name: string;
   title: string;
   input_prompt: string;
-  expected_contains: string;
-  last_passed?: boolean;
-  last_output?: string;
+  expected_assertions: string[];
+  last_run_status?: 'pass' | 'fail' | string;
+  last_run_output?: string;
   created_by?: string;
 }
 
@@ -157,7 +157,7 @@ export const saveSkillEvalInput = (
     workspace_id?: string;
     title: string;
     input_prompt: string;
-    expected_contains: string;
+    expected_assertions: string[];
   },
 ) =>
   apiFetch<{ eval_input: SkillEvalInput }>(

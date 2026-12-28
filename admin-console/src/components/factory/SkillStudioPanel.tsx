@@ -91,7 +91,10 @@ export function SkillStudioPanel({
         workspace_id: workspaceId,
         title: evalTitle.trim(),
         input_prompt: evalPrompt.trim(),
-        expected_contains: evalExpected.trim(),
+        expected_assertions: evalExpected
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
       }),
     onSuccess: () => {
       setEvalTitle('');
@@ -267,16 +270,16 @@ export function SkillStudioPanel({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium">{ev.title}</span>
-                    {typeof ev.last_passed === 'boolean' ? (
-                      <Badge variant={ev.last_passed ? 'success' : 'destructive'}>
-                        {ev.last_passed ? 'PASS' : 'FAIL'}
+                    {ev.last_run_status === 'pass' || ev.last_run_status === 'fail' ? (
+                      <Badge variant={ev.last_run_status === 'pass' ? 'success' : 'destructive'}>
+                        {ev.last_run_status === 'pass' ? 'PASS' : 'FAIL'}
                       </Badge>
                     ) : (
                       <Badge variant="outline">Chưa chạy</Badge>
                     )}
                   </div>
                   <div className="text-[11px] text-muted-foreground">
-                    Expected: <code>{ev.expected_contains}</code>
+                    Expected: <code>{(ev.expected_assertions ?? []).join(', ') || '—'}</code>
                   </div>
                   <div className="flex gap-2">
                     <Input
