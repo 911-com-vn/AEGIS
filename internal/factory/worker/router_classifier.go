@@ -24,6 +24,17 @@ type ClassifierResult struct {
 	Source     string  `json:"source"` // "llm" | "fallback"
 }
 
+var defaultClassifierHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 16,
+		IdleConnTimeout:     90 * time.Second,
+	},
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
 // HTTPPromptClassifier calls an OpenAI-compatible or lightweight JSON classifier
 // endpoint with a strict timeout.
 type HTTPPromptClassifier struct {
@@ -74,7 +85,7 @@ func (c *HTTPPromptClassifier) Classify(ctx context.Context, prompt string, cand
 	}
 	cli := c.Client
 	if cli == nil {
-		cli = &http.Client{Timeout: timeout}
+		cli = defaultClassifierHTTPClient
 	}
 	resp, err := cli.Do(req)
 	if err != nil {

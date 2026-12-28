@@ -1,3 +1,4 @@
+import { lazy, Suspense, type ReactNode } from 'react';
 import { createBrowserRouter, RouterProvider, type RouteObject } from 'react-router-dom';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '~/lib/queryClient';
@@ -5,26 +6,35 @@ import { AuthProvider } from '~/auth/AuthProvider';
 import { AppShell } from '~/components/AppShell';
 import { ErrorBoundary } from '~/components/ErrorBoundary';
 import Approvals from '~/screens/Approvals';
-import ApprovalDetail from '~/screens/ApprovalDetail';
-import Runs from '~/screens/Runs';
-import RunDetail from '~/screens/RunDetail';
-import Principals from '~/screens/Principals';
-import Workspaces from '~/screens/Workspaces';
-import Nodes from '~/screens/Nodes';
-import Audit from '~/screens/Audit';
-import System from '~/screens/System';
-import Knowledge from '~/screens/Knowledge';
-import Automations from '~/screens/Automations';
 import Login from '~/screens/Login';
 import LoginCallback from '~/screens/LoginCallback';
-import FactoryMetrics from '~/screens/FactoryMetrics';
-import FactoryImprovements from '~/screens/FactoryImprovements';
-import WorkspaceApps from '~/screens/WorkspaceApps';
-import Factories from '~/screens/Factories';
-import FactoryDetail from '~/screens/FactoryDetail';
-import AgentChat from '~/screens/AgentChat';
-import OrgChart from '~/screens/OrgChart';
 import NotFound from '~/screens/NotFound';
+
+const ApprovalDetail = lazy(() => import('~/screens/ApprovalDetail'));
+const Runs = lazy(() => import('~/screens/Runs'));
+const RunDetail = lazy(() => import('~/screens/RunDetail'));
+const Principals = lazy(() => import('~/screens/Principals'));
+const Workspaces = lazy(() => import('~/screens/Workspaces'));
+const Nodes = lazy(() => import('~/screens/Nodes'));
+const Audit = lazy(() => import('~/screens/Audit'));
+const System = lazy(() => import('~/screens/System'));
+const Knowledge = lazy(() => import('~/screens/Knowledge'));
+const Automations = lazy(() => import('~/screens/Automations'));
+const FactoryMetrics = lazy(() => import('~/screens/FactoryMetrics'));
+const FactoryImprovements = lazy(() => import('~/screens/FactoryImprovements'));
+const WorkspaceApps = lazy(() => import('~/screens/WorkspaceApps'));
+const Factories = lazy(() => import('~/screens/Factories'));
+const FactoryDetail = lazy(() => import('~/screens/FactoryDetail'));
+const AgentChat = lazy(() => import('~/screens/AgentChat'));
+const OrgChart = lazy(() => import('~/screens/OrgChart'));
+
+function lazyPage(node: ReactNode) {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm opacity-70">Loading…</div>}>
+      {node}
+    </Suspense>
+  );
+}
 
 export const appRoutes: RouteObject[] = [
   { path: '/admin/login', element: <Login /> },
@@ -37,23 +47,23 @@ export const appRoutes: RouteObject[] = [
     children: [
       { index: true, element: <Approvals /> },
       { path: 'approvals', element: <Approvals /> },
-      { path: 'approvals/:id', element: <ApprovalDetail /> },
-      { path: 'runs', element: <Runs /> },
-      { path: 'runs/:id', element: <RunDetail /> },
-      { path: 'principals', element: <Principals /> },
-      { path: 'workspaces', element: <Workspaces /> },
-      { path: 'nodes', element: <Nodes /> },
-      { path: 'audit', element: <Audit /> },
-      { path: 'system', element: <System /> },
-      { path: 'knowledge', element: <Knowledge /> },
-      { path: 'automations', element: <Automations /> },
-      { path: 'factories', element: <Factories /> },
-      { path: 'factories/:id', element: <FactoryDetail /> },
-      { path: 'factories/:id/metrics', element: <FactoryMetrics /> },
-      { path: 'factories/:id/improvements', element: <FactoryImprovements /> },
-      { path: 'chat', element: <AgentChat /> },
-      { path: 'org', element: <OrgChart /> },
-      { path: 'workspaces/:id/apps', element: <WorkspaceApps /> },
+      { path: 'approvals/:id', element: lazyPage(<ApprovalDetail />) },
+      { path: 'runs', element: lazyPage(<Runs />) },
+      { path: 'runs/:id', element: lazyPage(<RunDetail />) },
+      { path: 'principals', element: lazyPage(<Principals />) },
+      { path: 'workspaces', element: lazyPage(<Workspaces />) },
+      { path: 'nodes', element: lazyPage(<Nodes />) },
+      { path: 'audit', element: lazyPage(<Audit />) },
+      { path: 'system', element: lazyPage(<System />) },
+      { path: 'knowledge', element: lazyPage(<Knowledge />) },
+      { path: 'automations', element: lazyPage(<Automations />) },
+      { path: 'factories', element: lazyPage(<Factories />) },
+      { path: 'factories/:id', element: lazyPage(<FactoryDetail />) },
+      { path: 'factories/:id/metrics', element: lazyPage(<FactoryMetrics />) },
+      { path: 'factories/:id/improvements', element: lazyPage(<FactoryImprovements />) },
+      { path: 'chat', element: lazyPage(<AgentChat />) },
+      { path: 'org', element: lazyPage(<OrgChart />) },
+      { path: 'workspaces/:id/apps', element: lazyPage(<WorkspaceApps />) },
       { path: '*', element: <NotFound /> },
     ],
   },
