@@ -85,28 +85,40 @@ export function createEventOutbox({ path, client, retryMs = 2_000, maxBytes = 25
   let dropped = 0;
   let torn = false; // the last write may have left half a line
   let timer = null;
+  let dirReady = false;
 
-  const size = () => (existsSync(path) ? statSync(path).size : 0);
+  const statSize = () => (existsSync(path) ? statSync(path).size : 0);
+  // Track current on-disk file size in memory so stalled store() avoids
+  // calling existsSync + statSync + mkdirSync on every single stdout event.
+  let fileBytes = statSize();
 
   const store = (items) => {
-    let bytes = size() - offset;
+    let bytes = fileBytes - offset;
     let out = '';
     for (const { subject, raw } of items) {
       const line = JSON.stringify({ subject, raw }) + '\n';
-      if (bytes + line.length > maxBytes && !FINAL.test(subject)) {
+      const lineBytes = Buffer.byteLength(line, 'utf8');
+      if (bytes + lineBytes > maxBytes && !FINAL.test(subject)) {
         if (dropped === 0) log(`aegis-node: ${path} is full, dropping run output until NATS is back`);
         dropped += 1;
         continue;
       }
-      bytes += line.length;
+      bytes += lineBytes;
       out += line;
     }
     if (!out) return;
+    const payload = torn ? `\n${out}` : out;
     try {
-      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-      appendFileSync(path, torn ? `\n${out}` : out, { encoding: 'utf8', mode: 0o600 });
+      if (!dirReady) {
+        mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+        dirReady = true;
+      }
+      appendFileSync(path, payload, { encoding: 'utf8', mode: 0o600 });
+      fileBytes += Buffer.byteLength(payload, 'utf8');
       torn = false;
     } catch (err) {
+      dirReady = false;
+      fileBytes = statSize();
       torn = true;
       log(`aegis-node: run events lost, cannot write ${path}: ${err?.message ?? err}`);
     }
@@ -159,7 +171,7 @@ export function createEventOutbox({ path, client, retryMs = 2_000, maxBytes = 25
     sending = true;
     let sent = 0;
     try {
-      while (offset < size()) {
+      while (offset < statSize()) {
         const { lines, next } = readLines(path, offset, chunkBytes);
         const items = lines.map(parseRecord).filter(Boolean);
         await publishAll(items);
@@ -169,6 +181,7 @@ export function createEventOutbox({ path, client, retryMs = 2_000, maxBytes = 25
       // Nothing ran since the size was read, so no event can be cut off here.
       if (offset > 0) truncateSync(path, 0);
       offset = 0;
+      fileBytes = 0;
       stalled = false;
       if (sent > 0) log(`aegis-node: sent ${sent} run event(s) kept while NATS was away`);
       if (dropped > 0) log(`aegis-node: ${dropped} run event(s) were dropped, the file was full`);
@@ -196,7 +209,7 @@ export function createEventOutbox({ path, client, retryMs = 2_000, maxBytes = 25
     store(items);
   };
 
-  if (size() > 0) {
+  if (fileBytes > 0) {
     // Left by an earlier daemon; its last line may be cut short.
     torn = true;
     stalled = true;

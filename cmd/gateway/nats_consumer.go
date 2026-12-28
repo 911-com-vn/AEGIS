@@ -403,6 +403,23 @@ func (r *recentIDs) add(id string) bool {
 	return true
 }
 
+// cachedRunRecordReader is optionally implemented by durable RunStores (such as
+// PostgresRunStore) so non-terminal streaming events do not issue a synchronous
+// SQL SELECT on every line of agent stdout.
+type cachedRunRecordReader interface {
+	CachedRecord(runID string, maxAge time.Duration) (cluster.RunRecord, bool)
+}
+
+const nonTerminalRunReadCacheTTL = 2 * time.Second
+
+func (c *NatsConsumer) lookupRunRecord(runID string, terminal bool) (cluster.RunRecord, bool) {
+	if !terminal {
+		if cr, ok := c.runStore.(cachedRunRecordReader); ok {
+			return cr.CachedRecord(runID, nonTerminalRunReadCacheTTL)
+		}
+	}
+	return c.runStore.Record(runID)
+}
 func (c *NatsConsumer) handlerContext() context.Context {
 	if c.ctx == nil {
 		return context.Background()
@@ -598,22 +615,24 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	status := c.recordAndFoldStatus(ev.RunID, typ)
 	if c.runStore != nil && status != "" {
 		durationMS := ev.DurationMS
-		if rec, ok := c.runStore.Record(ev.RunID); ok {
-			if rec.Status == cluster.RunCancelled && !cluster.Terminal(status) {
-				if fn := currentCancelledRunActiveHandler(); fn != nil {
-					fn(c.handlerContext(), cmp.Or(rec.WorkspaceID, ev.WorkspaceID), ev.RunID)
+		isTerminal := cluster.Terminal(status)
+		cancelActiveFn := currentCancelledRunActiveHandler()
+		if isTerminal || cancelActiveFn != nil {
+			if rec, ok := c.lookupRunRecord(ev.RunID, isTerminal); ok {
+				if rec.Status == cluster.RunCancelled && !isTerminal && cancelActiveFn != nil {
+					cancelActiveFn(c.handlerContext(), cmp.Or(rec.WorkspaceID, ev.WorkspaceID), ev.RunID)
 				}
-			}
-			if status == cluster.RunCompleted || status == cluster.RunFailed {
-				// Read before the write below: a repeated terminal event must not
-				// count the same run twice.
-				if rec.Lane != "" && !rec.CreatedAt.IsZero() && !cluster.Terminal(rec.Status) {
-					metrics.Default.ObserveLaneDuration(rec.Lane, time.Since(rec.CreatedAt))
-					metrics.Default.RunsFinished.WithLabelValues(strings.ToLower(status)).Inc()
+				if status == cluster.RunCompleted || status == cluster.RunFailed {
+					// Read before the write below: a repeated terminal event must not
+					// count the same run twice.
+					if rec.Lane != "" && !rec.CreatedAt.IsZero() && !cluster.Terminal(rec.Status) {
+						metrics.Default.ObserveLaneDuration(rec.Lane, time.Since(rec.CreatedAt))
+						metrics.Default.RunsFinished.WithLabelValues(strings.ToLower(status)).Inc()
+					}
 				}
-			}
-			if cluster.Terminal(status) && durationMS <= 0 && !rec.CreatedAt.IsZero() && !cluster.Terminal(rec.Status) {
-				durationMS = time.Since(rec.CreatedAt).Milliseconds()
+				if isTerminal && durationMS <= 0 && !rec.CreatedAt.IsZero() && !cluster.Terminal(rec.Status) {
+					durationMS = time.Since(rec.CreatedAt).Milliseconds()
+				}
 			}
 		}
 		c.runStore.SetRecord(cluster.RunRecord{

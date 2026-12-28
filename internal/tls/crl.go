@@ -31,7 +31,11 @@ type Revocations struct {
 	path string
 	cas  []*x509.Certificate
 
-	mu      sync.Mutex
+	// reloadMu serializes disk reads + X.509 CRL signature verification so
+	// concurrent mTLS handshakes never block on file I/O while a refresh runs.
+	reloadMu sync.Mutex
+
+	mu      sync.RWMutex
 	checked time.Time
 	revoked map[string]bool // issuer + serial
 	serials []string        // sorted uppercase hex serials
@@ -110,8 +114,8 @@ func (r *Revocations) Info() CRLInfo {
 	if r == nil {
 		return CRLInfo{Configured: false, Serials: []string{}}
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	out := make([]string, len(r.serials))
 	copy(out, r.serials)
 	return CRLInfo{
@@ -129,6 +133,8 @@ func (r *Revocations) Reload() error {
 	if r == nil {
 		return fmt.Errorf("client CRL not configured")
 	}
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
 	revoked, serials, err := r.read()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -156,16 +162,38 @@ func (r *Revocations) Revoked(cert *x509.Certificate) bool {
 	if r == nil {
 		return false
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if time.Since(r.checked) >= crlRecheck {
-		r.checked = time.Now()
-		if revoked, serials, err := r.read(); err != nil {
-			log.Printf("tls: keeping the previous revocations: %v", err)
-		} else {
-			r.revoked = revoked
-			r.serials = serials
-		}
+	key := revocationKey(cert.RawIssuer, cert.SerialNumber)
+
+	r.mu.RLock()
+	if time.Since(r.checked) < crlRecheck {
+		rev := r.revoked[key]
+		r.mu.RUnlock()
+		return rev
 	}
-	return r.revoked[revocationKey(cert.RawIssuer, cert.SerialNumber)]
+	r.mu.RUnlock()
+
+	r.reloadMu.Lock()
+	r.mu.RLock()
+	stale := time.Since(r.checked) >= crlRecheck
+	if !stale {
+		rev := r.revoked[key]
+		r.mu.RUnlock()
+		r.reloadMu.Unlock()
+		return rev
+	}
+	r.mu.RUnlock()
+
+	revoked, serials, err := r.read()
+	r.mu.Lock()
+	r.checked = time.Now()
+	if err != nil {
+		log.Printf("tls: keeping the previous revocations: %v", err)
+	} else {
+		r.revoked = revoked
+		r.serials = serials
+	}
+	rev := r.revoked[key]
+	r.mu.Unlock()
+	r.reloadMu.Unlock()
+	return rev
 }

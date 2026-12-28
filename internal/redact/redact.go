@@ -9,7 +9,102 @@
 // ever needed for an investigation.
 package redact
 
-import "regexp"
+import (
+	"regexp"
+	"strings"
+)
+
+type patternRule struct {
+	re  *regexp.Regexp
+	may func(s string, f stringFeatures) bool
+}
+
+type stringFeatures struct {
+	digits, maxDigitRun, maxDigitSepSpan, digitDotDigit, dots, colons, hexColons int
+	hasAt, hasDash, hasUnder, hasEq, hasNonASCII, hasZero                        bool
+}
+
+func scanFeatures(s string) stringFeatures {
+	var f stringFeatures
+	var curRun, curSepDigits int
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			f.digits++
+			f.hasZero = f.hasZero || c == '0'
+			curRun++
+			curSepDigits++
+			if curRun > f.maxDigitRun {
+				f.maxDigitRun = curRun
+			}
+			if curSepDigits > f.maxDigitSepSpan {
+				f.maxDigitSepSpan = curSepDigits
+			}
+			continue
+		}
+		curRun = 0
+		if c != ' ' && c != '-' && c != '.' {
+			curSepDigits = 0
+		}
+		switch c {
+		case '.':
+			f.dots++
+			if i > 0 && i+1 < len(s) && s[i-1] >= '0' && s[i-1] <= '9' && s[i+1] >= '0' && s[i+1] <= '9' {
+				f.digitDotDigit++
+			}
+		case ':':
+			f.colons++
+			if i > 0 && ((s[i-1] >= '0' && s[i-1] <= '9') || (s[i-1] >= 'a' && s[i-1] <= 'f') || (s[i-1] >= 'A' && s[i-1] <= 'F')) {
+				f.hexColons++
+			}
+		case '@':
+			f.hasAt = true
+		case '-':
+			f.hasDash = true
+		case '_':
+			f.hasUnder = true
+		case '=':
+			f.hasEq = true
+		default:
+			if c >= 0x80 {
+				f.hasNonASCII = true
+			}
+		}
+	}
+	return f
+}
+
+// containsFoldASCII reports whether s contains the lowercase ASCII needle
+// without allocating.
+func containsFoldASCII(s, needle string) bool {
+	n := len(needle)
+	if n == 0 || len(s) < n {
+		return n == 0
+	}
+	lo, hi := needle[0], needle[0]
+	if lo >= 'a' && lo <= 'z' {
+		hi = lo - ('a' - 'A')
+	}
+	for i, limit := 0, len(s)-n; i <= limit; i++ {
+		if s[i] != lo && s[i] != hi {
+			continue
+		}
+		j := 1
+		for ; j < n; j++ {
+			b := s[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != needle[j] {
+				break
+			}
+		}
+		if j == n {
+			return true
+		}
+	}
+	return false
+}
 
 var (
 	// §19.1 connection strings. Database and queue URLs are matched loosely,
@@ -48,25 +143,76 @@ var (
 	reJWT       = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b`)
 	reBearerTok = regexp.MustCompile(`(?i)Bearer\s+[A-Za-z0-9._-]{20,}`)
 
-	// patterns is the ordered list Redact applies. Order matters only for
-	// determinism of the replacement count; each pattern is independent.
-	patterns = []*regexp.Regexp{
-		rePEM,
+	// rules pairs each ordered pattern with a strictly necessary pre-filter so
+	// clean payloads skip RE2 execution while producing identical output and
+	// replacement counts to an unguarded sequential scan.
+	rules = []patternRule{
+		{rePEM, func(s string, _ stringFeatures) bool { return strings.Contains(s, "-----BEGIN ") }},
 		// Before the general patterns, which would cut these in half.
-		reDSN, reURLCred, reHeader, reEnvSecret,
-		reVNCCCD, reVNPhone, reVNLabel, reVNSalary,
-		reEmail, reIPv4, reIPv6, reSSN, reCard,
-		reAWSKey, reAnthropic, reOpenAIPrj, reGHPat, reGHApp,
-		reSlackBot, reSlackApp, reLinear, reGoogleAPI,
-		reSecret, reJWT, reBearerTok,
+		{reDSN, func(s string, f stringFeatures) bool { return f.hasAt && f.colons >= 2 && strings.Contains(s, "://") }},
+		{reURLCred, func(s string, f stringFeatures) bool { return f.hasAt && f.colons >= 2 && strings.Contains(s, "://") }},
+		{reHeader, func(s string, f stringFeatures) bool {
+			return f.colons > 0 && (containsFoldASCII(s, "x-api-key:") || containsFoldASCII(s, "authorization:") || containsFoldASCII(s, "cookie:"))
+		}},
+		{reEnvSecret, func(s string, f stringFeatures) bool {
+			return f.hasEq && (strings.Contains(s, "KEY") || strings.Contains(s, "TOKEN") || strings.Contains(s, "SECRET") || strings.Contains(s, "PASSW"))
+		}},
+		{reVNCCCD, func(_ string, f stringFeatures) bool { return f.hasZero && f.maxDigitRun >= 12 }},
+		{reVNPhone, func(_ string, f stringFeatures) bool { return f.maxDigitSepSpan >= 10 }},
+		{reVNLabel, func(s string, f stringFeatures) bool {
+			return f.digits >= 2 && (f.hasNonASCII || containsFoldASCII(s, "cmnd") || containsFoldASCII(s, "cccd") || containsFoldASCII(s, "stk"))
+		}},
+		{reVNSalary, func(_ string, f stringFeatures) bool { return f.digits >= 1 && f.hasNonASCII }},
+		{reEmail, func(_ string, f stringFeatures) bool { return f.hasAt && f.dots >= 1 }},
+		{reIPv4, func(_ string, f stringFeatures) bool { return f.digits >= 4 && f.digitDotDigit >= 3 }},
+		{reIPv6, func(s string, f stringFeatures) bool {
+			return f.colons >= 2 && (f.hexColons >= 2 || strings.Contains(s, "::1"))
+		}},
+		{reSSN, func(_ string, f stringFeatures) bool { return f.maxDigitSepSpan >= 9 && f.hasDash }},
+		{reCard, func(_ string, f stringFeatures) bool { return f.maxDigitSepSpan >= 13 }},
+		{reAWSKey, func(s string, _ stringFeatures) bool { return strings.Contains(s, "AKIA") }},
+		{reAnthropic, func(s string, f stringFeatures) bool { return f.hasDash && strings.Contains(s, "sk-ant-") }},
+		{reOpenAIPrj, func(s string, f stringFeatures) bool { return f.hasDash && strings.Contains(s, "sk-proj-") }},
+		{reGHPat, func(s string, f stringFeatures) bool { return f.hasUnder && strings.Contains(s, "github_pat_") }},
+		{reGHApp, func(s string, f stringFeatures) bool {
+			return f.hasUnder && (strings.Contains(s, "ghs_") || strings.Contains(s, "gho_"))
+		}},
+		{reSlackBot, func(s string, f stringFeatures) bool { return f.hasDash && strings.Contains(s, "xoxb-") }},
+		{reSlackApp, func(s string, f stringFeatures) bool { return f.hasDash && strings.Contains(s, "xapp-") }},
+		{reLinear, func(s string, f stringFeatures) bool { return f.hasUnder && strings.Contains(s, "lin_api_") }},
+		{reGoogleAPI, func(s string, _ stringFeatures) bool { return strings.Contains(s, "AIza") }},
+		{reSecret, func(s string, f stringFeatures) bool {
+			if len(s) < 19 || (!f.hasDash && !f.hasUnder) {
+				return false
+			}
+			return containsFoldASCII(s, "sk-") || containsFoldASCII(s, "sk_") ||
+				containsFoldASCII(s, "rk-") || containsFoldASCII(s, "rk_") ||
+				containsFoldASCII(s, "ghp-") || containsFoldASCII(s, "ghp_") ||
+				containsFoldASCII(s, "xai-") || containsFoldASCII(s, "xai_")
+		}},
+		{reJWT, func(s string, f stringFeatures) bool { return f.dots >= 2 && strings.Contains(s, "eyJ") }},
+		{reBearerTok, func(s string, _ stringFeatures) bool { return len(s) >= 27 && containsFoldASCII(s, "bearer") }},
 	}
+
+	// patterns is kept for tests/callers inspecting the ordered list.
+	patterns = func() []*regexp.Regexp {
+		out := make([]*regexp.Regexp, len(rules))
+		for i, r := range rules {
+			out[i] = r.re
+		}
+		return out
+	}()
 )
 
 // Blocked reports whether body contains any of the arch §19.1 PII
 // patterns. Kept for back-compat with the knowledge write path.
 func Blocked(body string) bool {
-	for _, re := range patterns {
-		if re.MatchString(body) {
+	if body == "" {
+		return false
+	}
+	f := scanFeatures(body)
+	for _, r := range rules {
+		if r.may(body, f) && r.re.MatchString(body) {
 			return true
 		}
 	}
@@ -77,13 +223,24 @@ func Blocked(body string) bool {
 // redacted string plus the number of replacements made. A body with no
 // matches is returned unchanged with count 0.
 func Redact(body string) (string, int) {
+	if body == "" {
+		return "", 0
+	}
 	out := body
+	f := scanFeatures(out)
 	n := 0
-	for _, re := range patterns {
-		out = re.ReplaceAllStringFunc(out, func(string) string {
+	for _, r := range rules {
+		if !r.may(out, f) {
+			continue
+		}
+		prev := n
+		out = r.re.ReplaceAllStringFunc(out, func(string) string {
 			n++
 			return "***"
 		})
+		if n != prev {
+			f = scanFeatures(out)
+		}
 	}
 	return out, n
 }

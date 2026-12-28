@@ -24,26 +24,65 @@ func VerifySnapshotChecksum(s ChecksummedSnapshot) bool {
 	return hex.EncodeToString(sum[:]) == s.SHA256
 }
 
+// defaultMaxClosedRunsPerGen bounds each generation of ClosedRunWriteFence so a
+// long-lived gateway retains 50k–100k recently closed run IDs in O(1) memory
+// instead of growing unbounded over uptime.
+const defaultMaxClosedRunsPerGen = 50_000
+
 // F17-Δ21 #312: Closed-tab/closed-run write fence rejecting stale late writes.
 type ClosedRunWriteFence struct {
-	mu     sync.RWMutex
-	closed map[string]bool
+	mu        sync.RWMutex
+	maxPerGen int
+	cur       map[string]struct{}
+	old       map[string]struct{}
 }
 
 func NewClosedRunWriteFence() *ClosedRunWriteFence {
-	return &ClosedRunWriteFence{closed: make(map[string]bool)}
+	return &ClosedRunWriteFence{
+		maxPerGen: defaultMaxClosedRunsPerGen,
+		cur:       make(map[string]struct{}),
+	}
 }
 
 func (f *ClosedRunWriteFence) Close(id string) {
+	if id == "" {
+		return
+	}
 	f.mu.Lock()
-	f.closed[id] = true
+	if f.cur == nil {
+		f.cur = make(map[string]struct{})
+	}
+	maxGen := f.maxPerGen
+	if maxGen <= 0 {
+		maxGen = defaultMaxClosedRunsPerGen
+	}
+	if _, ok := f.cur[id]; !ok {
+		if len(f.cur) >= maxGen {
+			f.old = f.cur
+			f.cur = make(map[string]struct{})
+		}
+		f.cur[id] = struct{}{}
+	}
 	f.mu.Unlock()
 }
 
 func (f *ClosedRunWriteFence) AllowWrite(id string) bool {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
-	return !f.closed[id]
+	if _, ok := f.cur[id]; ok {
+		return false
+	}
+	if _, ok := f.old[id]; ok {
+		return false
+	}
+	return true
+}
+
+// Len returns the number of run IDs currently fenced across active generations.
+func (f *ClosedRunWriteFence) Len() int {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return len(f.cur) + len(f.old)
 }
 
 // F17-Δ21 #313: Save domains partitioning.
@@ -101,6 +140,8 @@ func (q *QuitCoordinator) Begin() bool {
 	return true
 }
 
+const maxIdempotencyEntries = 4096
+
 // F17-Δ21 #381: Messaging idempotency key store with TTL.
 type IdempotencyStore struct {
 	mu   sync.Mutex
@@ -116,6 +157,13 @@ func (s *IdempotencyStore) Claim(key string, now time.Time, ttl time.Duration) b
 	defer s.mu.Unlock()
 	if exp, ok := s.seen[key]; ok && now.Before(exp) {
 		return false
+	}
+	if len(s.seen) >= maxIdempotencyEntries {
+		for k, exp := range s.seen {
+			if !now.Before(exp) {
+				delete(s.seen, k)
+			}
+		}
 	}
 	s.seen[key] = now.Add(ttl)
 	return true

@@ -3,6 +3,7 @@ package tls
 import (
 	"crypto/x509"
 	"encoding/pem"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,4 +82,22 @@ openssl x509 -req -in $n.csr -CA ca.pem -CAkey ca-key.pem -CAcreateserial -days 
 	if (*Revocations)(nil).Revoked(a) {
 		t.Error("no list configured, yet revoked")
 	}
+}
+
+func BenchmarkRevokedParallel(b *testing.B) {
+	r := &Revocations{
+		checked: time.Now(),
+		revoked: map[string]bool{revocationKey([]byte("CN=aegis-ca"), big.NewInt(42)): true},
+		serials: []string{"2A"},
+	}
+	cert := &x509.Certificate{RawIssuer: []byte("CN=aegis-ca"), SerialNumber: big.NewInt(99)}
+	b.ResetTimer()
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			if r.Revoked(cert) {
+				b.Fatal("unexpected revocation")
+			}
+		}
+	})
 }
