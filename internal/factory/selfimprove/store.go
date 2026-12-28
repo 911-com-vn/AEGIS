@@ -510,7 +510,9 @@ func (s *PostgresStore) GetProposal(ctx context.Context, id string) (Proposal, e
 }
 
 func (s *PostgresStore) ListUnfinished(ctx context.Context, before time.Time) ([]Proposal, error) {
-	rows, err := s.pool.Query(ctx, selectProposalBase+` WHERE status IN ('queued','running') AND updated_at < $1
+	rows, err := s.pool.Query(ctx, selectProposalBase+` WHERE (status IN ('queued','running') AND updated_at < $1)
+		-- A comparison takes hours; one that is older belongs to a gateway that is gone.
+		OR (status = 'evaluating' AND updated_at < NOW() - INTERVAL '13 hours')
 		ORDER BY updated_at LIMIT 100`, before)
 	if err != nil {
 		return nil, err

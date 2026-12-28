@@ -35,6 +35,10 @@ func svcWorkspace(wi WorkItem, tree *definition.Tree, worker string) map[string]
 	if ref != "" {
 		out["ref"] = ref
 	}
+	if wi.Source == "benchmark" {
+		// Later commits hold the solution.
+		out["without_later_commits"] = true
+	}
 	runner := ""
 	if w, ok := tree.Workers[worker]; ok {
 		runner = w.Runner

@@ -69,6 +69,19 @@ Mọi thứ dưới đây nằm ở tab **Tự chủ & Bài học** của factor
 - **Dừng khẩn cấp:** `POST /api/v1/factories/$FACTORY/pause`. Run đang chạy vẫn chạy nốt; hủy chúng ở
   trang Runs.
 
+## Đo và tự cải tiến
+
+- **Bộ đề `past-bugs`** gồm 5 lỗi thật AEGIS từng có. Mỗi đề bắt đầu ở commit trước khi sửa, và test của
+  lần sửa đó chấm điểm; agent không thấy test này. Chạy ở tab Chấm điểm & Benchmark, ví dụ để so hai model.
+- **Thêm đề:** `node scripts/benchmark-task.mjs <commit sửa lỗi>` kiểm tra test trượt trước và đạt sau,
+  rồi in ra đề. Bạn tự viết phần mô tả triệu chứng, không nói cách sửa. Nên tăng lên khoảng 20 đề.
+- **Tự cải tiến:** khi harness hay từ chối việc của worker, bấm Run now ở phần Cải tiến. Bản đề xuất phải
+  giải được nhiều đề hơn và không làm hỏng đề nào mới đến tay bạn. Duyệt xong, áp dụng định nghĩa có ID
+  ghi trong đề xuất. Mỗi lần so sánh tốn tới 18 USD và tính vào trần ngày. `auto: true` trong
+  `selfImprovement` cho phép tự chạy.
+- Run cải tiến **chỉ chạy được khi node có egress broker** (`AEGIS_BROKER_URL`), theo quy tắc bảo mật có
+  từ trước. Broker chưa có trong repo; phần còn lại của factory không cần nó.
+
 ## Giới hạn cần biết
 
 - Trần theo ngày tính theo chi phí mà CLI báo về, theo ngày UTC. Run đang chạy có thể vượt trần.

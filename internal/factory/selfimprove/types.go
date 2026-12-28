@@ -160,12 +160,11 @@ type BudgetSetter interface {
 // PRRequest / PRResult are the F19 GitHub adapter contract subset used by F20.
 // F20 never calls merge.
 type PRRequest struct {
-	Repo   string
-	Base   string
-	Head   string
-	Title  string
-	Body   string
-	Labels []string
+	FactoryID string
+	Diff      string
+	Head      string
+	Title     string
+	Body      string
 }
 
 type PRResult struct {
@@ -217,14 +216,16 @@ type EvalRequest struct {
 }
 
 type EvalResult struct {
-	BenchmarkRunID  string
-	BestCandidate   int
-	BaselineScore   float64
-	CandidateScore  float64
-	PassRateDelta   float64
-	CostDeltaTenths int64
-	DurationDeltaMS int64
-	Regressions     []string
+	BenchmarkRunID string
+	// CandidateDefinitionID is the definition that was measured.
+	CandidateDefinitionID string
+	BestCandidate         int
+	BaselineScore         float64
+	CandidateScore        float64
+	PassRateDelta         float64
+	CostDeltaTenths       int64
+	DurationDeltaMS       int64
+	Regressions           []string
 
 	// F20-F2 fail-closed coverage accounting. Zero-value is NOT complete:
 	// every golden task x repetition x scorer must have succeeded.

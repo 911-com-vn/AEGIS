@@ -76,7 +76,8 @@ func ParsePublishSettings(tree *definition.Tree) PublishSettings {
 func (s *Service) svcFinish(ctx context.Context, wi *WorkItem, c *blueprint.Compiled, snap definition.Snapshot, decisionID, actorID string) error {
 	tree, _ := definition.Parse(snap.Files)
 	settings := ParsePublishSettings(tree)
-	if settings.Mode == "" {
+	// A benchmark measures the factory; its work goes nowhere.
+	if settings.Mode == "" || wi.Source == "benchmark" {
 		return s.svcComplete(ctx, wi, "blueprint_end", actorID, decisionID)
 	}
 	block := func(reason string) error {

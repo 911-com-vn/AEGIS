@@ -1,0 +1,10 @@
+title: "Runs with the default isolation never start"
+prompt: "A factory names the isolation of every run in the runner labels, also when it is the default: isolation:container. A node that has nothing but Docker advertises no labels, although it provides exactly that isolation. Such a run is never dispatched to it. Runs that ask for gvisor or microvm must still go only to nodes that advertise it."
+successCriteria: The hidden tests pass.
+startingRepoRefs:
+  - github.com:{{repo}}@e0ba286209d48014ca884c20673250ebab25a887
+x-aegis:
+  hiddenTests:
+    ref: dd471396c420ea055607956a8ab1c33fd3d9d9ee
+    paths: ["internal/queue/worker_guard_test.go"]
+    command: "go test -count=1 ./internal/queue"

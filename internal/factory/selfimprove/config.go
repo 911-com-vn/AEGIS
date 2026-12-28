@@ -27,16 +27,16 @@ const (
 	DefaultApprovalTTLHours   = 336 // 14 days
 	MaxDiffPatchBytes         = 256 << 10
 
-	ModeDefinitionPR   = "definition_pr"
-	ModeConsole        = "console_proposal"
-	ReviewerAdmins     = "admins"
-	ReviewerTeam       = "team"
-	ReviewerCustom     = "custom"
-	ReviewerNone       = "none"
-	TaskWorkerKey      = "_task"
-	ActionImprovement  = "factory.improvement"
-	EvidenceSchemaV1   = "aegis.improvement_result.v1"
-	ContextKind        = "self_improvement"
+	ModeDefinitionPR  = "definition_pr"
+	ModeConsole       = "console_proposal"
+	ReviewerAdmins    = "admins"
+	ReviewerTeam      = "team"
+	ReviewerCustom    = "custom"
+	ReviewerNone      = "none"
+	TaskWorkerKey     = "_task"
+	ActionImprovement = "factory.improvement"
+	EvidenceSchemaV1  = "aegis.improvement_result.v1"
+	ContextKind       = "self_improvement"
 )
 
 // HarnessComponent is one of the five full-harness surfaces an improvement may
@@ -69,14 +69,16 @@ type RegressionGate struct {
 
 // Config is the parsed x-aegis.selfImprovement extension block.
 type Config struct {
-	Enabled            bool          `json:"enabled"`
-	Mode               string        `json:"mode"`
-	FailedRunThreshold int           `json:"failed_run_threshold"`
-	ReviewerType       string        `json:"reviewer_type"`
-	ReviewerEmails     []string      `json:"reviewer_emails,omitempty"`
-	BudgetUSD          float64       `json:"budget_usd,omitempty"`
-	FactoryBudgetUSD   float64       `json:"factory_budget_usd,omitempty"`
+	Enabled            bool           `json:"enabled"`
+	Mode               string         `json:"mode"`
+	FailedRunThreshold int            `json:"failed_run_threshold"`
+	ReviewerType       string         `json:"reviewer_type"`
+	ReviewerEmails     []string       `json:"reviewer_emails,omitempty"`
+	BudgetUSD          float64        `json:"budget_usd,omitempty"`
+	FactoryBudgetUSD   float64        `json:"factory_budget_usd,omitempty"`
 	RegressionGate     RegressionGate `json:"regression_gate"`
+	// Auto starts improvement runs without a person asking, within the daily limits.
+	Auto bool `json:"auto,omitempty"`
 }
 
 // DefaultConfig returns the safe defaults of F20-D2.
@@ -120,6 +122,11 @@ func ParseConfig(files []definition.File) (Config, []string) {
 				errs = append(errs, "self_improvement.mode_invalid")
 			} else {
 				cfg.Mode = s
+			}
+		}
+		if v, ok := m["auto"]; ok {
+			if cfg.Auto, ok = v.(bool); !ok {
+				errs = append(errs, "self_improvement.auto_invalid")
 			}
 		}
 		if v, ok := m["failedRunThreshold"]; ok {

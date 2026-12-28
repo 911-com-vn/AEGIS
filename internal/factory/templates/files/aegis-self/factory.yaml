@@ -14,6 +14,19 @@ x-aegis:
   publish:
     mode: draft_pr
     base: main
+  # Improves the instructions of the workers when the harness often refuses their
+  # work. Starts by hand; "auto: true" starts it without asking. A change is only
+  # proposed if it solves more of benchmarks/past-bugs and loses none.
+  selfImprovement:
+    mode: console_proposal
+    failedRunThreshold: 10
+    budgetUSD: 20
+    regressionGate:
+      enabled: true
+      suiteSlug: past-bugs
+      minScoreDelta: 0.1
+      maxRegressions: 0
+      evalBudgetUSD: 18
   sources:
     ciFailures: true
     issueLabel: aegis

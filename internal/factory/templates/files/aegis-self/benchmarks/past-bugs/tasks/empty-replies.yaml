@@ -1,0 +1,10 @@
+title: "Stages finish without the reply of the agent"
+prompt: "Some engines report the reply of the agent only in turn events, in a list called messages whose entries have a role and a content. The gateway ignores those, so a stage can complete with no output. Only the words of the assistant count, because prompts quote the result format. Depending on the engine, content is not always a string; an unexpected shape must not make the gateway drop the whole event."
+successCriteria: The hidden tests pass.
+startingRepoRefs:
+  - github.com:{{repo}}@5a7aa8e15aeaeb9865929d4060a29e37d857645d
+x-aegis:
+  hiddenTests:
+    ref: e50dc12897c138d1f6e2934c1d16777ad68fa7b3
+    paths: ["cmd/gateway/nats_consumer_contract_test.go"]
+    command: "go test -count=1 ./cmd/gateway"

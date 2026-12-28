@@ -66,6 +66,7 @@ func Render(id, repository string) ([]File, error) {
 		}
 		raw = bytes.ReplaceAll(raw, []byte("{{repo_owner}}"), []byte(`"`+owner+`"`))
 		raw = bytes.ReplaceAll(raw, []byte("{{repo_name}}"), []byte(`"`+name+`"`))
+		raw = bytes.ReplaceAll(raw, []byte("{{repo}}"), []byte(repository))
 		out = append(out, File{Path: strings.TrimPrefix(path, root), Content: raw})
 		return nil
 	})

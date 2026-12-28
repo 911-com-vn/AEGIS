@@ -1,0 +1,10 @@
+title: "Prompts with backticks fail on Windows"
+prompt: "On Windows the daemon starts containers with AEGIS_DOCKER_CMD=\"wsl -d Ubuntu-24.04 -- docker\". A prompt that contains backticks or $(...) then fails with a bash syntax error, and parts of it are run as commands, because wsl passes everything after -- to a shell. wsl has the option --exec, which starts a program without one. The setting has to keep working as people have written it."
+successCriteria: The hidden tests pass.
+startingRepoRefs:
+  - github.com:{{repo}}@79fa4bad2020355024e7a8500085e660b06d5d79
+x-aegis:
+  hiddenTests:
+    ref: 41fdbbeb86bd7b8563e46ecdea92d62eff6bf0ce
+    paths: ["node-daemon/test-fixtures/container_test.mjs"]
+    command: "mkdir -p node-daemon/node_modules && ln -sf /opt/aegis-dev/node-daemon/node_modules/* node-daemon/node_modules/ && node --test node-daemon/test-fixtures/container_test.mjs"

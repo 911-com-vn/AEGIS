@@ -199,6 +199,9 @@ func (e *Engine) ProcessResult(ctx context.Context, in ProcessResultInput) (Prop
 			return p, nil
 		}
 		evalComparison = RenderEvaluationComparison(*summary)
+		if eval.CandidateDefinitionID != "" {
+			p.SummaryMD += "\n\nMeasured as definition `" + eval.CandidateDefinitionID + "`. Once this is accepted, apply that definition to use it."
+		}
 		e.appendAudit(ctx, p, "self_improvement.regression_gate_passed", "ok", in.PrincipalID, "")
 	}
 
@@ -208,21 +211,29 @@ func (e *Engine) ProcessResult(ctx context.Context, in ProcessResultInput) (Prop
 			p.Mode = ModeConsole
 			e.appendAudit(ctx, p, "self_improvement.degraded", "ok", in.PrincipalID, "")
 		} else {
-			return e.openPR(ctx, p, evalComparison, in.PrincipalID)
+			opened, err := e.openPR(ctx, p, evalComparison, in.PrincipalID)
+			if !errors.Is(err, ErrNoRepository) {
+				return opened, err
+			}
+			p.Mode = ModeConsole
+			e.appendAudit(ctx, p, "self_improvement.degraded", "ok", in.PrincipalID, "")
 		}
 	}
 	return e.createConsoleProposal(ctx, p, evalComparison, in.Config, in.PrincipalID)
 }
 
+// ErrNoRepository means that the definition of the factory is not kept in Git.
+var ErrNoRepository = errors.New("the definition of this factory is not in a repository")
+
 func (e *Engine) openPR(ctx context.Context, p Proposal, evalComparison, principalID string) (Proposal, error) {
-	body := RenderPRBody(p.SummaryMD+"\n\n"+p.DiffPatch, evalComparison, p.RegressionSection, p.ID)
+	body := RenderPRBody(p.SummaryMD+"\n\n```diff\n"+strings.ReplaceAll(p.DiffPatch, "```", "` ` `")+"\n```", evalComparison, p.RegressionSection, p.ID)
 	pr, err := e.PRAdapter.CreatePullRequest(ctx, PRRequest{
-		Repo:   "aegis/self-improvement",
-		Head:   "aegis/self-improve/" + p.ID,
-		Title:  p.Title,
-		Body:   body,
-		Labels: []string{"aegis-self-improvement"},
+		FactoryID: p.FactoryID, Diff: p.DiffPatch,
+		Head: "aegis/improve-" + strings.TrimPrefix(p.ID, "imp_"), Title: p.Title, Body: body,
 	})
+	if errors.Is(err, ErrNoRepository) {
+		return p, err
+	}
 	if err != nil {
 		return e.failProposal(ctx, p, principalID, "pr_create_failed: "+err.Error())
 	}

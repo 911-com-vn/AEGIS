@@ -3,6 +3,7 @@ package workitem
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"strings"
 )
 
@@ -47,6 +48,8 @@ func (s *Service) svcStageContextWithMode(ctx context.Context, wi WorkItem, mode
 		}
 		if blind {
 			if verify, ok := r.OutputJSON[verifyOutputKey].(map[string]any); ok && len(verify) > 0 {
+				verify = maps.Clone(verify)
+				delete(verify, "hidden_ok") // the answer to a benchmark task
 				add(map[string]any{"stage": r.Stage, "attempt": r.Attempt, "harness_verify": verify})
 			}
 			continue

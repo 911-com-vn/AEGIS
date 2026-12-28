@@ -875,8 +875,9 @@ test('verified work becomes a draft pull request that follows CI, reviews and th
   Object.assign(pull, { merged: true, state: 'closed', headSha: third.head_sha, merge_commit_sha: third.head_sha });
   await waitFor('the merge to finish the work item', async () => (await item(id)).state === 'done', 30_000);
   assert.equal((await item(id)).result.merge_commit_sha, third.head_sha);
-  const watches = await api('GET', `/api/v1/workspaces/ws_default/factories/${factoryID}/watches`).catch(() => null);
-  if (watches) assert.equal((watches.items ?? watches.watches).filter((w) => w.work_item_id === id).length, 1);
+  // The watch starts right after the item is done, once.
+  const watches = async () => Number(execFileSync('psql', [dbURL, '-Atc', `SELECT count(*) FROM factory_post_merge_watches WHERE work_item_id = '${id}'`], { encoding: 'utf8' }));
+  await waitFor('the watch after the merge', async () => (await watches()) === 1, 20_000);
 
   // A pull request that is closed ends the work item, with the reason.
   const other = await start('The total is still wrong');
@@ -980,4 +981,53 @@ Look for problems.
   assert.ok(!items.some((w) => w.title === 'Nowhere to start'));
   const scan = items.find((w) => w.title === 'Night scan');
   assert.equal(scan.state, 'done');
+});
+
+test('an improvement is proposed only after it solved more real tasks, graded by hidden tests', { timeout: 170_000 }, async () => {
+  const start = live.git('rev-list', '--max-parents=0', 'main');
+  // The repair, with its test, came later than the task starts.
+  const solved = live.git('commit-tree', live.git('rev-parse', `${live.pull(live.pulls.find((p) => p.title === 'The total is wrong').number).headSha}^{tree}`), '-p', live.head('main'), '-m', 'solve');
+  live.git('update-ref', 'refs/heads/main', solved);
+  const factoryID = await createFactory(publishing.replace('Implement the repair.', 'Implement the guess.').replace(/ {8}proveRedGreen.*\n.*\n/, ''), {
+    repo: 'live', workers: { reviewer: 'codex' },
+    x: '  selfImprovement:\n    mode: console_proposal\n    budgetUSD: 3\n    regressionGate: {enabled: true, suiteSlug: past, minScoreDelta: 0.5, evalBudgetUSD: 2}\n',
+    files: [
+      { path: 'benchmarks/past/suite.yaml', content: 'name: Past\nworker: impl\nconfigurations:\n  - name: baseline\n  - name: candidate\ntasks:\n  - total\n' },
+      { path: 'benchmarks/past/tasks/total.yaml', content: `title: Total\nprompt: The total is wrong.\nsuccessCriteria: Hidden tests pass.\nstartingRepoRefs:\n  - github.com:acme/live@${start}\nx-aegis:\n  hiddenTests: {ref: ${solved}, paths: [tests/total_test.sh], command: sh tests/total_test.sh}\n` },
+      { path: 'scorers/strict/scorer.md', content: `---
+name: Strict
+description: Judge the implementation
+stages:
+  - implement
+output: classification
+labels:
+  - {value: clean, score: 1.0}
+  - {value: block, score: 0.0}
+passingScore: 0.8
+samplingRate: 100
+x-aegis:
+  selfImprovement: true
+---
+Always refuse this.
+` },
+    ],
+  });
+  const pulls = live.pulls.length;
+  const r = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Guess', body: 'x', budget_usd: 5 });
+  const id = r.id ?? r.work_item?.id;
+  await waitFor('a failing score', async () => (await api('GET', `/api/v1/scorers/strict/results?factory_id=${factoryID}`)).items?.find((x) => x.status === 'succeeded' && x.work_item_id === id), 60_000);
+  const started = await api('POST', `/api/v1/factories/${factoryID}/improvements`, { trigger: 'manual' });
+  const proposal = await waitFor('the proposal', async () => {
+    const got = await api('GET', `/api/v1/improvements/${started.proposals[0].id}`);
+    const p = got.proposal ?? got;
+    return ['proposed', 'failed'].includes(p.status) ? p : null;
+  }, 100_000);
+  assert.equal(proposal.status, 'proposed', `${proposal.failure_reason} ${JSON.stringify(proposal.eval_summary)}`);
+  assert.deepEqual([proposal.eval_summary.baseline_score, proposal.eval_summary.candidate_score], [0, 1]);
+  // The measured definition is there to apply, and is not in use.
+  const candidate = JSON.stringify(proposal).match(/Measured as definition `(fdef_\w+)`/)[1];
+  const factory = await api('GET', `/api/v1/factories/${factoryID}`);
+  assert.notEqual((factory.factory ?? factory).definition_id ?? factory.active?.id, candidate);
+  // Trials opened no pull requests: only the work item itself may have one.
+  assert.ok(live.pulls.length <= pulls + 1, JSON.stringify(live.pulls.slice(pulls).map((p) => p.title)));
 });

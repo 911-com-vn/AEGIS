@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path"
 	"strings"
+	"testing/fstest"
 	"time"
 
 	"github.com/aegis/aegis/internal/capability"
@@ -150,16 +152,22 @@ func (a *f20EvalBenchmarkAdapter) Evaluate(ctx context.Context, req selfimprove.
 	if err != nil {
 		return selfimprove.EvalResult{}, fmt.Errorf("lookup factory %s: %w", req.FactoryID, err)
 	}
+	candidate, err := a.candidate(ctx, fac, req)
+	if err != nil {
+		return selfimprove.EvalResult{}, err
+	}
 	budgetUSD := float64(req.BudgetTenths) / 1000
 	run, _, _, err := a.evalSvc.LaunchRun(ctx, eval.LaunchInput{
-		WorkspaceID:          fac.WorkspaceID,
-		FactoryID:            fac.ID,
-		DefinitionSnapshotID: fac.DefinitionID,
-		SuiteSlug:            req.SuiteSlug,
-		BudgetUSD:            &budgetUSD,
-		IdempotencyKey:       "imp:" + req.ProposalID + ":" + req.SuiteSlug,
-		CreatedBy:            "system:self_improvement",
-		ProposalID:           req.ProposalID,
+		WorkspaceID:                   fac.WorkspaceID,
+		FactoryID:                     fac.ID,
+		DefinitionSnapshotID:          fac.DefinitionID,
+		SuiteSlug:                     req.SuiteSlug,
+		Configurations:                []string{"baseline", "candidate"},
+		CandidateDefinitionSnapshotID: candidate,
+		BudgetUSD:                     &budgetUSD,
+		IdempotencyKey:                "imp:" + req.ProposalID + ":" + req.SuiteSlug,
+		CreatedBy:                     "system:self_improvement",
+		ProposalID:                    req.ProposalID,
 	})
 	if err != nil {
 		return selfimprove.EvalResult{}, err
@@ -170,9 +178,16 @@ func (a *f20EvalBenchmarkAdapter) Evaluate(ctx context.Context, req selfimprove.
 	for {
 		rep, rerr := a.evalSvc.GetReport(ctx, run.ID)
 		if rerr == nil && (rep.Status == "completed" || rep.Status == "failed" || rep.Status == "cancelled") {
-			out := selfimprove.EvalResult{BenchmarkRunID: run.ID}
+			out := selfimprove.EvalResult{BenchmarkRunID: run.ID, CandidateDefinitionID: candidate}
 			if rep.Delta != nil {
-				out.CandidateScore = rep.Delta.AvgScoreDelta
+				for _, c := range rep.Configurations {
+					switch c.Name {
+					case "baseline":
+						out.BaselineScore = c.Correctness.AvgScore
+					case "candidate":
+						out.CandidateScore = c.Correctness.AvgScore
+					}
+				}
 				out.PassRateDelta = rep.Delta.PassRateDelta
 				out.CostDeltaTenths = rep.Delta.CostDeltaTenths
 				out.DurationDeltaMS = rep.Delta.DurationDeltaMS
@@ -199,6 +214,43 @@ func (a *f20EvalBenchmarkAdapter) Evaluate(ctx context.Context, req selfimprove.
 		case <-ticker.C:
 		}
 	}
+}
+
+// candidate stores the definition with the proposed diff, without activating it,
+// so that trials can run on it.
+func (a *f20EvalBenchmarkAdapter) candidate(ctx context.Context, fac definition.Factory, req selfimprove.EvalRequest) (string, error) {
+	if len(req.Candidates) != 1 {
+		return "", fmt.Errorf("one candidate is needed, got %d", len(req.Candidates))
+	}
+	active, err := a.defs.Snapshot(ctx, fac.DefinitionID)
+	if err != nil {
+		return "", err
+	}
+	files, err := selfimprove.ApplyDiff(active.Files, req.Candidates[0])
+	if err != nil {
+		return "", err
+	}
+	fsys := fstest.MapFS{}
+	for _, f := range files {
+		fsys[f.Path] = &fstest.MapFile{Data: []byte(f.Content)}
+	}
+	res, diags := definition.Validate(fsys, definition.Options{WorkspaceID: fac.WorkspaceID})
+	if !res.OK {
+		return "", fmt.Errorf("the proposed definition is invalid: %v", diags)
+	}
+	tx, err := a.defs.BeginTx(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	snap, err := a.defs.CreateDefinition(ctx, tx, definition.Snapshot{
+		FactoryID: fac.ID, WorkspaceID: fac.WorkspaceID, SHA256: res.SHA256, SchemaVersion: res.SchemaVersion, Origin: "managed",
+		ParentID: active.ID, AppliedBy: "system:self_improvement", AppliedAt: time.Now().UTC(), Files: files, Summary: res.Summary,
+	}, definition.ValidatorVersion, "Not applied: proposal "+req.ProposalID)
+	if err != nil {
+		return "", err
+	}
+	return snap.ID, tx.Commit(ctx)
 }
 
 // f20MemberProvider reads workspace human reviewers from the Postgres principals
@@ -282,38 +334,82 @@ func (m *f20MemberProvider) ResolveGitHubLogin(_ context.Context, r selfimprove.
 // (active only when AEGIS_GITHUB_TOKEN or GitHub App credentials are set).
 type f20GitPRAdapter struct {
 	client *ghclient.Client
+	defs   *definition.PostgresStore
 }
 
-func newF20GitPRAdapterFromEnv() selfimprove.GitPRAdapter {
-	hasToken := strings.TrimSpace(os.Getenv("AEGIS_GITHUB_TOKEN")) != ""
-	hasApp := strings.TrimSpace(os.Getenv("AEGIS_GITHUB_APP_ID")) != "" && strings.TrimSpace(os.Getenv("AEGIS_GITHUB_PRIVATE_KEY_PATH")) != ""
-	if !hasToken && !hasApp {
+func newF20GitPRAdapter(client *ghclient.Client, defs *definition.PostgresStore) selfimprove.GitPRAdapter {
+	if client == nil {
 		return nil
 	}
-	return &f20GitPRAdapter{client: ghclient.NewClient()}
+	return &f20GitPRAdapter{client: client, defs: defs}
 }
 
+// CreatePullRequest puts the proposed definition on a branch of the repository
+// that the factory is defined in, and opens a draft.
 func (a *f20GitPRAdapter) CreatePullRequest(ctx context.Context, req selfimprove.PRRequest) (selfimprove.PRResult, error) {
-	if a == nil || a.client == nil {
-		return selfimprove.PRResult{}, fmt.Errorf("github pr adapter unconfigured")
-	}
-	res, err := a.client.CreatePullRequest(ctx, req.Repo, req.Title, req.Head, req.Base, req.Body, "", "")
+	fac, err := a.defs.GetFactory(ctx, req.FactoryID)
 	if err != nil {
 		return selfimprove.PRResult{}, err
 	}
-	num := 0
-	if n, ok := res["number"].(float64); ok {
-		num = int(n)
+	repo, ok := strings.CutPrefix(fac.GitRepo, "github.com:")
+	if !ok || fac.Source != "git" {
+		return selfimprove.PRResult{}, selfimprove.ErrNoRepository
 	}
-	urlStr, _ := res["html_url"].(string)
-	idStr := fmt.Sprintf("%v", res["id"])
-	return selfimprove.PRResult{
-		ID:     idStr,
-		Number: num,
-		URL:    urlStr,
-		Repo:   req.Repo,
-		Branch: req.Head,
-	}, nil
+	active, err := a.defs.Snapshot(ctx, fac.DefinitionID)
+	if err != nil {
+		return selfimprove.PRResult{}, err
+	}
+	files, err := selfimprove.ApplyDiff(active.Files, req.Diff)
+	if err != nil {
+		return selfimprove.PRResult{}, err
+	}
+	head, err := a.client.BranchHead(ctx, repo, fac.GitRef)
+	if err != nil || head == "" {
+		return selfimprove.PRResult{}, fmt.Errorf("branch %s of %s: not found (%w)", fac.GitRef, repo, err)
+	}
+	tree, err := a.client.CommitTree(ctx, repo, head)
+	if err != nil {
+		return selfimprove.PRResult{}, err
+	}
+	before, after := map[string]string{}, map[string]bool{}
+	for _, f := range active.Files {
+		before[f.Path] = f.Content
+	}
+	var entries []ghclient.TreeEntry
+	for _, f := range files {
+		after[f.Path] = true
+		if old, exists := before[f.Path]; exists && old == f.Content {
+			continue
+		}
+		if found := integration.SecretsIn(f.Content); len(found) > 0 {
+			return selfimprove.PRResult{}, fmt.Errorf("%s contains what looks like a credential", f.Path)
+		}
+		sha, err := a.client.CreateBlob(ctx, repo, []byte(f.Content), req.FactoryID)
+		if err != nil {
+			return selfimprove.PRResult{}, err
+		}
+		entries = append(entries, ghclient.TreeEntry{Path: path.Join(fac.GitPath, f.Path), Mode: "100644", SHA: sha})
+	}
+	for p := range before {
+		if !after[p] {
+			entries = append(entries, ghclient.TreeEntry{Path: path.Join(fac.GitPath, p)})
+		}
+	}
+	if tree, err = a.client.CreateTree(ctx, repo, tree, entries, req.FactoryID); err != nil {
+		return selfimprove.PRResult{}, err
+	}
+	commit, err := a.client.CreateCommit(ctx, repo, req.Title, tree, head, req.FactoryID)
+	if err != nil {
+		return selfimprove.PRResult{}, err
+	}
+	if err := a.client.CreateBranch(ctx, repo, req.Head, commit, req.FactoryID, ""); err != nil {
+		return selfimprove.PRResult{}, err
+	}
+	pr, err := a.client.OpenDraft(ctx, repo, req.Title, req.Head, fac.GitRef, req.Body, req.FactoryID)
+	if err != nil {
+		return selfimprove.PRResult{}, err
+	}
+	return selfimprove.PRResult{ID: fmt.Sprintf("%s#%d", repo, pr.Number), Number: pr.Number, URL: pr.HTMLURL, Repo: repo, Branch: req.Head}, nil
 }
 
 func (a *f20GitPRAdapter) RequestReviewers(ctx context.Context, repo string, number int, logins []string) error {

@@ -282,12 +282,10 @@ func body(r Row) string {
 	if r.Closes > 0 {
 		closes = fmt.Sprintf("\nFixes #%d\n", r.Closes)
 	}
-	return r.Card.RenderMarkdown() + closes + fmt.Sprintf(`
+	return r.Card.RenderMarkdown() + closes + `
 ---
 Written by an AEGIS agent and checked by the harness. It needs a person to review and merge it.
-
-AEGIS-Work-Item: %s
-`, r.WorkItemID)
+`
 }
 
 // follow looks at an open pull request: whether a person decided, asked for

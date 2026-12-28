@@ -190,3 +190,36 @@ test('a directory that is not a clone of ours gets a harness of its own', async 
   assert.ok(!existsSync(own.repo));
   await assert.rejects(temporaryHarness(ws.tmp), /not a git repository/);
 });
+
+test('hidden tests grade the work, and the agent cannot see them', async (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), 'aegis-hidden-'));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const repo = join(tmp, 'workspaces', 'acme', 'demo');
+  mkdirSync(join(repo, 'tests'), { recursive: true });
+  git(repo, 'init', '-q');
+  writeFileSync(join(repo, 'sum.sh'), 'echo 5\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'start');
+  const ref = git(repo, 'rev-parse', 'HEAD');
+  writeFileSync(join(repo, 'sum.sh'), 'echo 4 # the solution\n');
+  writeFileSync(join(repo, 'tests/sum_test.sh'), '[ "$(sh sum.sh)" = 4 ]\n');
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-qm', 'solve');
+  const solved = git(repo, 'rev-parse', 'HEAD');
+  const ws = await prepareWorkspace({
+    mount: `${join(tmp, 'workspaces')}:/app/workspaces`,
+    spec: { work_item_id: 'wi_1', repository: 'acme/demo', ref, without_later_commits: true },
+  });
+  assert.equal(git(ws.dir, 'log', '--all', '--format=%s'), 'start');
+  assert.doesNotMatch(git(ws.dir, 'cat-file', '--batch-all-objects', '--batch-check'), new RegExp(solved));
+
+  const spec = { hidden_tests: { ref: solved, paths: ['tests/sum_test.sh'], command: 'sh tests/sum_test.sh' } };
+  // Its own weak test does not help.
+  mkdirSync(join(ws.dir, 'tests'));
+  writeFileSync(join(ws.dir, 'tests/sum_test.sh'), 'true\n');
+  const wrong = await verify(ws, spec);
+  assert.deepEqual([wrong.passed, wrong.hidden_ok, wrong.output_tail], [true, false, '']);
+  writeFileSync(join(ws.dir, 'sum.sh'), 'echo 4\n');
+  assert.equal((await verify(ws, spec)).hidden_ok, true);
+  assert.equal((await verify(ws, spec, async () => ({ code: 125, output: '' }))).hidden_ok, undefined);
+});

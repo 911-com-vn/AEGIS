@@ -1,0 +1,10 @@
+title: "Result blocks of DeepSeek are never recognised"
+prompt: "With the engine deepseek, the fenced result block at the end of an answer is never recognised, though the model writes it correctly. In the stored text every token of the model is on a line of its own. Other engines that stream report run.output.delta events."
+successCriteria: The hidden tests pass.
+startingRepoRefs:
+  - github.com:{{repo}}@f8c8ca86615fbb7b2120070e0c65154fe9551633
+x-aegis:
+  hiddenTests:
+    ref: 40a12a18f0e22fea04b549e79f0dae0bbaa56b83
+    paths: ["node-daemon/test-fixtures/deepseek_stream_test.mjs"]
+    command: "mkdir -p node-daemon/node_modules && ln -sf /opt/aegis-dev/node-daemon/node_modules/* node-daemon/node_modules/ && node --test node-daemon/test-fixtures/deepseek_stream_test.mjs"

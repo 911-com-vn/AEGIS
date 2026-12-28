@@ -23,7 +23,7 @@ if (/^# Self-improvement task/.test(prompt)) {
   reply = seen ? fence('aegis-improvement', {
     title: 'Check the tests first', summary_md: 'Tell the worker to run them.',
     files_changed: ['workers/impl/worker.md'], harness_components_changed: ['prompt'],
-    diff_patch: '--- a/workers/impl/worker.md\n+++ b/workers/impl/worker.md\n@@\n+Run the tests.\n',
+    diff_patch: '--- a/workers/impl/worker.md\n+++ b/workers/impl/worker.md\n@@ -40 +40,2 @@\n You are the implementer.\n+Run the tests.\n',
   }) : 'I was not shown the failures.';
 } else if (/^You are the foreman for work item/m.test(prompt)) {
   if (/^Purpose: gate_when/m.test(prompt)) {
@@ -50,6 +50,8 @@ if (/^# Self-improvement task/.test(prompt)) {
     fs.writeFileSync(`${dir}/tests/total_test.sh`, 'sh total.sh | grep -q 4\n');
     if (prompt.includes('NOTES.md is missing')) fs.writeFileSync(`${dir}/NOTES.md`, 'The total was wrong.\n');
   }
+  // "Implement the guess." is right only when its worker was told to test.
+  if (/^Implement the guess\.$/m.test(prompt)) fs.writeFileSync(`${dir}/total.sh`, prompt.includes('Run the tests.') ? 'echo 4\n' : 'echo 7\n');
   // A stage asked for outputs.risk reports the body's "risk=<n>".
   const risk = prompt.includes('Always report outputs.risk (number).') && (prompt.match(/risk=(\d+)/) || [])[1];
   // "Test the repository for problems." is a scan: it reports and changes nothing.

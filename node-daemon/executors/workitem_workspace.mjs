@@ -181,7 +181,10 @@ export async function prepareWorkspace({ mount, spec, baseDir, cacheDir }) {
     const note = await createHarness({ repo: tmpHarness, source: cloneSource, url, ref: spec.ref });
     if (note) done.note = note;
     await trustedGit(tmpHarness, ['update-ref', 'refs/heads/aegis-start', 'refs/aegis/base']);
-    await git(['clone', '--quiet', '--no-hardlinks', '--branch', 'aegis-start', '--', tmpHarness, tmp]);
+    // For a benchmark the clone holds nothing newer than the start: later
+    // commits have the solution. A plain local clone copies every object.
+    const history = spec.without_later_commits ? ['--no-local', '--single-branch', '--no-tags'] : ['--no-hardlinks'];
+    await git(['clone', '--quiet', ...history, '--branch', 'aegis-start', '--', tmpHarness, tmp]);
     await git(['-C', tmp, 'checkout', '--quiet', '--detach']);
     await git(['-C', tmp, 'branch', '--quiet', '-D', 'aegis-start']);
     const shown = withoutCredentials(url);

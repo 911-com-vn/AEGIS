@@ -197,7 +197,7 @@ export async function sortRisk({ repo, base, commit, shadowMode = true }) {
 /** Whether a stage asks for any check. */
 export function wantsVerify(spec) {
   return Boolean(spec && typeof spec === 'object' && (spec.commands?.length || Number(spec.max_added_lines) > 0
-    || spec.forbidden_paths?.length || spec.prove_red_green || spec.risk_sort));
+    || spec.forbidden_paths?.length || spec.prove_red_green || spec.risk_sort || spec.hidden_tests));
 }
 
 /**
@@ -208,7 +208,8 @@ export function wantsVerify(spec) {
  *   dir: string,         the checkout, owned by the agent
  *   spec: {commands?: string[], timeout_sec?: number, max_added_lines?: number, forbidden_paths?: string[],
  *     prove_red_green?: boolean, prove_test_command?: string, prove_test_files?: string[],
- *     risk_sort?: boolean, risk_shadow_mode?: boolean},
+ *     risk_sort?: boolean, risk_shadow_mode?: boolean,
+ *     hidden_tests?: {ref: string, paths: string[], command: string}},
  *   image: string, isolation?: string, tmp?: string, exec?: Function,
  * }} opts
  */
@@ -247,7 +248,8 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
   // These need no command to run, and a refused change is not worth testing.
   const worthTesting = exitCode === 0 && out.diff_ok && out.forbidden_ok;
   let proof = null;
-  if (worthTesting && (spec.prove_red_green || commands.length)) {
+  let hidden = {};
+  if (worthTesting && (spec.prove_red_green || commands.length || spec.hidden_tests)) {
     const work = await mkdtemp(join(tmp, '.aegis-verify-'));
     try {
       const make = async (name) => { const p = join(work, name); await mkdir(p); return p; };
@@ -303,6 +305,15 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
         exitCode = suite.code;
         if (exitCode !== 0) output.push(suite.output);
       }
+      if (spec.hidden_tests) {
+        // In a checkout of their own, over whatever the agent put there. The
+        // result is for the benchmark; it does not decide whether this passed.
+        const graded = await make('graded');
+        await checkout({ repo, commit: snap.commit, dir: graded });
+        await checkout({ repo, commit: spec.hidden_tests.ref, dir: graded, paths: list(spec.hidden_tests.paths) });
+        const grade = await run(graded, [String(spec.hidden_tests.command)]);
+        if (!grade.unavailable) hidden = { hidden_ok: grade.code === 0 };
+      }
     } finally {
       // What the commands created belongs to the container's user.
       await rm(work, { recursive: true, force: true }).catch(async () => {
@@ -322,6 +333,7 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
     runtime_ms: Date.now() - startedAt,
     suite_ok: suiteOk,
     ...(proof ?? {}),
+    ...hidden,
     ...(spec.risk_sort ? await sortRisk({ repo, base: snap.base, commit: snap.commit, shadowMode: spec.risk_shadow_mode !== false }) : {}),
     passed,
     output_tail: passed ? '' : tailBytes(output.join('\n---\n')),

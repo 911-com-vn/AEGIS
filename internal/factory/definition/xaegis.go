@@ -177,6 +177,7 @@ var (
 		"reviewerEmails":     true,
 		"budgetUSD":          true,
 		"regressionGate":     true,
+		"auto":               true,
 	}
 	allowedJudgeDefaultsKeys = map[string]bool{
 		"provider": true,
@@ -842,7 +843,7 @@ func validateEvaluatorObject(doc *parsedDoc, ptr string, raw any) []Diagnostic {
 				line, col := lookupNodePos(doc, itemPtr+"/max_added_lines")
 				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, itemPtr+"/max_added_lines", fmt.Sprintf("evaluator.rules[%d].max_added_lines must be a positive integer", i)))
 			}
-		case "forbidden_paths_clean":
+		case "forbidden_paths_clean", "harness_passed":
 			// No extra fields required; checks _verify.forbidden_ok == true.
 		default:
 			line, col := lookupNodePos(doc, itemPtr+"/type")
@@ -1138,6 +1139,12 @@ func validateSelfImprovement(tree *Tree, doc *parsedDoc, ptr string, raw any) []
 		if !isInt || n < 1 || n > 50 {
 			line, col := lookupNodePos(doc, ptr+"/failedRunThreshold")
 			diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, ptr+"/failedRunThreshold", "failedRunThreshold must be an integer in [1, 50]"))
+		}
+	}
+	if v, ok := m["auto"]; ok {
+		if _, isBool := v.(bool); !isBool {
+			line, col := lookupNodePos(doc, ptr+"/auto")
+			diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, ptr+"/auto", "auto must be true or false"))
 		}
 	}
 	if v, ok := m["budgetUSD"]; ok {

@@ -925,6 +925,9 @@ func main() {
 			f20Deps.SelfImprove.Approval = approvalStore
 			runHooks.add(improvementResultHook(f20Deps.SelfImprove))
 			sweepImprovements(f20Deps.SelfImprove, stageTimeout)
+			go every(context.Background(), improvementPoll(), func(ctx context.Context) error {
+				return tickImprovements(ctx, f20Deps.SelfImprove, pool, prs.github, prs.hold)
+			})
 		}
 		gateway.SetRunEventListener(runHooks.dispatch)
 		log.Printf("gatewayd: F16 work item service -> postgres (tick every 10s; run-event tap requires trusted NATS bus)")

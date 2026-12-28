@@ -272,7 +272,7 @@ func (p *pullRequests) lessonsFor(ctx context.Context, wi workitem.WorkItem, sta
 
 // onBlocked learns from work that the harness refused until the attempts ran out.
 func (p *pullRequests) onBlocked(ctx context.Context, wi workitem.WorkItem, reason string) {
-	if reason != "stage_entry_limit" {
+	if reason != "stage_entry_limit" || wi.Source == "benchmark" {
 		return
 	}
 	tx, ok := workitem.TxFromContext(ctx)

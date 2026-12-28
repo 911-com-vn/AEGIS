@@ -330,7 +330,7 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 	stageCtx["max_entries"] = entryLimit
 	// Lessons come first: the block is cut at its end.
 	var known []string
-	if s.cfg.Lessons != nil && stageRunID != "" {
+	if s.cfg.Lessons != nil && stageRunID != "" && wi.Source != "benchmark" {
 		if l := strings.TrimSpace(s.cfg.Lessons(ctx, wi, stageRunID, BuildVerifyContext(spec, wi) != nil)); l != "" {
 			known = append(known, l)
 		}

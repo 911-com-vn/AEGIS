@@ -110,6 +110,7 @@ type CompiledTask struct {
 	SuccessCriteria  string
 	Tags             []string
 	StartingRepoRefs []any
+	HiddenTests      *definition.HiddenTests
 	SHA256           string
 	Position         int
 }
@@ -331,7 +332,7 @@ func checkEvaluatorShape(v any) string {
 				if !ok || n < 1 || math.Trunc(n) != n {
 					return fmt.Sprintf("evaluator.rules[%d].max_added_lines must be a positive integer", i)
 				}
-			case "forbidden_paths_clean":
+			case "forbidden_paths_clean", "harness_passed":
 				// Checks trusted _verify.forbidden_ok == true.
 			default:
 				return fmt.Sprintf("unknown evaluator rule type %q", typ)
@@ -516,7 +517,7 @@ func compileSuite(slug string, s definition.BenchmarkSuite, byPath map[string]st
 		}
 		ct := CompiledTask{
 			Slug: taskSlug, Title: t.Title, Prompt: t.Prompt, SuccessCriteria: t.SuccessCriteria,
-			Tags: t.Tags, StartingRepoRefs: t.StartingRepoRefs, Position: pos,
+			Tags: t.Tags, StartingRepoRefs: t.StartingRepoRefs, HiddenTests: definition.ParseHiddenTests(t.XAegis), Position: pos,
 			SHA256: sha256Hex(byPath[t.Path]),
 		}
 		out.Tasks = append(out.Tasks, ct)

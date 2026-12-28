@@ -1,6 +1,6 @@
 # Kế hoạch: dùng AEGIS để phát triển AEGIS
 
-**Ngày:** 2026-12-28 · **Đối chiếu:** `main` tại `a1fc6d2` · **Trạng thái:** đã duyệt 2026-12-28; bước 0–4 đã có code, chờ chạy với agent thật
+**Ngày:** 2026-12-28 · **Đối chiếu:** `main` tại `a1fc6d2` · **Trạng thái:** đã duyệt 2026-12-28; bước 0–5 đã có code (bộ đề mới có 5 trên 20 đề), chờ chạy với agent thật
 
 ## 1. Mục tiêu
 
