@@ -687,26 +687,50 @@ func (s *PostgresStore) DeleteRecord(ctx context.Context, ws, tableID, recordID 
 	return tx.Commit(ctx)
 }
 
+func queueOutboxBatch(b *pgx.Batch, out OutboxRow) {
+	b.Queue(`INSERT INTO ws_change_outbox
+		(workspace_id, table_id, table_slug, record_id, op, previous_data, new_data, skip_ai_fields, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		out.WorkspaceID, out.TableID, out.TableSlug, out.RecordID, out.Op,
+		nullableJSON(out.PreviousData), nullableJSON(out.NewData), out.SkipAIFields, out.CreatedAt)
+}
+
+func execBatchTx(ctx context.Context, tx pgx.Tx, b *pgx.Batch) error {
+	if b.Len() == 0 {
+		return nil
+	}
+	br := tx.SendBatch(ctx, b)
+	for i := 0; i < b.Len(); i++ {
+		if _, err := br.Exec(); err != nil {
+			_ = br.Close()
+			return err
+		}
+	}
+	return br.Close()
+}
+
 func (s *PostgresStore) BulkInsertRecords(ctx context.Context, records []Record, outbox []OutboxRow) error {
+	if len(records) == 0 && len(outbox) == 0 {
+		return nil
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	b := &pgx.Batch{}
 	for _, r := range records {
-		_, err := tx.Exec(ctx, `INSERT INTO ws_records
+		b.Queue(`INSERT INTO ws_records
 			(id, workspace_id, table_id, data, version, created_by, updated_by, created_at, updated_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 			r.ID, r.WorkspaceID, r.TableID, string(mustJSON(r.Data)), r.Version,
 			r.CreatedBy, r.UpdatedBy, r.CreatedAt, r.UpdatedAt)
-		if err != nil {
-			return err
-		}
 	}
 	for _, out := range outbox {
-		if err := insertOutboxTx(ctx, tx, out); err != nil {
-			return err
-		}
+		queueOutboxBatch(b, out)
+	}
+	if err := execBatchTx(ctx, tx, b); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }
@@ -846,46 +870,39 @@ func (s *PostgresStore) ReplaceWorkspace(ctx context.Context, ws string, d Works
 }
 
 func insertWorkspaceTx(ctx context.Context, tx pgx.Tx, ws string, d WorkspaceData) error {
+	b := &pgx.Batch{}
 	for _, t := range d.Tables {
 		if t.WorkspaceID != ws {
 			return fmt.Errorf("%w: workspace mismatch", ErrInvalidInput)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO ws_tables
+		b.Queue(`INSERT INTO ws_tables
 			(id, workspace_id, slug, display_name, schema_version, access_policy, created_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7)`,
 			t.ID, t.WorkspaceID, t.Slug, t.DisplayName, t.SchemaVersion,
-			string(mustJSON(t.AccessPolicy)), t.CreatedAt); err != nil {
-			return err
-		}
+			string(mustJSON(t.AccessPolicy)), t.CreatedAt)
 	}
 	for _, f := range d.Fields {
-		if _, err := tx.Exec(ctx, `INSERT INTO ws_fields (id, table_id, name, field_type, config, required)
+		b.Queue(`INSERT INTO ws_fields (id, table_id, name, field_type, config, required)
 			VALUES ($1,$2,$3,$4,$5,$6)`, f.ID, f.TableID, f.Name, f.FieldType,
-			string(mustJSON(f.Config)), f.Required); err != nil {
-			return err
-		}
+			string(mustJSON(f.Config)), f.Required)
 	}
 	for _, r := range d.Records {
 		if r.WorkspaceID != ws {
 			return fmt.Errorf("%w: workspace mismatch", ErrInvalidInput)
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO ws_records
+		b.Queue(`INSERT INTO ws_records
 			(id, workspace_id, table_id, data, version, created_by, updated_by, created_at, updated_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
 			r.ID, r.WorkspaceID, r.TableID, string(mustJSON(r.Data)), r.Version,
-			r.CreatedBy, r.UpdatedBy, r.CreatedAt, r.UpdatedAt); err != nil {
-			return err
-		}
+			r.CreatedBy, r.UpdatedBy, r.CreatedAt, r.UpdatedAt)
 	}
 	for _, o := range d.Outbox {
 		if o.WorkspaceID != ws {
 			return fmt.Errorf("%w: workspace mismatch", ErrInvalidInput)
 		}
-		if err := insertOutboxTx(ctx, tx, o); err != nil {
-			return err
-		}
+		queueOutboxBatch(b, o)
 	}
-	return nil
+	return execBatchTx(ctx, tx, b)
 }
 
 func (s *PostgresStore) ReplaceOutbox(ctx context.Context, ws string, rows []OutboxRow) error {
@@ -894,16 +911,16 @@ func (s *PostgresStore) ReplaceOutbox(ctx context.Context, ws string, rows []Out
 		return err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, `DELETE FROM ws_change_outbox WHERE workspace_id=$1`, ws); err != nil {
-		return err
-	}
+	b := &pgx.Batch{}
+	b.Queue(`DELETE FROM ws_change_outbox WHERE workspace_id=$1`, ws)
 	for _, o := range rows {
 		if o.WorkspaceID != ws {
 			return fmt.Errorf("%w: workspace mismatch", ErrInvalidInput)
 		}
-		if err := insertOutboxTx(ctx, tx, o); err != nil {
-			return err
-		}
+		queueOutboxBatch(b, o)
+	}
+	if err := execBatchTx(ctx, tx, b); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }

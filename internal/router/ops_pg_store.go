@@ -8,6 +8,7 @@ import (
 
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -475,30 +476,40 @@ func (s *OpsPGStore) AcquireRelayFence(ctx context.Context, nodeID, gatewayID st
 
 func (s *OpsPGStore) CountOpsTables(ctx context.Context) map[string]int64 {
 	counts := map[string]int64{}
-	queries := map[string]string{
-		"agent_notification_levels":  `SELECT COUNT(*) FROM agent_notification_levels`,
-		"diagnostic_bundle_records":  `SELECT COUNT(*) FROM diagnostic_bundle_records`,
-		"auth_event_journal":         `SELECT COUNT(*) FROM auth_event_journal`,
-		"node_machine_metrics":       `SELECT COUNT(*) FROM node_machine_metrics`,
-		"run_followup_queue":         `SELECT COUNT(*) FROM run_followup_queue`,
-		"approval_cards":             `SELECT COUNT(*) FROM approval_cards`,
-		"mcp_servers":                `SELECT COUNT(*) FROM mcp_servers`,
-		"mcp_agent_grants":           `SELECT COUNT(*) FROM mcp_agent_grants`,
-		"webhook_call_history":       `SELECT COUNT(*) FROM webhook_call_history`,
-		"relay_fences":               `SELECT COUNT(*) FROM relay_fences`,
-		"oauth_relay_sessions":       `SELECT COUNT(*) FROM oauth_relay_sessions`,
-		"local_skill_revisions":      `SELECT COUNT(*) FROM local_skill_revisions`,
-		"local_skill_installs":       `SELECT COUNT(*) FROM local_skill_installs`,
-		"branch_claims":              `SELECT COUNT(*) FROM branch_claims`,
-		"non_secret_state_snapshots": `SELECT COUNT(*) FROM non_secret_state_snapshots`,
-		"retention_policies":         `SELECT COUNT(*) FROM retention_policies`,
-		"messaging_idempotency_keys": `SELECT COUNT(*) FROM messaging_idempotency_keys`,
-		"operator_presence_sessions": `SELECT COUNT(*) FROM operator_presence_sessions`,
+	type tableQuery struct {
+		name string
+		sql  string
 	}
-	for name, q := range queries {
+	queries := []tableQuery{
+		{"agent_notification_levels", `SELECT COUNT(*) FROM agent_notification_levels`},
+		{"diagnostic_bundle_records", `SELECT COUNT(*) FROM diagnostic_bundle_records`},
+		{"auth_event_journal", `SELECT COUNT(*) FROM auth_event_journal`},
+		{"node_machine_metrics", `SELECT COUNT(*) FROM node_machine_metrics`},
+		{"run_followup_queue", `SELECT COUNT(*) FROM run_followup_queue`},
+		{"approval_cards", `SELECT COUNT(*) FROM approval_cards`},
+		{"mcp_servers", `SELECT COUNT(*) FROM mcp_servers`},
+		{"mcp_agent_grants", `SELECT COUNT(*) FROM mcp_agent_grants`},
+		{"webhook_call_history", `SELECT COUNT(*) FROM webhook_call_history`},
+		{"relay_fences", `SELECT COUNT(*) FROM relay_fences`},
+		{"oauth_relay_sessions", `SELECT COUNT(*) FROM oauth_relay_sessions`},
+		{"local_skill_revisions", `SELECT COUNT(*) FROM local_skill_revisions`},
+		{"local_skill_installs", `SELECT COUNT(*) FROM local_skill_installs`},
+		{"branch_claims", `SELECT COUNT(*) FROM branch_claims`},
+		{"non_secret_state_snapshots", `SELECT COUNT(*) FROM non_secret_state_snapshots`},
+		{"retention_policies", `SELECT COUNT(*) FROM retention_policies`},
+		{"messaging_idempotency_keys", `SELECT COUNT(*) FROM messaging_idempotency_keys`},
+		{"operator_presence_sessions", `SELECT COUNT(*) FROM operator_presence_sessions`},
+	}
+	batch := &pgx.Batch{}
+	for _, q := range queries {
+		batch.Queue(q.sql)
+	}
+	br := s.pool.SendBatch(ctx, batch)
+	defer br.Close()
+	for _, q := range queries {
 		var n int64
-		if err := s.pool.QueryRow(ctx, q).Scan(&n); err == nil {
-			counts[name] = n
+		if err := br.QueryRow().Scan(&n); err == nil {
+			counts[q.name] = n
 		}
 	}
 	return counts

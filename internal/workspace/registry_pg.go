@@ -7,13 +7,20 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/aegis/aegis/internal/pgpoolcfg"
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // PostgresStore persists managed workspaces in db/migrations/0032_workspaces_registry.sql.
 type PostgresStore struct {
-	db *sql.DB
+	db     *sql.DB
+	ownsDB bool
+}
+
+// NewPostgresStoreWithDB wraps an externally managed *sql.DB without taking ownership.
+func NewPostgresStoreWithDB(db *sql.DB) *PostgresStore {
+	return &PostgresStore{db: db, ownsDB: false}
 }
 
 func NewPostgresStore(ctx context.Context, dsn string) (*PostgresStore, error) {
@@ -21,14 +28,20 @@ func NewPostgresStore(ctx context.Context, dsn string) (*PostgresStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("workspace/pg: open: %w", err)
 	}
+	pgpoolcfg.ConfigureSQLDB(db, int(pgpoolcfg.DefaultStoreMaxConns))
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("workspace/pg: ping: %w", err)
 	}
-	return &PostgresStore{db: db}, nil
+	return &PostgresStore{db: db, ownsDB: true}, nil
 }
 
-func (s *PostgresStore) Close() error { return s.db.Close() }
+func (s *PostgresStore) Close() error {
+	if !s.ownsDB || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
 
 const workspaceColumns = `workspace_id, display_name, datasource_id, llm_mode, description, archived, created_at, updated_at`
 

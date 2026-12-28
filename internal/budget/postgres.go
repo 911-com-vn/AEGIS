@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aegis/aegis/internal/pgpoolcfg"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -21,21 +22,31 @@ import (
 // re-evaluates its WHERE clause against the committed value (covered by
 // TestPostgresTaskBudgetConcurrentCharges).
 type PostgresTaskBudget struct {
-	pool *pgxpool.Pool
+	pool     *pgxpool.Pool
+	ownsPool bool
 }
 
-// NewPostgresTaskBudget connects with a pgx pool. Caller is
+// NewPostgresTaskBudgetWithPool wraps an externally managed shared pool.
+func NewPostgresTaskBudgetWithPool(pool *pgxpool.Pool) *PostgresTaskBudget {
+	return &PostgresTaskBudget{pool: pool, ownsPool: false}
+}
+
+// NewPostgresTaskBudget connects with a bounded pgx pool. Caller is
 // responsible for closing the pool via the embed lifecycle.
 func NewPostgresTaskBudget(ctx context.Context, dsn string) (*PostgresTaskBudget, error) {
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := pgpoolcfg.NewPool(ctx, dsn, pgpoolcfg.DefaultStoreMaxConns, "AEGIS_PG_STORE_MAX_CONNS")
 	if err != nil {
 		return nil, fmt.Errorf("budget/pg: %w", err)
 	}
-	return &PostgresTaskBudget{pool: pool}, nil
+	return &PostgresTaskBudget{pool: pool, ownsPool: true}, nil
 }
 
-// Close releases the underlying pgx connection pool.
-func (p *PostgresTaskBudget) Close() { p.pool.Close() }
+// Close releases the underlying pgx connection pool when owned.
+func (p *PostgresTaskBudget) Close() {
+	if p.ownsPool && p.pool != nil {
+		p.pool.Close()
+	}
+}
 
 func (p *PostgresTaskBudget) SetLimit(taskID string, limit int) {
 	// First-writer-wins: never overwrite an existing budget ceiling (F18-F5).

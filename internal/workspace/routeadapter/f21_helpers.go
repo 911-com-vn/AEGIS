@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aegis/aegis/internal/workspace/backups"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -72,32 +73,71 @@ func (c *pgAutomationCloner) CloneRecords(ctx context.Context, records []backups
 	if c == nil || c.pool == nil || len(records) == 0 {
 		return nil
 	}
+	srcIDs := make([]string, 0, len(records))
+	seen := make(map[string]struct{}, len(records))
 	for _, r := range records {
+		if _, ok := seen[r.ID]; !ok {
+			seen[r.ID] = struct{}{}
+			srcIDs = append(srcIDs, r.ID)
+		}
+	}
+	type autoPayload struct {
+		trigJSON []byte
+		tplJSON  []byte
+	}
+	payloads := make(map[string]autoPayload, len(srcIDs))
+	rows, err := c.pool.Query(ctx, `
+		SELECT automation_id, trigger_json, template_json
+		FROM automations WHERE automation_id = ANY($1)`, srcIDs)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var id string
+		var trigJSON, tplJSON []byte
+		if err := rows.Scan(&id, &trigJSON, &tplJSON); err == nil {
+			payloads[id] = autoPayload{trigJSON: trigJSON, tplJSON: tplJSON}
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+
+	b := &pgx.Batch{}
+	now := time.Now().UTC()
+	for _, r := range records {
+		pl, ok := payloads[r.ID]
+		if !ok {
+			continue
+		}
 		newID, err := newID("aut_")
 		if err != nil {
 			return err
 		}
-		var trigJSON, tplJSON []byte
-		if err := c.pool.QueryRow(ctx, `
-			SELECT trigger_json, template_json FROM automations WHERE automation_id = $1`, r.ID).Scan(&trigJSON, &tplJSON); err != nil {
-			continue
-		}
+		tplJSON := pl.tplJSON
 		// Update template workspace_id to target workspace if present.
 		var tpl map[string]any
 		if json.Unmarshal(tplJSON, &tpl) == nil && tpl != nil {
 			tpl["workspace_id"] = r.WorkspaceID
-			if b, merr := json.Marshal(tpl); merr == nil {
-				tplJSON = b
+			if raw, merr := json.Marshal(tpl); merr == nil {
+				tplJSON = raw
 			}
 		}
-		now := time.Now().UTC()
-		_, err = c.pool.Exec(ctx, `
+		b.Queue(`
 			INSERT INTO automations (automation_id, workspace_id, name, enabled, trigger_json, template_json, created_at, updated_at)
 			VALUES ($1, $2, $3, FALSE, $4, $5, $6, $6)`,
-			newID, r.WorkspaceID, r.Name, trigJSON, tplJSON, now)
-		if err != nil {
+			newID, r.WorkspaceID, r.Name, pl.trigJSON, tplJSON, now)
+	}
+	if b.Len() == 0 {
+		return nil
+	}
+	br := c.pool.SendBatch(ctx, b)
+	for i := 0; i < b.Len(); i++ {
+		if _, err := br.Exec(); err != nil {
+			_ = br.Close()
 			return err
 		}
 	}
-	return nil
+	return br.Close()
 }

@@ -12,7 +12,6 @@ import (
 
 	"github.com/aegis/aegis/internal/factory/eval"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 var safeTrialIdentRe = regexp.MustCompile(`[^a-z0-9_]+`)
@@ -89,12 +88,12 @@ func (m *pgPracticeCloneManager) Drop(ctx context.Context, trialID string) error
 }
 
 func (m *pgPracticeCloneManager) Reconcile(ctx context.Context, _ time.Duration) (int, error) {
-	pool, err := pgxpool.New(ctx, m.adminDSN)
+	conn, err := pgx.Connect(ctx, m.adminDSN)
 	if err != nil {
 		return 0, err
 	}
-	defer pool.Close()
-	rows, err := pool.Query(ctx, `SELECT datname FROM pg_database WHERE datname LIKE 'aegis_trial_%'`)
+	defer func() { _ = conn.Close(ctx) }()
+	rows, err := conn.Query(ctx, `SELECT datname FROM pg_database WHERE datname LIKE 'aegis_trial_%'`)
 	if err != nil {
 		return 0, err
 	}
@@ -108,7 +107,7 @@ func (m *pgPracticeCloneManager) Reconcile(ctx context.Context, _ time.Duration)
 	rows.Close()
 	dropped := 0
 	for _, name := range names {
-		if _, err := pool.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", pgx.Identifier{name}.Sanitize())); err == nil {
+		if _, err := conn.Exec(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS %s WITH (FORCE)", pgx.Identifier{name}.Sanitize())); err == nil {
 			dropped++
 		}
 	}

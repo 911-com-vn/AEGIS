@@ -12,6 +12,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/tls"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -47,6 +48,7 @@ import (
 	tlspkg "github.com/aegis/aegis/internal/tls"
 	"github.com/gofiber/fiber/v3"
 	"github.com/hibiken/asynq"
+	"github.com/aegis/aegis/internal/pgpoolcfg"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 )
@@ -550,12 +552,33 @@ func main() {
 	// loud warning. Nothing degrades to a no-op while claiming to work.
 	dsn := os.Getenv("AEGIS_PG_DSN")
 
-	var auditLedger audit.Ledger
+	// Open one shared, bounded PostgreSQL connection pool for all gatewayd
+	// stores (both pgxpool and stdlib database/sql adapters) instead of 14
+	// separate unbounded pools per replica.
+	var sharedPool *pgxpool.Pool
+	var sharedSQLDB *sql.DB
 	if dsn != "" {
-		l, err := audit.NewPostgresLedger(context.Background(), dsn)
-		if err != nil {
-			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the audit ledger failed to open: %v", err)
+		sp, perr := pgpoolcfg.NewPool(context.Background(), dsn, pgpoolcfg.DefaultSharedMaxConns, "AEGIS_PG_MAX_CONNS")
+		if perr != nil {
+			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but shared postgres pool failed to open: %v", perr)
 		}
+		pctx, pcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		perr = sp.Ping(pctx)
+		pcancel()
+		if perr != nil {
+			sp.Close()
+			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but postgres is unreachable: %v", perr)
+		}
+		sharedPool = sp
+		sharedSQLDB = pgpoolcfg.OpenSharedSQLDB(sharedPool)
+		defer sharedPool.Close()
+		defer sharedSQLDB.Close()
+		log.Printf("gatewayd: shared postgres pool opened (max_conns=%d)", sharedPool.Config().MaxConns)
+	}
+
+	var auditLedger audit.Ledger
+	if sharedSQLDB != nil {
+		l := audit.NewPostgresLedgerWithDB(sharedSQLDB)
 		// Every authenticated request appends a row, and the hash chain takes a
 		// cluster-wide advisory lock per write — one lock per row puts a hard
 		// ceiling on the whole gateway. Group commit keeps Append synchronous
@@ -577,11 +600,8 @@ func main() {
 	// none of them: Create/Update returned nil without touching the database,
 	// and List was always empty.
 	var approvalStore approvalStoreWithPending
-	if dsn != "" {
-		st, err := approval.NewPostgresApprovalStore(context.Background(), dsn)
-		if err != nil {
-			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the approval store failed to open: %v", err)
-		}
+	if sharedSQLDB != nil {
+		st := approval.NewPostgresApprovalStoreWithDB(sharedSQLDB)
 		approvalStore = &cardHookedApprovalStore{approvalStoreWithPending: st}
 		defer st.Close()
 		log.Printf("gatewayd: approval store -> postgres")
@@ -589,9 +609,9 @@ func main() {
 		approvalStore = approvalStoreAdapter{}
 		log.Printf("gatewayd: WARNING AEGIS_PG_DSN is unset - approval decisions are acknowledged but NOT persisted")
 	}
-	closePrincipals := wirePrincipals(context.Background(), dsn)
+	closePrincipals := wirePrincipals(context.Background(), dsn, sharedSQLDB)
 	defer closePrincipals()
-	closeWorkspaces := wireWorkspaces(context.Background(), dsn)
+	closeWorkspaces := wireWorkspaces(context.Background(), dsn, sharedSQLDB)
 	defer closeWorkspaces()
 
 	// Task budget + run accounting (F6 D8). The budget engine, its schema and
@@ -602,11 +622,8 @@ func main() {
 	var taskBudget budget.TaskBudget
 	var runObserver budget.RunObserver
 	var reportPools func(context.Context, metrics.Ops)
-	if dsn != "" {
-		tb, err := budget.NewPostgresTaskBudget(context.Background(), dsn)
-		if err != nil {
-			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the task budget failed to open: %v", err)
-		}
+	if sharedPool != nil {
+		tb := budget.NewPostgresTaskBudgetWithPool(sharedPool)
 		taskBudget = tb
 		defer tb.Close()
 		rate := budget.DefaultRuntimeRate
@@ -630,11 +647,8 @@ func main() {
 	// lost the task tree while every ceiling survived. The operator view then
 	// showed money being spent against run lists that no longer existed.
 	var runStore cluster.RunStore
-	if dsn != "" {
-		rs, err := cluster.NewPostgresRunStore(context.Background(), dsn)
-		if err != nil {
-			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the run store failed to open: %v", err)
-		}
+	if sharedSQLDB != nil {
+		rs := cluster.NewPostgresRunStoreWithDB(sharedSQLDB)
 		runStore = rs
 		defer rs.Close()
 		log.Printf("gatewayd: run state -> postgres (task tree survives a restart)")
@@ -681,11 +695,8 @@ func main() {
 		log.Printf("gatewayd: WARNING AEGIS_REDIS_ADDR is unset - automations run WITHOUT the cross-process lock (single instance only)")
 	}
 	var automationStore automation.AutomationStore
-	if dsn != "" {
-		as, aerr := automation.NewPostgresAutomationStore(context.Background(), dsn)
-		if aerr != nil {
-			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the automation store failed to open: %v", aerr)
-		}
+	if sharedPool != nil {
+		as := automation.NewPostgresAutomationStoreWithPool(sharedPool)
 		automationStore = as
 		defer as.Close(context.Background())
 		log.Printf("gatewayd: automation store -> postgres")
@@ -710,19 +721,8 @@ func main() {
 	var f21Deps *router.F21Deps
 	var cronStore automation.CronStore
 	var opsPool *pgxpool.Pool
-	if dsn != "" {
-		pool, perr := pgxpool.New(context.Background(), dsn)
-		if perr != nil {
-			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the F16 work item pool failed to open: %v", perr)
-		}
-		pctx, pcancel := context.WithTimeout(context.Background(), 10*time.Second)
-		perr = pool.Ping(pctx)
-		pcancel()
-		if perr != nil {
-			pool.Close()
-			log.Fatalf("gatewayd: AEGIS_PG_DSN is set but the F16 work item pool is unreachable: %v", perr)
-		}
-		defer pool.Close()
+	if sharedPool != nil {
+		pool := sharedPool
 		opsPool = pool
 
 		defStore := definition.NewPostgresStore(pool)
@@ -1282,7 +1282,7 @@ func main() {
 	}
 	closePreviewTickets := wirePreviewTicketStore(context.Background(), cfg.RedisAddr)
 	defer closePreviewTickets()
-	stopOutbox := wireOutboxDispatcher(context.Background(), dsn, cfg.RedisAddr, automationStore, automationLocker)
+	stopOutbox := wireOutboxDispatcher(context.Background(), dsn, sharedSQLDB, cfg.RedisAddr, automationStore, automationLocker)
 	defer stopOutbox()
 	// P1-F5: wire the EscalationWorker. P1-C4 made the decision endpoint
 	// actually persist; the worker can now read pending approvals and

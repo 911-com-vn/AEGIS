@@ -9,12 +9,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aegis/aegis/internal/pgpoolcfg"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
 // PostgresPrincipalStore persists managed principals in db/migrations/0031_principals_registry.sql.
 type PostgresPrincipalStore struct {
-	db *sql.DB
+	db     *sql.DB
+	ownsDB bool
+}
+
+// NewPostgresPrincipalStoreWithDB wraps an externally managed *sql.DB without taking ownership.
+func NewPostgresPrincipalStoreWithDB(db *sql.DB) *PostgresPrincipalStore {
+	return &PostgresPrincipalStore{db: db, ownsDB: false}
 }
 
 func NewPostgresPrincipalStore(ctx context.Context, dsn string) (*PostgresPrincipalStore, error) {
@@ -22,14 +29,20 @@ func NewPostgresPrincipalStore(ctx context.Context, dsn string) (*PostgresPrinci
 	if err != nil {
 		return nil, fmt.Errorf("identity/pg: open: %w", err)
 	}
+	pgpoolcfg.ConfigureSQLDB(db, int(pgpoolcfg.DefaultStoreMaxConns))
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("identity/pg: ping: %w", err)
 	}
-	return &PostgresPrincipalStore{db: db}, nil
+	return &PostgresPrincipalStore{db: db, ownsDB: true}, nil
 }
 
-func (s *PostgresPrincipalStore) Close() error { return s.db.Close() }
+func (s *PostgresPrincipalStore) Close() error {
+	if !s.ownsDB || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
 
 const principalColumns = `principal_id, kind, display_name, email, dept_id,
 	workspaces, flags, roles, tags, suspended, suspended_reason, suspended_by, suspended_at,
