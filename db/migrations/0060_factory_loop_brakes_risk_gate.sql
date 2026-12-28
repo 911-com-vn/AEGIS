@@ -1,14 +1,14 @@
--- 0059_factory_loop_brakes_risk_gate.sql
+-- 0060_factory_loop_brakes_risk_gate.sql
 -- Wave 1: Hard Loop Brakes (Same-Failure-Twice fingerprint + compressed tail)
 -- and Tamper-Proof Risk Sorter audit/shadow-mode persistence.
 
-ALTER TABLE work_item_stage_runs
+ALTER TABLE stage_runs
     ADD COLUMN IF NOT EXISTS failure_fingerprint TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS failure_tail        TEXT NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS brake_reason        TEXT NOT NULL DEFAULT '';
 
 CREATE INDEX IF NOT EXISTS idx_stage_runs_failure_fp
-    ON work_item_stage_runs (work_item_id, stage, failure_fingerprint)
+    ON stage_runs (work_item_id, stage, failure_fingerprint)
     WHERE failure_fingerprint <> '';
 
 CREATE TABLE IF NOT EXISTS factory_risk_assessments (

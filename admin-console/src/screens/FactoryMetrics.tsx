@@ -6,6 +6,7 @@ import { Badge } from '~/components/ui/badge';
 import { ChartSize } from '~/components/ChartSize';
 import { computeFunnelStages } from '~/components/charts/WaveGCharts';
 import { computeTrendBaseline } from '~/components/charts/WaveOCharts';
+import { FactoryQualityPanel } from '~/components/FactoryQualityPanel';
 
 const GROUPS = [
   'spend', 'efficiency', 'productivity', 'scorers', 'autonomy', 'adoption', 'self_improvement',
@@ -154,6 +155,7 @@ export default function FactoryMetrics({ factoryId: factoryIdProp, embedded = fa
           {embedded ? `Độ bao phủ: ${notes.join(', ')}` : `Coverage: ${notes.join(', ')}`}
         </p>
       )}
+      <FactoryQualityPanel workspaceId="ws_default" factoryId={factoryId || 'default'} />
     </div>
   );
 }
