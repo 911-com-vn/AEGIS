@@ -328,14 +328,24 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 		entryLimit = spec.MaxEntries
 	}
 	stageCtx["max_entries"] = entryLimit
+	// Lessons come first: the block is cut at its end.
+	var known []string
+	if s.cfg.Lessons != nil && stageRunID != "" && wi.Source != "benchmark" {
+		if l := strings.TrimSpace(s.cfg.Lessons(ctx, wi, stageRunID, BuildVerifyContext(spec, wi) != nil)); l != "" {
+			known = append(known, l)
+		}
+	}
 	if s.cfg.Grounding != nil {
 		q := strings.TrimSpace(wi.Title + "\n" + spec.Prompt)
 		if len(q) > 2000 {
 			q = strings.ToValidUTF8(q[:2000], "")
 		}
 		if g := strings.TrimSpace(s.cfg.Grounding(ctx, wi.WorkspaceID, q)); g != "" {
-			stageCtx["grounding"] = g
+			known = append(known, g)
 		}
+	}
+	if len(known) > 0 {
+		stageCtx["grounding"] = strings.Join(known, "\n---\n")
 	}
 	if s.cfg.Resolver != nil {
 		prep, err := s.cfg.Resolver.Prepare(ctx, StageRequest{

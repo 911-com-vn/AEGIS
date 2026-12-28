@@ -2,16 +2,16 @@ package selfimprove
 
 // Proposal statuses (0021 CHECK constraint).
 const (
-	StatusQueued    = "queued"
-	StatusRunning   = "running"
+	StatusQueued     = "queued"
+	StatusRunning    = "running"
 	StatusEvaluating = "evaluating"
-	StatusProposed  = "proposed"
-	StatusPROpened  = "pr_opened"
-	StatusAccepted  = "accepted"
-	StatusRejected  = "rejected"
-	StatusExpired   = "expired"
-	StatusFailed    = "failed"
-	StatusCancelled = "cancelled"
+	StatusProposed   = "proposed"
+	StatusPROpened   = "pr_opened"
+	StatusAccepted   = "accepted"
+	StatusRejected   = "rejected"
+	StatusExpired    = "expired"
+	StatusFailed     = "failed"
+	StatusCancelled  = "cancelled"
 )
 
 var transitions = map[string]map[string]bool{

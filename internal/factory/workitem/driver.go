@@ -164,7 +164,7 @@ func (s *Service) svcEnterTarget(ctx context.Context, wi *WorkItem, c *blueprint
 		if len(wi.CurrentScope) > 0 {
 			return s.svcPopScope(ctx, wi, c, snap, decisionID, actorID)
 		}
-		return s.svcComplete(ctx, wi, "blueprint_end", actorID, decisionID)
+		return s.svcFinish(ctx, wi, c, snap, decisionID, actorID)
 	}
 	st, ok := svcScope(c, *wi).Stages[target]
 	if !ok {
@@ -188,22 +188,39 @@ func (s *Service) svcEnterTarget(ctx context.Context, wi *WorkItem, c *blueprint
 
 // svcRunStage dispatches one leaf stage.
 func (s *Service) svcRunStage(ctx context.Context, wi *WorkItem, st blueprint.StageSpec, snap definition.Snapshot, decisionID, actorID string, attempt int) error {
-	// F15-Δ1 / F19-Δ5: defer new stage dispatches when factory is paused or
-	// outside its configured shiftWindow (running stages still finish cleanly).
+	// F15-Δ1 / F19-Δ5: defer new stage dispatches when the factory is paused,
+	// outside its shiftWindow, or over its daily limit. Running stages finish.
+	// The tick comes back to the item, so it is told only once.
+	hold := map[string]any(nil)
 	if s.cfg.Factory != nil {
 		if fac, ferr := s.cfg.Factory.GetFactory(ctx, wi.FactoryID); ferr == nil && fac.Paused {
-			_, _ = s.svcAppendEvent(ctx, wi.ID, "work_item.deferred", "system", actorID, "", "", decisionID, map[string]any{
-				"stage": st.Name, "reason": "factory_paused", "pause_reason": fac.PauseReason,
-			})
-			return nil
+			hold = map[string]any{"reason": "factory_paused", "pause_reason": fac.PauseReason}
 		}
 	}
-	if win := ParseShiftWindow(snap); win.Enabled && !win.IsDispatchOpen(s.cfg.Now()) {
-		_, _ = s.svcAppendEvent(ctx, wi.ID, "work_item.deferred", "system", actorID, "", "", decisionID, map[string]any{
-			"stage": st.Name, "reason": "outside_shift_window", "dispatch_start": win.DispatchStart, "dispatch_cutoff": win.DispatchCutoff, "timezone": win.Timezone,
-		})
+	if win := ParseShiftWindow(snap); hold == nil && win.Enabled && !win.IsDispatchOpen(s.cfg.Now()) {
+		hold = map[string]any{"reason": "outside_shift_window", "dispatch_start": win.DispatchStart, "dispatch_cutoff": win.DispatchCutoff, "timezone": win.Timezone}
+	}
+	if hold == nil && s.cfg.Hold != nil {
+		if why := s.cfg.Hold(ctx, wi.FactoryID); why != "" {
+			hold = map[string]any{"reason": "daily_limit", "detail": why}
+		}
+	}
+	if wi.Result == nil {
+		wi.Result = map[string]any{}
+	}
+	if hold != nil {
+		if wi.Result["deferred"] == hold["reason"] {
+			return nil
+		}
+		wi.Result["deferred"] = hold["reason"]
+		if err := s.cfg.Store.Save(ctx, *wi); err != nil {
+			return err
+		}
+		hold["stage"] = st.Name
+		_, _ = s.svcAppendEvent(ctx, wi.ID, "work_item.deferred", "system", actorID, "", "", decisionID, hold)
 		return nil
 	}
+	delete(wi.Result, "deferred")
 	wi.CurrentStage = st.Name
 	if err := s.cfg.Store.Save(ctx, *wi); err != nil {
 		return err

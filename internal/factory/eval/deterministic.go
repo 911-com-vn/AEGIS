@@ -164,6 +164,17 @@ func evalRule(rule DeterministicRule, ev EvalEvidence) (bool, string) {
 			return true, "forbidden_paths_clean ok"
 		}
 		return false, fmt.Sprintf("forbidden_paths_clean failed: %v", verify["forbidden_touched"])
+	case "harness_passed":
+		verify, _ := ev.JSON["_verify"].(map[string]any)
+		if ok, _ := verify["passed"].(bool); ok {
+			return true, "the harness accepted the work"
+		}
+		why, _ := verify["prove_reason"].(string)
+		tail, _ := verify["output_tail"].(string)
+		if len(tail) > 1500 {
+			tail = strings.ToValidUTF8(tail[len(tail)-1500:], "")
+		}
+		return false, strings.TrimSpace("the harness refused the work: " + why + "\n" + tail)
 	default:
 		return false, "unknown rule type " + rule.Type
 	}

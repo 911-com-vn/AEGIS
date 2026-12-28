@@ -118,8 +118,12 @@ func (c PREvidenceCard) RenderMarkdown() string {
 	}
 
 	b.WriteString("\n### Review, Risk & Undo\n")
-	fmt.Fprintf(&b, "- **Review Score:** `%d/5` after `%d` round(s) (Reviewer: `%s` vs Builder: `%s`)\n",
-		c.ReviewScore, c.ReviewRounds, c.ReviewerModel, c.BuilderModel)
+	score := "no score"
+	if c.ReviewScore > 0 {
+		score = fmt.Sprintf("score `%d/5`", c.ReviewScore)
+	}
+	fmt.Fprintf(&b, "- **Review:** %s after `%d` round(s) (Reviewer: `%s` vs Builder: `%s`)\n",
+		score, c.ReviewRounds, c.ReviewerModel, c.BuilderModel)
 	riskSummary := strings.Join(c.RiskReasons, ", ")
 	if riskSummary == "" {
 		riskSummary = "standard"

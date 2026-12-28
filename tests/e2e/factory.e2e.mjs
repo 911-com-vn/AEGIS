@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startNetwork } from './network.mjs';
+import { startGitHub } from './fake_github.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const work = mkdtempSync(join(tmpdir(), 'aegis-e2e-'));
@@ -87,6 +88,7 @@ let external;
 // Stand-in for api.github.com: records the comments the gateway posts.
 const comments = [];
 let github;
+let live;
 let dbURL;
 let judge;
 let nodeNetwork;
@@ -132,7 +134,13 @@ const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
 if (args[0] !== 'run') process.exit(0);
 const mounted = args.find((a) => a.startsWith('-v=') && a.endsWith(':/app/workspaces'));
-const env = { ...process.env, AEGIS_WORKDIR: mounted.slice(3, -':/app/workspaces'.length) };
+const dir = mounted.slice(3, -':/app/workspaces'.length);
+if (args.includes('--network=none')) {
+  // A verification: the command follows the image.
+  const at = args.lastIndexOf('-w=/app/workspaces') + 2;
+  process.exit(spawnSync(args[at], args.slice(at + 1), { cwd: dir, env: { PATH: process.env.PATH }, stdio: 'inherit' }).status ?? 1);
+}
+const env = { ...process.env, AEGIS_WORKDIR: dir };
 for (const a of args) {
   if (a.startsWith('-e=')) { const kv = a.slice(3); const i = kv.indexOf('='); env[kv.slice(0, i)] = kv.slice(i + 1); }
 }
@@ -157,7 +165,11 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
   });
   await new Promise((r) => judge.listen(0, '127.0.0.1', r));
 
+  const liveRepo = join(work, 'live.git');
+  execFileSync('git', ['init', '-q', '--bare', '-b', 'main', liveRepo]);
+  live = await startGitHub(liveRepo);
   github = createHttpServer((req, res) => {
+    if (req.url.startsWith('/repos/acme/live/')) { live.handle(req, res); return; }
     let body = '';
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
@@ -204,6 +216,7 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
     AEGIS_INTEGRATION_API_BASE_URL: `http://127.0.0.1:${github.address().port}`,
     AEGIS_GITHUB_WEBHOOK_SECRET: 'e2e-webhook-secret',
     AEGIS_GITHUB_TOKEN: 'e2e-not-a-real-token',
+    AEGIS_PUBLISH_POLL_SECONDS: '1',
   });
   await waitFor('the gateway', async () => (await fetch(`${GATEWAY}/healthz`)).ok);
   gatewayNetwork.restore();
@@ -231,6 +244,7 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
 after(() => {
   judge?.close();
   github?.close();
+  live?.close();
   external?.close();
   nodeNetwork?.close();
   gatewayNetwork?.close();
@@ -697,9 +711,16 @@ test('stage outputs pick the next stage without a foreman turn', { timeout: 120_
 });
 
 test('each shipped template is dry run without a single run, then runs to done', { timeout: 240_000 }, async () => {
+  // A template that limits the change needs a repository to measure it in.
+  const source = join(work, 'workspace', 'acme', 'app');
+  mkdirSync(source, { recursive: true });
+  const git = (...args) => execFileSync('git', ['-C', source, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args]);
+  git('init', '-q');
+  git('commit', '-qm', 'init', '--allow-empty');
   const { items } = await api('GET', '/api/v1/factory-templates');
-  assert.equal(items.length, 5);
-  for (const { id } of items) {
+  assert.equal(items.length, 6);
+  // aegis-self checks its work with the scripts of the AEGIS repository.
+  for (const { id } of items.filter((t) => t.id !== 'aegis-self')) {
     const alias = `tpl-${id}`.slice(0, 40);
     const created = await api('POST', '/api/v1/factories', {
       workspace_id: 'ws_default', name: alias, alias, source: 'managed', template: id, repository: 'acme/app',
@@ -770,4 +791,243 @@ test('a run given to a node that lost NATS starts once the node is back', { time
   await waitFor('the run to complete', async () => (await run()).status === 'DONE', 60_000);
   const starts = readFileSync(join(work, 'node.log'), 'utf8').split('\n').filter((l) => l.includes(`run ${runID} completed`));
   assert.equal(starts.length, 1);
+});
+
+const publishing = `  publish:
+    mode: draft_pr
+    base: main
+blueprint:
+  worker: foreman
+  start:
+    to: implement
+  stages:
+    implement:
+      worker: impl
+      prompt: Implement the repair.
+      x-aegis:
+        maxEntries: 3
+        proveRedGreen: true
+        proveTestCommand: sh tests/total_test.sh
+        forbiddenPaths: [".github/**"]
+      to: review
+    review:
+      worker: reviewer
+      prompt: Review the repair.
+      x-aegis: {contextMode: blind_review}
+      to: end
+`;
+
+test('verified work becomes a draft pull request that follows CI, reviews and the merge', { timeout: 170_000 }, async () => {
+  // GitHub has moved on since the node cloned the repository.
+  const clone = join(work, 'workspace', 'acme', 'live');
+  const upstream = join(work, 'live-dev');
+  const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+  execFileSync('git', ['clone', '-q', join(work, 'live.git'), upstream], { stdio: 'ignore' });
+  writeFileSync(join(upstream, 'total.sh'), 'echo 5\n');
+  git(upstream, 'checkout', '-q', '-b', 'main');
+  git(upstream, 'add', '-A');
+  git(upstream, 'commit', '-qm', 'one');
+  git(upstream, 'push', '-q', 'origin', 'main');
+  execFileSync('git', ['clone', '-q', join(work, 'live.git'), clone], { stdio: 'ignore' });
+  writeFileSync(join(upstream, 'newer.txt'), 'x\n');
+  git(upstream, 'add', '-A');
+  git(upstream, 'commit', '-qm', 'two');
+  git(upstream, 'push', '-q', 'origin', 'main');
+
+  const factoryID = await createFactory(publishing, { repo: 'live', workers: { reviewer: 'codex' } });
+  await api('PUT', `/api/v1/factories/${factoryID}/autonomy`, { assigners: [], reviewers: ['@Owner'], daily_limit_usd: 20 });
+  const start = async (title) => { const r = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title, body: 'It says 5.', budget_usd: 5 }); return r.id ?? r.work_item?.id; };
+  const item = async (id) => { const r = await api('GET', `/api/v1/work-items/${id}`); return r.work_item ?? r; };
+  const publication = async (id) => (await api('GET', `/api/v1/factories/${factoryID}/publications`)).items.find((p) => p.work_item_id === id);
+  const open = (id, what, fn) => waitFor(what, async () => { const p = await publication(id); return p?.state === 'open' && fn(p) && p; }, 60_000);
+
+  const id = await start('The total is wrong');
+  const first = await open(id, 'the pull request', () => true);
+  const pull = live.pull(first.pr_number);
+  assert.deepEqual([pull.draft, pull.base, pull.branch, pull.title], [true, 'main', `aegis/${id}`, 'The total is wrong']);
+  assert.match(pull.body, new RegExp(`AEGIS-Work-Item: ${id}`));
+  assert.match(pull.body, /Red-Before: `true`/);
+  assert.match(pull.body, /codex.*vs Builder: `claude/);
+  assert.equal(live.git('diff', '--name-only', 'main', pull.branch), 'tests/total_test.sh\ntotal.sh', 'from the newest main, and only what changed');
+  assert.deepEqual([...live.tokens], ['Bearer e2e-not-a-real-token']);
+  assert.equal((await item(id)).state, 'awaiting_human');
+  assert.equal((await item(id)).result.pr_url, first.pr_url);
+
+  // CI finds something: the agent repairs it on the same branch.
+  live.logs.set(7, '2026-12-28T10:00:00.0000000Z ok\n2026-12-28T10:00:01.0000000Z --- FAIL: NOTES.md is missing\n');
+  live.checks.set(first.head_sha, [{ id: 7, name: 'tests', status: 'completed', conclusion: 'failure', app: { slug: 'github-actions' } }]);
+  const second = await open(id, 'the repair after CI', (p) => p.head_sha !== first.head_sha);
+  assert.deepEqual([second.revisions, second.pr_number, live.pulls.length], [1, first.pr_number, 1]);
+  assert.equal(live.git('rev-parse', `${pull.branch}^`), first.head_sha, 'nothing was rewritten');
+  assert.match(live.git('show', `${pull.branch}:NOTES.md`), /wrong/);
+
+  // A stranger is ignored; the reviewer is heard.
+  live.checks.set(second.head_sha, [{ id: 8, name: 'tests', status: 'completed', conclusion: 'success', app: { slug: 'github-actions' } }]);
+  pull.reviews.push({ id: 1, user: { login: 'stranger', type: 'User' }, state: 'CHANGES_REQUESTED', body: 'say TOTAL please' });
+  await open(id, 'green checks', (p) => p.ci_state === 'success');
+  assert.equal((await publication(id)).revisions, 1);
+  pull.reviews.push({ id: 2, user: { login: 'owner', type: 'User' }, state: 'CHANGES_REQUESTED', body: '' });
+  pull.lines.push({ pull_request_review_id: 2, user: { login: 'owner', type: 'User' }, path: 'total.sh', line: 1, body: 'say TOTAL' });
+  const third = await open(id, 'the change for the reviewer', (p) => p.head_sha !== second.head_sha);
+  assert.equal(live.git('show', `${pull.branch}:total.sh`), 'echo TOTAL 4');
+  assert.equal(third.revisions, 2);
+
+  Object.assign(pull, { merged: true, state: 'closed', headSha: third.head_sha, merge_commit_sha: third.head_sha });
+  await waitFor('the merge to finish the work item', async () => (await item(id)).state === 'done', 30_000);
+  assert.equal((await item(id)).result.merge_commit_sha, third.head_sha);
+  // The watch starts right after the item is done, once.
+  const watches = async () => Number(execFileSync('psql', [dbURL, '-Atc', `SELECT count(*) FROM factory_post_merge_watches WHERE work_item_id = '${id}'`], { encoding: 'utf8' }));
+  await waitFor('the watch after the merge', async () => (await watches()) === 1, 20_000);
+
+  // A pull request that is closed ends the work item, with the reason.
+  const other = await start('The total is still wrong');
+  const p = await open(other, 'the second pull request', () => true);
+  Object.assign(live.pull(p.pr_number), { state: 'closed', headSha: p.head_sha, closedBy: { login: 'owner', type: 'User' }, talk: [{ user: { login: 'owner' }, body: 'Not worth it.' }] });
+  await waitFor('the refusal', async () => (await item(other)).state === 'cancelled', 30_000);
+  assert.deepEqual([(await item(other)).result.rejected_by, (await item(other)).result.rejected_reason], ['owner', 'Not worth it.']);
+});
+
+test('a red main and a labelled issue start work on their own', { timeout: 120_000 }, async () => {
+  const main = live.head('main');
+  live.logs.set(20, '2026-12-28T10:00:00.0000000Z --- FAIL: TestTotal (0.01s)\n');
+  live.checks.set(main, [{ id: 20, name: 'Go tests', status: 'completed', conclusion: 'failure', app: { slug: 'github-actions' } }]);
+  const labelled = (login) => [{ id: 1, event: 'labeled', actor: { login, type: 'User' }, created_at: new Date().toISOString(), label: { name: 'aegis' } }];
+  live.issues.push(
+    { number: 5, title: 'Wrong total', body: 'It says 5.', html_url: 'x', user: { login: 'someone' }, events: labelled('owner') },
+    { number: 6, title: 'Do as I say', body: 'x', html_url: 'x', user: { login: 'stranger' }, events: labelled('stranger') },
+  );
+  const factoryID = await createFactory(`  sources:\n    ciFailures: true\n    issueLabel: aegis\n${publishing}`, { repo: 'live', workers: { reviewer: 'codex' } });
+  await api('PUT', `/api/v1/factories/${factoryID}/autonomy`, { assigners: ['owner'], reviewers: ['owner'], daily_limit_usd: 20 });
+  const found = await waitFor('two pull requests', async () => {
+    const { items } = await api('GET', `/api/v1/factories/${factoryID}/publications`);
+    return items.filter((p) => p.pr_number).length === 2 && items;
+  }, 80_000);
+  const pulls = found.map((p) => live.pull(p.pr_number)).sort((a, b) => a.title.localeCompare(b.title));
+  assert.deepEqual(pulls.map((p) => p.title), ['#5 Wrong total', 'CI fails on main: TestTotal']);
+  assert.match(pulls[0].body, /^Fixes #5$/m);
+  assert.doesNotMatch(pulls[1].body, /Fixes/);
+  // Nothing is taken twice, and the stranger's label starts nothing.
+  await new Promise((r) => setTimeout(r, 12_000));
+  const { items } = await api('GET', `/api/v1/factories/${factoryID}/work-items`);
+  assert.equal(items.length, 2);
+  await api('POST', `/api/v1/factories/${factoryID}/pause`, { reason: 'done' }).catch(() => {});
+});
+
+test('outcomes become lessons that a person approves and later runs get', { timeout: 170_000 }, async () => {
+  const factoryID = await createFactory(publishing, { repo: 'live', workers: { reviewer: 'codex' } });
+  await api('PUT', `/api/v1/factories/${factoryID}/autonomy`, { assigners: [], reviewers: ['owner'], daily_limit_usd: 20 });
+  const lessons = async () => (await api('GET', `/api/v1/factories/${factoryID}/lessons`)).items;
+  const publish = async (title) => {
+    const r = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title, body: 'total.sh says 5.', budget_usd: 5 });
+    const id = r.id ?? r.work_item?.id;
+    return waitFor('a pull request', async () => (await api('GET', `/api/v1/factories/${factoryID}/publications`)).items.find((p) => p.work_item_id === id && p.state === 'open'), 60_000);
+  };
+
+  // Refused, with a reason.
+  const refused = await publish('Refused');
+  assert.deepEqual(refused.files, ['tests/total_test.sh', 'total.sh']);
+  Object.assign(live.pull(refused.pr_number), { state: 'closed', headSha: refused.head_sha, closedBy: { login: 'owner' }, talk: [{ user: { login: 'owner' }, body: 'Ask before you change totals.' }] });
+  // Merged, then reverted.
+  const merged = await publish('Merged too early');
+  const pull = live.pull(merged.pr_number);
+  const mergeSha = live.git('commit-tree', `${merged.head_sha}^{tree}`, '-p', live.head('main'), '-m', `Merged too early (#${pull.number})`);
+  live.git('update-ref', 'refs/heads/main', mergeSha);
+  Object.assign(pull, { merged: true, state: 'closed', headSha: merged.head_sha, merge_commit_sha: mergeSha });
+  await waitFor('the merge', async () => (await api('GET', `/api/v1/factories/${factoryID}/publications`)).items.find((p) => p.state === 'merged'), 30_000);
+  live.git('update-ref', 'refs/heads/main', live.git('commit-tree', `${mergeSha}~1^{tree}`, '-p', mergeSha, '-m', `Revert "Merged too early"\n\nThis reverts commit ${mergeSha}.\n\nIt broke the invoices.`));
+
+  const found = await waitFor('both lessons', async () => { const l = await lessons(); return l.length === 2 && l; }, 40_000);
+  assert.deepEqual(found.map((l) => [l.lesson.kind, l.lesson.state]).sort(), [['rejected', 'candidate'], ['reverted', 'candidate']]);
+  assert.match(found.find((l) => l.lesson.kind === 'reverted').lesson.lesson, /broke the invoices/);
+  const { report, text } = await api('GET', `/api/v1/factories/${factoryID}/report`);
+  assert.deepEqual([report.trouble.map((x) => x.reason), report.refused.map((x) => x.reason), report.new_lessons], [['reverted'], ['Ask before you change totals.'], 2]);
+  assert.match(text, /Hỏng sau khi merge \(1\)/);
+
+  // Nothing reaches an agent before a person approved it.
+  const id = found.find((l) => l.lesson.kind === 'rejected').lesson.id;
+  const summary = async (p) => (await api('GET', `/api/v1/work-items/${p.work_item_id}/events`)).items.find((e) => e.type === 'stage.completed').payload.summary;
+  assert.doesNotMatch(await summary(merged), /taught/);
+  await api('PUT', `/api/v1/factories/${factoryID}/lessons/${id}`, { state: 'active', lesson: 'Ask the owner before you change a total.' });
+  // One item in five works without lessons.
+  let taught = '';
+  for (let i = 0; i < 6 && !/taught/.test(taught); i += 1) taught = await summary(await publish(`Next ${i}`));
+  assert.match(taught, /taught: Ask the owner before you change a total\./);
+  const used = (await lessons()).find((l) => l.lesson.id === id).lesson.stats;
+  assert.ok(used.uses >= 1 && used.passed === used.uses, JSON.stringify(used));
+});
+
+test('a nightly scan hands its findings to the stage that repairs them', { timeout: 170_000 }, async () => {
+  const factoryID = await createFactory(publishing.replace(/$/, `    scan:
+      worker: impl
+      prompt: Test the repository for problems.
+      to: end
+`), { repo: 'live', workers: { reviewer: 'codex' }, files: [{ path: 'automations/night/automation.md', content: `---
+displayName: Night scan
+enabled: true
+stage: scan
+triggers:
+  - provider: schedule
+    event: cron_fired
+    schedule: {name: night, cron: "* * * * *"}
+---
+
+Look for problems.
+` }] });
+  const p = await waitFor('a pull request from the scan', async () => (await api('GET', `/api/v1/factories/${factoryID}/publications`)).items.find((x) => x.pr_number), 140_000);
+  assert.equal(live.pull(p.pr_number).title, 'Total is wrong');
+  await api('POST', `/api/v1/factories/${factoryID}/pause`, { reason: 'done' });
+  const { items } = await api('GET', `/api/v1/factories/${factoryID}/work-items`);
+  assert.equal(items.filter((w) => w.title === 'Total is wrong').length, 1);
+  assert.ok(!items.some((w) => w.title === 'Nowhere to start'));
+  const scan = items.find((w) => w.title === 'Night scan');
+  assert.equal(scan.state, 'done');
+});
+
+test('an improvement is proposed only after it solved more real tasks, graded by hidden tests', { timeout: 170_000 }, async () => {
+  const start = live.git('rev-list', '--max-parents=0', 'main');
+  // The repair, with its test, came later than the task starts.
+  const solved = live.git('commit-tree', live.git('rev-parse', `${live.pull(live.pulls.find((p) => p.title === 'The total is wrong').number).headSha}^{tree}`), '-p', live.head('main'), '-m', 'solve');
+  live.git('update-ref', 'refs/heads/main', solved);
+  const factoryID = await createFactory(publishing.replace('Implement the repair.', 'Implement the guess.').replace(/ {8}proveRedGreen.*\n.*\n/, ''), {
+    repo: 'live', workers: { reviewer: 'codex' },
+    x: '  selfImprovement:\n    mode: console_proposal\n    budgetUSD: 3\n    regressionGate: {enabled: true, suiteSlug: past, minScoreDelta: 0.5, evalBudgetUSD: 2}\n',
+    files: [
+      { path: 'benchmarks/past/suite.yaml', content: 'name: Past\nworker: impl\nconfigurations:\n  - name: baseline\n  - name: candidate\ntasks:\n  - total\n' },
+      { path: 'benchmarks/past/tasks/total.yaml', content: `title: Total\nprompt: The total is wrong.\nsuccessCriteria: Hidden tests pass.\nstartingRepoRefs:\n  - github.com:acme/live@${start}\nx-aegis:\n  hiddenTests: {ref: ${solved}, paths: [tests/total_test.sh], command: sh tests/total_test.sh}\n` },
+      { path: 'scorers/strict/scorer.md', content: `---
+name: Strict
+description: Judge the implementation
+stages:
+  - implement
+output: classification
+labels:
+  - {value: clean, score: 1.0}
+  - {value: block, score: 0.0}
+passingScore: 0.8
+samplingRate: 100
+x-aegis:
+  selfImprovement: true
+---
+Always refuse this.
+` },
+    ],
+  });
+  const pulls = live.pulls.length;
+  const r = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Guess', body: 'x', budget_usd: 5 });
+  const id = r.id ?? r.work_item?.id;
+  await waitFor('a failing score', async () => (await api('GET', `/api/v1/scorers/strict/results?factory_id=${factoryID}`)).items?.find((x) => x.status === 'succeeded' && x.work_item_id === id), 60_000);
+  const started = await api('POST', `/api/v1/factories/${factoryID}/improvements`, { trigger: 'manual' });
+  const proposal = await waitFor('the proposal', async () => {
+    const got = await api('GET', `/api/v1/improvements/${started.proposals[0].id}`);
+    const p = got.proposal ?? got;
+    return ['proposed', 'failed'].includes(p.status) ? p : null;
+  }, 100_000);
+  assert.equal(proposal.status, 'proposed', `${proposal.failure_reason} ${JSON.stringify(proposal.eval_summary)}`);
+  assert.deepEqual([proposal.eval_summary.baseline_score, proposal.eval_summary.candidate_score], [0, 1]);
+  // The measured definition is there to apply, and is not in use.
+  const candidate = JSON.stringify(proposal).match(/Measured as definition `(fdef_\w+)`/)[1];
+  const factory = await api('GET', `/api/v1/factories/${factoryID}`);
+  assert.notEqual((factory.factory ?? factory).definition_id ?? factory.active?.id, candidate);
+  // Trials opened no pull requests: only the work item itself may have one.
+  assert.ok(live.pulls.length <= pulls + 1, JSON.stringify(live.pulls.slice(pulls).map((p) => p.title)));
 });

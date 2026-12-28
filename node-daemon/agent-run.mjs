@@ -12,6 +12,7 @@
 // AEGIS_WORKDIR (default /app/workspaces, the workspace bind mount).
 
 import { spawn } from 'node:child_process';
+import { constants } from 'node:os';
 import { existsSync, statSync } from 'node:fs';
 import { buildCodingAgentCommand } from './executors/coding_agent.mjs';
 import { runSetupCommands } from './executors/setup_commands.mjs';
@@ -75,7 +76,9 @@ const child = spawn(command, args, {
   env: process.env,
   cwd: workdir,
 });
-child.on('exit', (code) => process.exit(code ?? 0));
+// An agent that was killed has no exit code. Report it as a shell does: 0 would
+// turn a run that ran out of memory into a success.
+child.on('exit', (code, signal) => process.exit(code ?? 128 + (constants.signals[signal] ?? 0)));
 child.on('error', (e) => {
   console.error('[agent-run] spawn error:', e.message);
   process.exit(1);

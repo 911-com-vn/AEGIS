@@ -144,14 +144,14 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Tạo factory từ ba mẫu và chạy thử không tốn tiền | 🟡 | Có API; console chưa có. Mẫu mới chạy với agent giả |
 | F17: Worker theo vai trò, chọn model theo bậc | 🟡 | Run mặc định đã tới được node; bậc `gvisor`/`microvm` cần node khai báo nhãn tương ứng. Chưa kiểm chứng việc chọn model theo bậc |
 | F18: Chấm điểm tự động và thủ công, LLM judge | ✅ | Run kết thúc thì tự chấm. Cần cấu hình `AEGIS_EVAL_JUDGE_ROUTES`; chưa thử judge thật |
-| F18: Benchmark | 🟡 | Mỗi lần thử là một work item, judge chấm theo `successCriteria`. Chưa checkout `startingRepoRefs`; chỉ đổi được model giữa các cấu hình |
+| F18: Benchmark | 🟡 | Mỗi lần thử là một work item, checkout đúng `startingRepoRefs`, chấm bằng test ẩn (`x-aegis.hiddenTests`) hoặc judge. Chỉ đổi được model giữa các cấu hình |
 | F19: Nhận việc từ GitHub, Linear, Slack | ✅ | Có kiểm tra chữ ký |
 | F19: Chạy theo lịch cron | ✅ | Khóa Redis chống chạy trùng |
 | F19: Trả lời ngược về nơi gửi | 🟡 | Trả lời khi nhận việc, xong bước, cần duyệt, cần hỏi và kết thúc. Cần token của GitHub/Linear/Slack; mới thử với GitHub giả |
 | F20: Hạn mức chi tiêu theo thành viên | 🟡 | Chặn run của factory khi chạm trần. Chỉ tính run có báo chi phí; việc từ webhook/cron tính chung cho người dùng hệ thống |
 | F20: Số liệu factory | ✅ | |
 | F20: Lưu artifact | 🟡 | Chỉ lưu trên đĩa gateway, chưa có S3 |
-| F20: Tự cải tiến | 🟡 | Bấm Run now thì kết quả thành đề xuất chờ admin duyệt, đã chạy trọn vòng với agent giả. Run không báo lại thì đề xuất tự đóng. Chưa có tick tự động, regression gate, mở PR thật |
+| F20: Tự cải tiến | 🟡 | Đề xuất được đo trên benchmark với test ẩn trước khi tới người duyệt; tự chạy khi `auto: true`; mở PR nháp nếu định nghĩa nằm trong Git. Cần egress broker; mới thử với agent giả |
 
 ### 4.7. Ứng dụng workspace (F21)
 

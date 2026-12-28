@@ -276,6 +276,13 @@ func validateSemantic(t *Tree) []Diagnostic {
 			if taskDoc == nil {
 				continue
 			}
+			for _, k := range sortedKeys(task.XAegis) {
+				if k != "hiddenTests" || ParseHiddenTests(task.XAegis) == nil {
+					line, col := lookupNodePos(taskDoc, "/x-aegis/"+k)
+					diags = append(diags, newError(ErrExtensionShape, task.Path, line, col, "/x-aegis/"+k,
+						"x-aegis of a benchmark task must be {hiddenTests: {ref: <40-hex commit>, paths: [<test file>], command: <command>}}"))
+				}
+			}
 			for i, ref := range task.StartingRepoRefs {
 				ptr := fmt.Sprintf("/startingRepoRefs/%d", i)
 				switch r := ref.(type) {

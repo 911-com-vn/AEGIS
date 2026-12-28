@@ -1,0 +1,10 @@
+title: "A long answer in Vietnamese leaves the work item stuck"
+prompt: "When an agent gives a very long answer with many non-ASCII characters, its work item sometimes stays in running for ever although the run finished. Postgres refuses the row with: invalid byte sequence for encoding UTF8. The result block at the end of the answer must survive."
+successCriteria: The hidden tests pass.
+startingRepoRefs:
+  - github.com:{{repo}}@f8c8ca86615fbb7b2120070e0c65154fe9551633
+x-aegis:
+  hiddenTests:
+    ref: 40a12a18f0e22fea04b549e79f0dae0bbaa56b83
+    paths: ["internal/factory/workitem/output_limits_test.go"]
+    command: "go test -count=1 ./internal/factory/workitem"

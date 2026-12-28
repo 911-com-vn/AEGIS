@@ -711,6 +711,7 @@ func main() {
 	// with Postgres, matching the other durable stores above; F16-L1 keeps every
 	// stage dispatch on the existing queue.Enqueue path (no second run system).
 	var factoryStore router.FactoryStore
+	var prs *pullRequests
 	var factoryGit router.FactoryGitFetcher
 	var workItemSvc *workitem.Service
 	var workerSvc *worker.Service
@@ -784,6 +785,7 @@ func main() {
 			}
 		}
 
+		prs = newPullRequests(pool, runStore)
 		workItemSvc = workitem.NewService(workitem.Config{
 			Store:          workitem.NewPostgresStore(pool),
 			Factory:        defStore,
@@ -817,8 +819,14 @@ func main() {
 				if scoring != nil {
 					go scoring.scoreItem(wi.ID)
 				}
+				// Told inside the transaction that ends the item.
+				time.AfterFunc(time.Second, func() { prs.onFinished(wi, workItemSvc) })
 			},
 			Grounding:      workItemGrounding,
+			Hold:           prs.hold,
+			Lessons:        prs.lessonsFor,
+			OnBlocked:      prs.onBlocked,
+			Publish:        prs.requestFunc(),
 			GateTTLSeconds: gateTTL,
 			StageTimeout:   stageTimeout,
 		})
@@ -917,6 +925,9 @@ func main() {
 			f20Deps.SelfImprove.Approval = approvalStore
 			runHooks.add(improvementResultHook(f20Deps.SelfImprove))
 			sweepImprovements(f20Deps.SelfImprove, stageTimeout)
+			go every(context.Background(), improvementPoll(), func(ctx context.Context) error {
+				return tickImprovements(ctx, f20Deps.SelfImprove, pool, prs.github, prs.hold)
+			})
 		}
 		gateway.SetRunEventListener(runHooks.dispatch)
 		log.Printf("gatewayd: F16 work item service -> postgres (tick every 10s; run-event tap requires trusted NATS bus)")
@@ -1210,6 +1221,10 @@ func main() {
 	registerOrgRoutes(app.API, opsPool, auditLedger)
 	registerMemoryRoutes(app.API, opsPool, auditLedger)
 	registerFactoryQualityRoutes(app.API, opsPool, auditLedger)
+	if prs != nil {
+		router.RegisterPublicationRoutes(app.API, factoryStore, prs.store, prs.learned, workItemSvc, auditLedger)
+		prs.start(context.Background(), workItemSvc, cfg.NATSURL, newFanOutNotifier(emailNotifier, webhookNotifier))
+	}
 
 	// Admin Console /api/v1/nodes, /api/v1/nodes/revocations & /api/v1/factories/snapshots/gc
 	// mounted on app.API so every request passes through audit.RecordMiddlewareFor (R1/R3).

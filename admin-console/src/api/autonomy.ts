@@ -1,0 +1,59 @@
+import { api, apiFetch } from './client';
+
+export interface AutonomySettings {
+  assigners: string[];
+  reviewers: string[];
+  daily_limit_usd: number;
+  max_open_prs: number;
+}
+
+export interface LessonItem {
+  lesson: {
+    id: string;
+    state: 'candidate' | 'active' | 'retired';
+    kind: 'rejected' | 'corrected' | 'reverted' | 'stuck';
+    lesson: string;
+    evidence: string;
+    evidence_url: string;
+    stats: {
+      uses: number;
+      passed: number;
+      held_out: number;
+      held_out_passed: number;
+      merged_items: number;
+    };
+  };
+  advice: '' | 'retire' | 'promote';
+}
+
+export interface Publication {
+  work_item_id: string;
+  pr_number?: number;
+  pr_url?: string;
+  state: 'pending' | 'open' | 'revising' | 'merged' | 'closed' | 'failed';
+  ci_state?: string;
+  aftermath?: string;
+  last_error?: string;
+  revisions: number;
+  card: { why: string; risk_level: string };
+}
+
+const base = (id: string) => api(`/factories/${encodeURIComponent(id)}`);
+const send = (method: string, body?: unknown): RequestInit => ({
+  method,
+  headers: { 'Content-Type': 'application/json' },
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+export const getAutonomy = (id: string) =>
+  apiFetch<{ settings: AutonomySettings; spent_today_usd: number }>(`${base(id)}/autonomy`);
+export const saveAutonomy = (id: string, settings: AutonomySettings) =>
+  apiFetch<{ settings: AutonomySettings }>(`${base(id)}/autonomy`, send('PUT', settings));
+export const listPublications = (id: string) =>
+  apiFetch<{ items: Publication[] }>(`${base(id)}/publications`);
+export const getReport = (id: string) => apiFetch<{ text: string }>(`${base(id)}/report`);
+export const listLessons = (id: string) => apiFetch<{ items: LessonItem[] }>(`${base(id)}/lessons`);
+export const decideLesson = (id: string, lesson: string, state: 'active' | 'retired', text?: string) =>
+  apiFetch(`${base(id)}/lessons/${encodeURIComponent(lesson)}`, send('PUT', { state, lesson: text ?? '' }));
+export const promoteLesson = (id: string, lesson: string) =>
+  apiFetch<{ work_item_id: string }>(`${base(id)}/lessons/${encodeURIComponent(lesson)}/promote`, send('POST'));

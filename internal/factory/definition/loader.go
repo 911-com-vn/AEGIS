@@ -1104,14 +1104,14 @@ func parseScorerFile(slug, content, filePath string, opts Options) (Scorer, *par
 		doc.HasFM = hasFM
 		if doc.Node != nil {
 			var raw struct {
-				Extends      any                       `yaml:"extends"`
-				Name         string                    `yaml:"name"`
-				Description  *string                   `yaml:"description"`
-				Workers      []string                  `yaml:"workers"`
-				Stages       []string                  `yaml:"stages"`
-				ScopeMode    string                    `yaml:"scopeMode"`
-				Output       string                    `yaml:"output"`
-				Labels       []struct {
+				Extends     any      `yaml:"extends"`
+				Name        string   `yaml:"name"`
+				Description *string  `yaml:"description"`
+				Workers     []string `yaml:"workers"`
+				Stages      []string `yaml:"stages"`
+				ScopeMode   string   `yaml:"scopeMode"`
+				Output      string   `yaml:"output"`
+				Labels      []struct {
 					Value       string  `yaml:"value"`
 					Score       float64 `yaml:"score"`
 					Description *string `yaml:"description"`
@@ -1209,11 +1209,12 @@ func parseBenchmarkTaskFile(slug, content, filePath string, opts Options) (Bench
 	doc, diags := parseYAMLFile(filePath, content, 0, opts)
 	if doc != nil && doc.Node != nil {
 		var raw struct {
-			Title            string   `yaml:"title"`
-			Prompt           string   `yaml:"prompt"`
-			SuccessCriteria  string   `yaml:"successCriteria"`
-			Tags             []string `yaml:"tags"`
-			StartingRepoRefs []any    `yaml:"startingRepoRefs"`
+			Title            string         `yaml:"title"`
+			Prompt           string         `yaml:"prompt"`
+			SuccessCriteria  string         `yaml:"successCriteria"`
+			Tags             []string       `yaml:"tags"`
+			StartingRepoRefs []any          `yaml:"startingRepoRefs"`
+			XAegis           map[string]any `yaml:"x-aegis"`
 		}
 		_ = decodeNodeInto(doc.Node, &raw)
 		t.Title = raw.Title
@@ -1221,6 +1222,7 @@ func parseBenchmarkTaskFile(slug, content, filePath string, opts Options) (Bench
 		t.SuccessCriteria = raw.SuccessCriteria
 		t.Tags = raw.Tags
 		t.StartingRepoRefs = raw.StartingRepoRefs
+		t.XAegis = raw.XAegis
 	}
 	return t, doc, diags
 }

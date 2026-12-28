@@ -117,6 +117,7 @@ jobs:
             ! -name 'container_isolation_test.mjs' \
             ! -name 'no_root_user_test.mjs' \
             ! -name 'readonly_filesystem_test.mjs' \
+            ! -name 'verify_sandbox_test.mjs' \
             ! -name 'gateway_kill_test.mjs' | sort)
           node --test "${offline_tests[@]}"
           node tests/qa/f18_f20_contract_gate.mjs
@@ -343,6 +344,7 @@ jobs:
           node --test tests/integration/container_isolation_test.mjs
           node --test tests/integration/no_root_user_test.mjs
           node --test tests/integration/readonly_filesystem_test.mjs
+          node --test tests/integration/verify_sandbox_test.mjs
 
       - name: Run T2 partial test
         run: node --test tests/integration/gateway_kill_test.mjs

@@ -1,0 +1,12 @@
+name: Bugs that AEGIS had
+description: Each task starts from the commit before a real repair, and the tests of that repair decide. scripts/benchmark-task.mjs makes more.
+worker: implement
+configurations:
+  - name: baseline
+  - name: candidate
+tasks:
+  - default-isolation
+  - split-characters
+  - token-stream
+  - empty-replies
+  - wsl-quoting

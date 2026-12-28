@@ -145,6 +145,9 @@ func (f *factoryScoring) DispatchTrial(ctx context.Context, req eval.TrialDispat
 	if repo, ref := startingRepo(req.Task.StartingRepoRefs); repo != "" {
 		sourceRef["repo"], sourceRef["ref"] = repo, ref
 	}
+	if h := req.Task.HiddenTests; h != nil {
+		sourceRef["hidden_tests"] = map[string]any{"ref": h.Ref, "paths": h.Paths, "command": h.Command}
+	}
 	wi, _, err := f.items.Create(ctx, workitem.CreateInput{
 		FactoryID: req.FactoryID, WorkspaceID: req.WorkspaceID,
 		DefinitionSnapshotID: req.DefinitionSnapshotID, Source: "benchmark",
@@ -198,6 +201,26 @@ func (f *factoryScoring) outcome(ctx context.Context, tr eval.BenchmarkTrial) (e
 	res.TerminalState, res.OutputText = wi.State, out.String()
 	if f.budget != nil {
 		res.CostTenths = int64(f.budget.Spent(wi.BudgetTaskID))
+	}
+	// Hidden tests are the better judge: the last version of the work counts,
+	// also when the agents gave up on it.
+	if wi.SourceRef["hidden_tests"] != nil && wi.State != workitem.StateCancelled {
+		solved, known := false, false
+		for _, r := range runs {
+			if v, ok := r.OutputJSON["_verify"].(map[string]any); ok {
+				solved, known = v["hidden_ok"].(bool)
+			}
+		}
+		if known {
+			class, score := "fail", 0.0
+			if solved {
+				class, score = "pass", 1.0
+			}
+			res.TerminalState = workitem.StateDone
+			res.CorrectnessPassed, res.CorrectnessScore, res.CorrectnessClass = &solved, &score, class
+		}
+		// Without a result the trial stays unscored, and the comparison says so.
+		return res, true, nil
 	}
 	// A failed or cancelled trial did not meet its criteria; anything else is judged.
 	if wi.State == workitem.StateFailed || wi.State == workitem.StateCancelled {

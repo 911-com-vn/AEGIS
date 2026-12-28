@@ -82,6 +82,8 @@ var (
 		"egressBroker":    true,
 		"ticketContract":  true,
 		"shiftWindow":     true,
+		"publish":         true,
+		"sources":         true,
 	}
 	allowedWorkerDefaultsXAegisKeys = map[string]bool{
 		"budget":         true,
@@ -126,6 +128,10 @@ var (
 		"maxEntries":           true,
 		"verifyCommands":       true,
 		"verifyTimeoutSec":     true,
+		"proveRedGreen":        true,
+		"proveTestCommand":     true,
+		"riskSort":             true,
+		"riskShadowMode":       true,
 		"maxAddedLines":        true,
 		"forbiddenPaths":       true,
 		"contextMode":          true,
@@ -171,6 +177,7 @@ var (
 		"reviewerEmails":     true,
 		"budgetUSD":          true,
 		"regressionGate":     true,
+		"auto":               true,
 	}
 	allowedJudgeDefaultsKeys = map[string]bool{
 		"provider": true,
@@ -539,6 +546,16 @@ func validateXAegisMap(tree *Tree, doc *parsedDoc, ptr string, raw any, allowed 
 				line, col := lookupNodePos(doc, kPtr)
 				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.verifyTimeoutSec must be an integer from 10 to 1800"))
 			}
+		case "proveRedGreen", "riskSort", "riskShadowMode":
+			if _, ok := val.(bool); !ok {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, fmt.Sprintf("x-aegis.%s must be true or false", k)))
+			}
+		case "proveTestCommand":
+			if s, ok := val.(string); !ok || strings.TrimSpace(s) == "" || len(s) > 512 {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.proveTestCommand must be a non-empty string of length <= 512"))
+			}
 		case "maxAddedLines":
 			if n, ok := toInt64(val); !ok || n < 1 || n > 100000 {
 				line, col := lookupNodePos(doc, kPtr)
@@ -681,6 +698,28 @@ func validateXAegisMap(tree *Tree, doc *parsedDoc, ptr string, raw any, allowed 
 			diags = append(diags, validateTicketContract(doc, kPtr, val)...)
 		case "shiftWindow":
 			diags = append(diags, validateShiftWindow(doc, kPtr, val)...)
+		case "sources":
+			m, ok := val.(map[string]any)
+			for key, v := range m {
+				_, isBool := v.(bool)
+				label, isText := v.(string)
+				ok = ok && ((key == "ciFailures" && isBool) || (key == "issueLabel" && isText && len(label) > 0 && len(label) <= 50))
+			}
+			if !ok {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.sources must be {ciFailures: true|false, issueLabel: <label>}"))
+			}
+		case "publish":
+			m, _ := val.(map[string]any)
+			bad := m["mode"] != "draft_pr"
+			for key, v := range m {
+				s, ok := v.(string)
+				bad = bad || !ok || (key != "mode" && (key != "base" || !publishBaseRe.MatchString(s) || strings.Contains(s, "..")))
+			}
+			if bad {
+				line, col := lookupNodePos(doc, kPtr)
+				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, kPtr, "x-aegis.publish must be {mode: draft_pr, base: <branch>}"))
+			}
 		case "runner", "branch", "onApprove", "onChangesRequested":
 			if s, ok := val.(string); !ok || strings.TrimSpace(s) == "" {
 				line, col := lookupNodePos(doc, kPtr)
@@ -690,6 +729,8 @@ func validateXAegisMap(tree *Tree, doc *parsedDoc, ptr string, raw any, allowed 
 	}
 	return diags
 }
+
+var publishBaseRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
 
 func validateEgressBroker(doc *parsedDoc, ptr string, raw any) []Diagnostic {
 	if raw == nil {
@@ -802,7 +843,7 @@ func validateEvaluatorObject(doc *parsedDoc, ptr string, raw any) []Diagnostic {
 				line, col := lookupNodePos(doc, itemPtr+"/max_added_lines")
 				diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, itemPtr+"/max_added_lines", fmt.Sprintf("evaluator.rules[%d].max_added_lines must be a positive integer", i)))
 			}
-		case "forbidden_paths_clean":
+		case "forbidden_paths_clean", "harness_passed":
 			// No extra fields required; checks _verify.forbidden_ok == true.
 		default:
 			line, col := lookupNodePos(doc, itemPtr+"/type")
@@ -1098,6 +1139,12 @@ func validateSelfImprovement(tree *Tree, doc *parsedDoc, ptr string, raw any) []
 		if !isInt || n < 1 || n > 50 {
 			line, col := lookupNodePos(doc, ptr+"/failedRunThreshold")
 			diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, ptr+"/failedRunThreshold", "failedRunThreshold must be an integer in [1, 50]"))
+		}
+	}
+	if v, ok := m["auto"]; ok {
+		if _, isBool := v.(bool); !isBool {
+			line, col := lookupNodePos(doc, ptr+"/auto")
+			diags = append(diags, newError(ErrExtensionShape, doc.Path, line, col, ptr+"/auto", "auto must be true or false"))
 		}
 	}
 	if v, ok := m["budgetUSD"]; ok {

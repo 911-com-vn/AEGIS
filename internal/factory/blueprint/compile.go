@@ -111,6 +111,13 @@ func compileScope(src SnapshotSource, order map[string][]string, worker string, 
 			VerifyCommands: xaegisStringSlice(st.XAegis, "verifyCommands"),
 			ForbiddenPaths: xaegisStringSlice(st.XAegis, "forbiddenPaths"),
 			ContextMode:    xaegisString(st.XAegis, "contextMode"),
+
+			ProveTestCommand: xaegisString(st.XAegis, "proveTestCommand"),
+		}
+		spec.ProveRedGreen, _ = st.XAegis["proveRedGreen"].(bool)
+		spec.RiskSort, _ = st.XAegis["riskSort"].(bool)
+		if v, ok := st.XAegis["riskShadowMode"].(bool); ok {
+			spec.RiskShadowMode = &v
 		}
 		if spec.ContextMode == "" {
 			if w, ok := workers[st.Worker]; ok {

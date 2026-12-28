@@ -101,6 +101,10 @@ blueprint:
       x-aegis:
         verifyCommands: ["npm test"]
         maxAddedLines: 500
+        proveRedGreen: true
+        proveTestCommand: npm run test:new
+        riskSort: true
+        riskShadowMode: false
         forbiddenPaths: ["db/migrations/**"]
       to:
         - stage: review
@@ -131,6 +135,13 @@ blueprint:
 	verifyCtx, ok := tasks[0].Context["verify"].(map[string]any)
 	if !ok || verifyCtx["max_added_lines"] != 500 {
 		t.Fatalf("expected taskCtx.verify with max_added_lines=500, got %+v", tasks[0].Context["verify"])
+	}
+	for key, want := range map[string]any{
+		"prove_red_green": true, "prove_test_command": "npm run test:new", "risk_sort": true, "risk_shadow_mode": false,
+	} {
+		if verifyCtx[key] != want {
+			t.Errorf("taskCtx.verify[%s] = %v, want %v", key, verifyCtx[key], want)
+		}
 	}
 	if !strings.Contains(tasks[0].Prompt, "Harness verification runs independently") {
 		t.Fatalf("expected harness verify hint in prompt, got: %s", tasks[0].Prompt)

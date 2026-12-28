@@ -2,24 +2,29 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	gateway "github.com/aegis/aegis/cmd/gateway"
 	"github.com/aegis/aegis/internal/audit"
+	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/factory/artifact"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/eval"
+	ghclient "github.com/aegis/aegis/internal/factory/integration/github"
 	"github.com/aegis/aegis/internal/factory/metrics"
 	"github.com/aegis/aegis/internal/factory/selfimprove"
 	"github.com/aegis/aegis/internal/factory/worker"
 	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/router"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -42,7 +47,7 @@ func wireSelfImprove(pool *pgxpool.Pool, defStore *definition.PostgresStore, wiS
 		Prepare:   workerSvc,
 		Members:   members,
 		Benchmark: benchRunner,
-		PRAdapter: newF20GitPRAdapterFromEnv(),
+		PRAdapter: newF20GitPRAdapter(githubFromEnv(), defStore),
 	}
 	metricsSvc := metrics.NewService(metrics.NewPostgresSource(pool), metrics.NewPostgresSnapshotStore(pool))
 	// AEGIS_ARTIFACT_DIR or ./data/artifacts.
@@ -114,11 +119,14 @@ func improvementResultHook(engine *selfimprove.Engine) func(gateway.RunEvent) {
 		if !ok || !ev.Terminal {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if _, err := engine.HandleRunTerminal(ctx, proposalID, ev.RunID, ev.State, ev.OutputText, ev.ErrCode); err != nil {
-			log.Printf("gatewayd: F20 improvement result %s (%s): %v", proposalID, ev.RunID, err)
-		}
+		// A regression gate runs a benchmark in here, which takes hours.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Hour)
+			defer cancel()
+			if _, err := engine.HandleRunTerminal(ctx, proposalID, ev.RunID, ev.State, ev.OutputText, ev.ErrCode); err != nil {
+				log.Printf("gatewayd: F20 improvement result %s (%s): %v", proposalID, ev.RunID, err)
+			}
+		}()
 	}
 }
 
@@ -138,4 +146,71 @@ func sweepImprovements(engine *selfimprove.Engine, maxAge time.Duration) {
 			cancel()
 		}
 	}()
+}
+
+// tickImprovements starts improvement runs for factories that ask for it
+// (x-aegis.selfImprovement.auto), and closes proposals whose pull request a
+// person merged or closed.
+func tickImprovements(ctx context.Context, engine *selfimprove.Engine, pool *pgxpool.Pool, client *ghclient.Client, hold func(context.Context, string) string) error {
+	type factory struct{ id, workspace string }
+	rows, err := pool.Query(ctx, `
+		SELECT f.id, f.workspace_id FROM factories f JOIN factory_definitions d ON d.id = f.definition_id
+		WHERE NOT f.paused AND d.files::text LIKE '%selfImprovement:%'`)
+	if err != nil {
+		return err
+	}
+	factories, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (factory, error) {
+		var f factory
+		return f, row.Scan(&f.id, &f.workspace)
+	})
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, f := range factories {
+		cfg, _, _, err := engine.Resolve(ctx, f.id)
+		if err != nil || !cfg.Auto || hold(ctx, f.id) != "" {
+			errs = append(errs, err)
+			continue
+		}
+		for _, trigger := range []string{"threshold", "age"} {
+			_, _, err := engine.Tick(ctx, selfimprove.TickInput{WorkspaceID: f.workspace, FactoryID: f.id, Trigger: trigger,
+				Principal: auth.Principal{ID: "system:self_improvement", Kind: auth.KindAgent}})
+			errs = append(errs, err)
+		}
+	}
+	if client == nil {
+		return errors.Join(errs...)
+	}
+	type open struct {
+		id, repo string
+		number   int
+	}
+	if rows, err = pool.Query(ctx, `SELECT id, pr_repo, pr_number FROM improvement_proposals WHERE status = 'pr_opened' AND pr_repo <> '' AND pr_number > 0`); err != nil {
+		return err
+	}
+	pulls, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (open, error) {
+		var o open
+		return o, row.Scan(&o.id, &o.repo, &o.number)
+	})
+	if err != nil {
+		return err
+	}
+	for _, o := range pulls {
+		pr, err := client.GetPullRequest(ctx, o.repo, o.number)
+		if err == nil && pr.Merged {
+			_, err = engine.HandlePRMerged(ctx, o.id, "github")
+		} else if err == nil && pr.State == "closed" {
+			_, err = engine.HandlePRClosed(ctx, o.id, "github", "the pull request was closed")
+		}
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func improvementPoll() time.Duration {
+	if n, err := strconv.Atoi(os.Getenv("AEGIS_PUBLISH_POLL_SECONDS")); err == nil && n > 0 {
+		return 10 * time.Duration(n) * time.Second
+	}
+	return time.Hour
 }

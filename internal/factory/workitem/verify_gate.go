@@ -3,12 +3,15 @@ package workitem
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/aegis/aegis/internal/factory/blueprint"
 )
 
 const verifyOutputKey = "_verify"
+
+var reFullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // HarnessVerifyPayloadFromJSON decodes raw JSON bytes from a trusted NATS
 // terminal envelope and extracts harness_verify via HarnessVerifyPayload.
@@ -82,6 +85,9 @@ func sanitizeHarnessVerify(raw map[string]any) map[string]any {
 	if v, ok := raw["suite_ok"].(bool); ok {
 		out["suite_ok"] = v
 	}
+	if v, ok := raw["hidden_ok"].(bool); ok {
+		out["hidden_ok"] = v
+	}
 	if v, ok := raw["red_before_ok"].(bool); ok {
 		out["red_before_ok"] = v
 	}
@@ -99,6 +105,14 @@ func sanitizeHarnessVerify(raw map[string]any) map[string]any {
 	}
 	if s, ok := raw["base_sha"].(string); ok && s != "" {
 		out["base_sha"] = strings.TrimSpace(s)
+	}
+	for _, key := range []string{"commit_sha", "tree_sha"} {
+		if s, _ := raw[key].(string); reFullSHA.MatchString(s) {
+			out[key] = s
+		}
+	}
+	if v, ok := toInt(raw["files_changed"]); ok && v >= 0 {
+		out["files_changed"] = v
 	}
 	if s, ok := raw["prove_reason"].(string); ok && s != "" {
 		out["prove_reason"] = strings.TrimSpace(s)
@@ -232,6 +246,21 @@ func VerifyForbiddenTouched(outputJSON map[string]any) []string {
 // BuildVerifyContext constructs the taskCtx["verify"] spec dispatched to
 // node-daemon when a stage declares any harness verification gate.
 func BuildVerifyContext(spec blueprint.StageSpec, wi WorkItem) map[string]any {
+	if hidden, ok := wi.SourceRef["hidden_tests"].(map[string]any); ok && wi.Source == "benchmark" {
+		// The task may start from a commit that is older than the scripts of
+		// the stage. Its own tests decide, and nobody in the item hears about it.
+		if len(spec.VerifyCommands) == 0 && spec.MaxAddedLines <= 0 && len(spec.ForbiddenPaths) == 0 && !spec.ProveRedGreen && !spec.RiskSort {
+			return nil
+		}
+		out := map[string]any{"hidden_tests": hidden, "timeout_sec": max(spec.VerifyTimeoutSec, 600)}
+		if spec.MaxAddedLines > 0 {
+			out["max_added_lines"] = spec.MaxAddedLines
+		}
+		if len(spec.ForbiddenPaths) > 0 {
+			out["forbidden_paths"] = append([]string(nil), spec.ForbiddenPaths...)
+		}
+		return out
+	}
 	if len(spec.VerifyCommands) == 0 && spec.MaxAddedLines <= 0 && len(spec.ForbiddenPaths) == 0 && !spec.ProveRedGreen && !spec.RiskSort {
 		return nil
 	}

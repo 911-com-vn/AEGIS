@@ -496,6 +496,7 @@ type BenchmarkTask struct {
 	SuccessCriteria  string
 	Tags             []string
 	StartingRepoRefs []any
+	XAegis           map[string]any
 }
 
 // ImportFile represents imports/<alias>.yaml.
