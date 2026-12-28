@@ -148,6 +148,9 @@ func TestFingerprintNamesTheFailureNotTheRun(t *testing.T) {
 	if fp("--- FAIL: TestA (0.01s)") == fp("--- FAIL: TestB (0.01s)") {
 		t.Error("different tests are different failures")
 	}
+	if fp("not ok 1 - known # TODO later\nnot ok 2 - real") != fp("not ok 5 - real") {
+		t.Error("a test that is expected to fail is not a failure")
+	}
 	if fp("exit after 12s") != fp("exit after 13s") || fp("exit") == fp("crash") {
 		t.Error("without test names the text decides")
 	}

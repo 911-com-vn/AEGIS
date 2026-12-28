@@ -23,6 +23,8 @@ var (
 	logTime = regexp.MustCompile(`(?m)^\x{FEFF}?\d{4}-\d{2}-\d{2}T[\d:.]+Z ?`)
 	logANSI = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
 	logFail = regexp.MustCompile(`--- FAIL|^not ok |^FAIL\b|_test\.go:\d+:|^\s*(error|Error|ERROR|panic|fatal)\b|\berror TS\d+|: undefined|##\[error\]|✗|AssertionError`)
+	// A test runner prints these as failed, but does not count them.
+	expected = regexp.MustCompile(`^\s*not ok .*# (?i:todo|skip)\b`)
 	// Not the fault of the code: nothing ran.
 	notStarted = regexp.MustCompile(`(?i)was not started|payments have failed|spending limit|lost communication with the server|no runner`)
 )
@@ -34,7 +36,7 @@ func ErrorLines(log string, limit int) string {
 	keep := make([]bool, len(lines))
 	found := false
 	for i, l := range lines {
-		if logFail.MatchString(l) {
+		if logFail.MatchString(l) && !expected.MatchString(l) {
 			found = true
 			for j := max(0, i-1); j < min(len(lines), i+4); j++ {
 				keep[j] = true

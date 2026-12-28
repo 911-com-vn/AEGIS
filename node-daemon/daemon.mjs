@@ -1480,7 +1480,7 @@ const initPromise = (async () => {
           } else {
             emitEnv('failed', {
               status: 'FAILED',
-              error: result.reason,
+              error: result.last?.dockerError ? `container_start_failed: ${result.last.dockerError}` : result.reason,
               exit_code: result.last?.code ?? null,
               attempts: result.attempts,
             });

@@ -232,7 +232,10 @@ export function streamWrapperEvents(child, onEvent) {
  * lifecycle events and never consumes the streams.
  *
  * @param {object} child  Node child_process handle
- * @returns {Promise<{code: number|null, signal: string|null, spawnError: string|null, sawOutput: boolean}>}
+ * When docker itself refuses to start the container, what it says about that is
+ * not output of the agent; it is returned as dockerError.
+ *
+ * @returns {Promise<{code: number|null, signal: string|null, spawnError: string|null, sawOutput: boolean, dockerError?: string}>}
  */
 export function watchChild(child) {
   return new Promise((resolve) => {
@@ -246,8 +249,17 @@ export function watchChild(child) {
     // A spawn failure (docker binary missing) can happen before any stream
     // exists, so every listener is optional-chained.
     child.stdout?.on("data", () => { sawOutput = true; });
-    child.stderr?.on("data", () => { sawOutput = true; });
+    let sawStdout = false;
+    let stderr = "";
+    child.stdout?.on("data", () => { sawStdout = true; });
+    child.stderr?.on("data", (d) => { sawOutput = true; if (stderr.length < 4096) stderr += d; });
     child.on("error", (err) => done({ code: null, signal: null, spawnError: err?.message ?? String(err), sawOutput }));
-    child.on("close", (code, signal) => done({ code: code ?? null, signal: signal ?? null, spawnError: null, sawOutput }));
+    child.on("close", (code, signal) => {
+      if (code === 125 && !sawStdout && /^docker: /m.test(stderr)) {
+        done({ code, signal: null, spawnError: null, sawOutput: false, dockerError: stderr.replace(/\n\s*Run 'docker run --help'[^]*$/, "").trim().slice(0, 1000) });
+        return;
+      }
+      done({ code: code ?? null, signal: signal ?? null, spawnError: null, sawOutput });
+    });
   });
 }

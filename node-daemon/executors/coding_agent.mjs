@@ -11,6 +11,7 @@
 // docs/architecture/engine-provider-matrix.md and enforced by
 // tests/integration/engine_matrix_test.mjs.
 
+import { constants } from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { engineCommand } from './engine_matrix.mjs';
 import { killProcessGroup } from './acp_flavors.mjs';
@@ -104,8 +105,9 @@ export function runCodingAgent(engine, prompt, onEvent, opts = {}) {
   };
   read(child.stdout, 'out');
   read(child.stderr, 'err');
-  child.on('exit', (code) => {
-    const exitCode = code ?? 0;
+  child.on('exit', (code, signal) => {
+    // Killed: no exit code, and not a success.
+    const exitCode = code ?? 128 + (constants.signals[signal] ?? 0);
     const stderrTail = errDrain.text().trim();
     onEvent({ kind: 'eof', code: exitCode, ...(exitCode !== 0 && stderrTail ? { stderrTail } : {}) });
   });

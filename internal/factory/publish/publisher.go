@@ -120,6 +120,7 @@ func (p *Publisher) publish(ctx context.Context, r Row) error {
 	if err != nil {
 		r.Attempts++
 		r.LastError = err.Error()
+		log.Printf("publish: %s, attempt %d: %v", r.WorkItemID, r.Attempts, err)
 		var never refusal
 		if !errors.As(err, &never) && r.Attempts < maxAttempts {
 			return p.Store.Save(ctx, r, min(p.soon()<<r.Attempts, 30*time.Minute))

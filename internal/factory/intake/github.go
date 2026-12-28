@@ -163,6 +163,9 @@ func Fingerprint(failures []github.Failure) (string, []string) {
 	var tests []string
 	for _, f := range failures {
 		for _, m := range failedTest.FindAllStringSubmatch(f.Log, -1) {
+			if strings.Contains(m[0], "# TODO") || strings.Contains(m[0], "# SKIP") {
+				continue
+			}
 			for _, name := range m[1:3] {
 				// A subtest fails with its parent.
 				if name, _, _ = strings.Cut(name, "/"); name != "" && !slices.Contains(tests, name) {

@@ -189,6 +189,13 @@ test('watchChild reports sawOutput=false when the process dies silently', async 
   assert.equal(classifyExit(r), OUTCOMES.INFRA_FAILURE);
 });
 
+test('a container that docker refuses to start is not the fault of the agent', async () => {
+  const child = spawn(process.execPath, ['-e', `process.stderr.write("docker: Error response from daemon: no such mount\\n\\nRun 'docker run --help' for more information\\n"); process.exitCode = 125;`]);
+  const r = await watchChild(child);
+  assert.equal(r.dockerError, 'docker: Error response from daemon: no such mount');
+  assert.equal(classifyExit(r), OUTCOMES.INFRA_FAILURE);
+});
+
 test('watchChild reports a spawn error for a missing binary', async () => {
   const child = spawn('/nonexistent/aegis-definitely-not-here', ['x']);
   const r = await watchChild(child);
