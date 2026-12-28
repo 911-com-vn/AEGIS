@@ -13,6 +13,7 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
+import { WorkspaceMembersTeamsPanel } from '~/components/WorkspaceMembersTeamsPanel';
 import { emitToast } from '~/components/ToastHost';
 import { t, type Locale } from '~/i18n/messages';
 import type { LLMMode, Workspace } from '~/api/types';
@@ -278,6 +279,8 @@ export function WorkspaceDetailDrawer({
             </div>
           )}
         </section>
+
+        <WorkspaceMembersTeamsPanel workspaceId={workspace.id} />
 
         <ConfirmDialog
           open={confirmArchive}
