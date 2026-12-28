@@ -20,15 +20,17 @@ Inspect actual hot paths end-to-end across all 5 runtime layers:
    - **Startup/shutdown latency:** Check graceful drain ordering (`DrainActiveTunnelsWave` before `app.Shutdown()`), connection pool sizing, and startup hydration loops.
 2. **PostgreSQL & Data Access (`internal/**/store*.go`, `db/migrations/`):**
    - **N+1 query loops:** Identify loops issuing `QueryRow`/`Exec` per item (replace with batch `ANY($1)`, `JOIN`, or `pgx.Batch`).
-   - **Missing indexes & heavy scans:** Cross-check `WHERE`/`ORDER BY` clauses against DDL indexes in `db/migrations/0005`–`0059`.
-   - **Missing pagination / unbounded `SELECT`:** Flag queries without `LIMIT` or tenant/time-window bounds.
-   - **R7 Rule:** If adding a new index, NEVER edit shipped migrations; create a new up-only migration after checking `git fetch origin` for the highest 4-digit prefix across `origin/main` and `origin/claude/*`.
+   - **PG 18+ Prepared-Statement Generic-Plan Trap:** NEVER use optional-filter SQL like `($2 = '' OR factory_id = $2)` on composite-indexed columns in `pgx` prepared queries — PG switches to generic-plan `Bitmap/Seq Scan + Sort` on **Execution #6+**. Split into explicit SQL branches (`fqScopedQuery` pattern).
+   - **Connection Pool Consolidation:** Reuse `internal/pgpoolcfg` shared bounded `*pgxpool.Pool` (`AEGIS_PG_MAX_CONNS`, default 25) + `stdlib.OpenDBFromPool`; never create unbounded per-subsystem pools.
+   - **Missing indexes & heavy scans:** Cross-check `WHERE`/`ORDER BY` clauses against DDL indexes in `db/migrations/0005`–`0063`.
+   - **Missing pagination / unbounded `SELECT`:** Flag queries without `LIMIT` or tenant/time-window bounds (e.g., `AEGIS_RUN_LIST_MAX`, Scoreboard `LIMIT 2000`).
+   - **R7 Rule:** If adding a new index, NEVER edit shipped migrations (`0005`–`0063`); create a new up-only migration after checking `git fetch origin` for the highest 4-digit prefix across `origin/main` and `origin/claude/*`.
 3. **NATS JetStream, Redis/Asynq & Orchestration (`cmd/gateway/nats_consumer.go`, `internal/queue/`, `internal/cluster/`):**
    - Inspect `Fetch` batch sizes, `AckSync` hot paths, dispatch claim latency, fair-share queue scheduling, and `ws_change_outbox` `SKIP LOCKED` batching.
 4. **Node-Daemon & Container Runtime (`node-daemon/`):**
-   - Check warm container pool utilization, pre-warmed repo mirror cache (`executors/repo_cache.mjs`), `event_outbox` / `hook_spool` disk I/O, event-loop delay spikes, and child process tree cleanup on both Linux and Windows (`/T`).
+   - Check warm container pool utilization, pre-warmed repo mirror cache (`executors/repo_cache.mjs`), `event_outbox` / `hook_spool` disk I/O, event-loop delay spikes (never run multi-second `spawnSync` verification on the daemon event loop — use `*Async` spawn helpers), positive-only `docker image inspect` TTL caching (preserving R8 fail-fast on misses), and child process tree cleanup on both Linux and Windows (`/T`).
 5. **Admin Console SPA (`admin-console/`):**
-   - Check Vite bundle size & chunking (`internal/console/dist`), excessive polling intervals (`refetchInterval`), missing `useMemo`/virtualization on large SSE event streams, and redundant API refetches.
+   - Check Vite bundle size & chunking (`internal/console/dist`, `React.lazy` route & secondary-tab splitting — ALWAYS measure on the actual combined commit, never subtract numbers across separate branches or stale baselines!), excessive polling intervals (`refetchInterval` / `staleTime`), missing `useMemo`/virtualization on large SSE event streams, and redundant API refetches.
 
 ## 2. Measure → Optimize → Verify → PR Workflow
 
@@ -40,12 +42,12 @@ Inspect actual hot paths end-to-end across all 5 runtime layers:
    - Keep optimizations small, readable, and strictly preserving all security/durability guarantees (never drop `AckSync`, CAS, or audit rows).
    - Add a unit test or benchmark proving the improvement (and a `-race` test for any concurrency change).
 5. **Verification Gate:**
-   - `cmd /c "c:\go\bin\go.exe vet ./..."` & `build ./...`
+   - `cmd /c "c:\go\bin\go.exe vet ./..."`, `build ./...`, and `build -tags nats -o %TEMP%\aegis-perf-nats.exe ./cmd/gatewayd` (clean up temp binary)
    - `cmd /c "c:\go\bin\go.exe test -race -count=1 <affected packages>"`
    - `cmd /c "c:\go\bin\go.exe test -bench=. -benchmem <benchmarked package>"`
    - If Node touched: `node --test node-daemon/test-fixtures/*_test.mjs`
    - If FE touched: `pnpm --dir admin-console exec tsc --noEmit`, `pnpm --dir admin-console test`, `pnpm --dir admin-console run check:ui`, `pnpm --dir admin-console run build:embed`
-6. Commit, push, and open PR with a **Before vs After** table that includes an explicit **`Evidence Tier`** column (`MICRO_BENCH` | `STRUCTURAL_ONLY` | `LIVE_SYSTEM`) — never present structural RTT counts or estimates as live latency, and note **"Pending independent `live-verifier` sign-off"** for every infrastructure/live-system optimization.
+6. Commit, push, and open PR with a **Before vs After** table that includes an explicit **`Evidence Tier`** column (`MICRO_BENCH` | `STRUCTURAL_ONLY` | `LIVE_SYSTEM`) — never present structural RTT counts or estimates as live latency, account for synchronous `audit_ledger` HTTP `GET` floor (~50–55 ms), never write into `docs/agent-reports/live-verifier/`, and note **"Pending independent `live-verifier` sign-off"** for every infrastructure/live-system optimization.
 
 ## 3. Mandatory Activity Report Archiving
 
