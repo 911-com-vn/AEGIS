@@ -12,6 +12,7 @@ import { StatusBar } from '~/components/StatusBar';
 import { ShortcutKeyCombo } from '~/components/ShortcutKeyCombo';
 import { DynamicIsland } from '~/components/DynamicIsland';
 import { ToastHost, subscribeToasts, type ToastItem } from '~/components/ToastHost';
+import { MobileBottomNav } from '~/components/MobileBottomNav';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { useStatusAnnouncement } from '~/hooks/useStatusAnnouncement';
 import { useSidebarResize } from '~/hooks/useSidebarResize';
@@ -486,6 +487,7 @@ function AuthenticatedShell({ token }: { token: string }) {
           window.location.href = '/admin/login';
         }}
       />
+      <MobileBottomNav />
     </div>
   );
 }
