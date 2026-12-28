@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aegis/aegis/internal/budget"
+	"github.com/aegis/aegis/internal/pgpoolcfg"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -163,7 +164,7 @@ func NewPostgresStoreFromEnv() (Store, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	pool, err := pgxpool.New(ctx, dsn)
+	pool, err := pgpoolcfg.NewPool(ctx, dsn, pgpoolcfg.DefaultStoreMaxConns, "AEGIS_PG_STORE_MAX_CONNS")
 	if err != nil {
 		return nil, err
 	}
@@ -241,16 +242,26 @@ func (s *PostgresStore) PutPolicy(ctx context.Context, p Policy, updatedBy strin
 			return Policy{}, err
 		}
 	}
-	for _, id := range ids {
-		o := p.Overrides[id]
-		_, err = tx.Exec(ctx, `
-			INSERT INTO principal_spend_limits (workspace_id, principal_id, mode, limit_usd, updated_by, updated_at)
-			VALUES ($1,$2,$3,$4,$5,now())
-			ON CONFLICT (workspace_id, principal_id) DO UPDATE SET
-			  mode = EXCLUDED.mode, limit_usd = EXCLUDED.limit_usd,
-			  updated_by = EXCLUDED.updated_by, updated_at = now()`,
-			p.WorkspaceID, id, o.Mode, o.LimitUSD, updatedBy)
-		if err != nil {
+	if len(ids) > 0 {
+		b := &pgx.Batch{}
+		for _, id := range ids {
+			o := p.Overrides[id]
+			b.Queue(`
+				INSERT INTO principal_spend_limits (workspace_id, principal_id, mode, limit_usd, updated_by, updated_at)
+				VALUES ($1,$2,$3,$4,$5,now())
+				ON CONFLICT (workspace_id, principal_id) DO UPDATE SET
+				  mode = EXCLUDED.mode, limit_usd = EXCLUDED.limit_usd,
+				  updated_by = EXCLUDED.updated_by, updated_at = now()`,
+				p.WorkspaceID, id, o.Mode, o.LimitUSD, updatedBy)
+		}
+		br := tx.SendBatch(ctx, b)
+		for i := 0; i < b.Len(); i++ {
+			if _, err = br.Exec(); err != nil {
+				_ = br.Close()
+				return Policy{}, err
+			}
+		}
+		if err = br.Close(); err != nil {
 			return Policy{}, err
 		}
 	}

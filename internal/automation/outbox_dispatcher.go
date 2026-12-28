@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aegis/aegis/internal/queue"
+	"github.com/aegis/aegis/internal/pgpoolcfg"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -39,7 +40,13 @@ type TransactionalOutboxStore interface {
 
 // PostgresOutboxStore backs OutboxStore using FOR UPDATE SKIP LOCKED (no local mutex state).
 type PostgresOutboxStore struct {
-	db *sql.DB
+	db     *sql.DB
+	ownsDB bool
+}
+
+// NewPostgresOutboxStoreWithDB wraps an externally managed *sql.DB without taking ownership.
+func NewPostgresOutboxStoreWithDB(db *sql.DB) *PostgresOutboxStore {
+	return &PostgresOutboxStore{db: db, ownsDB: false}
 }
 
 func NewPostgresOutboxStore(ctx context.Context, dsn string) (*PostgresOutboxStore, error) {
@@ -47,14 +54,20 @@ func NewPostgresOutboxStore(ctx context.Context, dsn string) (*PostgresOutboxSto
 	if err != nil {
 		return nil, fmt.Errorf("automation/outbox: open: %w", err)
 	}
+	pgpoolcfg.ConfigureSQLDB(db, int(pgpoolcfg.DefaultStoreMaxConns))
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("automation/outbox: ping: %w", err)
 	}
-	return &PostgresOutboxStore{db: db}, nil
+	return &PostgresOutboxStore{db: db, ownsDB: true}, nil
 }
 
-func (s *PostgresOutboxStore) Close() error { return s.db.Close() }
+func (s *PostgresOutboxStore) Close() error {
+	if !s.ownsDB || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
 
 func (s *PostgresOutboxStore) ClaimPending(ctx context.Context, limit int) ([]OutboxEvent, error) {
 	if limit <= 0 || limit > 500 {

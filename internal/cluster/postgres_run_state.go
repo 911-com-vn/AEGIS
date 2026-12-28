@@ -31,7 +31,8 @@ const (
 //
 // Schema: db/migrations/0014_run_state.sql.
 type PostgresRunStore struct {
-	db *sql.DB
+	db     *sql.DB
+	ownsDB bool
 
 	// last caches the record we believe is in the database, so a write is
 	// issued only when the resolved record actually changes. The consumer sees
@@ -51,6 +52,11 @@ type lastWritten struct {
 	cachedAt                time.Time
 }
 
+// NewPostgresRunStoreWithDB wraps an externally managed *sql.DB without taking ownership.
+func NewPostgresRunStoreWithDB(db *sql.DB) *PostgresRunStore {
+	return &PostgresRunStore{db: db, ownsDB: false, last: map[string]lastWritten{}}
+}
+
 // NewPostgresRunStore opens the pool and verifies it can reach the database, so
 // a misconfigured DSN fails at startup rather than at the first run event.
 func NewPostgresRunStore(ctx context.Context, dsn string) (*PostgresRunStore, error) {
@@ -66,7 +72,7 @@ func NewPostgresRunStore(ctx context.Context, dsn string) (*PostgresRunStore, er
 		_ = db.Close()
 		return nil, fmt.Errorf("cluster/pg: ping: %w", err)
 	}
-	return &PostgresRunStore{db: db, last: map[string]lastWritten{}}, nil
+	return &PostgresRunStore{db: db, ownsDB: true, last: map[string]lastWritten{}}, nil
 }
 
 // recordLastLocked updates the bounded in-memory cache for runID. Caller holds s.mu.
@@ -110,7 +116,12 @@ func (s *PostgresRunStore) recordLastLocked(rec RunRecord) {
 }
 
 // Close releases the pool.
-func (s *PostgresRunStore) Close() error { return s.db.Close() }
+func (s *PostgresRunStore) Close() error {
+	if !s.ownsDB || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
 
 // Set updates only the status, preserving attribution the row already carries.
 func (s *PostgresRunStore) Set(runID, status string) {

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aegis/aegis/internal/pgpoolcfg"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -114,7 +115,13 @@ func (s *MemoryTokenStore) Revoke(_ context.Context, tokenID string) (TokenRecor
 
 // PostgresTokenStore persists capability records in the capabilities table.
 type PostgresTokenStore struct {
-	db *sql.DB
+	db     *sql.DB
+	ownsDB bool
+}
+
+// NewPostgresTokenStoreWithDB wraps an externally managed *sql.DB without taking ownership.
+func NewPostgresTokenStoreWithDB(db *sql.DB) *PostgresTokenStore {
+	return &PostgresTokenStore{db: db, ownsDB: false}
 }
 
 func NewPostgresTokenStore(ctx context.Context, dsn string) (*PostgresTokenStore, error) {
@@ -122,14 +129,20 @@ func NewPostgresTokenStore(ctx context.Context, dsn string) (*PostgresTokenStore
 	if err != nil {
 		return nil, fmt.Errorf("capability/pg: open: %w", err)
 	}
+	pgpoolcfg.ConfigureSQLDB(db, int(pgpoolcfg.DefaultStoreMaxConns))
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("capability/pg: ping: %w", err)
 	}
-	return &PostgresTokenStore{db: db}, nil
+	return &PostgresTokenStore{db: db, ownsDB: true}, nil
 }
 
-func (s *PostgresTokenStore) Close() error { return s.db.Close() }
+func (s *PostgresTokenStore) Close() error {
+	if !s.ownsDB || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
 
 const tokenColumns = `token_id, issuer_id, issuer_kind, workspace_id, subject_id, subject_kind,
 	scope, risk_class, depth, max_depth, parent_token_id, authority_chain,
