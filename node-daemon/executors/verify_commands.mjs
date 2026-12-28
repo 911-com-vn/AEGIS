@@ -8,8 +8,9 @@
 //   - Produces a structured harness_verify object sent over the daemon's
 //     control-plane NATS envelope (never parsed from agent stdout).
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 
@@ -523,6 +524,489 @@ export function runHarnessVerify({ cwd, verifySpec, env = process.env, runSync =
         shadowMode: verifySpec.risk_shadow_mode !== false,
         env: cleanEnv,
         runSync,
+      })
+    : null;
+
+  const runtimeMs = Math.max(0, Date.now() - startedAt);
+  const proveOk = !proveRedGreen || Boolean(proveResult?.red_before_ok && proveResult?.green_after_ok);
+  const passed = exitCode === 0 && diffOk && forbiddenOk && proveOk && suiteOk;
+  return {
+    exit_code: exitCode,
+    runtime_ms: runtimeMs,
+    diff_added: diff.diffAdded,
+    diff_deleted: diff.diffDeleted,
+    max_added_lines: maxAddedLines,
+    diff_ok: diffOk,
+    forbidden_touched: forbiddenTouched,
+    forbidden_ok: forbiddenOk,
+    suite_ok: suiteOk,
+    ...(proveResult ? {
+      proof_mode: proveResult.proof_mode,
+      base_sha: proveResult.base_sha,
+      before_exit_code: proveResult.before_exit_code,
+      after_exit_code: proveResult.after_exit_code,
+      red_before_ok: proveResult.red_before_ok,
+      green_after_ok: proveResult.green_after_ok,
+      prove_reason: proveResult.reason,
+    } : {}),
+    ...(riskResult ? {
+      risk_level: riskResult.risk_level,
+      risk_shadow_mode: riskResult.shadow_mode,
+      tests_lines_deleted: riskResult.deleted_test_lines,
+      risk_reasons: riskResult.reasons,
+    } : {}),
+    passed,
+    output_tail: passed ? '' : tailBytes(outputChunks.join('\n---\n')),
+  };
+}
+
+const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
+
+/**
+ * Non-blocking equivalent of spawnSync returning { status, signal, stdout, stderr, error }.
+ * Keeps the Node-Daemon event loop responsive (heartbeats, cancel/steer, concurrent runs)
+ * even when verify commands or Red-Before/Green-After suites run for minutes.
+ */
+function runProcessAsync(cmd, args = [], opts = {}) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timedOut = false;
+    let killTimer = null;
+    let timeoutTimer = null;
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let stdoutLen = 0;
+    let stderrLen = 0;
+
+    let child;
+    try {
+      child = spawn(cmd, args, {
+        cwd: opts.cwd,
+        env: opts.env,
+        shell: Boolean(opts.shell),
+        windowsHide: opts.windowsHide !== false,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      resolve({ status: null, signal: null, stdout: '', stderr: '', error: err });
+      return;
+    }
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutTimer) clearTimeout(timeoutTimer);
+      if (killTimer) clearTimeout(killTimer);
+      resolve(result);
+    };
+
+    if (Number.isFinite(opts.timeout) && opts.timeout > 0) {
+      timeoutTimer = setTimeout(() => {
+        timedOut = true;
+        try { child.kill('SIGTERM'); } catch {}
+        killTimer = setTimeout(() => {
+          try { child.kill('SIGKILL'); } catch {}
+        }, 1000);
+        if (killTimer.unref) killTimer.unref();
+      }, opts.timeout);
+      if (timeoutTimer.unref) timeoutTimer.unref();
+    }
+
+    child.stdout?.on('data', (chunk) => {
+      if (stdoutLen < MAX_CAPTURE_BYTES) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        const take = buf.subarray(0, MAX_CAPTURE_BYTES - stdoutLen);
+        stdoutChunks.push(take);
+        stdoutLen += take.length;
+      }
+    });
+    child.stderr?.on('data', (chunk) => {
+      if (stderrLen < MAX_CAPTURE_BYTES) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        const take = buf.subarray(0, MAX_CAPTURE_BYTES - stderrLen);
+        stderrChunks.push(take);
+        stderrLen += take.length;
+      }
+    });
+
+    if (opts.input !== undefined && child.stdin) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(opts.input);
+    } else if (child.stdin) {
+      child.stdin.end();
+    }
+
+    child.on('error', (err) => {
+      finish({
+        status: null,
+        signal: null,
+        stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+        stderr: Buffer.concat(stderrChunks).toString('utf8'),
+        error: err,
+      });
+    });
+
+    child.on('close', (code, signal) => {
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8');
+      const stderr = Buffer.concat(stderrChunks).toString('utf8');
+      if (timedOut) {
+        const err = Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' });
+        finish({ status: code, signal, stdout, stderr, error: err });
+        return;
+      }
+      finish({ status: code, signal, stdout, stderr, error: undefined });
+    });
+  });
+}
+
+async function countTextLinesAsync(filePath) {
+  try {
+    const st = await stat(filePath);
+    if (!st.isFile() || st.size === 0 || st.size > 4 * 1024 * 1024) return 0;
+    const buf = await readFile(filePath);
+    const probe = buf.subarray(0, Math.min(buf.length, 8192));
+    if (probe.includes(0)) return 0;
+    let lines = 0;
+    for (let i = 0; i < buf.length; i += 1) {
+      if (buf[i] === 0x0a) lines += 1;
+    }
+    if (buf[buf.length - 1] !== 0x0a) lines += 1;
+    return lines;
+  } catch {
+    return 0;
+  }
+}
+
+async function execShellCommandAsync(command, { cwd, env, timeoutMs, runAsync, platform }) {
+  const r = await runAsync('sh', ['-c', command], {
+    cwd,
+    env,
+    timeout: timeoutMs,
+    windowsHide: true,
+  });
+  if (r?.error?.code === 'ENOENT' && (platform || process.platform) === 'win32') {
+    return runAsync(command, [], {
+      cwd,
+      env,
+      timeout: timeoutMs,
+      windowsHide: true,
+      shell: true,
+    });
+  }
+  return r;
+}
+
+export async function collectGitDiffStatsAsync(cwd, opts = {}) {
+  const runAsync = opts.runAsync || runProcessAsync;
+  const cleanEnv = opts.env || buildCleanVerifyEnv();
+  if (!cwd || !existsSync(join(cwd, '.git'))) {
+    return { diffAdded: 0, diffDeleted: 0, files: [], gitAvailable: false };
+  }
+  const ref = opts.baseRef && COMMIT_RE.test(String(opts.baseRef)) ? String(opts.baseRef) : 'HEAD';
+  const [diffRes, untrackedRes] = await Promise.all([
+    runAsync('git', [...SAFE_GIT, 'diff', '--numstat', ref], {
+      cwd,
+      env: cleanEnv,
+      timeout: 60_000,
+      windowsHide: true,
+    }),
+    runAsync('git', [...SAFE_GIT, 'ls-files', '--others', '--exclude-standard'], {
+      cwd,
+      env: cleanEnv,
+      timeout: 30_000,
+      windowsHide: true,
+    }),
+  ]);
+  const parsed = parseNumstat(diffRes?.stdout || '');
+  const fileSet = new Set(parsed.files);
+  let diffAdded = parsed.diffAdded;
+  const diffDeleted = parsed.diffDeleted;
+
+  const untrackedFiles = String(untrackedRes?.stdout || '')
+    .split(/\r?\n/)
+    .map((rel) => rel.trim())
+    .filter(Boolean);
+  for (const trimmed of untrackedFiles) {
+    fileSet.add(trimmed);
+    diffAdded += await countTextLinesAsync(join(cwd, trimmed));
+  }
+  return {
+    diffAdded,
+    diffDeleted,
+    files: Array.from(fileSet).sort(),
+    gitAvailable: true,
+  };
+}
+
+export async function runRedBeforeGreenAfterAsync({
+  cwd,
+  testCmd,
+  testFiles = [],
+  baseRef = 'origin/main',
+  env,
+  timeoutMs = 120_000,
+  runAsync = runProcessAsync,
+  platform = process.platform,
+}) {
+  const result = {
+    proof_mode: 'red_green',
+    base_sha: '',
+    test_files_checked: [],
+    before_exit_code: -1,
+    after_exit_code: -1,
+    red_before_ok: false,
+    green_after_ok: false,
+    reason: '',
+    output_tail: '',
+  };
+  if (!testCmd || !String(testCmd).trim()) {
+    result.reason = 'missing_prove_test_command';
+    return result;
+  }
+
+  const resolvedBaseRef = baseRef || 'origin/main';
+  if (!isSafeGitRef(resolvedBaseRef)) {
+    result.reason = 'unsafe_base_ref';
+    return result;
+  }
+
+  let baseSha = '';
+  const mb = await runAsync('git', [...SAFE_GIT, 'merge-base', resolvedBaseRef, 'HEAD'], { cwd, env, timeout: 15_000 });
+  if (mb?.status === 0 && (mb.stdout || '').trim()) {
+    baseSha = mb.stdout.trim();
+  } else {
+    const fb = await runAsync('git', [...SAFE_GIT, 'rev-parse', 'HEAD~1'], { cwd, env, timeout: 15_000 });
+    if (fb?.status === 0 && (fb.stdout || '').trim()) {
+      baseSha = fb.stdout.trim();
+    }
+  }
+  if (!baseSha) {
+    result.reason = 'unable_to_resolve_base_sha';
+    return result;
+  }
+  result.base_sha = baseSha;
+
+  let files = Array.isArray(testFiles) ? testFiles.map((f) => String(f || '').trim().replace(/\\/g, '/')).filter(Boolean) : [];
+  if (files.length === 0) {
+    const [diffNames, untracked] = await Promise.all([
+      runAsync('git', [...SAFE_GIT, 'diff', '--name-only', baseSha, 'HEAD'], { cwd, env, timeout: 15_000 }),
+      runAsync('git', [...SAFE_GIT, 'ls-files', '--others', '--exclude-standard'], { cwd, env, timeout: 15_000 }),
+    ]);
+    const all = `${diffNames?.stdout || ''}\n${untracked?.stdout || ''}`
+      .split(/\r?\n/)
+      .map((s) => s.trim().replace(/\\/g, '/'))
+      .filter(Boolean);
+    files = [...new Set(all.filter((f) => TEST_FILE_RE.test(f)))];
+  }
+  result.test_files_checked = files;
+  if (files.length === 0) {
+    result.reason = 'no_test_files_changed';
+    return result;
+  }
+
+  const tmpWt = await mkdtemp(join(tmpdir(), 'aegis-prove-'));
+  try {
+    const addWt = await runAsync('git', [...SAFE_GIT, 'worktree', 'add', '--detach', tmpWt, baseSha], { cwd, env, timeout: 30_000 });
+    if (addWt?.status !== 0) {
+      result.reason = 'worktree_add_failed';
+      result.output_tail = tailBytes(`${addWt?.stdout || ''}${addWt?.stderr || ''}`);
+      return result;
+    }
+    const realCwd = await realpath(cwd);
+    for (const rel of files) {
+      if (rel.startsWith('/') || rel.startsWith('\\') || rel.includes(':') || rel.split('/').includes('..')) {
+        result.reason = 'unsafe_test_file_path';
+        return result;
+      }
+      const src = join(cwd, rel);
+      if (!existsSync(src)) continue;
+      if ((await lstat(src)).isSymbolicLink()) {
+        result.reason = 'symlink_test_file_forbidden';
+        return result;
+      }
+      const realSrc = await realpath(src);
+      if (!realSrc.startsWith(realCwd + sep)) {
+        result.reason = 'symlink_test_file_forbidden';
+        return result;
+      }
+      const dst = join(tmpWt, rel);
+      await mkdir(dirname(dst), { recursive: true });
+      await copyFile(src, dst);
+    }
+
+    const beforeRes = await execShellCommandAsync(testCmd, { cwd: tmpWt, env, timeoutMs, runAsync, platform });
+    const beforeCode = beforeRes?.error ? 1 : (typeof beforeRes?.status === 'number' ? beforeRes.status : 1);
+    result.before_exit_code = beforeCode;
+    if (beforeCode === 0) {
+      result.red_before_ok = false;
+      result.reason = 'lazy_test_passed_on_base';
+      result.output_tail = tailBytes(`REFUSED: test passed on base ${baseSha} without fix\n${beforeRes?.stdout || ''}${beforeRes?.stderr || ''}`);
+      return result;
+    }
+    result.red_before_ok = true;
+  } finally {
+    await runAsync('git', [...SAFE_GIT, 'worktree', 'remove', '--force', tmpWt], { cwd, env, timeout: 15_000 });
+    try { await rm(tmpWt, { recursive: true, force: true }); } catch {}
+  }
+
+  const afterRes = await execShellCommandAsync(testCmd, { cwd, env, timeoutMs, runAsync, platform });
+  const afterCode = afterRes?.error ? 1 : (typeof afterRes?.status === 'number' ? afterRes.status : 1);
+  result.after_exit_code = afterCode;
+  result.green_after_ok = afterCode === 0;
+  if (!result.green_after_ok) {
+    result.reason = 'test_failed_on_head';
+    result.output_tail = tailBytes(`${afterRes?.stdout || ''}${afterRes?.stderr || ''}`);
+  }
+  return result;
+}
+
+export async function runTamperProofRiskSortAsync({
+  cwd,
+  baseRef = 'origin/main',
+  headRef = 'HEAD',
+  shadowMode = true,
+  env,
+  runAsync = runProcessAsync,
+}) {
+  const failClosed = (reason) => ({
+    risk_level: 'high',
+    shadow_mode: Boolean(shadowMode),
+    total_lines: 0,
+    deleted_test_lines: 0,
+    reasons: [reason],
+    evaluated_from_ref: baseRef || 'origin/main',
+  });
+
+  const ref = baseRef || 'origin/main';
+  if (!isSafeGitRef(ref) || !isSafeGitRef(headRef)) {
+    return failClosed('unsafe_git_ref');
+  }
+  const show = await runAsync('git', [...SAFE_GIT, 'show', `${ref}:factory/risk.py`], {
+    cwd,
+    env,
+    timeout: 15_000,
+  });
+  if (show?.status !== 0 || !(show.stdout || '').trim()) {
+    return failClosed('risk_script_missing_on_trusted_base');
+  }
+
+  const pyBin = process.platform === 'win32' ? 'python' : 'python3';
+  const proc = await runAsync(pyBin, ['-', '--base', ref, '--head', headRef], {
+    cwd,
+    env,
+    input: show.stdout,
+    timeout: 20_000,
+  });
+  if (proc?.error || proc?.status !== 0) {
+    return failClosed(`risk_sorter_exec_failed:${proc?.error?.message || proc?.stderr || proc?.status}`);
+  }
+  try {
+    const parsed = JSON.parse((proc.stdout || '').trim());
+    const level = ['low', 'medium', 'high'].includes(parsed?.risk_level) ? parsed.risk_level : 'high';
+    return {
+      risk_level: level,
+      shadow_mode: Boolean(shadowMode),
+      total_lines: Number(parsed?.total_lines || 0),
+      deleted_test_lines: Number(parsed?.deleted_test_lines || 0),
+      reasons: Array.isArray(parsed?.reasons) ? parsed.reasons.map(String) : [],
+      evaluated_from_ref: ref,
+    };
+  } catch {
+    return failClosed('risk_sorter_invalid_json');
+  }
+}
+
+/**
+ * Non-blocking version of runHarnessVerify for use on the Node-Daemon event loop.
+ */
+export async function runHarnessVerifyAsync({ cwd, verifySpec, env = process.env, runAsync = runProcessAsync, platform = process.platform }) {
+  if (!verifySpec || typeof verifySpec !== 'object') return null;
+  const commands = Array.isArray(verifySpec.commands) ? verifySpec.commands.map((c) => String(c || '').trim()).filter(Boolean) : [];
+  const maxAddedLines = Number.isFinite(Number(verifySpec.max_added_lines)) && Number(verifySpec.max_added_lines) > 0
+    ? Math.trunc(Number(verifySpec.max_added_lines))
+    : 0;
+  const forbiddenPaths = Array.isArray(verifySpec.forbidden_paths)
+    ? verifySpec.forbidden_paths.map((p) => String(p || '').trim()).filter(Boolean)
+    : [];
+  const proveRedGreen = Boolean(verifySpec.prove_red_green);
+  const riskSortEnabled = Boolean(verifySpec.risk_sort);
+  if (commands.length === 0 && maxAddedLines <= 0 && forbiddenPaths.length === 0 && !proveRedGreen && !riskSortEnabled) {
+    return null;
+  }
+
+  const cleanEnv = buildCleanVerifyEnv(env);
+  const startedAt = Date.now();
+  const diff = await collectGitDiffStatsAsync(cwd, { baseRef: verifySpec.base_ref, runAsync, env: cleanEnv });
+  const forbiddenTouched = matchForbiddenPaths(diff.files, forbiddenPaths);
+  const forbiddenOk = forbiddenTouched.length === 0;
+  const diffOk = maxAddedLines <= 0 || diff.diffAdded <= maxAddedLines;
+
+  let exitCode = 0;
+  const outputChunks = [];
+  const deadline = startedAt + clampTimeoutMs(verifySpec.timeout_sec);
+
+  let proveResult = null;
+  if (proveRedGreen) {
+    const remainingMs = Math.max(10_000, deadline - Date.now());
+    proveResult = await runRedBeforeGreenAfterAsync({
+      cwd,
+      testCmd: verifySpec.prove_test_command || commands[0] || '',
+      testFiles: verifySpec.prove_test_files || [],
+      baseRef: verifySpec.base_ref || 'origin/main',
+      env: cleanEnv,
+      timeoutMs: remainingMs,
+      runAsync,
+      platform,
+    });
+    if (!proveResult.red_before_ok || !proveResult.green_after_ok) {
+      exitCode = 1;
+      outputChunks.push(`prove(${proveResult.reason || 'failed'}): ${proveResult.output_tail}`);
+    }
+  }
+
+  let suiteOk = true;
+  if (exitCode === 0) {
+    for (const cmd of commands) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        exitCode = 124;
+        suiteOk = false;
+        outputChunks.push(`verify timeout exceeded before: ${cmd}`);
+        break;
+      }
+      const r = await execShellCommandAsync(cmd, { cwd, env: cleanEnv, timeoutMs: remainingMs, runAsync, platform });
+      const combined = `${r?.stdout || ''}${r?.stderr || ''}`.trim();
+      if (r?.error) {
+        exitCode = r.error.code === 'ETIMEDOUT' ? 124 : 1;
+        suiteOk = false;
+        outputChunks.push(`$ ${cmd}\n${combined || r.error.message}`);
+        break;
+      }
+      if (typeof r?.status === 'number' && r.status !== 0) {
+        exitCode = r.status;
+        suiteOk = false;
+        outputChunks.push(`$ ${cmd}\n${combined}`);
+        break;
+      }
+      if (r?.status === null) {
+        exitCode = r?.signal ? 128 : 1;
+        suiteOk = false;
+        outputChunks.push(`$ ${cmd}\nterminated by signal ${r?.signal || 'unknown'}\n${combined}`);
+        break;
+      }
+    }
+  } else {
+    suiteOk = false;
+  }
+
+  const riskResult = riskSortEnabled
+    ? await runTamperProofRiskSortAsync({
+        cwd,
+        baseRef: verifySpec.base_ref || 'origin/main',
+        headRef: 'HEAD',
+        shadowMode: verifySpec.risk_shadow_mode !== false,
+        env: cleanEnv,
+        runAsync,
       })
     : null;
 

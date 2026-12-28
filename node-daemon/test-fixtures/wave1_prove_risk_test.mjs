@@ -7,8 +7,11 @@ import { execFileSync, spawnSync } from 'node:child_process';
 
 import {
   runHarnessVerify,
+  runHarnessVerifyAsync,
   runRedBeforeGreenAfter,
+  runRedBeforeGreenAfterAsync,
   runTamperProofRiskSort,
+  runTamperProofRiskSortAsync,
 } from '../executors/verify_commands.mjs';
 
 function git(cwd, args) {
@@ -123,6 +126,55 @@ test('P0-2: unsafe git refs starting with dash or containing .. are rejected fai
     });
     assert.equal(riskRes.risk_level, 'high');
     assert.ok(riskRes.reasons.includes('unsafe_git_ref'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runHarnessVerifyAsync proves red-before/green-after without freezing the Node event loop', async () => {
+  const dir = makeTempRepo();
+  try {
+    writeFileSync(join(dir, 'cart.mjs'), 'export function total(price, qty) { return price * qty; }\n');
+    writeFileSync(join(dir, 'tests', 'cart.test.mjs'), 'import assert from "node:assert/strict";\nimport { total } from "../cart.mjs";\nassert.equal(total(10, 3), 30);\n');
+
+    let ticks = 0;
+    const timer = setInterval(() => { ticks += 1; }, 15);
+    try {
+      const res = await runHarnessVerifyAsync({
+        cwd: dir,
+        verifySpec: {
+          base_ref: 'main',
+          prove_red_green: true,
+          prove_test_command: 'node -e "setTimeout(() => {}, 120)" && node tests/cart.test.mjs',
+          prove_test_files: ['tests/cart.test.mjs'],
+          commands: ['node tests/existing.test.mjs'],
+        },
+      });
+      assert.equal(res.passed, true);
+      assert.equal(res.red_before_ok, true);
+      assert.equal(res.green_after_ok, true);
+      assert.equal(res.suite_ok, true);
+      assert.ok(ticks >= 3, `expected event-loop timer ticks during async verify, got ${ticks}`);
+    } finally {
+      clearInterval(timer);
+    }
+
+    const unsafeProve = await runRedBeforeGreenAfterAsync({
+      cwd: dir,
+      testCmd: 'node tests/existing.test.mjs',
+      testFiles: ['tests/existing.test.mjs'],
+      baseRef: '--output=/tmp/pwned',
+    });
+    assert.equal(unsafeProve.red_before_ok, false);
+    assert.equal(unsafeProve.reason, 'unsafe_base_ref');
+
+    const unsafeRisk = await runTamperProofRiskSortAsync({
+      cwd: dir,
+      baseRef: '--ext-diff',
+      headRef: 'HEAD',
+    });
+    assert.equal(unsafeRisk.risk_level, 'high');
+    assert.ok(unsafeRisk.reasons.includes('unsafe_git_ref'));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
