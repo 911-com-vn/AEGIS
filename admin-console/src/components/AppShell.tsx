@@ -33,6 +33,7 @@ const NAV: Array<CommandCandidate & { i18nKey: string }> = [
   { to: '/admin/automations', label: 'Automations', i18nKey: 'nav.automations', category: 'screen', aliases: ['cron', 'schedule', 'triggers'] },
   { to: '/admin/knowledge', label: 'Knowledge', i18nKey: 'nav.knowledge', category: 'screen', aliases: ['wiki', 'grounding', 'memory'] },
   { to: '/admin/principals', label: 'Principals', i18nKey: 'nav.principals', category: 'screen', aliases: ['users', 'agents', 'iam'] },
+  { to: '/admin/org', label: 'Org Chart', i18nKey: 'nav.org', category: 'screen', aliases: ['hierarchy', 'teams', 'reports', 'organization'] },
   { to: '/admin/workspaces', label: 'Workspaces', i18nKey: 'nav.workspaces', category: 'screen', aliases: ['apps', 'projects'] },
   { to: '/admin/nodes', label: 'Nodes', i18nKey: 'nav.nodes', category: 'screen', aliases: ['workers', 'hosts', 'models'] },
   { to: '/admin/audit', label: 'Audit', i18nKey: 'nav.audit', category: 'screen', aliases: ['ledger', 'history', 'logs'] },

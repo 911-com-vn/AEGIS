@@ -130,6 +130,31 @@ func (p *PGSearchInboxProvider) Inbox(ctx context.Context, limit int) ([]Operato
 		}
 		rows.Close()
 	}
+
+	// Wave Org-3: Surface pending workspace join requests in Operator Inbox.
+	rowsJ, err := p.pool.Query(ctx, `
+		SELECT id, workspace_id, request_type, coalesce(NULLIF(agent_name, ''), NULLIF(email_snapshot, ''), principal_id, id)
+		FROM join_requests
+		WHERE status = 'pending_approval'
+		ORDER BY created_at DESC LIMIT $1
+	`, limit)
+	if err == nil {
+		for rowsJ.Next() {
+			var id, ws, reqType, label string
+			if rowsJ.Scan(&id, &ws, &reqType, &label) == nil {
+				out = append(out, OperatorInboxItem{
+					Kind:        "join_request_pending",
+					ID:          id,
+					WorkspaceID: ws,
+					Title:       "Join request (" + reqType + "): " + label,
+					Urgency:     "high",
+					ActionLabel: "Review join request",
+					Href:        "/admin/workspaces",
+				})
+			}
+		}
+		rowsJ.Close()
+	}
 	return out, nil
 }
 

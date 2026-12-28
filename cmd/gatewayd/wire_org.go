@@ -17,13 +17,17 @@ func registerOrgRoutes(api fiber.Router, pool *pgxpool.Pool, ledger audit.Ledger
 	}
 	var st org.Store
 	var gSt org.GrantsStore
+	var hSt org.HierarchyInviteStore
 	if pool != nil {
 		st = org.NewPostgresStore(pool)
 		gSt = org.NewPostgresGrantsStore(pool)
+		hSt = org.NewPostgresHierarchyStore(pool)
 	} else {
 		st = org.NewMemoryStore()
 		gSt = org.NewMemoryGrantsStore()
+		hSt = org.NewMemoryHierarchyStore()
 	}
 	router.RegisterOrgMembersAndTeamsRoutes(api, st, ledger)
 	router.RegisterOrgGrantsRoutes(api, gSt, ledger)
+	router.RegisterOrgHierarchyAndInviteRoutes(api, hSt, st, ledger)
 }

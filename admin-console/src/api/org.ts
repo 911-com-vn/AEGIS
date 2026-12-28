@@ -185,3 +185,104 @@ export const patchAgentInteractionPolicy = (
     ),
     { method: 'PATCH', body: JSON.stringify({ overrides }) },
   );
+
+// ---- Wave Org-3: Org Chart & Invites / Join Requests ----
+
+export interface ReportingEdge {
+  workspace_id: string;
+  subordinate_id: string;
+  manager_id: string;
+  updated_by?: string;
+  updated_at: string;
+}
+
+export interface OrgChartData {
+  workspace_id: string;
+  edges: ReportingEdge[];
+  roots: string[];
+  chain_of_command: Record<string, string[]>;
+}
+
+export interface WorkspaceInvite {
+  id: string;
+  workspace_id: string;
+  allowed_join_types: 'human' | 'agent' | 'both' | string;
+  default_role: string;
+  default_grants: string[];
+  expires_at: string;
+  invited_by?: string;
+  revoked_at?: string | null;
+  accepted_at?: string | null;
+  created_at: string;
+}
+
+export interface JoinRequest {
+  id: string;
+  invite_id: string;
+  workspace_id: string;
+  request_type: 'human' | 'agent' | string;
+  status: 'pending_approval' | 'approved' | 'rejected' | string;
+  principal_id?: string;
+  email_snapshot?: string;
+  agent_name?: string;
+  capabilities?: string;
+  reviewed_by?: string;
+  reviewed_at?: string | null;
+  created_at: string;
+}
+
+export const getOrgChart = (wsId: string) =>
+  apiFetch<OrgChartData>(api(`/workspaces/${encodeURIComponent(wsId)}/org-chart`));
+
+export const setReportingManager = (wsId: string, subordinateId: string, managerId: string) =>
+  apiFetch<{ edge: ReportingEdge }>(
+    api(`/workspaces/${encodeURIComponent(wsId)}/org-chart/reports-to`),
+    { method: 'PUT', body: JSON.stringify({ subordinate_id: subordinateId, manager_id: managerId }) },
+  );
+
+export const removeReportingManager = (wsId: string, subordinateId: string) =>
+  apiFetch<{ ok: boolean }>(
+    api(
+      `/workspaces/${encodeURIComponent(wsId)}/org-chart/reports-to/${encodeURIComponent(subordinateId)}`,
+    ),
+    { method: 'DELETE' },
+  );
+
+export const listWorkspaceInvites = (wsId: string) =>
+  apiFetch<{ workspace_id: string; invites: WorkspaceInvite[] }>(
+    api(`/workspaces/${encodeURIComponent(wsId)}/invites`),
+  );
+
+export const createWorkspaceInvite = (
+  wsId: string,
+  payload: {
+    allowed_join_types: 'human' | 'agent' | 'both';
+    default_role: string;
+    expires_in_hours?: number;
+  },
+) =>
+  apiFetch<{ invite: WorkspaceInvite; token: string; invite_url: string }>(
+    api(`/workspaces/${encodeURIComponent(wsId)}/invites`),
+    { method: 'POST', body: JSON.stringify(payload) },
+  );
+
+export const revokeWorkspaceInvite = (wsId: string, inviteId: string) =>
+  apiFetch<{ ok: boolean }>(
+    api(`/workspaces/${encodeURIComponent(wsId)}/invites/${encodeURIComponent(inviteId)}/revoke`),
+    { method: 'POST' },
+  );
+
+export const listJoinRequests = (wsId: string, status?: string) =>
+  apiFetch<{ workspace_id: string; join_requests: JoinRequest[] }>(
+    api(
+      `/workspaces/${encodeURIComponent(wsId)}/join-requests${status ? `?status=${encodeURIComponent(status)}` : ''}`,
+    ),
+  );
+
+export const reviewJoinRequest = (wsId: string, reqId: string, approve: boolean) =>
+  apiFetch<{ join_request: JoinRequest; claim_secret?: string }>(
+    api(
+      `/workspaces/${encodeURIComponent(wsId)}/join-requests/${encodeURIComponent(reqId)}/${approve ? 'approve' : 'reject'}`,
+    ),
+    { method: 'POST' },
+  );
