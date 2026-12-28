@@ -15,10 +15,14 @@ func registerMemoryRoutes(api fiber.Router, pool *pgxpool.Pool, ledger audit.Led
 		return
 	}
 	var st memory.Store
+	var sSt memory.SessionStore
 	if pool != nil {
 		st = memory.NewPostgresStore(pool)
+		sSt = memory.NewPostgresSessionStore(pool)
 	} else {
 		st = memory.NewMemoryFallbackStore()
+		sSt = memory.NewMemorySessionStore()
 	}
 	router.RegisterMemoryControlPlaneRoutes(api, st, ledger)
+	router.RegisterMemorySessionRoutes(api, sSt, ledger)
 }
