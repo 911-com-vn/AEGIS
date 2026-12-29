@@ -23,6 +23,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aegis/aegis/internal/budget"
@@ -370,6 +371,8 @@ type NatsConsumer struct {
 	writeFence    *cluster.ClosedRunWriteFence
 	statusHistory map[string][]string
 	seenEvents    recentIDs
+	// feeding is true while feed (run_feed.go) gives the hub its events.
+	feeding atomic.Bool
 }
 
 // recentIDsMax bounds each of the two sets in recentIDs.
@@ -558,6 +561,23 @@ func (c *NatsConsumer) publishToHubWithSubject(subject string, data []byte) {
 	c.publishToHub(data)
 }
 
+// correctOutcome is a defensive guard: a host/ACP agent that exited non-zero must
+// never fold into COMPLETED/DONE even if an older daemon emitted type="completed".
+func (e *wireRunEvent) correctOutcome(typ string) string {
+	if (typ != "completed" && typ != "finished") || e.ExitCode == 0 {
+		return typ
+	}
+	if e.ExitCode == 130 {
+		e.Type = "cancelled"
+		return e.Type
+	}
+	e.Type = "failed"
+	if e.Error == "" {
+		e.Error = fmt.Sprintf("process exited with code %d", e.ExitCode)
+	}
+	return e.Type
+}
+
 // publishToHub is the local callback used by both the JetStream and
 // the core-NATS paths; shared shape.
 func (c *NatsConsumer) publishToHub(data []byte) {
@@ -594,20 +614,7 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	// F17-Δ21 #312 + F17-Δ19 #267: Reject stale non-terminal writes after a run
 	// closes, and fold real accumulated status history per run.
 	typ := normalizeRunEventType(ev.Type)
-	// Defensive guard: a host/ACP agent that exited non-zero must never fold
-	// into COMPLETED/DONE even if an older daemon emitted type="completed".
-	if (typ == "completed" || typ == "finished") && ev.ExitCode != 0 {
-		if ev.ExitCode == 130 {
-			typ = "cancelled"
-			ev.Type = "cancelled"
-		} else {
-			typ = "failed"
-			ev.Type = "failed"
-			if ev.Error == "" {
-				ev.Error = fmt.Sprintf("process exited with code %d", ev.ExitCode)
-			}
-		}
-	}
+	typ = ev.correctOutcome(typ)
 	f := c.fence()
 	if !f.AllowWrite(ev.RunID) {
 		return
@@ -690,11 +697,16 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	// trusted (TLS + credentials) bus and is nil unless registered.
 	c.deliverTap(ev, data)
 
+	if c.feeding.Load() {
+		return
+	}
 	c.hub.Publish(stream.Event{
 		RunID: ev.RunID,
 		Seq:   int(ev.Seq),
 		Type:  ev.Type,
 		Data:  data,
+		ID:    ev.EventID,
+		End:   cluster.Terminal(status),
 	})
 	if cluster.Terminal(status) {
 		c.hub.ScheduleClose(ev.RunID, stream.DefaultTerminalRetain)
@@ -804,11 +816,15 @@ func (c *NatsConsumer) run(nc *nats.Conn) {
 		sub, isPush, err := c.tryJetStream(nc)
 		if err == nil {
 			durable, failures = true, 0
+			stopFeed := c.startFeed(nc, sub)
 			if isPush {
 				<-c.ctx.Done()
+				stopFeed()
 				return
 			}
-			if err = c.consumeJetStream(sub); err == nil {
+			err = c.consumeJetStream(sub)
+			stopFeed()
+			if err == nil {
 				return
 			}
 			log.Printf("nats_consumer: the durable consumer is gone (%v), setting it up again", err)

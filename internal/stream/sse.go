@@ -5,6 +5,7 @@ package stream
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -43,6 +44,15 @@ type Event struct {
 	Seq   int    `json:"seq"`
 	Type  string `json:"type"` // e.g. "run.output.delta"
 	Data  []byte `json:"-"`    // raw JSON payload (SSE data field)
+
+	// ID is the event_id; an event that comes twice is shown once. Only a shared
+	// hub uses this and the fields below.
+	ID string `json:"-"`
+	// Source and SourceSeq say where in which NATS stream the event was.
+	Source    string `json:"-"`
+	SourceSeq uint64 `json:"-"`
+	// End marks the last event of a run.
+	End bool `json:"-"`
 }
 
 // Hub fans out events to per-run subscribers and retains a recent tail of each
@@ -51,6 +61,7 @@ type Hub struct {
 	mu      sync.Mutex
 	ringCap int
 	runs    map[string]*runBus
+	shared  *shared // nil: events are kept in memory only
 }
 
 // NewHub creates an event hub with the default ring capacity.
@@ -80,6 +91,14 @@ type runBus struct {
 	nextSub    uint64
 	closed     bool
 	closeTimer *time.Timer
+
+	// Only a shared hub (shared_hub.go) uses the fields below.
+	last     int                // index of the newest event delivered
+	loaded   bool               // buf holds what Redis had, or Redis is away
+	unread   []Event            // stored by this gateway, not yet read back
+	local    map[string]bool    // event IDs delivered without Redis
+	wake     chan struct{}      // something was stored
+	stopRead context.CancelFunc // non-nil while the run is read
 }
 
 // subscription is one consumer's queue.
@@ -102,6 +121,7 @@ func (h *Hub) getOrCreate(runID string) *runBus {
 		b = &runBus{
 			cap:  h.ringCap,
 			subs: map[uint64]*subscription{},
+			wake: make(chan struct{}, 1),
 		}
 		h.runs[runID] = b
 	}
@@ -111,6 +131,10 @@ func (h *Hub) getOrCreate(runID string) *runBus {
 // Publish retains an event in the run's ring buffer and fans it out to every
 // live subscriber. It never blocks on a slow subscriber.
 func (h *Hub) Publish(ev Event) {
+	if h.shared != nil {
+		h.publishShared(ev)
+		return
+	}
 	b := h.getOrCreate(ev.RunID)
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -126,6 +150,10 @@ func (h *Hub) Publish(ev Event) {
 // PublishLocal publishes an event the gateway made itself. It takes the seq of
 // the run's newest event, so a client that resumes from it misses nothing.
 func (h *Hub) PublishLocal(runID, typ string, data []byte) {
+	if h.shared != nil {
+		h.publishShared(Event{RunID: runID, Type: typ, Data: data, ID: localID(typ)})
+		return
+	}
 	b := h.getOrCreate(runID)
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -167,6 +195,10 @@ func (h *Hub) Subscribe(runID, fromLastEventID string, subBuffer int) (<-chan Ev
 	fromSeq := parseLastEventID(fromLastEventID)
 	s := &subscription{ch: make(chan Event, subBuffer), lastSeq: fromSeq}
 
+	if h.shared != nil {
+		return s.ch, h.subscribeShared(runID, s)
+	}
+
 	b := h.getOrCreate(runID)
 	b.mu.Lock()
 	if b.closed {
@@ -197,6 +229,13 @@ func (h *Hub) Subscribe(runID, fromLastEventID string, subBuffer int) (<-chan Ev
 
 // Retained returns the events still held for a run, oldest first.
 func (h *Hub) Retained(runID string) []Event {
+	if h.shared != nil && !h.shared.down.Load() {
+		events, err := h.shared.log.read(h.shared.ctx, runID, 0)
+		if err == nil {
+			return events
+		}
+		h.redisFailed(err)
+	}
 	h.mu.Lock()
 	b := h.runs[runID]
 	h.mu.Unlock()
@@ -230,6 +269,10 @@ func (h *Hub) Close(runID string) {
 	}
 	b.closed = true
 	b.buf = nil
+	if b.stopRead != nil {
+		b.stopRead()
+		b.stopRead = nil
+	}
 	for id, s := range b.subs {
 		s.close()
 		delete(b.subs, id)

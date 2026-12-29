@@ -182,7 +182,7 @@ func NewApp(cfg Config) *App {
 
 	gatewayApp := &App{App: app, cfg: cfgAny}
 	if !cfgAny.HealthOnly {
-		hub := stream.NewHub()
+		hub := newRunHub(cfg.RedisAddr)
 		gatewayApp.Hub = hub
 		// The deployment decides which store is live: cmd/gatewayd builds the
 		// Postgres one when AEGIS_PG_DSN is set. Falling back to an in-process
@@ -402,6 +402,9 @@ func (a *App) Listen(addr string, cfg ...fiber.ListenConfig) error {
 func (a *App) Shutdown() error {
 	if a.natsConsumer != nil {
 		a.natsConsumer.Close()
+	}
+	if a.Hub != nil {
+		defer a.Hub.Shutdown()
 	}
 	if a.cfg.ShutdownTimeout <= 0 {
 		return a.App.Shutdown()
