@@ -112,6 +112,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Tự động duyệt việc rủi ro thấp | ✅ | Chỉ dưới mức `write.shared`; agent không đặt được chính sách |
 | Hệ thống ngoài quyết định qua webhook ký HMAC | ✅ | Mặc định đóng và chỉ được từ chối; chỉ loại approval được khai. Cổng factory gửi thông báo; mới thử với hệ thống giả |
 | Chính sách quyền cho công cụ MCP | ✅ | Mặc định chỉ công cụ đọc và `aegis_playbook_propose` (chỉ lưu đề xuất) chạy ngay, còn lại phải duyệt; đổi bằng `AEGIS_PERMISSIONS_PATH` |
+| Đọc lại kết quả dài và sự kiện gốc | ✅ | Kết quả công cụ MCP trên 20.000 ký tự được giữ trọn trong Postgres (8 MB mỗi kết quả, 200 MB mỗi run, 7 ngày); `aegis_read_result`, `aegis_search_result`, `aegis_search_history` chỉ đọc việc của chính run đó, review mù không dùng được cái cuối |
 | Báo qua email | 🟡 | Cần `AEGIS_SMTP_URL`; người nhận đang cố định là `approver@aegis.local` |
 | Báo qua webhook | 🟡 | Chỉ bật khi có `aegis_routing.yaml` |
 | Nhận quyết định duyệt qua webhook | 🔌 | Bị lớp đăng nhập chặn (401) và chưa gắn bộ xử lý |

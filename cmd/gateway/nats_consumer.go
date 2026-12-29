@@ -210,6 +210,23 @@ func SetRunEventListener(fn RunEventListener) {
 	runEventListenerMu.Unlock()
 }
 
+// runEventArchive is given every run event as it came from a node, to keep it.
+// It must not block.
+var runEventArchive func(runID, eventID, typ string, seq int64, data []byte)
+
+// SetRunEventArchive installs runEventArchive. Call it before NewApp.
+func SetRunEventArchive(fn func(runID, eventID, typ string, seq int64, data []byte)) {
+	runEventListenerMu.Lock()
+	runEventArchive = fn
+	runEventListenerMu.Unlock()
+}
+
+func currentRunEventArchive() func(runID, eventID, typ string, seq int64, data []byte) {
+	runEventListenerMu.RLock()
+	defer runEventListenerMu.RUnlock()
+	return runEventArchive
+}
+
 func currentRunEventListener() RunEventListener {
 	runEventListenerMu.RLock()
 	defer runEventListenerMu.RUnlock()
@@ -696,6 +713,9 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	// F16 tap rides next to the observer. It only receives events from a
 	// trusted (TLS + credentials) bus and is nil unless registered.
 	c.deliverTap(ev, data)
+	if keep := currentRunEventArchive(); keep != nil {
+		keep(ev.RunID, ev.EventID, ev.Type, ev.Seq, data)
+	}
 
 	if c.feeding.Load() {
 		return

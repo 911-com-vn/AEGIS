@@ -1142,6 +1142,8 @@ func main() {
 	}
 
 	watch := newRunWatch(runObserver)
+	runEvents := keepRunEvents(opsPool)
+	defer runEvents.Close()
 	runTokens := router.NewRunTokens(runTokenKey(), runStore)
 	app := gateway.NewApp(gateway.Config{
 		HTTPAddr:        cfg.HTTPAddr,
@@ -1219,6 +1221,7 @@ func main() {
 	router.RegisterPolicyConfigRoutes(app.API, auditLedger)
 	registerWorkItemWatchdogRoutes(app.API, opsPool, auditLedger)
 	registerMCPGovernanceRoutes(app.API, auditLedger)
+	registerToolResults(app, opsPool, runEvents, runStore)
 	registerCommentsAndChatRoutes(app.API, workItemSvc, factoryStore, opsPool, auditLedger)
 	registerChatConnectorAndProbeRoutes(app.API)
 	registerPrivacyIdentityRoutes(app.API, opsPool, auditLedger)

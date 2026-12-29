@@ -57,6 +57,16 @@ rules:
   - name: allow-decision-search
     tool: aegis_decision_search
     decision: allow
+  # Whole tool results and original events of the caller's own work.
+  - name: allow-read-result
+    tool: aegis_read_result
+    decision: allow
+  - name: allow-search-result
+    tool: aegis_search_result
+    decision: allow
+  - name: allow-search-history
+    tool: aegis_search_history
+    decision: allow
   # F21 workspace data tools (R13: explicit rule per tool; record upsert gated ask).
   - name: allow-ws-table-list
     tool: aegis_ws_table_list

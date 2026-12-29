@@ -33,6 +33,9 @@ type MCPRegistry struct {
 	visible map[string]MCPTool
 	hidden  map[string]MCPTool
 	handle  map[string]MCPHandler
+	// bounded tools keep their own output short; it is never cut or stored.
+	bounded map[string]bool
+	results ToolResultDeps
 }
 
 // NewMCPRegistry returns an empty registry ready for tool registration.
@@ -41,6 +44,7 @@ func NewMCPRegistry() *MCPRegistry {
 		visible: map[string]MCPTool{},
 		hidden:  map[string]MCPTool{},
 		handle:  map[string]MCPHandler{},
+		bounded: map[string]bool{},
 	}
 }
 
@@ -189,7 +193,10 @@ func callMCPTool(c fiber.Ctx, p auth.Principal, reg *MCPRegistry, gate *PolicyGa
 	}
 	// F17-Δ13 #173 & F17-Δ6 #52: Scrub payment cards and enforce output cap.
 	scrubbed := redact.ScrubPaymentCards(string(wrapped))
-	return fiber.StatusOK, CapToolOutput(scrubbed, "Narrow query or paginate output.", ToolOutputMaxChars)
+	if reg.bounded[name] {
+		return fiber.StatusOK, scrubbed
+	}
+	return fiber.StatusOK, reg.shorten(toolCtx, p, name, args, scrubbed)
 }
 
 func mcpErrorResponse(err error) (int, any) {

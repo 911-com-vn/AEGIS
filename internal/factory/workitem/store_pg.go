@@ -472,7 +472,7 @@ const stageRunCols = `id, work_item_id, stage, kind, COALESCE(purpose, ''), work
 	run_id, task_id, lane, COALESCE(session_key, ''), state, COALESCE(prompt_sha256, ''),
 	started_at, ended_at, output_json, COALESCE(output_text, ''), COALESCE(error_code, ''),
 	COALESCE(error_message, ''), COALESCE(failure_fingerprint, ''), COALESCE(failure_tail, ''),
-	COALESCE(brake_reason, ''), created_at`
+	COALESCE(brake_reason, ''), COALESCE(context_mode, ''), created_at`
 
 // CreateStageRun inserts a new stage_runs row.
 func (s *PostgresStore) CreateStageRun(ctx context.Context, sr StageRun) error {
@@ -525,12 +525,12 @@ func (s *PostgresStore) CreateStageRun(ctx context.Context, sr StageRun) error {
 			id, work_item_id, stage, kind, purpose, worker, attempt,
 			run_id, task_id, lane, session_key, state, prompt_sha256,
 			started_at, ended_at, output_json, output_text, error_code, error_message,
-			subject_stage_run_id, branch, failure_fingerprint, failure_tail, brake_reason
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+			subject_stage_run_id, branch, failure_fingerprint, failure_tail, brake_reason, context_mode
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
 		sr.ID, sr.WorkItemID, sr.Stage, sr.Kind, nullableStr(sr.Purpose), sr.Worker, sr.Attempt,
 		sr.RunID, sr.TaskID, sr.Lane, nullableStr(sr.SessionKey), sr.State, nullableStr(sr.PromptSHA256),
 		sr.StartedAt, sr.EndedAt, outJSON, nullableStr(sr.OutputText), nullableStr(sr.ErrorCode), nullableStr(sr.ErrorMessage),
-		nullableStr(sr.SubjectStageRunID), sr.Branch, sr.FailureFingerprint, sr.FailureTail, sr.BrakeReason,
+		nullableStr(sr.SubjectStageRunID), sr.Branch, sr.FailureFingerprint, sr.FailureTail, sr.BrakeReason, sr.ContextMode,
 	)
 	return err
 }
@@ -1218,7 +1218,7 @@ func scanStageRun(row rowScanner) (StageRun, error) {
 		&sr.ID, &sr.WorkItemID, &sr.Stage, &sr.Kind, &sr.Purpose, &sr.Worker, &sr.SubjectStageRunID, &sr.Branch, &sr.Attempt,
 		&sr.RunID, &sr.TaskID, &sr.Lane, &sr.SessionKey, &sr.State, &sr.PromptSHA256,
 		&sr.StartedAt, &sr.EndedAt, &outRaw, &sr.OutputText, &sr.ErrorCode, &sr.ErrorMessage,
-		&sr.FailureFingerprint, &sr.FailureTail, &sr.BrakeReason,
+		&sr.FailureFingerprint, &sr.FailureTail, &sr.BrakeReason, &sr.ContextMode,
 		&sr.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
