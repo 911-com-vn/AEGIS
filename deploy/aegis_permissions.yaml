@@ -53,6 +53,10 @@ rules:
   - name: allow-improvement-list
     tool: aegis_improvement_list
     decision: allow
+  # What was decided earlier in the caller's own workspace.
+  - name: allow-decision-search
+    tool: aegis_decision_search
+    decision: allow
   # F21 workspace data tools (R13: explicit rule per tool; record upsert gated ask).
   - name: allow-ws-table-list
     tool: aegis_ws_table_list

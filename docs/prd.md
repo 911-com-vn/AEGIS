@@ -153,6 +153,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | F20: Lưu artifact | 🟡 | Chỉ lưu trên đĩa gateway, chưa có S3 |
 | Việc factory tự tìm ra khi quét | ✅ | Là đề xuất, chờ người nhận hoặc được nhận theo chính sách có giới hạn (nguồn, vùng file, rủi ro, số việc, hạn dùng). Factory mới mặc định chờ người; merge luôn là của người |
 | F20: Tự cải tiến | 🟡 | Đề xuất được đo trên benchmark với test ẩn trước khi tới người duyệt; tự chạy khi `auto: true`; mở PR nháp nếu định nghĩa nằm trong Git. Cần egress broker; mới thử với agent giả |
+| F20: Nhật ký quyết định | ✅ | Ghi tự động khi duyệt, merge, từ chối hoặc hoàn tác PR, trả lời agent, quyết đề xuất và bài học; không sửa, xóa được. Xem và ghi thêm ở tab Quyết định; agent nhận tối đa 5 mục liên quan |
 
 ### 4.7. Ứng dụng workspace (F21)
 

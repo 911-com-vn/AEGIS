@@ -324,7 +324,7 @@ func (p *Publisher) follow(ctx context.Context, r Row) error {
 				}
 			}
 		}
-		return p.end(ctx, r, "", "")
+		return p.end(ctx, r, pr.MergedBy.Login, "")
 	case pr.State == "closed":
 		r.State = StateClosed
 		by, why := p.whyClosed(ctx, r)

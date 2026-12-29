@@ -142,6 +142,13 @@ Mọi thứ dưới đây nằm ở tab **Tự chủ & Bài học** của factor
 - **Bài học** sinh ra khi PR bị đóng kèm lý do, bị yêu cầu sửa, bị hoàn tác, hoặc khi agent hết lượt mà
   chưa qua kiểm chứng. Agent chỉ nhận bài học bạn đã duyệt; bạn sửa lời văn được trước khi duyệt. Một
   phần năm số việc chạy không có bài học để so sánh.
+- **Nhật ký quyết định** (tab **Quyết định**) ghi lại ai quyết định gì và vì sao: duyệt hoặc từ chối ở cổng,
+  PR được merge, bị từ chối, bị hoàn tác hay làm hỏng nhánh chính, câu trả lời của người cho agent, đề xuất cải
+  tiến và bài học. Bạn ghi thêm được. Mục đã ghi không sửa, không xóa; đổi ý hoặc có kết quả thì bấm **Thêm
+  kết quả**, mục mới nằm dưới mục gốc. Trước mỗi bước, agent nhận tối đa 5 mục (khoảng 800 token) có chung file
+  hoặc từ với việc, của factory này trước, rồi đến phần còn lại của workspace. Việc benchmark và bước review
+  độc lập (`blind_review`) không nhận. Quyết định về bài học không được đưa vào đây, để phép so sánh bài học
+  còn đúng. Agent tự tìm thêm bằng công cụ MCP `aegis_decision_search` (chỉ đọc, chỉ workspace của nó).
 - **Sau khi merge**, AEGIS theo dõi 24 giờ. CI của `main` hỏng vì PR đó thì có một PR nháp hoàn tác
   (`aegis/revert-<số PR>`) và một việc sửa lỗi; bạn chọn một trong hai.
 - **PR nháp chờ duyệt:** đọc thẻ bằng chứng ở đầu PR. Muốn sửa thì dùng "Request changes"; AEGIS sửa

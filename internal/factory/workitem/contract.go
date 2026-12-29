@@ -113,6 +113,12 @@ type Config struct {
 	// Lessons, when set, returns what the factory learned that fits this run.
 	// counted is true when the harness checks the work of the run.
 	Lessons func(ctx context.Context, wi WorkItem, stageRunID string, counted bool) string
+	// Decisions, when set, returns what was decided before that fits a work item,
+	// fenced for a prompt.
+	Decisions func(ctx context.Context, wi WorkItem) string
+	// OnDecision, when set, writes down what was decided about a work item. It
+	// may run in the transaction of the item, and more than once per decision.
+	OnDecision func(ctx context.Context, wi WorkItem, d Decision)
 	// OnBlocked, when set, is told about each item that stopped and needs a
 	// person. It runs in the transaction of the item.
 	OnBlocked func(ctx context.Context, wi WorkItem, reason string)

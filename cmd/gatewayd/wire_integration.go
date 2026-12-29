@@ -38,7 +38,7 @@ func wireIntegration(pool *pgxpool.Pool, defStore *definition.PostgresStore, wor
 			Artifacts:        mergeLookup,
 			WorkItems:        mergeLookup,
 			Notifier:         workItemSvc,
-			PostMergeWatcher: newPostMergeWatcherHook(pool),
+			PostMergeWatcher: newDecisionLog(pool).onWebhookMerge(newPostMergeWatcherHook(pool)),
 		},
 		Admission: admission,
 	}
