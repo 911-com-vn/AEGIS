@@ -828,6 +828,7 @@ func main() {
 			Quota:          workitem.PostgresQuota{Pool: pool},
 			Lessons:        prs.lessonsFor,
 			Decisions:      prs.decided.forRun,
+			SessionHistory: newSessionHistory(cfg.NATSURL),
 			OnDecision:     prs.decided.onItem,
 			OnBlocked:      prs.onBlocked,
 			Publish:        prs.requestFunc(),
