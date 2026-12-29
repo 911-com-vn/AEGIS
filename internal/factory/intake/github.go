@@ -71,11 +71,15 @@ type Store interface {
 	Active(ctx context.Context, factoryID string) (int, error)
 	Settings(ctx context.Context, factoryID string) (publish.Settings, error)
 	OpenPRs(ctx context.Context, factoryID string) (int, error)
+	// Propose records a finding, and accepts it if the policy of the factory
+	// does. dropped says why it is not even a proposal.
+	Propose(ctx context.Context, p Proposal, items Creator) (out Proposal, dropped string, err error)
 }
 
 // Creator is workitem.Service.
 type Creator interface {
-	Create(ctx context.Context, in workitem.CreateInput) (workitem.WorkItem, bool, error)
+	// Create reports true when the item existed already.
+	Create(ctx context.Context, in workitem.CreateInput) (wi workitem.WorkItem, replay bool, err error)
 }
 
 // Intake polls GitHub for all factories.
@@ -85,7 +89,9 @@ type Intake struct {
 	GitHub *github.Client
 	// Hold, when set, says why new work of a factory could not start now, or "".
 	Hold func(ctx context.Context, factoryID, startStage string) string
-	Now  func() time.Time
+	// Ledger, when set, records what a policy accepted.
+	Ledger workitem.AuditAppender
+	Now    func() time.Time
 }
 
 func (in *Intake) now() time.Time {
@@ -236,12 +242,12 @@ func (in *Intake) brokenBranch(ctx context.Context, f Factory) (bool, error) {
 		b.WriteString(fence.Wrap("the commits since the checks last passed, newest last", commits) + "\n")
 	}
 	b.WriteString(fence.Wrap("output of the failed checks", publish.Describe(failures)))
-	_, created, err := in.Items.Create(ctx, workitem.CreateInput{
+	_, replay, err := in.Items.Create(ctx, workitem.CreateInput{
 		FactoryID: f.ID, WorkspaceID: f.WorkspaceID, Source: "automation", CreatedBy: createdBy, ActorType: "system",
 		Title: cut(title, 190), Body: b.String(), IdempotencyKey: origin + ":" + head,
 		SourceRef: map[string]any{"origin": origin, "repo": f.Repo, "ref": head, "url": "https://github.com/" + f.Repo + "/commit/" + head},
 	})
-	return created, err
+	return err == nil && !replay, err
 }
 
 // sinceGreen lists the commits between the last one that passed and head.
@@ -293,7 +299,7 @@ func (in *Intake) labelledIssues(ctx context.Context, f Factory, settings publis
 		if err != nil {
 			text = issue.Title
 		}
-		_, created, err := in.Items.Create(ctx, workitem.CreateInput{
+		_, replay, err := in.Items.Create(ctx, workitem.CreateInput{
 			FactoryID: f.ID, WorkspaceID: f.WorkspaceID, Source: "automation", CreatedBy: createdBy, ActorType: "system",
 			Title: cut(fmt.Sprintf("#%d %s", issue.Number, issue.Title), 190),
 			Body: fmt.Sprintf("%s asked for work on issue #%d. The issue was written by %s.\n\n%s", label.Actor.Login, issue.Number, issue.User.Login,
@@ -301,7 +307,7 @@ func (in *Intake) labelledIssues(ctx context.Context, f Factory, settings publis
 			IdempotencyKey: fmt.Sprintf("%s:%d", origin, label.ID),
 			SourceRef:      map[string]any{"origin": origin, "repo": f.Repo, "issue": issue.Number, "url": issue.HTMLURL},
 		})
-		if errs = append(errs, err); created {
+		if errs = append(errs, err); err == nil && !replay {
 			room--
 		}
 	}

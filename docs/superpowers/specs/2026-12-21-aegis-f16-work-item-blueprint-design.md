@@ -99,7 +99,7 @@
 | `gate.opened` | `{gate_id, gate, stage, stage_run_id, approval_id, attempt}` |
 | `gate.decided` | `{gate_id, gate, stage, stage_run_id, approval_id, decision, decision_by?, reason?}` |
 | `work_item.message` | `{message_id, role, message_kind, actor_type}` |
-| `work_item.findings` | `{commit, findings: [{title, work_item_id?, dropped?}]}` (AG-01; do gateway ghi sau khi một lần quét xong) |
+| `work_item.findings` | `{commit, findings: [{title, proposal_id?, work_item_id?, waiting?, dropped?}]}` (AG-01, AG-02; do gateway ghi sau khi một lần quét xong) |
 | `work_item.handoff` | `{direction: "to_factory"\|"to_human", branch?, pr_url?, note?}` |
 | `work_item.completed` | `{reason: "blueprint_end"\|"merge_notified"\|"confirm", pr_url?, merge_commit_sha?}` |
 | `work_item.cancelled` / `work_item.failed` | `{reason?, cancelled_by}` / `{code, message}` |

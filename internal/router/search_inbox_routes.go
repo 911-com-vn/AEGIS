@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/factory/intake"
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,7 +23,7 @@ type SearchHit struct {
 }
 
 type OperatorInboxItem struct {
-	Kind        string `json:"kind"` // approval | work_item_human | work_item_gate | work_item_blocked | ignored_instructions
+	Kind        string `json:"kind"` // approval | work_item_human | work_item_gate | work_item_blocked | factory_proposal | ignored_instructions
 	ID          string `json:"id"`
 	WorkspaceID string `json:"workspace_id"`
 	Title       string `json:"title"`
@@ -127,6 +128,21 @@ func (p *PGSearchInboxProvider) Inbox(ctx context.Context, limit int) ([]Operato
 				out = append(out, OperatorInboxItem{
 					Kind: kind, ID: id, WorkspaceID: ws, Title: title,
 					Urgency: urgency, ActionLabel: action, Href: "/admin/factories/" + fid,
+				})
+			}
+		}
+		rows.Close()
+	}
+
+	if rows, err := p.pool.Query(ctx, `
+		SELECT id, factory_id, workspace_id, title FROM factory_proposals
+		WHERE state = 'waiting' AND created_at > NOW() - $2::interval ORDER BY created_at DESC LIMIT $1`, limit, intake.ProposalTTL); err == nil {
+		for rows.Next() {
+			var id, fid, ws, title string
+			if rows.Scan(&id, &fid, &ws, &title) == nil {
+				out = append(out, OperatorInboxItem{
+					Kind: "factory_proposal", ID: id, WorkspaceID: ws, Title: title,
+					Urgency: "normal", ActionLabel: "Accept or refuse", Href: "/admin/factories/" + fid,
 				})
 			}
 		}

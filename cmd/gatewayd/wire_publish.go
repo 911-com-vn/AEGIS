@@ -33,6 +33,7 @@ type pullRequests struct {
 	github  *github.Client // nil without a token
 	learned *lessons.PostgresStore
 	intake  *intake.Intake
+	ledger  workitem.AuditAppender
 }
 
 func newPullRequests(pool *pgxpool.Pool, runs cluster.RunStore) *pullRequests {
@@ -206,7 +207,7 @@ func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsU
 		poll = 10 * publisher.Poll
 	}
 	st := intake.PostgresStore{PostgresStore: p.store}
-	p.intake = &intake.Intake{Store: st, Items: items, GitHub: p.github, Hold: items.StartHold}
+	p.intake = &intake.Intake{Store: st, Items: items, GitHub: p.github, Hold: items.StartHold, Ledger: p.ledger}
 	aftermath := &intake.Aftermath{Store: p.store, GitHub: p.github, OnEnd: func(ctx context.Context, r publish.Row, outcome, why string) {
 		log.Printf("gatewayd: %s#%d after the merge: %s %s", r.Repo, r.PRNumber, outcome, clipLine(why, 200))
 		if outcome == intake.Reverted {
@@ -215,6 +216,7 @@ func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsU
 	}}
 	go p.intake.Run(ctx, poll)
 	go every(ctx, poll, func(ctx context.Context) error { return aftermath.Tick(ctx) })
+	go every(ctx, min(poll, time.Hour), st.ExpireProposals)
 	go every(ctx, min(poll, time.Hour), func(ctx context.Context) error { return p.sendReports(ctx, st, notifier) })
 	log.Printf("gatewayd: finished work of factories with x-aegis.publish becomes draft pull requests")
 }
@@ -292,7 +294,7 @@ func (p *pullRequests) onBlocked(ctx context.Context, wi workitem.WorkItem, reas
 	}
 }
 
-// onFinished turns the findings of a scan into work.
+// onFinished turns the findings of a scan into proposals, or work.
 func (p *pullRequests) onFinished(wi workitem.WorkItem, items *workitem.Service) {
 	if p.intake == nil || wi.State != workitem.StateDone || wi.Source != "cron" {
 		return

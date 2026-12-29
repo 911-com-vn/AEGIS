@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -33,12 +34,22 @@ func (m *memStore) Settings(context.Context, string) (publish.Settings, error) {
 	return m.settings, nil
 }
 func (m *memStore) OpenPRs(context.Context, string) (int, error) { return m.open, nil }
+func (m *memStore) Propose(ctx context.Context, p Proposal, items Creator) (Proposal, string, error) {
+	p.ID, p.State = "prop_1", Waiting
+	if p.WaitingFor = m.settings.Acceptance.WaitsFor(p.Source, p.Files, p.Risk, 0, time.Now()); p.WaitingFor != "" {
+		return p, "", nil
+	}
+	p.DecidedBy = ByPolicy
+	wi, _, err := items.Create(ctx, p.input(createdBy, "system"))
+	p.State, p.WorkItemID = Accepted, wi.ID
+	return p, "", err
+}
 
 type creator struct{ got []workitem.CreateInput }
 
 func (c *creator) Create(_ context.Context, in workitem.CreateInput) (workitem.WorkItem, bool, error) {
 	c.got = append(c.got, in)
-	return workitem.WorkItem{}, true, nil
+	return workitem.WorkItem{ID: "wi_new"}, false, nil
 }
 
 type api map[string]any
@@ -75,7 +86,7 @@ func red() api {
 func setup(a api) (*Intake, *memStore, *creator) {
 	st := &memStore{
 		f:        Factory{ID: "fac_1", WorkspaceID: "ws_1", Repo: "acme/demo", Branch: "main", Sources: Sources{CIFailures: true}},
-		settings: publish.Settings{MaxOpenPRs: 5}, newest: map[string]*Item{},
+		settings: publish.Settings{MaxOpenPRs: 5, Acceptance: &publish.Acceptance{Auto: true, MaxRisk: "high"}}, newest: map[string]*Item{},
 	}
 	c := &creator{}
 	return &Intake{Store: st, Items: c, GitHub: &github.Client{BaseURL: "https://api.github.com", Token: "t", Transport: a}}, st, c
@@ -190,6 +201,24 @@ func TestOnlyALabelByAListedPersonStartsWork(t *testing.T) {
 				t.Errorf("item = %+v", c.got[0])
 			}
 		})
+	}
+}
+
+func TestLabelledIssuesStartNoMoreThanAgentsCanHandle(t *testing.T) {
+	routes := api{}
+	issues := []any{}
+	for n := 1; n <= 5; n++ {
+		issues = append(issues, map[string]any{"number": n, "title": "x", "user": map[string]any{"login": "owner"}})
+		routes[fmt.Sprintf("/issues/%d/events", n)] = []any{map[string]any{"id": n, "event": "labeled", "actor": map[string]any{"login": "owner", "type": "User"},
+			"created_at": "2026-12-28T10:00:00Z", "label": map[string]any{"name": "aegis"}}}
+	}
+	routes["/issues"] = issues
+	in, st, c := setup(routes)
+	st.f.Sources, st.settings.Assigners = Sources{IssueLabel: "aegis"}, []string{"owner"}
+	// A person asked for these, so no policy holds them.
+	st.settings.Acceptance = &publish.Acceptance{}
+	if err := in.Tick(t.Context()); err != nil || len(c.got) != maxActive {
+		t.Fatalf("err = %v, %d items, want %d", err, len(c.got), maxActive)
 	}
 }
 

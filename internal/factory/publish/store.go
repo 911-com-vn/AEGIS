@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -67,10 +68,18 @@ type Settings struct {
 	Reviewers     []string `json:"reviewers"`
 	DailyLimitUSD float64  `json:"daily_limit_usd"`
 	MaxOpenPRs    int      `json:"max_open_prs"`
+	// Acceptance is nil in SaveSettings when it stays as it is.
+	Acceptance *Acceptance `json:"acceptance,omitempty"`
 }
 
 // PostgresStore keeps publications and settings.
-type PostgresStore struct{ Pool *pgxpool.Pool }
+type PostgresStore struct {
+	Pool *pgxpool.Pool
+	// Deciding is held around a decision on a proposal. The work item that it
+	// creates needs a second connection, which others that wait for the lock in
+	// the database could otherwise all be holding.
+	Deciding sync.Mutex
+}
 
 const columns = `work_item_id, workspace_id, factory_id, repo, base_branch, branch, stage, run_id, base_sha, commit_sha, tree_sha,
 	card, forbidden, state, attempts, last_error, head_sha, pr_number, pr_url, merge_sha, ci_state, revisions, seen_review_id, closes, files, closed_reason, aftermath, ended_at, created_at, updated_at`
@@ -200,8 +209,13 @@ func (s *PostgresStore) OpenPRs(ctx context.Context, factoryID string) (int, err
 // Settings returns the settings of a factory, or the defaults.
 func (s *PostgresStore) Settings(ctx context.Context, factoryID string) (Settings, error) {
 	out := Settings{Assigners: []string{}, Reviewers: []string{}, MaxOpenPRs: 5}
+	policy, err := Policy(ctx, s.Pool, factoryID, "")
+	if err != nil {
+		return out, err
+	}
+	out.Acceptance = &policy
 	var assigners, reviewers []byte
-	err := s.Pool.QueryRow(ctx, `SELECT assigners, reviewers, daily_limit_usd::float8, max_open_prs FROM factory_autonomy_settings WHERE factory_id = $1`, factoryID).
+	err = s.Pool.QueryRow(ctx, `SELECT assigners, reviewers, daily_limit_usd::float8, max_open_prs FROM factory_autonomy_settings WHERE factory_id = $1`, factoryID).
 		Scan(&assigners, &reviewers, &out.DailyLimitUSD, &out.MaxOpenPRs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
@@ -222,13 +236,53 @@ func (s *PostgresStore) SaveSettings(ctx context.Context, factoryID, workspaceID
 	if err != nil {
 		return err
 	}
-	_, err = s.Pool.Exec(ctx, `
-		INSERT INTO factory_autonomy_settings (factory_id, workspace_id, assigners, reviewers, daily_limit_usd, max_open_prs, updated_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7)
-		ON CONFLICT (factory_id) DO UPDATE SET assigners = EXCLUDED.assigners, reviewers = EXCLUDED.reviewers,
-			daily_limit_usd = EXCLUDED.daily_limit_usd, max_open_prs = EXCLUDED.max_open_prs, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
-		factoryID, workspaceID, assigners, reviewers, v.DailyLimitUSD, v.MaxOpenPRs, by)
-	return err
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO factory_autonomy_settings (factory_id, workspace_id, assigners, reviewers, daily_limit_usd, max_open_prs, updated_by)
+			VALUES ($1,$2,$3,$4,$5,$6,$7)
+			ON CONFLICT (factory_id) DO UPDATE SET assigners = EXCLUDED.assigners, reviewers = EXCLUDED.reviewers,
+				daily_limit_usd = EXCLUDED.daily_limit_usd, max_open_prs = EXCLUDED.max_open_prs, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+			factoryID, workspaceID, assigners, reviewers, v.DailyLimitUSD, v.MaxOpenPRs, by); err != nil || v.Acceptance == nil {
+			return err
+		}
+		a := v.Acceptance
+		sources, err := json.Marshal(a.Sources)
+		if err != nil {
+			return err
+		}
+		paths, err := json.Marshal(a.Paths)
+		if err != nil {
+			return err
+		}
+		// Whoever saves a policy grants it anew, so the count starts again.
+		_, err = tx.Exec(ctx, `
+			INSERT INTO factory_acceptance_policies (factory_id, workspace_id, auto, sources, paths, max_risk, max_open, max_total, expires_at, updated_by)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+			ON CONFLICT (factory_id) DO UPDATE SET auto = EXCLUDED.auto, sources = EXCLUDED.sources, paths = EXCLUDED.paths,
+				max_risk = EXCLUDED.max_risk, max_open = EXCLUDED.max_open, max_total = EXCLUDED.max_total,
+				expires_at = EXCLUDED.expires_at, accepted = 0, updated_by = EXCLUDED.updated_by, updated_at = NOW()`,
+			factoryID, workspaceID, a.Auto, sources, paths, a.MaxRisk, a.MaxOpen, a.MaxTotal, a.ExpiresAt, by)
+		return err
+	})
+}
+
+// Policy reads the acceptance policy of a factory; lock is "" or a locking
+// clause. Without one, a person accepts everything.
+func Policy(ctx context.Context, q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, factoryID, lock string) (Acceptance, error) {
+	a := Acceptance{Sources: []string{}, Paths: []string{}, MaxRisk: "low", MaxOpen: defaultMaxOpen}
+	var sources, paths []byte
+	err := q.QueryRow(ctx, `SELECT auto, sources, paths, max_risk, max_open, max_total, expires_at, accepted, updated_by, updated_at
+		FROM factory_acceptance_policies WHERE factory_id = $1 `+lock, factoryID).
+		Scan(&a.Auto, &sources, &paths, &a.MaxRisk, &a.MaxOpen, &a.MaxTotal, &a.ExpiresAt, &a.Accepted, &a.UpdatedBy, &a.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return a, nil
+	}
+	if err != nil {
+		return a, err
+	}
+	return a, errors.Join(json.Unmarshal(sources, &a.Sources), json.Unmarshal(paths, &a.Paths))
 }
 
 // SpentTodayUSD is what the runs of a factory cost since midnight UTC, as far

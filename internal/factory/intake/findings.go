@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/aegis/aegis/internal/factory/fence"
 	"github.com/aegis/aegis/internal/factory/workitem"
 )
 
@@ -36,15 +35,18 @@ type Finding struct {
 	Stage string `json:"stage"`
 }
 
-// Outcome is what became of one finding: a work item, or the reason why not.
+// Outcome is what became of one finding: a proposal that is accepted or waits
+// for a person, or the reason why it is none.
 type Outcome struct {
 	Title      string `json:"title"`
+	ProposalID string `json:"proposal_id,omitempty"`
 	WorkItemID string `json:"work_item_id,omitempty"`
+	Waiting    string `json:"waiting,omitempty"`
 	Dropped    string `json:"dropped,omitempty"`
 }
 
-// Findings turns what a finished scan reported into work items, within the same
-// limits as other work. output is the recorded output of the scan with the
+// Findings turns what a finished scan reported into proposals, and into work
+// items as far as the policy of the factory accepts them. output is the recorded output of the scan with the
 // node's check of the quotes, and stages lists where such work may start.
 func (in *Intake) Findings(ctx context.Context, f Factory, scan workitem.WorkItem, output map[string]any, stages []string) ([]Outcome, error) {
 	outputs, _ := output["outputs"].(map[string]any)
@@ -65,7 +67,8 @@ func (in *Intake) Findings(ctx context.Context, f Factory, scan workitem.WorkIte
 		return nil, err
 	}
 	checked := workitem.EvidenceOf(output)
-	room := min(maxFindings, settings.MaxOpenPRs-open)
+	room, now := maxFindings, in.now()
+	source, _ := scan.SourceRef["automation_name"].(string)
 	var outcomes []Outcome
 	var errs []error
 	for i, raw := range found {
@@ -101,30 +104,37 @@ func (in *Intake) Findings(ctx context.Context, f Factory, scan workitem.WorkIte
 			return outcomes, errors.Join(append(errs, err)...)
 		}
 		// Whatever became of it, the same place is left alone for a while.
-		if last != nil && in.now().Sub(last.CreatedAt) < quietPeriod {
+		if last != nil && now.Sub(last.CreatedAt) < quietPeriod {
 			drop("these files were already reported in the last 7 days")
 			continue
 		}
-		if room <= 0 {
+		p := Proposal{
+			WorkspaceID: f.WorkspaceID, FactoryID: f.ID, Origin: origin, Source: source, ScanItemID: scan.ID, Repo: f.Repo, Stage: x.Stage,
+			Title: cut(x.Title, 190), Body: cut(x.Body, 8000), Files: x.Files, Evidence: evidence, Risk: riskOf(x.Files),
+		}
+		auto := settings.Acceptance != nil && settings.Acceptance.WaitsFor(p.Source, p.Files, p.Risk, 0, now) == ""
+		// The cap on pull requests holds back what would start; what a person
+		// decides later costs nothing until then.
+		if room <= 0 || (auto && open >= settings.MaxOpenPRs) {
 			drop("the limit of new work or open pull requests is reached")
 			continue
 		}
-		wi, created, err := in.Items.Create(ctx, workitem.CreateInput{
-			FactoryID: f.ID, WorkspaceID: f.WorkspaceID, Source: "automation", CreatedBy: createdBy, ActorType: "system",
-			Title: cut(x.Title, 190), StartStage: x.Stage, IdempotencyKey: origin + ":" + scan.ID,
-			Body: "A scan of this repository found the following. The quotes in it were compared with the repository; what the scan concludes from them was not. Check that it is true before you change anything; if it is not, change nothing and say so.\n\n" +
-				fence.Wrap("the finding", cut(x.Body, 8000)+"\n\nFiles: "+strings.Join(x.Files, ", ")+"\n\n"+evidence),
-			SourceRef: map[string]any{"origin": origin, "repo": f.Repo, "scan": scan.ID},
-		})
+		p, why, err = in.Store.Propose(ctx, p, in.Items)
 		if err != nil {
 			errs = append(errs, err)
-			drop("the work item could not be created")
+			drop("the proposal could not be recorded")
 			continue
 		}
-		if created {
-			room--
+		if why != "" {
+			drop(why)
+			continue
 		}
-		outcomes = append(outcomes, Outcome{Title: cut(x.Title, 190), WorkItemID: wi.ID})
+		room--
+		if p.WorkItemID != "" {
+			open++ // it is going to need one
+			in.audit(ctx, p)
+		}
+		outcomes = append(outcomes, Outcome{Title: p.Title, ProposalID: p.ID, WorkItemID: p.WorkItemID, Waiting: p.WaitingFor})
 	}
 	return outcomes, errors.Join(errs...)
 }
