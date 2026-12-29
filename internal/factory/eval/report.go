@@ -46,6 +46,7 @@ type PerTaskReport struct {
 	Trials              int     `json:"trials"`
 	CorrectnessPassRate float64 `json:"correctness_pass_rate"`
 	AvgCostTenths       int64   `json:"avg_cost_tenths"`
+	Flaky               bool    `json:"flaky,omitempty"`
 	correctnessScored   int
 	correctnessPassed   int
 }
@@ -63,7 +64,8 @@ type ConfigReport struct {
 	Duration struct {
 		AvgMs int64 `json:"avg_ms"`
 	} `json:"duration"`
-	PerTask []PerTaskReport `json:"per_task"`
+	PerTask    []PerTaskReport `json:"per_task"`
+	FlakyTasks []string        `json:"flaky_tasks,omitempty"`
 }
 
 // TrialReportView is the per-trial view embedded in GET /benchmarks/runs/{id}.
@@ -118,6 +120,8 @@ type Report struct {
 	Trials           []TrialReportView `json:"trials"`
 	TrialsNextCursor string            `json:"trials_next_cursor,omitempty"`
 	Delta            *CandidateDelta   `json:"delta,omitempty"`
+	EnvFingerprint   string            `json:"env_fingerprint,omitempty"`
+	FlakyTasks       []string          `json:"flaky_tasks,omitempty"`
 	StartedAt        *string           `json:"started_at,omitempty"`
 	CompletedAt      *string           `json:"completed_at,omitempty"`
 }
@@ -138,6 +142,9 @@ func BuildReport(run BenchmarkRun, suite BenchmarkSuiteRecord, tasks []Benchmark
 	}
 	if rep.Params == nil {
 		rep.Params = map[string]any{}
+	}
+	if fp, ok := rep.Params["env_fingerprint"].(string); ok && strings.TrimSpace(fp) != "" {
+		rep.EnvFingerprint = strings.TrimSpace(fp)
 	}
 	taskSlugByID := make(map[string]string, len(tasks))
 	for _, t := range tasks {
@@ -262,9 +269,24 @@ func BuildReport(run BenchmarkRun, suite BenchmarkSuiteRecord, tasks []Benchmark
 			if pt.correctnessScored > 0 {
 				pt.CorrectnessPassRate = math.Round(float64(pt.correctnessPassed)/float64(pt.correctnessScored)*1000) / 1000
 			}
+			if pt.correctnessScored >= 2 && pt.correctnessPassed > 0 && pt.correctnessPassed < pt.correctnessScored {
+				pt.Flaky = true
+				cfg.FlakyTasks = append(cfg.FlakyTasks, pt.TaskSlug)
+			}
 		}
+		sort.Strings(cfg.FlakyTasks)
 		sort.Slice(cfg.PerTask, func(a, b int) bool { return cfg.PerTask[a].TaskSlug < cfg.PerTask[b].TaskSlug })
 	}
+	flakyUnion := map[string]struct{}{}
+	for _, cfg := range rep.Configurations {
+		for _, slug := range cfg.FlakyTasks {
+			flakyUnion[slug] = struct{}{}
+		}
+	}
+	for slug := range flakyUnion {
+		rep.FlakyTasks = append(rep.FlakyTasks, slug)
+	}
+	sort.Strings(rep.FlakyTasks)
 	if run.StartedAt != nil {
 		s := run.StartedAt.UTC().Format("2006-01-02T15:04:05Z")
 		rep.StartedAt = &s

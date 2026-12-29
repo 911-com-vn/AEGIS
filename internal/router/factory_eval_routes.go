@@ -52,6 +52,7 @@ func RegisterEvalRoutes(g fiber.Router, ledger audit.Ledger, deps EvalDeps) {
 		g.Get("/factories/:id/benchmarks", h(func(c fiber.Ctx) error { return f18ListBenchmarks(c, deps) }))
 		g.Post("/factories/:id/benchmarks/:suite/runs", h(func(c fiber.Ctx) error { return f18LaunchRun(c, deps, ledger) }))
 		g.Get("/benchmarks/runs/:id", h(func(c fiber.Ctx) error { return f18GetRun(c, deps) }))
+		g.Get("/benchmarks/compare", h(func(c fiber.Ctx) error { return f18CompareRuns(c, deps) }))
 
 		// Optional B4/B7 routes.
 		g.Post("/scorers/:slug/results", h(func(c fiber.Ctx) error { return f18ManualResult(c, deps) }))
@@ -539,6 +540,50 @@ func f18GetRun(c fiber.Ctx, deps EvalDeps) error {
 		return f18JSONErr(err)
 	}
 	return c.JSON(rep)
+}
+
+// GET /api/v1/benchmarks/compare?baseline=<id>&candidate=<id> (AG-20)
+func f18CompareRuns(c fiber.Ctx, deps EvalDeps) error {
+	p, err := factoryPrincipal(c)
+	if err != nil {
+		return err
+	}
+	baseID := strings.TrimSpace(c.Query("baseline"))
+	candID := strings.TrimSpace(c.Query("candidate"))
+	if baseID == "" || candID == "" {
+		return f18Err(http.StatusBadRequest, "baseline_and_candidate_required", "baseline and candidate query params are required")
+	}
+	baseRun, err := deps.Store.GetBenchmarkRun(c.Context(), baseID)
+	if err != nil || !p.HasWorkspaceAccess(baseRun.WorkspaceID) {
+		return f18Err(http.StatusNotFound, "benchmark_run_not_found", "baseline benchmark run not found")
+	}
+	candRun, err := deps.Store.GetBenchmarkRun(c.Context(), candID)
+	if err != nil || !p.HasWorkspaceAccess(candRun.WorkspaceID) {
+		return f18Err(http.StatusNotFound, "benchmark_run_not_found", "candidate benchmark run not found")
+	}
+	if baseRun.WorkspaceID != candRun.WorkspaceID {
+		return f18Err(http.StatusNotFound, "benchmark_run_not_found", "benchmark runs belong to different workspaces")
+	}
+	c.Locals("audit.workspace_id", baseRun.WorkspaceID)
+	baseRep, err := deps.Service.GetReport(c.Context(), baseRun.ID)
+	if err != nil {
+		return f18JSONErr(err)
+	}
+	candRep, err := deps.Service.GetReport(c.Context(), candRun.ID)
+	if err != nil {
+		return f18JSONErr(err)
+	}
+	cmp, cmpErr := eval.CompareReports(baseRep, candRep)
+	if errors.Is(cmpErr, eval.ErrFingerprintMismatch) {
+		return c.Status(http.StatusConflict).JSON(fiber.Map{
+			"error":      "environment_fingerprint_mismatch",
+			"comparison": cmp,
+		})
+	}
+	if cmpErr != nil {
+		return f18JSONErr(cmpErr)
+	}
+	return c.JSON(cmp)
 }
 
 // POST /api/v1/scorers/{slug}/results (B4 manual result)

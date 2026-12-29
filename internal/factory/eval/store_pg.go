@@ -633,8 +633,6 @@ func (s *PostgresStore) ListActiveBenchmarkRuns(ctx context.Context, limit int) 
 	return out, rows.Err()
 }
 
-
-
 func scanTrial(row pgx.Row) (BenchmarkTrial, error) {
 	var t BenchmarkTrial
 	var runID, wiID, btID, cc, ec *string
