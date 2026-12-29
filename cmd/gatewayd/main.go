@@ -1244,12 +1244,14 @@ func main() {
 	registerOrgRoutes(app.API, opsPool, auditLedger)
 	registerMemoryRoutes(app.API, opsPool, auditLedger)
 	registerFactoryQualityRoutes(app.API, opsPool, auditLedger)
+	registerOpsProviders(app, opsPool, auditLedger)
 	if prs != nil {
 		router.RegisterPublicationRoutes(app.API, factoryStore, prs.store, prs.learned, workItemSvc, auditLedger)
 		router.RegisterDecisionRoutes(app.API, factoryStore, prs.decided.PostgresStore)
 		router.RegisterDecisionMCPTool(app.MCPRegistry, prs.decided.PostgresStore, runStore)
 		registerPlaybooks(app, factoryStore, opsPool, runStore, auditLedger)
 		registerDocPages(app, opsPool, auditLedger)
+		registerAgentFS(app, opsPool, auditLedger)
 		router.RegisterEngineQuotaRoutes(app.API, factoryStore, workitem.PostgresQuota{Pool: prs.pool}, auditLedger)
 		prs.start(context.Background(), workItemSvc, cfg.NATSURL, newFanOutNotifier(emailNotifier, webhookNotifier))
 	}

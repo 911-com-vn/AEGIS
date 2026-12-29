@@ -56,7 +56,7 @@ hết hạn mức giả lập không làm hỏng việc nào; phát hiện bịa
 | **Q2** Gói thuê bao | Chỉ chuyển API key vào container | Claude: token từ `claude setup-token`. Codex: `auth.json`, lưu mã hóa, một run mỗi lúc vì Codex thay token khi chạy, không ghi đè bản mới bằng bản cũ. Không bao giờ vào log, ảnh chụp hay prompt. Báo rõ chi phí là ước lượng | Hai run cùng lúc phải xếp hàng; token mới được giữ khi run bị giết | M |
 
 **Điều kiện riêng của Q2:** chủ dự án xác nhận điều khoản của Anthropic và OpenAI cho phép dùng gói thuê
-bao với agent tự động. Chưa xác nhận thì không làm.
+bao với agent tự động. **Quyết định 2026-12-29:** tạm thời bỏ qua `Q2`.
 
 **Xong khi:** một tuần chạy với chính sách tự nhận, không lần nào vượt giới hạn; ít nhất một bài học hoặc
 quyết định được dùng lại và đo được tác dụng.
@@ -98,7 +98,7 @@ hồi quyền ngay khi gỡ tài khoản.
 | **AG-09** Kho file dùng chung trên Postgres | Bảng dữ liệu động của F21 | Kho file theo workspace và work item: phiên bản, hạn mức mỗi file và mỗi kho. Tên kho chỉ lấy từ danh tính đã xác thực, thiếu thì từ chối, không nhận từ tham số của model. Dùng cho bàn giao giữa các bước | Agent xin kho của người khác qua tham số: bị từ chối | M |
 | **AG-23** Nguồn dữ liệu nghiệp vụ | `internal/opsrunner` có bộ chạy bước tối thiểu; `cmd/opsrunner` trống | Giao diện nguồn dữ liệu: mặc định chỉ đọc, có hạn thời gian, chạy bằng quyền của người hỏi. Lộ một công cụ `query_<nguồn>` hoặc từng công cụ. Làm **một** nguồn thật trước rồi mới tổng quát hóa | Người không có quyền không thấy dữ liệu; nguồn treo thì run vẫn kết thúc; mọi lần đọc có audit | L |
 
-**Cần chủ dự án chọn:** nguồn dữ liệu đầu tiên và phòng ban dùng thử.
+**Nguồn dữ liệu đầu tiên (chốt 2026-12-29):** Phòng Kế toán / Tài chính — adapter `finance_records` đọc chỉ-đọc (`pgx.ReadOnly` + `statement_timeout`) trên F21 `ws_tables`/`ws_records` (các bảng `finance_*` hoặc `access_policy.department = "finance"`), gắn trực tiếp vào `gatewayd` (REST `/api/v1/workspaces/:ws/ops/*`, MCP `aegis_ops_query`) và `cmd/opsrunner`.
 
 ## 8. Đợt 6: nhiều node, nhiều gateway
 
@@ -131,8 +131,8 @@ hồi quyền ngay khi gỡ tài khoản.
 | Mục | Trạng thái | PR |
 |---|---|---|
 | Đợt 1: AG-18, Q1, AG-01, AG-04, AG-26 | ✅ 5/5 (code), 🟡 chưa thử model thật | #106 |
-| Đợt 2: AG-02, AG-03, AG-05, AG-10, AG-11 *(còn Q2 chờ xác nhận điều khoản)* | ✅ 5/6 | #106 |
-| Đợt 3: AG-08, AG-17, AG-06, AG-07, AG-12, AG-19, AG-20 | ✅ 7/7 | #106, #108 |
+| Đợt 2: AG-02, AG-03, AG-05, AG-10, AG-11 *(Q2 tạm bỏ qua theo quyết định 2026-12-29)* | ✅ 5/5 (Q2 ⏸️) | #106 |
+| Đợt 3: AG-08, AG-17, AG-06, AG-07, AG-12, AG-19, AG-20 | 🟡 còn: nạp tài liệu từ repo theo lịch (AG-12), đủ 20 đề benchmark (AG-20) | #106, #108, #111 |
 | Đợt 4: AG-21, AG-22, AG-16, AG-24, AG-25 | ✅ 5/5 | #106, #109 |
-| Đợt 5: AG-09, AG-23 | ⬜ 0/2 | |
-| Đợt 6: AG-15 *(còn AG-13, AG-14)* | 🟡 1/3 | #106 |
+| Đợt 5: AG-09 (xong), AG-23 (xong + gắn adapter thật `finance_records` Phòng Kế toán trên REST/MCP/CLI) | ✅ 2/2 | #110 |
+| Đợt 6: AG-15 (chạy được); AG-13, AG-14 mới có thư viện, chưa nơi nào gọi | 🟡 1/3 | #106, #110 |
