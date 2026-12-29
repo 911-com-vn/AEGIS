@@ -5,6 +5,7 @@ package landlock
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -58,10 +59,15 @@ func GetABIVersion() (int, error) {
 
 // Restrict applies fail-closed Landlock path isolation. BestEffort is NEVER
 // used: any failure returns an error so the runner exits with code 125.
+//
+// The kernel confines only the calling thread. Restrict therefore locks the
+// calling goroutine to its thread and never unlocks it: what that goroutine
+// opens or starts afterwards is confined, other goroutines are not.
 func Restrict(cfg *Config) error {
 	if cfg == nil || cfg.Home == "" {
 		return errors.New("landlock: home directory required")
 	}
+	runtime.LockOSThread()
 	abi, err := GetABIVersion()
 	if err != nil || abi < 1 {
 		return fmt.Errorf("landlock: kernel unsupported (abi=%d err=%v)", abi, err)
