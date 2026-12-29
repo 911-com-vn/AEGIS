@@ -65,25 +65,61 @@ func (s *pgKnowledgeMCPStore) Search(ctx context.Context, workspaceID, query, mo
 	if vaults == nil {
 		vaults = []string{}
 	}
+	// DF-08: extract structured metadata filters (e.g. repo:aegis tier:p1).
+	cleanQuery, filters := knowledge.ExtractQueryFilters(query, knowledge.DefaultMetadataCatalog)
 	if s.prov != nil {
-		return s.prov.Retrieve(ctx, knowledge.RetrieveQuery{
-			WorkspaceID:  workspaceID,
-			Query:        query,
-			Vaults:       vaults,
-			BudgetTokens: budget,
-		})
+		if pg, ok := s.prov.(*knowledge.PgProvider); ok {
+			scored, err := pg.HybridRetrieve(ctx, knowledge.HybridQuery{
+				RetrieveQuery: knowledge.RetrieveQuery{
+					WorkspaceID:  workspaceID,
+					Query:        cleanQuery,
+					Vaults:       vaults,
+					BudgetTokens: budget,
+				},
+				Filters:  filters,
+				Catalog:  knowledge.DefaultMetadataCatalog,
+				Rerank:   knowledge.RerankConfig{VectorWeight: 0.7, KeywordWeight: 0.3, TopN: limit},
+				Reranker: s.reranker,
+			})
+			if err == nil {
+				out := make([]knowledge.Snippet, len(scored))
+				for i, sn := range scored {
+					out[i] = sn.Snippet
+				}
+				return out, nil
+			}
+			// Fail-open to FTS fallback if embedding/vector query fails (N3).
+		} else {
+			return s.prov.Retrieve(ctx, knowledge.RetrieveQuery{
+				WorkspaceID:  workspaceID,
+				Query:        cleanQuery,
+				Vaults:       vaults,
+				BudgetTokens: budget,
+			})
+		}
 	}
-	// Fallback to Postgres FTS when no embedder is configured.
+	// Fallback to Postgres FTS (with optional DF-08 metadata filters) when no embedder is configured.
 	// Normalize nil/empty vaults via coalesce(cardinality(...), 0) = 0 (fixes DF-10).
-	rows, err := s.pool.Query(ctx, `
+	args := []any{workspaceID, vaults, cleanQuery}
+	filterClause := ""
+	if len(filters) > 0 {
+		if clause, fArgs, err := knowledge.BuildMetadataSQL(filters, knowledge.DefaultMetadataCatalog, 4); err == nil && clause != "" {
+			filterClause = " AND " + clause
+			args = append(args, fArgs...)
+		}
+	}
+	limitPH := "$" + strconv.Itoa(len(args)+1)
+	args = append(args, limit)
+	sqlQuery := `
 SELECT body, vault, coalesce(source, ''), confidence, token_count,
        ts_rank_cd(fts, websearch_to_tsquery('simple', $3)) AS kw_score
 FROM knowledge_records
 WHERE workspace_id = $1
   AND (coalesce(cardinality($2::text[]), 0) = 0 OR vault = ANY($2::text[]))
-  AND fts @@ websearch_to_tsquery('simple', $3)
+  AND fts @@ websearch_to_tsquery('simple', $3)` + filterClause + `
 ORDER BY kw_score DESC
-LIMIT $4`, workspaceID, vaults, query, limit)
+LIMIT ` + limitPH
+	rows, err := s.pool.Query(ctx, sqlQuery, args...)
 	if err != nil {
 		return nil, err
 	}

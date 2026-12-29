@@ -1,12 +1,18 @@
 package router
 
 import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
+	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -23,11 +29,41 @@ type KnowledgeRecordItem struct {
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-// RegisterKnowledgeRoutes mounts F10 Knowledge Browser read endpoints.
+func kbRandID(prefix string) string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return fmt.Sprintf("%s_%d_%s", prefix, time.Now().UTC().UnixNano(), hex.EncodeToString(b[:]))
+}
+
+func kbCapabilitySecret() []byte {
+	if s := strings.TrimSpace(os.Getenv("AEGIS_KNOWLEDGE_CAP_SECRET")); s != "" {
+		return []byte(s)
+	}
+	// Ephemeral per-process fallback when not explicitly configured.
+	var b [32]byte
+	_, _ = rand.Read(b[:])
+	return b[:]
+}
+
+var defaultKBCapSecret = kbCapabilitySecret()
+
+// RegisterKnowledgeRoutes mounts F10 Knowledge Browser read endpoints plus
+// Knowledge v2 (DF-07 chunking ingest, DF-09 capability broker & lifecycle saga).
 func RegisterKnowledgeRoutes(g fiber.Router, pool *pgxpool.Pool) {
 	if g == nil {
 		return
 	}
+	broker := &knowledge.CapabilityBroker{Secret: defaultKBCapSecret}
+	var saga *knowledge.LifecycleSagaRunner
+	if pool != nil {
+		saga = &knowledge.LifecycleSagaRunner{
+			Pool: pool,
+			Handler: func(_ context.Context, _ knowledge.LifecycleCommand) error {
+				return nil
+			},
+		}
+	}
+
 	g.Get("/knowledge/records", func(c fiber.Ctx) error {
 		p, ok := auth.PrincipalFrom(c)
 		if !ok {
@@ -93,5 +129,136 @@ func RegisterKnowledgeRoutes(g fiber.Router, pool *pgxpool.Pool) {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "knowledge_rows_failed"})
 		}
 		return c.JSON(fiber.Map{"items": items, "storage": "postgres"})
+	})
+
+	// DF-07: Ingest document with Parent-Child or QA chunking + enqueue DF-09 lifecycle saga.
+	g.Post("/knowledge/documents", func(c fiber.Ctx) error {
+		p, ok := auth.PrincipalFrom(c)
+		if !ok {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
+		if pool == nil {
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "knowledge_db_unavailable"})
+		}
+		var body struct {
+			WorkspaceID string         `json:"workspace_id"`
+			Vault       string         `json:"vault"`
+			Title       string         `json:"title"`
+			Source      string         `json:"source"`
+			Content     string         `json:"content"`
+			ChunkMode   string         `json:"chunk_mode"` // parent_child | qa
+			Metadata    map[string]any `json:"metadata"`
+		}
+		if err := c.Bind().Body(&body); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
+		}
+		if body.WorkspaceID == "" || !principalCanAccess(p, body.WorkspaceID) {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "workspace_forbidden"})
+		}
+		if body.Vault == "" {
+			body.Vault = "wiki"
+		}
+		if strings.TrimSpace(body.Title) == "" || strings.TrimSpace(body.Content) == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "title and content required"})
+		}
+		docID := kbRandID("kdoc")
+		hash := knowledge.DocHash(body.Content)
+
+		var chunks []knowledge.Chunk
+		if strings.EqualFold(body.ChunkMode, "qa") {
+			chunks = knowledge.SplitQA(body.Content)
+		} else {
+			chunks = knowledge.SplitParentChild(body.Content, knowledge.ChunkOptions{})
+		}
+
+		tx, err := pool.Begin(c.Context())
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		defer func() { _ = tx.Rollback(c.Context()) }()
+
+		if _, err := tx.Exec(c.Context(), `
+INSERT INTO knowledge_documents (id, workspace_id, vault, title, source, doc_hash, content, metadata)
+VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::jsonb, '{}'::jsonb))
+ON CONFLICT (workspace_id, vault, doc_hash) DO UPDATE
+    SET title = EXCLUDED.title, content = EXCLUDED.content, metadata = EXCLUDED.metadata,
+        authz_revision = knowledge_documents.authz_revision + 1, updated_at = NOW()
+RETURNING id`, docID, body.WorkspaceID, body.Vault, body.Title, body.Source, hash, body.Content, body.Metadata); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
+		ordToID := map[int]string{}
+		for _, ch := range chunks {
+			cid := kbRandID("kchk")
+			ordToID[ch.Ordinal] = cid
+			var parentID *string
+			if ch.ParentOrdinal >= 0 {
+				if pid, ok := ordToID[ch.ParentOrdinal]; ok {
+					parentID = &pid
+				}
+			}
+			if _, err := tx.Exec(c.Context(), `
+INSERT INTO knowledge_chunks (id, workspace_id, document_id, parent_chunk_id, chunk_kind, ordinal, heading_path, body, token_count)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+				cid, body.WorkspaceID, docID, parentID, ch.Kind, ch.Ordinal, ch.HeadingPath, ch.Body, ch.TokenCount); err != nil {
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			}
+		}
+		if _, err := tx.Exec(c.Context(), `
+INSERT INTO knowledge_lifecycle_outbox (workspace_id, document_id, op, status)
+VALUES ($1, $2, 'provision', 'pending')`, body.WorkspaceID, docID); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		if err := tx.Commit(c.Context()); err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.Status(fiber.StatusCreated).JSON(fiber.Map{
+			"doc_id":      docID,
+			"doc_hash":    hash,
+			"chunk_count": len(chunks),
+			"outline":     knowledge.ExtractOutline(body.Content),
+		})
+	})
+
+	// DF-09: Issue short-lived capability token bound to fresh uncached authz_revision.
+	g.Post("/knowledge/documents/:id/capability", func(c fiber.Ctx) error {
+		p, ok := auth.PrincipalFrom(c)
+		if !ok {
+			return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+		}
+		if pool == nil {
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "knowledge_db_unavailable"})
+		}
+		var wsID string
+		var rev int64
+		if err := pool.QueryRow(c.Context(), `
+SELECT workspace_id, authz_revision FROM knowledge_documents WHERE id = $1`, c.Params("id")).Scan(&wsID, &rev); err != nil {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		}
+		if !principalCanAccess(p, wsID) {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		}
+		tok, err := broker.Issue(knowledge.CapabilityToken{
+			WorkspaceID:   wsID,
+			DocumentID:    c.Params("id"),
+			Operation:     "read",
+			AuthzRevision: rev,
+			PrincipalID:   p.ID,
+		}, 60*time.Second)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.JSON(fiber.Map{"token": tok, "authz_revision": rev, "expires_in_seconds": 60})
+	})
+
+	// DF-09: Admin dispatch one pending knowledge_lifecycle_outbox item via CAS saga.
+	g.Post("/knowledge/lifecycle/dispatch", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		if saga == nil {
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "knowledge_db_unavailable"})
+		}
+		claimed, err := saga.DispatchOne(c.Context(), "gateway-http", 30*time.Second)
+		if err != nil {
+			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+		}
+		return c.JSON(fiber.Map{"claimed": claimed})
 	})
 }

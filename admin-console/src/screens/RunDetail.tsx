@@ -14,6 +14,7 @@ import { FollowUpsPanel } from '~/components/FollowUpsPanel';
 import { TasksPanel, type TaskStep } from '~/components/TasksPanel';
 import { ReferenceChip } from '~/components/ReferenceChip';
 import { AgentCommandFailure } from '~/components/AgentCommandFailure';
+import { StageOutputInspector } from '~/components/StageOutputInspector';
 import { emitToast } from '~/components/ToastHost';
 import { formatRollingPrice } from '~/lib/ui_ux_wave_b';
 import { formatDiffAnnotationsPrompt } from '~/lib/diff_annotations';
@@ -57,6 +58,7 @@ export default function RunDetail() {
   const [injectedMcp, setInjectedMcp] = useState<string[]>([]);
   const [injectedSkills, setInjectedSkills] = useState<string[]>([]);
   const [pendingQuestion, setPendingQuestion] = useState<PendingQuestion | null>(null);
+  const [stageOutput, setStageOutput] = useState<{ stage: string; payload: unknown } | null>(null);
   const [diffFile, setDiffFile] = useState('');
   const [diffLine, setDiffLine] = useState('1');
   const [diffComment, setDiffComment] = useState('');
@@ -143,7 +145,18 @@ export default function RunDetail() {
     if (cost !== null && Number.isFinite(cost)) {
       setRollingCostUsd(cost);
     }
-  }, []);
+    if (
+      ev.type === 'completed' ||
+      ev.type === 'run.completed' ||
+      ev.type === 'done' ||
+      ev.result_text !== undefined ||
+      ev.output !== undefined
+    ) {
+      const payload = ev.output ?? ev.result_text ?? ev;
+      const stage = typeof ev.stage === 'string' && ev.stage ? ev.stage : `run:${id}`;
+      setStageOutput({ stage, payload });
+    }
+  }, [id]);
 
   const isFailureStatus = data?.status === 'ERROR' || data?.status === 'FAILED';
   const isLiveStatus =
@@ -323,6 +336,12 @@ export default function RunDetail() {
       {steerStatus ? <p className="text-xs text-muted-foreground">{steerStatus}</p> : null}
       <FollowUpsPanel runId={id} />
       <TasksPanel steps={taskSteps} />
+      {stageOutput ? (
+        <div>
+          <h2 className="text-sm font-semibold mb-2">Stage output inspector</h2>
+          <StageOutputInspector stageName={stageOutput.stage} output={stageOutput.payload} />
+        </div>
+      ) : null}
       <div>
         <h2 className="text-sm font-semibold mb-2">Event stream</h2>
         <EventStream url={runStreamURL(id)} onEvent={handleStreamEvent} />
