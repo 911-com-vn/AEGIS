@@ -111,13 +111,14 @@ jobs:
           npm ci --no-audit --no-fund --prefix node-daemon
           node --test node-daemon/test-fixtures/*_test.mjs
           # Run every offline Node integration test (covering R2, R5, R8, R10, R11, R12, etc.).
-          # Docker-dependent tests (container_isolation, no_root_user, readonly_filesystem, gateway_kill)
-          # run in the container-tests job below.
+          # Docker-dependent tests (container_isolation, no_root_user, readonly_filesystem, gateway_kill,
+          # agent_landlock) run in the container-tests job below.
           mapfile -t offline_tests < <(find tests/integration -maxdepth 1 -type f -name '*_test.mjs' \
             ! -name 'container_isolation_test.mjs' \
             ! -name 'no_root_user_test.mjs' \
             ! -name 'readonly_filesystem_test.mjs' \
             ! -name 'verify_sandbox_test.mjs' \
+            ! -name 'agent_landlock_test.mjs' \
             ! -name 'gateway_kill_test.mjs' | sort)
           node --test "${offline_tests[@]}"
           node tests/qa/f18_f20_contract_gate.mjs

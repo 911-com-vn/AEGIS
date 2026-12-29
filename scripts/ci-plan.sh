@@ -45,4 +45,4 @@ matches_other_than() { if grep -qvE "$1" <<<"$files"; then echo true; else echo 
 answer true \
   "$(matches_other_than '^docs/|^[^/]*\.md$')" \
   "$(matches_other_than '^docs/|^[^/]*\.md$|^admin-console/')" \
-  "$(matches '^(docker|node-daemon|cmd/aegis-runner|internal/sandbox)/|^scripts/(verify-mcp-bins|ci-plan)\.sh$|^\.github/workflows/ci\.yml$|^tests/integration/(container_isolation|no_root_user|readonly_filesystem|verify_sandbox|gateway_kill)_test\.mjs$')"
+  "$(matches '^(docker|node-daemon|cmd/aegis-runner|internal/sandbox)/|^scripts/(verify-mcp-bins|ci-plan)\.sh$|^\.github/workflows/ci\.yml$|^tests/integration/(container_isolation|no_root_user|readonly_filesystem|verify_sandbox|agent_landlock|gateway_kill)_test\.mjs$')"
