@@ -168,6 +168,16 @@ func decidedRuns(runs []StageRun) []StageRun {
 	return out
 }
 
+// FinalRun is the run a work item ended with, nil if it had none. After a
+// Best-of-N stage it has the output of the winner.
+func FinalRun(runs []StageRun) *StageRun {
+	runs = decidedRuns(runs)
+	if len(runs) == 0 {
+		return nil
+	}
+	return &runs[len(runs)-1]
+}
+
 func checksSomething(c *blueprint.Compiled) bool {
 	var walk func(stages map[string]blueprint.StageSpec) bool
 	walk = func(stages map[string]blueprint.StageSpec) bool {

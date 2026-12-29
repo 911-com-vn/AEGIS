@@ -29,6 +29,8 @@ func (m memAffinity) Bind(_ context.Context, key, node string) error {
 	return nil
 }
 
+func (m memAffinity) Lock(context.Context, string) (func(), error) { return func() {}, nil }
+
 func stageTask(kind, engine string) *asynq.Task {
 	b, _ := json.Marshal(DispatchTask{
 		WorkspaceID: "ws_default", PrincipalID: "usr_a", RunID: "run_1", Prompt: "p", Engine: engine,

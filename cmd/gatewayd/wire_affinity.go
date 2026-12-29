@@ -37,6 +37,20 @@ func (a pgNodeAffinity) Bind(ctx context.Context, workItemID, nodeID string) err
 	return err
 }
 
+// Lock is held by a transaction, so it ends with the gateway that took it.
+func (a pgNodeAffinity) Lock(ctx context.Context, workItemID string) (func(), error) {
+	tx, err := a.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	unlock := func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('work_item_node:' || $1, 0))`, workItemID); err != nil {
+		unlock()
+		return nil, err
+	}
+	return unlock, nil
+}
+
 // blockUnroutable ends a stage run that the work item's node cannot take, so
 // the work item is blocked with the reason instead of waiting for a timeout.
 func blockUnroutable(svc *workitem.Service) queue.UnroutableFunc {

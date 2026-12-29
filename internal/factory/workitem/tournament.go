@@ -235,19 +235,33 @@ func (s *Service) svcAdvanceTournament(ctx context.Context, wi *WorkItem, parent
 	if len(children) == 0 {
 		return nil
 	}
-	for _, r := range children {
-		if r.State == "queued" || r.State == "running" {
-			return nil // wait for remaining tournament branches
+	waiting := false
+	for i, r := range children {
+		if r.State == "queued" && s.cfg.Now().Sub(r.CreatedAt) > dispatchGrace {
+			// Never marked sent, as in advance.
+			claimed, err := s.cfg.Store.ClaimStageRunTerminal(ctx, r.ID, "failed", "", nil, errDispatchLost, errDispatchLost)
+			if err != nil {
+				return err
+			}
+			if claimed != nil {
+				s.svcCancelRun(ctx, wi.WorkspaceID, r.RunID)
+				children[i] = *claimed
+				continue
+			}
 		}
+		waiting = waiting || r.State == "queued" || r.State == "running"
+	}
+	if waiting {
+		return nil
 	}
 
 	winner, ranking := SelectTournamentWinner(children)
 	if winner == nil {
 		for _, r := range children {
 			// Nobody lost: a branch could not finish, or nothing can be chosen
-			// until a person answers. The stage waits as a whole.
+			// until a person answers. The stage waits, or runs again, as a whole.
 			quota := r.State == "failed" && r.ErrorCode == ErrProviderQuota && s.cfg.Quota != nil
-			if quota || r.ErrorCode == errNeedsInput {
+			if quota || r.ErrorCode == errNeedsInput || r.ErrorCode == errDispatchLost {
 				claimed, err := s.cfg.Store.ClaimStageRunTerminal(ctx, parent.ID, r.State, r.OutputText, r.OutputJSON, r.ErrorCode, r.ErrorMessage)
 				if err != nil || claimed == nil {
 					return err

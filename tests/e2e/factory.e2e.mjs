@@ -1011,7 +1011,7 @@ test('verified work becomes a draft pull request that follows CI, reviews and th
 });
 
 test('the winner of a bestOf stage is what the review sees, what is published and what a revision goes on from', { timeout: 170_000 }, async () => {
-  const factoryID = await createFactory(publishing.replace('maxEntries: 3', 'bestOf: 3'), { repo: 'live', workers: { reviewer: 'codex' } });
+  const factoryID = await createFactory(publishing.replace('maxEntries: 3', 'maxEntries: 3\n        bestOf: 3'), { repo: 'live', workers: { reviewer: 'codex' } });
   await api('PUT', `/api/v1/factories/${factoryID}/autonomy`, { assigners: [], reviewers: ['owner'], daily_limit_usd: 20 });
   const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Best total', body: 'It says 5.', budget_usd: 5 });
   const id = created.id ?? created.work_item?.id;

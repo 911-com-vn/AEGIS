@@ -300,10 +300,10 @@ func (p *pullRequests) onFinished(wi workitem.WorkItem, items *workitem.Service)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	runs, err := items.Store().ListStageRuns(ctx, wi.ID)
-	if err != nil || len(runs) == 0 {
+	run := workitem.FinalRun(runs)
+	if err != nil || run == nil {
 		return
 	}
-	run := runs[len(runs)-1]
 	outputs, _ := run.OutputJSON["outputs"].(map[string]any)
 	if outputs["findings"] == nil {
 		return

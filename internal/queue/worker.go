@@ -354,9 +354,15 @@ func (h *DispatchHandler) dispatch(ctx context.Context, task DispatchTask) error
 	}
 	if slot, _ := task.Context["branch_slot"].(string); slot != "" && h.affinity != nil {
 		// Attempts are queued together, and all have to be on the node that the
-		// first of them binds.
+		// first of them binds. One at a time here, so that waiting for another
+		// gateway never takes more than one database connection.
 		h.attemptMu.Lock()
 		defer h.attemptMu.Unlock()
+		unlock, err := h.affinity.Lock(ctx, affinityKey(task))
+		if err != nil {
+			return fmt.Errorf("node affinity: %w", err)
+		}
+		defer unlock()
 	}
 	nodeID, bind, err := h.place(ctx, task, labels)
 	if err != nil {

@@ -236,16 +236,10 @@ func (s *Service) svcWaitForQuota(ctx context.Context, wi *WorkItem, sr StageRun
 }
 
 // svcAttempts leaves out the runs that ended for lack of quota, and the
-// branches of a tournament that ended so.
+// branches of a tournament: the tournament stands for the round.
 func svcAttempts(runs []StageRun) []StageRun {
-	out := map[string]bool{}
-	for _, r := range runs {
-		if r.ErrorCode == ErrProviderQuota {
-			out[r.ID] = true
-		}
-	}
 	return slices.DeleteFunc(slices.Clone(runs), func(r StageRun) bool {
-		return out[r.ID] || r.Purpose == PurposeTournamentAttempt && out[r.SubjectStageRunID]
+		return r.ErrorCode == ErrProviderQuota || r.Purpose == PurposeTournamentAttempt
 	})
 }
 
