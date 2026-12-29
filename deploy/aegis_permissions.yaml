@@ -84,5 +84,39 @@ rules:
   - name: allow-playbook-propose
     tool: aegis_playbook_propose
     decision: allow
+  # DF-10 read-only Knowledge MCP tools (R13: explicit rule per tool).
+  - name: allow-kb-list
+    tool: aegis_kb_list
+    decision: allow
+  - name: allow-kb-search
+    tool: aegis_kb_search
+    decision: allow
+  - name: allow-kb-grep
+    tool: aegis_kb_grep
+    decision: allow
+  - name: allow-kb-read-document
+    tool: aegis_kb_read_document
+    decision: allow
+  - name: allow-kb-read-chunk
+    tool: aegis_kb_read_chunk
+    decision: allow
+  - name: allow-kb-get-outline
+    tool: aegis_kb_get_outline
+    decision: allow
+  - name: allow-kb-list-files
+    tool: aegis_kb_list_files
+    decision: allow
+  - name: allow-kb-get-metadata
+    tool: aegis_kb_get_metadata
+    decision: allow
+  - name: allow-kb-recent
+    tool: aegis_kb_recent
+    decision: allow
+  - name: allow-kb-tidy-findings
+    tool: aegis_kb_tidy_findings
+    decision: allow
+  - name: allow-kb-health
+    tool: aegis_kb_health
+    decision: allow
   # everything else (aegis_dispatch, aegis_cancel, ...)
   # falls through to ask -> pending approval via the F5 broker.

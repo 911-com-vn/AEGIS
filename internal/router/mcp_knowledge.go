@@ -53,11 +53,36 @@ func RegisterKnowledgeMCPTools(reg *MCPRegistry, store KnowledgeMCPStore) {
 		}
 		return p.Workspaces[0], nil
 	}
-	decodeStrict := func(raw json.RawMessage, dst any) error {
-		if len(bytes.TrimSpace(raw)) == 0 {
+	decodeStrict := func(ctx context.Context, raw json.RawMessage, dst any) error {
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 {
 			return nil
 		}
-		dec := json.NewDecoder(bytes.NewReader(raw))
+		// callMCPTool -> sanitizeMCPArgs injects the verified bearer principal_id
+		// into the JSON object before dispatch. Accept and strip principal_id ONLY
+		// when it matches the verified principal in ctx; reject all other unknown
+		// fields (including workspace_id) fail-closed.
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &obj); err != nil {
+			return errors.New("-32602: invalid params")
+		}
+		if rawPID, hasPID := obj["principal_id"]; hasPID {
+			var pid string
+			if err := json.Unmarshal(rawPID, &pid); err != nil {
+				return errors.New("-32602: invalid params")
+			}
+			p, ok := auth.PrincipalFromContext(ctx)
+			if !ok || p.ID == "" || pid != p.ID {
+				return errors.New("-32602: invalid params")
+			}
+			delete(obj, "principal_id")
+			reencoded, err := json.Marshal(obj)
+			if err != nil {
+				return errors.New("-32602: invalid params")
+			}
+			trimmed = reencoded
+		}
+		dec := json.NewDecoder(bytes.NewReader(trimmed))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(dst); err != nil {
 			return errors.New("-32602: invalid params")
@@ -75,7 +100,7 @@ func RegisterKnowledgeMCPTools(reg *MCPRegistry, store KnowledgeMCPStore) {
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`),
 	}, func(ctx context.Context, args json.RawMessage) (any, error) {
 		var in struct{}
-		if err := decodeStrict(args, &in); err != nil {
+		if err := decodeStrict(ctx, args, &in); err != nil {
 			return nil, err
 		}
 		ws, err := scopeWS(ctx)
@@ -100,7 +125,7 @@ func RegisterKnowledgeMCPTools(reg *MCPRegistry, store KnowledgeMCPStore) {
 			Vaults []string `json:"vaults"`
 			Limit  int      `json:"limit"`
 		}
-		if err := decodeStrict(args, &in); err != nil || strings.TrimSpace(in.Query) == "" {
+		if err := decodeStrict(ctx, args, &in); err != nil || strings.TrimSpace(in.Query) == "" {
 			return nil, errors.New("-32602: invalid params")
 		}
 		ws, err := scopeWS(ctx)
@@ -129,7 +154,7 @@ func RegisterKnowledgeMCPTools(reg *MCPRegistry, store KnowledgeMCPStore) {
 			Pattern string `json:"pattern"`
 			Cursor  string `json:"cursor"`
 		}
-		if err := decodeStrict(args, &in); err != nil || strings.TrimSpace(in.Pattern) == "" {
+		if err := decodeStrict(ctx, args, &in); err != nil || strings.TrimSpace(in.Pattern) == "" {
 			return nil, errors.New("-32602: invalid params")
 		}
 		ws, err := scopeWS(ctx)
@@ -153,7 +178,7 @@ func RegisterKnowledgeMCPTools(reg *MCPRegistry, store KnowledgeMCPStore) {
 			Offset int    `json:"offset"`
 			Limit  int    `json:"limit"`
 		}
-		if err := decodeStrict(args, &in); err != nil || strings.TrimSpace(in.DocID) == "" {
+		if err := decodeStrict(ctx, args, &in); err != nil || strings.TrimSpace(in.DocID) == "" {
 			return nil, errors.New("-32602: invalid params")
 		}
 		ws, err := scopeWS(ctx)
@@ -178,7 +203,7 @@ func RegisterKnowledgeMCPTools(reg *MCPRegistry, store KnowledgeMCPStore) {
 		var in struct {
 			ChunkID string `json:"chunk_id"`
 		}
-		if err := decodeStrict(args, &in); err != nil || strings.TrimSpace(in.ChunkID) == "" {
+		if err := decodeStrict(ctx, args, &in); err != nil || strings.TrimSpace(in.ChunkID) == "" {
 			return nil, errors.New("-32602: invalid params")
 		}
 		ws, err := scopeWS(ctx)
@@ -200,7 +225,7 @@ func RegisterKnowledgeMCPTools(reg *MCPRegistry, store KnowledgeMCPStore) {
 		var in struct {
 			DocID string `json:"doc_id"`
 		}
-		if err := decodeStrict(args, &in); err != nil || strings.TrimSpace(in.DocID) == "" {
+		if err := decodeStrict(ctx, args, &in); err != nil || strings.TrimSpace(in.DocID) == "" {
 			return nil, errors.New("-32602: invalid params")
 		}
 		ws, err := scopeWS(ctx)
@@ -224,7 +249,7 @@ func RegisterKnowledgeMCPTools(reg *MCPRegistry, store KnowledgeMCPStore) {
 			Cursor string `json:"cursor"`
 			Limit  int    `json:"limit"`
 		}
-		if err := decodeStrict(args, &in); err != nil {
+		if err := decodeStrict(ctx, args, &in); err != nil {
 			return nil, err
 		}
 		ws, err := scopeWS(ctx)
@@ -249,7 +274,7 @@ func RegisterKnowledgeMCPTools(reg *MCPRegistry, store KnowledgeMCPStore) {
 		var in struct {
 			DocID string `json:"doc_id"`
 		}
-		if err := decodeStrict(args, &in); err != nil || strings.TrimSpace(in.DocID) == "" {
+		if err := decodeStrict(ctx, args, &in); err != nil || strings.TrimSpace(in.DocID) == "" {
 			return nil, errors.New("-32602: invalid params")
 		}
 		ws, err := scopeWS(ctx)
@@ -271,7 +296,7 @@ func RegisterKnowledgeMCPTools(reg *MCPRegistry, store KnowledgeMCPStore) {
 		var in struct {
 			Limit int `json:"limit"`
 		}
-		if err := decodeStrict(args, &in); err != nil {
+		if err := decodeStrict(ctx, args, &in); err != nil {
 			return nil, err
 		}
 		ws, err := scopeWS(ctx)
@@ -296,7 +321,7 @@ func RegisterKnowledgeMCPTools(reg *MCPRegistry, store KnowledgeMCPStore) {
 		var in struct {
 			Limit int `json:"limit"`
 		}
-		if err := decodeStrict(args, &in); err != nil {
+		if err := decodeStrict(ctx, args, &in); err != nil {
 			return nil, err
 		}
 		ws, err := scopeWS(ctx)
@@ -319,7 +344,7 @@ func RegisterKnowledgeMCPTools(reg *MCPRegistry, store KnowledgeMCPStore) {
 		InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{}}`),
 	}, func(ctx context.Context, args json.RawMessage) (any, error) {
 		var in struct{}
-		if err := decodeStrict(args, &in); err != nil {
+		if err := decodeStrict(ctx, args, &in); err != nil {
 			return nil, err
 		}
 		if _, err := scopeWS(ctx); err != nil {

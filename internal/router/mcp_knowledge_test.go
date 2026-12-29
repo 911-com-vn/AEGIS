@@ -1,13 +1,22 @@
 package router
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gofiber/fiber/v3"
+
+	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/knowledge"
 )
 
@@ -96,5 +105,128 @@ func TestMCPKnowledge11ToolsSecurityAndCaps(t *testing.T) {
 	// No principal must fail closed.
 	if _, err := reg.Dispatch(context.Background(), "aegis_kb_list", json.RawMessage(`{}`)); err == nil {
 		t.Fatal("expected unauthenticated call to fail closed")
+	}
+
+	// Spoofed principal_id on direct dispatch must be rejected.
+	if _, err := reg.Dispatch(ctx, "aegis_kb_list", json.RawMessage(`{"principal_id":"agt_spoofed"}`)); err == nil {
+		t.Fatal("expected mismatched principal_id to be rejected")
+	}
+}
+
+type kbTestIDP map[string]auth.Principal
+
+func (m kbTestIDP) Verify(_ context.Context, rawToken string) (auth.Principal, error) {
+	p, ok := m[rawToken]
+	if !ok {
+		return auth.Principal{}, errors.New("unauthenticated")
+	}
+	return p, nil
+}
+
+func TestMCPKnowledgeLiveHTTPAndJSONRPCWithDefaultPolicy(t *testing.T) {
+	reg := NewMCPRegistry()
+	stub := &stubKBStore{}
+	RegisterKnowledgeMCPTools(reg, stub)
+
+	idp := kbTestIDP{
+		"tok-user": {
+			ID:         "usr_alice",
+			Kind:       auth.KindHuman,
+			Workspaces: []string{"ws_real"},
+		},
+		"tok-svc-read": {
+			ID:               "svc_reader",
+			Kind:             auth.KindHuman,
+			ServiceAccountID: "svc_reader",
+			Flags:            []string{authz.ScopeDataRead},
+			Workspaces:       []string{"ws_real"},
+		},
+		"tok-svc-none": {
+			ID:               "svc_denied",
+			Kind:             auth.KindHuman,
+			ServiceAccountID: "svc_denied",
+			Flags:            []string{authz.ScopeFactoryRead},
+			Workspaces:       []string{"ws_real"},
+		},
+	}
+
+	app := fiber.New()
+	gate := NewPolicyGate(approval.DefaultPolicyConfig(), &fakeApprovalStore{}, nil, nil)
+	RegisterMCPToolRoutesWithPolicy(app, idp, reg, gate)
+
+	// 1. All 11 aegis_kb_* tools must succeed (HTTP 200, NOT 202 pending or 400 invalid params)
+	// through the live HTTP route where sanitizeMCPArgs injects principal_id.
+	cases := []struct {
+		tool string
+		body string
+	}{
+		{"aegis_kb_list", `{}`},
+		{"aegis_kb_search", `{"query":"deploy"}`},
+		{"aegis_kb_grep", `{"pattern":"err"}`},
+		{"aegis_kb_read_document", `{"doc_id":"doc_1"}`},
+		{"aegis_kb_read_chunk", `{"chunk_id":"chk_1"}`},
+		{"aegis_kb_get_outline", `{"doc_id":"doc_1"}`},
+		{"aegis_kb_list_files", `{"vault":"wiki"}`},
+		{"aegis_kb_get_metadata", `{"doc_id":"doc_1"}`},
+		{"aegis_kb_recent", `{"limit":5}`},
+		{"aegis_kb_tidy_findings", `{"limit":5}`},
+		{"aegis_kb_health", `{}`},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodPost, "/mcp/tools/"+tc.tool, bytes.NewBufferString(tc.body))
+		req.Header.Set("Authorization", "Bearer tok-user")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("POST /mcp/tools/%s err: %v", tc.tool, err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("POST /mcp/tools/%s: want 200, got %d body=%s", tc.tool, resp.StatusCode, string(b))
+		}
+	}
+
+	// 2. JSON-RPC POST /mcp tools/call must succeed without isError:true.
+	rpcReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewBufferString(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"aegis_kb_search","arguments":{"query":"deploy"}}}`))
+	rpcReq.Header.Set("Authorization", "Bearer tok-user")
+	rpcReq.Header.Set("Content-Type", "application/json")
+	rpcResp, err := app.Test(rpcReq)
+	if err != nil {
+		t.Fatalf("POST /mcp err: %v", err)
+	}
+	rpcBody, _ := io.ReadAll(rpcResp.Body)
+	if rpcResp.StatusCode != http.StatusOK || strings.Contains(string(rpcBody), `"isError":true`) {
+		t.Fatalf("POST /mcp failed: status=%d body=%s", rpcResp.StatusCode, string(rpcBody))
+	}
+
+	// 3. Unknown fields (and workspace_id spoofing) must STILL be rejected fail-closed.
+	badFieldReq := httptest.NewRequest(http.MethodPost, "/mcp/tools/aegis_kb_search", bytes.NewBufferString(`{"query":"deploy","extra":"nope"}`))
+	badFieldReq.Header.Set("Authorization", "Bearer tok-user")
+	badFieldReq.Header.Set("Content-Type", "application/json")
+	badFieldResp, err := app.Test(badFieldReq)
+	if err != nil || badFieldResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unknown field, got status=%v err=%v", badFieldResp, err)
+	}
+
+	sameWSReq := httptest.NewRequest(http.MethodPost, "/mcp/tools/aegis_kb_search", bytes.NewBufferString(`{"query":"deploy","workspace_id":"ws_real"}`))
+	sameWSReq.Header.Set("Authorization", "Bearer tok-user")
+	sameWSReq.Header.Set("Content-Type", "application/json")
+	sameWSResp, err := app.Test(sameWSReq)
+	if err != nil || sameWSResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for disallowed workspace_id param, got status=%v err=%v", sameWSResp, err)
+	}
+
+	// 4. Service account scope enforcement: data:read allowed, missing scope denied (403).
+	svcOKReq := httptest.NewRequest(http.MethodPost, "/mcp/tools/aegis_kb_list", bytes.NewBufferString(`{}`))
+	svcOKReq.Header.Set("Authorization", "Bearer tok-svc-read")
+	svcOKReq.Header.Set("Content-Type", "application/json")
+	if resp, err := app.Test(svcOKReq); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for service account with data:read, got status=%v err=%v", resp, err)
+	}
+	svcDenyReq := httptest.NewRequest(http.MethodPost, "/mcp/tools/aegis_kb_list", bytes.NewBufferString(`{}`))
+	svcDenyReq.Header.Set("Authorization", "Bearer tok-svc-none")
+	svcDenyReq.Header.Set("Content-Type", "application/json")
+	if resp, err := app.Test(svcDenyReq); err != nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for service account without data:read, got status=%v err=%v", resp, err)
 	}
 }
