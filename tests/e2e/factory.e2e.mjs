@@ -755,7 +755,7 @@ test('each shipped template is dry run without a single run, then runs to done',
   git('init', '-q');
   git('commit', '-qm', 'init', '--allow-empty');
   const { items } = await api('GET', '/api/v1/factory-templates');
-  assert.equal(items.length, 6);
+  assert.equal(items.length, 7);
   // aegis-self checks its work with the scripts of the AEGIS repository.
   for (const { id } of items.filter((t) => t.id !== 'aegis-self')) {
     const alias = `tpl-${id}`.slice(0, 40);

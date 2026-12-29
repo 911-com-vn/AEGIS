@@ -14,6 +14,8 @@ Operate Factory definitions safely: validate, apply, rollback, and sync a versio
 - **R1/R13:** All routes require bearer auth (except `/healthz`); MCP tools go through PolicyGate.
 - **Secrets:** definition files store secret **names** only. Never put secret values in definition files, API payloads, DB, or logs. Git token is server-side env `AEGIS_FACTORY_GITHUB_TOKEN` (not in definition/DB).
 
+How to write the `blueprint` of `factory.yaml` is explained, in Vietnamese, in [factory-blueprints.md](factory-blueprints.md).
+
 ## CLI (offline, no DB/gateway)
 
 Command (T11): `aegis factory validate <path> [--json] [--github-annotations] [--quiet] [--max-errors N]`

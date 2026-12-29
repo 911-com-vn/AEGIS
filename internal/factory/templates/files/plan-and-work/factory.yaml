@@ -1,0 +1,42 @@
+schemaVersion: "0.2.0"
+name: plan-and-work
+repositories:
+  - owner: {{repo_owner}}
+    name: {{repo_name}}
+workerDefaults:
+  x-aegis:
+    engine: claude
+blueprint:
+  worker: foreman
+  start:
+    to: plan
+  stages:
+    plan:
+      worker: planner
+      prompt: Split the work item into at most 5 small tasks, in the order they must be done. Report them in outputs.tasks as a list of objects with id, title and done_when. Do not change code.
+      to: work
+    work:
+      worker: implement
+      prompt: Do one task and run the tests. If the latest review asks for changes, make those changes; otherwise do the first task in outputs.tasks of the plan that no earlier run of this stage has finished. Report its id in outputs.task_id, and in outputs.all_done whether every task and every requested change is now finished.
+      x-aegis:
+        maxEntries: 8
+      to:
+        - stage: review
+          when: Every task is finished.
+          x-aegis: {if: {output: all_done, equals: true}}
+        - stage: work
+          when: Tasks are left.
+          x-aegis: {if: {output: all_done, equals: false}}
+    review:
+      worker: review
+      prompt: Review the whole change against the work item with fresh eyes.
+      x-aegis:
+        maxEntries: 3
+        contextMode: blind_review
+      to:
+        - stage: end
+          when: The change does what the work item asks.
+          x-aegis: {if: {output: approved, equals: true}}
+        - stage: work
+          when: The change needs more work.
+          x-aegis: {if: {output: approved, equals: false}}
