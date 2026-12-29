@@ -1,6 +1,7 @@
 package router
 
 import (
+	"log"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/capability"
@@ -67,7 +68,23 @@ var DefaultPolicyEngine authz.PolicyEngine
 func accessibleRuns(c fiber.Ctx, recs []cluster.RunRecord) []cluster.RunRecord {
 	p, hasP := auth.PrincipalFrom(c)
 	out := make([]cluster.RunRecord, 0, len(recs))
+	// A run of a denied factory is denied too.
+	var factories map[string]string
+	if hasP && DefaultPolicyEngine != nil && RunFactoriesHook != nil && len(recs) > 0 {
+		ids := make([]string, len(recs))
+		for i, rec := range recs {
+			ids[i] = rec.RunID
+		}
+		var err error
+		if factories, err = RunFactoriesHook(c.Context(), ids); err != nil {
+			log.Printf("router: factories of runs cannot be read, listing none: %v", err)
+			return out
+		}
+	}
 	for _, rec := range recs {
+		if hasP && !factoryReadable(p, rec.WorkspaceID, factories[rec.RunID]) {
+			continue
+		}
 		if !canAccessWorkspace(c, rec.WorkspaceID) {
 			continue
 		}

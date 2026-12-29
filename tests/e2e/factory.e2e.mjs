@@ -786,6 +786,26 @@ test('two factories on one node each work in their own repository', { timeout: 1
   assert.ok(!existsSync(join(work, 'workspace', 'stages.log')), 'nothing ran in the shared directory');
 });
 
+test('a deny rule hides a factory and its work, until it is removed', { timeout: 100_000 }, async () => {
+  const factoryID = await createFactory(spec + '      to: end\n');
+  const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Hidden', body: 'Build it.', budget_usd: 5 });
+  const workItem = created.id ?? created.work_item?.id;
+  const status = async (path, method = 'GET') => (await fetch(`${GATEWAY}${path}`, { method, headers: { Authorization: `Bearer ${token}` } })).status;
+  const listed = async () => (await api('GET', '/api/v1/factories?limit=200')).items.some((f) => f.id === factoryID);
+  const rules = '/api/v1/workspaces/ws_default/authz/rules';
+  const { rule } = await api('POST', rules, { subject: 'usr_dev_admin', resource_type: 'factory', resource_id: factoryID, action: '*' });
+  for (const path of [`/api/v1/factories/${factoryID}`, `/api/v1/factories/${factoryID}/work-items`,
+    `/api/v1/factories/${factoryID}/lessons`, `/api/v1/work-items/${workItem}`, `/api/v1/work-items/${workItem}/events`,
+    `/api/v1/workspaces/ws_default/factories/${factoryID}/scoreboard`]) {
+    assert.equal(await status(path), 404, path);
+  }
+  assert.equal(await status(`/api/v1/factories/${factoryID}/pause`, 'POST'), 404);
+  assert.equal(await listed(), false, 'the factory is still listed');
+  await api('DELETE', `${rules}/${rule.id}`);
+  assert.equal(await status(`/api/v1/work-items/${workItem}`), 200);
+  assert.equal(await listed(), true);
+});
+
 test('failing scores become a proposal that waits for a reviewer', { timeout: 100_000 }, async () => {
   const name = `e2e-${factorySeq + 1}`;
   const factoryID = await createFactory(evalBlueprint, { files: [

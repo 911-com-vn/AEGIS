@@ -29,5 +29,5 @@ const APIPrefix = "/api/v1"
 // concrete route does not run for that route, so per-function middlewares
 // (WeakETag, slow-RPC ring) must be registered before that function's routes.
 func NewAPIGroup(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger) fiber.Router {
-	return app.Group(APIPrefix, auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger, authorityChain), factoryAuditWorkspace, requireServiceAccountScope)
+	return app.Group(APIPrefix, auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger, authorityChain), factoryAuditWorkspace, requireServiceAccountScope, requireResourceAllowed)
 }
