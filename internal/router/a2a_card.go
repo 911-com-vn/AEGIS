@@ -102,11 +102,18 @@ func RegisterFactoryA2ACardRoute(api fiber.Router, factories FactoryStore) {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "factory_not_found"})
 		}
 		c.Locals("audit.workspace_id", f.WorkspaceID)
+		rawHost := strings.TrimSpace(string(c.Request().Header.Peek("Host")))
+		if rawHost == "" {
+			rawHost = strings.TrimSpace(c.Hostname())
+		}
+		if rawHost == "" || strings.ContainsAny(rawHost, " \t\r\n,/") || !validHostHeaderRe.MatchString(rawHost) {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_host"})
+		}
 		scheme := "https"
 		if strings.EqualFold(c.Protocol(), "http") {
 			scheme = "http"
 		}
-		endpoint := scheme + "://" + c.Hostname() + "/api/v1/factories/" + f.ID + "/work-items"
+		endpoint := scheme + "://" + rawHost + "/api/v1/factories/" + f.ID + "/work-items"
 		card := BuildFactoryAgentCard(f.ID, f.Name, f.Description, "1.0.0", endpoint)
 		return c.JSON(card)
 	})

@@ -109,3 +109,48 @@ func TestPreviewScopeAuthAndRegisteredUpstreamOnly(t *testing.T) {
 		t.Fatalf("public must allow anonymous: %v", err)
 	}
 }
+
+func TestPreviewSSRFBlocklistRedirectsAndEncodedTraversal(t *testing.T) {
+	for _, bad := range []string{
+		"https://172.16.0.1/app",
+		"https://100.64.0.1/app",
+		"https://0.0.0.0/app",
+		"https://169.254.1.1/app",
+		"https://240.0.0.1/app",
+		"https://[fc00::1]/app",
+		"https://[::ffff:127.0.0.1]/app",
+		"https://sub.localhost/app",
+		"https://user:pass@sandbox.example.internal/app",
+	} {
+		if validUpstreamURL(bad) {
+			t.Fatalf("expected validUpstreamURL(%q) == false", bad)
+		}
+	}
+	if !validUpstreamURL("https://sandbox.example.internal/app") {
+		t.Fatal("expected registered .internal sandbox upstream allowed")
+	}
+
+	// Default doer must never follow HTTP 3xx redirects.
+	svc := NewService(Config{Store: NewMemoryStore()})
+	cli, ok := svc.doer().(*http.Client)
+	if !ok || cli.CheckRedirect == nil {
+		t.Fatal("expected default preview doer to configure CheckRedirect")
+	}
+	if err := cli.CheckRedirect(nil, nil); err != http.ErrUseLastResponse {
+		t.Fatalf("expected CheckRedirect -> http.ErrUseLastResponse, got %v", err)
+	}
+
+	// Percent-encoded path traversal and CRLF must be rejected.
+	ctx := context.Background()
+	st := NewMemoryStore()
+	doer := &stubDoer{body: "ok"}
+	svc2 := NewService(Config{Store: st, Doer: doer})
+	_ = st.RegisterUpstream(ctx, Upstream{ID: "up1", WorkspaceID: "ws_a", Kind: "sandbox", BaseURL: "https://sandbox.example.internal/app"})
+	creator := principal("usr_a", "ws_a", false)
+	_, _ = svc2.RegisterTarget(ctx, creator, RegisterInput{ArtifactID: "art_2", WorkspaceID: "ws_a", CreatorID: creator.ID, UpstreamID: "up1", Scope: ScopePrivate})
+	for _, badPath := range []string{"/%2e%2e/secret", "/ok\r\nX-Injected: 1", `/\secret`} {
+		if _, err := svc2.Proxy(ctx, "art_2", badPath, creator); err != ErrInvalidInput {
+			t.Fatalf("expected ErrInvalidInput for path %q, got %v", badPath, err)
+		}
+	}
+}

@@ -94,3 +94,32 @@ func TestExternalAgentLifecycleFactsUsageAndTombstones(t *testing.T) {
 		t.Fatal("expected invalid auth_kind rejected")
 	}
 }
+
+func TestExternalAgentCreateAndSaveRejectSSRFAndPlaintextSecretRef(t *testing.T) {
+	svc := NewService(RuntimeFlags{Enabled: true})
+	for _, badURL := range []string{
+		"http://169.254.169.254/latest/meta-data/",
+		"http://127.0.0.1:8080/a2a",
+		"http://100.64.0.1/cgnat",
+		"https://user:pass@agent.example.com/a2a",
+		"file:///etc/passwd",
+	} {
+		if _, _, err := svc.Create("ws_1", "Bad", badURL, "none", "", "usr_1"); !errors.Is(err, redact.ErrSSRFBlocked) {
+			t.Fatalf("expected Create(%q) blocked with ErrSSRFBlocked, got %v", badURL, err)
+		}
+	}
+	// Raw plaintext secret_ref must be rejected (only vault:/env:/kms: allowed).
+	if _, _, err := svc.Create("ws_1", "BadCred", "https://agent.example.com", "bearer", "sk-live-raw-plaintext", "usr_1"); err == nil {
+		t.Fatal("expected raw plaintext secret_ref rejected on Create")
+	}
+	h, _, err := svc.Create("ws_1", "Good", "https://agent.example.com", "bearer", "vault:ext/tok", "usr_1")
+	if err != nil {
+		t.Fatalf("valid Create failed: %v", err)
+	}
+	if _, _, err := svc.SaveConnection(h.ID, 1, "http://169.254.169.254/", "bearer", "vault:ext/tok2", "usr_1"); !errors.Is(err, redact.ErrSSRFBlocked) {
+		t.Fatalf("expected SaveConnection metadata URL blocked, got %v", err)
+	}
+	if _, _, err := svc.SaveConnection(h.ID, 1, "https://agent2.example.com", "bearer", "raw-token-no-prefix", "usr_1"); err == nil {
+		t.Fatal("expected SaveConnection plaintext secret_ref rejected")
+	}
+}
