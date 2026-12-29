@@ -23,6 +23,10 @@ var (
 	// toolName according to mcp_agent_grants.
 	MCPAccessCheckHook func(ctx context.Context, principalID, toolName string) bool
 
+	// DispatchMemoryHook returns what a person's run may know: the approved notes
+	// of the workspace, and that person's own. userID is "" for other callers.
+	DispatchMemoryHook func(ctx context.Context, workspaceID, userID string) string
+
 	// DispatchMCPServersHook returns enabled, unrestricted MCP servers from the
 	// SSOT registry formatted for the target engine on POST /api/v1/runs.
 	DispatchMCPServersHook func(engine string) map[string]MCPServerSpec

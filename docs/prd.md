@@ -135,7 +135,9 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Tra tri thức trước khi giao việc | 🟡 | Có gọi với hạn 150–400 ms, lỗi thì bỏ qua; dùng embedding dạng băm, không hiểu ngữ nghĩa |
 | Nạp tri thức | 🔌 | Không nơi nào gọi, nên kho trống trừ khi nạp thẳng vào cơ sở dữ liệu |
 | Sổ tay Markdown có phiên bản, của workspace và factory | ✅ | Vào prompt của mọi bước, trừ benchmark. Người sửa, agent chỉ đề xuất. Kho bộ nhớ không nhận mục `playbook` mới; mục cũ vẫn đọc được |
-| Tự tích lũy và giảm độ tin cậy theo thời gian | 🔌 | Chỉ là hàm thư viện |
+| Ghi nhớ riêng của từng người | ✅ | Chỉ vào prompt của run do chính họ khởi động; admin cũng không đọc được. Không vào run của factory hay run có `session_id` |
+| Ghi nhớ chung của workspace và factory | ✅ | Admin duyệt rồi agent mới nhận. Xem [sáu kho học](superpowers/specs/2026-12-29-aegis-learning-stores.md) |
+| Dọn trí nhớ | ✅ | Chạy cùng lịch dọn dữ liệu: gộp mục trùng, cho nghỉ mục cũ. Mục người đã duyệt thì chỉ đề xuất. `knowledge_records` chưa được dọn |
 
 ### 4.6. Software Factory (F15–F20)
 

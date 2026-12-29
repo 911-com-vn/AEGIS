@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -15,7 +16,27 @@ import (
 	"github.com/aegis/aegis/internal/factory/workitem"
 )
 
-const reviewIntro = "A reviewer asked for changes on the pull request:\n\n"
+const (
+	reviewIntro = "A reviewer asked for changes on the pull request:\n\n"
+	ciIntro     = "CI failed on the pull request. Fix the cause; do not weaken or skip a test.\n\n"
+)
+
+var fenced = regexp.MustCompile(`(?s)<untrusted id="[0-9a-f]+">\n(.*)\n</untrusted id="[0-9a-f]+">`)
+
+// Complaint reads back what the publisher told the agent: whether CI or a
+// reviewer sent the change back, and what was said. Other messages are "", "".
+func Complaint(message string) (from, said string) {
+	if said, ok := strings.CutPrefix(message, reviewIntro); ok {
+		return "a reviewer", said
+	}
+	if rest, ok := strings.CutPrefix(message, ciIntro); ok {
+		if m := fenced.FindStringSubmatch(rest); m != nil {
+			rest = m[1]
+		}
+		return "CI", rest
+	}
+	return "", ""
+}
 
 const (
 	maxAttempts  = 8
@@ -310,7 +331,7 @@ func (p *Publisher) follow(ctx context.Context, r Row) error {
 		}); err != nil {
 			return err
 		}
-		if pr.Head.SHA != r.HeadSHA && p.OnCorrected != nil {
+		if r.ChangedByPerson = pr.Head.SHA != r.HeadSHA; r.ChangedByPerson {
 			if commits, err := p.GitHub.Compare(ctx, r.Repo, r.HeadSHA, pr.Head.SHA); err == nil {
 				var said []string
 				for _, c := range commits {
@@ -319,7 +340,8 @@ func (p *Publisher) follow(ctx context.Context, r Row) error {
 						said = append(said, strings.TrimSpace(c.Message))
 					}
 				}
-				if len(said) > 0 {
+				r.ChangedByPerson = len(said) > 0
+				if r.ChangedByPerson && p.OnCorrected != nil {
 					p.OnCorrected(ctx, r, "", "Before the merge a person added: "+strings.Join(said, "; "))
 				}
 			}
@@ -371,7 +393,7 @@ func (p *Publisher) follow(ctx context.Context, r Row) error {
 	if state != "failure" {
 		return p.Store.Save(ctx, r, p.soon())
 	}
-	return p.revise(ctx, r, "CI failed on the pull request. Fix the cause; do not weaken or skip a test.\n\n"+
+	return p.revise(ctx, r, ciIntro+
 		fence.Wrap("the output of the failed checks", clip(Describe(failures))), "system", "system:publisher")
 }
 

@@ -1600,6 +1600,8 @@ Nội dung bơm vào được bọc `<aegis-context trust="knowledge">…</aegis
 
 ### 18.1. Tự đúc kết sau task
 
+> **Cập nhật 2026-12-29:** `Decay`, `ShouldAutoCompound` và cổng friction đã bị gỡ. Xem [sáu kho học](../superpowers/specs/2026-12-29-aegis-learning-stores.md).
+
 Khi run kết thúc, một job **P2** (nền, không ai chờ) phân tích log thực thi + git diff và đúc kết thành bài học chuẩn: **Vấn đề → Nguyên nhân → Cách giải quyết → Cạm bẫy**. Đẩy vào `Skill` hoặc `LLM-Wiki`.
 
 **Ba điều kiện để một bài học được ghi** (nếu không sẽ tích luỹ nhiễu):
@@ -1675,6 +1677,8 @@ Mọi record tri thức bắt buộc có:
 ```
 
 ### 19.3. Supersede & Decay
+
+> **Cập nhật 2026-12-29:** `Decay`, `ShouldAutoCompound` và cổng friction đã bị gỡ. Xem [sáu kho học](../superpowers/specs/2026-12-29-aegis-learning-stores.md).
 
 | Cơ chế | Quy tắc |
 |---|---|

@@ -12,7 +12,7 @@ import (
 // Store persists Factory & Agent memory entries and provider bindings.
 type Store interface {
 	ListEntries(ctx context.Context, f ListFilter) ([]MemoryEntry, error)
-	ListForHydration(ctx context.Context, workspaceID, factoryID, agentID string) ([]MemoryEntry, error)
+	ListForHydration(ctx context.Context, workspaceID, factoryID, agentID, userID string) ([]MemoryEntry, error)
 	ListEvictionCandidates(ctx context.Context, workspaceID, scopeKind, scopeID string) ([]MemoryEntry, error)
 	GetEntry(ctx context.Context, workspaceID, id string) (MemoryEntry, error)
 	CreateEntry(ctx context.Context, e MemoryEntry) (MemoryEntry, error)
@@ -50,6 +50,7 @@ func normalizePatch(patch PatchEntryInput) (PatchEntryInput, error) {
 	}
 	out.Locked = patch.Locked
 	out.Archived = patch.Archived
+	out.ApprovedBy = patch.ApprovedBy
 	return out, nil
 }
 
@@ -118,6 +119,8 @@ func BuildPreRunMemoryBlock(entries []MemoryEntry, binding MemoryBinding, req Hy
 			match = req.FactoryID != "" && e.ScopeID == req.FactoryID
 		case ScopeAgent:
 			match = req.AgentID != "" && e.ScopeID == req.AgentID
+		case ScopeUser:
+			match = req.UserID != "" && e.ScopeID == req.UserID
 		}
 		if !match {
 			continue
@@ -280,6 +283,9 @@ func (s *MemoryFallbackStore) ListEntries(_ context.Context, f ListFilter) ([]Me
 		if e.WorkspaceID != f.WorkspaceID {
 			continue
 		}
+		if e.ScopeKind == ScopeUser && (f.UserID == "" || e.ScopeID != f.UserID) {
+			continue
+		}
 		if !f.IncludeArchived && e.Archived {
 			continue
 		}
@@ -305,7 +311,7 @@ func (s *MemoryFallbackStore) ListEntries(_ context.Context, f ListFilter) ([]Me
 	return out, nil
 }
 
-func (s *MemoryFallbackStore) ListForHydration(_ context.Context, workspaceID, factoryID, agentID string) ([]MemoryEntry, error) {
+func (s *MemoryFallbackStore) ListForHydration(_ context.Context, workspaceID, factoryID, agentID, userID string) ([]MemoryEntry, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]MemoryEntry, 0)
@@ -315,7 +321,8 @@ func (s *MemoryFallbackStore) ListForHydration(_ context.Context, workspaceID, f
 		}
 		if (e.ScopeKind == ScopeWorkspace && e.ScopeID == workspaceID) ||
 			(factoryID != "" && e.ScopeKind == ScopeFactory && e.ScopeID == factoryID) ||
-			(agentID != "" && e.ScopeKind == ScopeAgent && e.ScopeID == agentID) {
+			(agentID != "" && e.ScopeKind == ScopeAgent && e.ScopeID == agentID) ||
+			(userID != "" && e.ScopeKind == ScopeUser && e.ScopeID == userID) {
 			out = append(out, e)
 		}
 	}
@@ -331,7 +338,7 @@ func (s *MemoryFallbackStore) ListEvictionCandidates(_ context.Context, workspac
 		if e.WorkspaceID != workspaceID || e.Archived {
 			continue
 		}
-		if scopeKind != "" && e.ScopeKind != scopeKind {
+		if (scopeKind != "" || e.ScopeKind == ScopeUser) && e.ScopeKind != scopeKind {
 			continue
 		}
 		if scopeID != "" && e.ScopeID != scopeID {
@@ -368,7 +375,7 @@ func (s *MemoryFallbackStore) CreateEntry(_ context.Context, e MemoryEntry) (Mem
 	if e.ScopeID == "" {
 		e.ScopeID = e.WorkspaceID
 	}
-	if e.WorkspaceID == "" || e.Content == "" || !ValidScopeKind(e.ScopeKind) || !ValidEntryKind(e.Kind) {
+	if !validEntry(e) {
 		return MemoryEntry{}, fmt.Errorf("%w: invalid memory entry", ErrInvalidInput)
 	}
 	now := time.Now().UTC()
@@ -410,7 +417,13 @@ func (s *MemoryFallbackStore) PatchEntry(_ context.Context, workspaceID, id stri
 		e.Locked = *norm.Locked
 	}
 	if norm.Archived != nil {
-		e.Archived = *norm.Archived
+		e.Archived, e.RetireProposed, e.MergedInto = *norm.Archived, "", ""
+		if !e.Archived {
+			e.LastUsedAt = time.Now().UTC()
+		}
+	}
+	if norm.ApprovedBy != nil {
+		e.ApprovedBy = *norm.ApprovedBy
 	}
 	e.UpdatedAt = time.Now().UTC()
 	s.entries[id] = e
@@ -474,7 +487,7 @@ func (s *MemoryFallbackStore) UpsertBinding(_ context.Context, b MemoryBinding) 
 		b.ProviderKey = ProviderPostgresBuiltin
 	}
 	b.Config = cloneAnyMap(b.Config)
-	if b.WorkspaceID == "" || !ValidScopeKind(b.TargetKind) || !ValidProviderKey(b.ProviderKey) {
+	if b.WorkspaceID == "" || !validTarget(b.TargetKind) || !ValidProviderKey(b.ProviderKey) {
 		return MemoryBinding{}, fmt.Errorf("%w: invalid memory binding", ErrInvalidInput)
 	}
 	s.mu.Lock()

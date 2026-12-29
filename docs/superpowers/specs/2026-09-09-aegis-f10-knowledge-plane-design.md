@@ -8,6 +8,8 @@
 
 ---
 
+> **Update 2026-12-29:** D2 (`Decay`) and D3 (`ShouldAutoCompound`) were removed; see [the learning stores](2026-12-29-aegis-learning-stores.md).
+
 ## Purpose
 
 This document supplements the main spec §F10 with the F10-specific

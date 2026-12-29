@@ -143,8 +143,7 @@ func topScoreOf(s []Snippet) (float64, bool) {
 	return top, have
 }
 
-// GapSignal returns the F12 D8 accumulator as a snapshot copy. The
-// capture gate (D1) calls this to drive ShouldCapture.
+// GapSignal returns the F12 D8 accumulator as a snapshot copy.
 func (g *Guarded) GapSignal() GapSignal {
 	g.mu.Lock()
 	defer g.mu.Unlock()

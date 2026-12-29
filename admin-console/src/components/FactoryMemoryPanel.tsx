@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   createMemory,
   curateMemoriesLRU,
+  type MemoryEntry,
   listMemories,
   listMemoryBindings,
   patchMemory,
@@ -14,6 +15,8 @@ import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
 import { emitToast } from '~/components/ToastHost';
+
+const shared = (m: MemoryEntry) => m.scope_kind === 'workspace' || m.scope_kind === 'factory';
 
 /**
  * Wave Mem-1: Multi-Tier Factory & Agent Shared Memory Pool (Provenance +
@@ -27,9 +30,9 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
   const [debouncedQ, setDebouncedQ] = useState('');
   const [includeArchived, setIncludeArchived] = useState(false);
 
-  const [newScopeKind, setNewScopeKind] = useState<'workspace' | 'factory' | 'agent'>('factory');
+  const [newScopeKind, setNewScopeKind] = useState<'workspace' | 'factory' | 'agent' | 'user'>('factory');
   const [newScopeId, setNewScopeId] = useState('fac_core_backend');
-  const [newKind, setNewKind] = useState<'fact' | 'rule' | 'lesson' | 'decision'>('rule');
+  const [newKind, setNewKind] = useState<'fact' | 'rule' | 'lesson' | 'decision' | 'profile'>('rule');
   const [newTitle, setNewTitle] = useState('');
   const [newContent, setNewContent] = useState('');
   const [newLocked, setNewLocked] = useState(false);
@@ -74,8 +77,8 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
     mutationFn: () =>
       createMemory(wsId, {
         scope_kind: newScopeKind,
-        scope_id: newScopeId.trim() || wsId,
-        kind: newKind,
+        scope_id: newScopeKind === 'user' ? '' : newScopeId.trim() || wsId,
+        kind: newKind === 'profile' && newScopeKind !== 'user' ? 'fact' : newKind,
         title: newTitle.trim(),
         content: newContent.trim(),
         locked: newLocked,
@@ -91,8 +94,8 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
   });
 
   const patchMut = useMutation({
-    mutationFn: ({ id, locked, archived }: { id: string; locked?: boolean; archived?: boolean }) =>
-      patchMemory(wsId, id, { locked, archived }),
+    mutationFn: ({ id, ...patch }: { id: string; locked?: boolean; archived?: boolean; approved?: boolean }) =>
+      patchMemory(wsId, id, patch),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['memory-pool', wsId] });
       emitToast('Updated memory entry.', 'success');
@@ -137,7 +140,7 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
         <div>
           <h2 className="text-lg font-semibold">Factory & Agent Memory Pool (Mem-1)</h2>
           <p className="text-xs text-muted-foreground">
-            Manage 4-tier Workspace / Factory / Agent memories with provenance, locked/user-saved LRU protection, and provider bindings.
+            Workspace and factory entries reach agents once an admin approved them. Entries marked “only me” are used in runs you start, and nobody else sees them.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -162,17 +165,19 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
             aria-label="Memory scope kind"
             className="h-8 rounded-md border border-border bg-background px-2 text-xs"
             value={newScopeKind}
-            onChange={(e) => setNewScopeKind(e.target.value as 'workspace' | 'factory' | 'agent')}
+            onChange={(e) => setNewScopeKind(e.target.value as 'workspace' | 'factory' | 'agent' | 'user')}
           >
             <option value="workspace">workspace</option>
             <option value="factory">factory</option>
             <option value="agent">agent</option>
+            <option value="user">only me</option>
           </select>
           <Input
             aria-label="Memory scope ID"
             className="h-8 text-xs font-mono"
             placeholder="fac_... or agt_..."
-            value={newScopeId}
+            value={newScopeKind === 'user' ? '' : newScopeId}
+            disabled={newScopeKind === 'user'}
             onChange={(e) => setNewScopeId(e.target.value)}
           />
           <select
@@ -180,13 +185,14 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
             className="h-8 rounded-md border border-border bg-background px-2 text-xs"
             value={newKind}
             onChange={(e) =>
-              setNewKind(e.target.value as 'fact' | 'rule' | 'lesson' | 'decision')
+              setNewKind(e.target.value as 'fact' | 'rule' | 'lesson' | 'decision' | 'profile')
             }
           >
             <option value="rule">rule</option>
             <option value="lesson">lesson</option>
             <option value="fact">fact</option>
             <option value="decision">decision</option>
+            {newScopeKind === 'user' ? <option value="profile">profile</option> : null}
           </select>
           <Input
             aria-label="Memory title"
@@ -236,6 +242,7 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
             <option value="workspace">workspace</option>
             <option value="factory">factory</option>
             <option value="agent">agent</option>
+            <option value="user">only me</option>
           </select>
           <Input
             aria-label="Search memory pool"
@@ -273,11 +280,37 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
                     <Badge variant="outline">{m.kind}</Badge>
                     {m.locked ? <Badge variant="default">locked</Badge> : null}
                     {m.user_saved ? <Badge variant="success">user_saved</Badge> : null}
+                    {shared(m) && !m.archived ? (
+                      <Badge variant={m.approved_by ? 'success' : 'warning'}>
+                        {m.approved_by ? 'agents use it' : 'waits for an admin'}
+                      </Badge>
+                    ) : null}
+                    {m.retire_proposed ? <Badge variant="warning">unused for long: archive or keep?</Badge> : null}
                     {m.archived ? <Badge variant="warning">archived</Badge> : null}
                     <span className="font-semibold">{m.title || m.id}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] text-muted-foreground">uses: {m.use_count}</span>
+                    {shared(m) && !m.archived ? (
+                      <button
+                        type="button"
+                        disabled={patchMut.isPending}
+                        className="underline text-primary disabled:opacity-50"
+                        onClick={() => patchMut.mutate({ id: m.id, approved: !m.approved_by })}
+                      >
+                        {m.approved_by ? 'Stop using' : 'Approve'}
+                      </button>
+                    ) : null}
+                    {m.retire_proposed ? (
+                      <button
+                        type="button"
+                        disabled={patchMut.isPending}
+                        className="underline text-primary disabled:opacity-50"
+                        onClick={() => patchMut.mutate({ id: m.id, archived: false })}
+                      >
+                        Keep
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       disabled={patchMut.isPending}

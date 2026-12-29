@@ -35,11 +35,13 @@ const (
 	Corrected = "corrected"
 	Reverted  = "reverted"
 	Stuck     = "stuck"
+	Solved    = "solved" // work that failed first, and then was merged and held
 )
 
 const (
 	maxText     = 600
 	maxEvidence = 4000
+	maxFiles    = 50
 	maxPerRun   = 5
 	maxBlock    = 3000 // bytes, about 1000 tokens
 	// EnoughUses is when the numbers of a lesson begin to mean something.
@@ -65,6 +67,10 @@ type Lesson struct {
 	DecidedAt   *time.Time `json:"decided_at,omitempty"`
 	CreatedAt   time.Time  `json:"created_at"`
 	Stats       Stats      `json:"stats"`
+	// RetireProposed is why the curator asks a person to retire it, or "".
+	RetireProposed string `json:"retire_proposed,omitempty"`
+	// MergedInto is the lesson with the same text that took this one over.
+	MergedInto string `json:"merged_into,omitempty"`
 }
 
 // Stats compares runs that got a lesson with runs that went without it. A run
@@ -96,6 +102,13 @@ type Store interface {
 	RecordUses(ctx context.Context, lessonIDs []string, stageRunID, workItemID string, heldOut bool) error
 }
 
+func cut(s string, limit int) string {
+	if len(s) > limit {
+		s = strings.ToValidUTF8(s[:limit-3], "") + "…"
+	}
+	return s
+}
+
 // Capture stores a lesson that waits for approval. The same event is stored once.
 func Capture(ctx context.Context, st Store, l Lesson) error {
 	clean := func(s string, limit int) string {
@@ -103,17 +116,14 @@ func Capture(ctx context.Context, st Store, l Lesson) error {
 		if err != nil {
 			return ""
 		}
-		if len(s) > limit {
-			s = strings.ToValidUTF8(s[:limit-3], "") + "…"
-		}
-		return s
+		return cut(s, limit)
 	}
 	l.Text, l.Evidence = clean(l.Text, maxText), clean(l.Evidence, maxEvidence)
 	if l.Text == "" {
 		return nil
 	}
-	if len(l.Files) > 50 {
-		l.Files = l.Files[:50]
+	if len(l.Files) > maxFiles {
+		l.Files = l.Files[:maxFiles]
 	}
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {

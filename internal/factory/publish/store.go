@@ -58,8 +58,10 @@ type Row struct {
 	Aftermath    string     `json:"aftermath,omitempty"`
 	EndedAt      *time.Time `json:"ended_at,omitempty"`
 	SeenReviewID int64      `json:"-"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UpdatedAt    time.Time  `json:"updated_at"`
+	// ChangedByPerson: a person added commits of their own before the merge.
+	ChangedByPerson bool      `json:"changed_by_person,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 // Settings say who may work with a factory from GitHub, and what it may use.
@@ -82,13 +84,13 @@ type PostgresStore struct {
 }
 
 const columns = `work_item_id, workspace_id, factory_id, repo, base_branch, branch, stage, run_id, base_sha, commit_sha, tree_sha,
-	card, forbidden, state, attempts, last_error, head_sha, pr_number, pr_url, merge_sha, ci_state, revisions, seen_review_id, closes, files, closed_reason, aftermath, ended_at, created_at, updated_at`
+	card, forbidden, state, attempts, last_error, head_sha, pr_number, pr_url, merge_sha, ci_state, revisions, seen_review_id, closes, files, closed_reason, aftermath, ended_at, created_at, updated_at, changed_by_person`
 
 func scan(row pgx.Row) (Row, error) {
 	var r Row
 	var card, forbidden, files []byte
 	err := row.Scan(&r.WorkItemID, &r.WorkspaceID, &r.FactoryID, &r.Repo, &r.Base, &r.Branch, &r.Stage, &r.RunID, &r.BaseSHA, &r.CommitSHA, &r.TreeSHA,
-		&card, &forbidden, &r.State, &r.Attempts, &r.LastError, &r.HeadSHA, &r.PRNumber, &r.PRURL, &r.MergeSHA, &r.CIState, &r.Revisions, &r.SeenReviewID, &r.Closes, &files, &r.ClosedReason, &r.Aftermath, &r.EndedAt, &r.CreatedAt, &r.UpdatedAt)
+		&card, &forbidden, &r.State, &r.Attempts, &r.LastError, &r.HeadSHA, &r.PRNumber, &r.PRURL, &r.MergeSHA, &r.CIState, &r.Revisions, &r.SeenReviewID, &r.Closes, &files, &r.ClosedReason, &r.Aftermath, &r.EndedAt, &r.CreatedAt, &r.UpdatedAt, &r.ChangedByPerson)
 	if err != nil {
 		return Row{}, err
 	}
@@ -164,11 +166,11 @@ func (s *PostgresStore) Save(ctx context.Context, r Row, after time.Duration) er
 	_, err = s.Pool.Exec(ctx, `
 		UPDATE factory_publications SET state = $3, attempts = $4, last_error = $5, head_sha = $6, pr_number = $7, pr_url = $8,
 			merge_sha = $9, ci_state = $10, revisions = $11, seen_review_id = $12, next_at = NOW() + make_interval(secs => $13),
-			files = $14, closed_reason = $15, updated_at = NOW(),
+			files = $14, closed_reason = $15, changed_by_person = $16, updated_at = NOW(),
 			ended_at = CASE WHEN $3 IN ('merged', 'closed') THEN COALESCE(ended_at, NOW()) END
 		WHERE work_item_id = $1 AND commit_sha = $2`,
 		r.WorkItemID, r.CommitSHA, r.State, r.Attempts, r.LastError, r.HeadSHA, r.PRNumber, r.PRURL,
-		r.MergeSHA, r.CIState, r.Revisions, r.SeenReviewID, after.Seconds(), files, r.ClosedReason)
+		r.MergeSHA, r.CIState, r.Revisions, r.SeenReviewID, after.Seconds(), files, r.ClosedReason, r.ChangedByPerson)
 	return err
 }
 

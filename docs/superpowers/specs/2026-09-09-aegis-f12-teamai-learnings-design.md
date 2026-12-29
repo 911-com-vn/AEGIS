@@ -57,6 +57,8 @@ production loses rows.
 
 ### D1. Friction-based knowledge capture (arch §18, spec §F10)
 
+> **Update 2026-12-29:** the friction gate (`FrictionScore`, `GapAdjustment`, `ShouldCapture`) was removed; see [the learning stores](2026-12-29-aegis-learning-stores.md).
+
 **What TeamAI does:** its Stop hook scores a session by *friction* —
 interruptions, corrections, denied tool calls, failed-tool retries — and
 only suggests sharing a learning when the score is high. A long but

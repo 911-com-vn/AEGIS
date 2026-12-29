@@ -226,6 +226,17 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 		s.Runs.SetRecord(cluster.RunRecord{RunID: runID, TaskID: taskID, WorkspaceID: body.WorkspaceID, Status: cluster.RunCancelled})
 		return fiber.StatusConflict, fiber.Map{"error": "delegation_rejected", "reason": "parent_cancelled", "task_id": taskID}
 	}
+	prompt := body.Prompt
+	if DispatchMemoryHook != nil {
+		// Others may go on with a session that is named here, and read it.
+		person := ""
+		if p.Kind == auth.KindHuman && body.SessionID == "" {
+			person = p.ID
+		}
+		if m := DispatchMemoryHook(ctx, body.WorkspaceID, person); m != "" {
+			prompt += "\n\n" + m
+		}
+	}
 	task := queue.DispatchTask{
 		WorkspaceID: body.WorkspaceID,
 		PrincipalID: body.PrincipalID,
@@ -234,7 +245,7 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 		TenantID:       "tnt_default",
 		RunID:          runID,
 		Lane:           string(lane),
-		Prompt:         body.Prompt,
+		Prompt:         prompt,
 		Engine:         body.Engine,
 		Model:          body.Model,
 		ReasoningLevel: body.ReasoningLevel,

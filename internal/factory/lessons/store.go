@@ -50,7 +50,7 @@ func (s *PostgresStore) Add(ctx context.Context, l Lesson, dedupeKey string) err
 
 const selectLessons = `
 	SELECT l.id, l.workspace_id, l.factory_id, l.state, l.kind, l.lesson, l.work_item_id, l.evidence_url, l.evidence, l.files,
-		l.decided_by, l.decided_at, l.created_at,
+		l.decided_by, l.decided_at, l.created_at, l.retire_proposed, l.merged_into,
 		COALESCE(u.uses, 0), COALESCE(u.passed, 0), COALESCE(u.held, 0), COALESCE(u.held_passed, 0), COALESCE(u.merged, 0)
 	FROM factory_lessons l LEFT JOIN LATERAL (
 		SELECT count(*) FILTER (WHERE NOT x.held_out AND sr.output_json ? '_verify') AS uses,
@@ -74,7 +74,7 @@ func (s *PostgresStore) list(ctx context.Context, where string, args ...any) ([]
 		var l Lesson
 		var files []byte
 		if err := rows.Scan(&l.ID, &l.WorkspaceID, &l.FactoryID, &l.State, &l.Kind, &l.Text, &l.WorkItemID, &l.EvidenceURL, &l.Evidence, &files,
-			&l.DecidedBy, &l.DecidedAt, &l.CreatedAt,
+			&l.DecidedBy, &l.DecidedAt, &l.CreatedAt, &l.RetireProposed, &l.MergedInto,
 			&l.Stats.Uses, &l.Stats.Passed, &l.Stats.HeldOut, &l.Stats.HeldOutPassed, &l.Stats.MergedItems); err != nil {
 			return nil, err
 		}
@@ -115,7 +115,8 @@ func (s *PostgresStore) Decide(ctx context.Context, factoryID, id, state, text, 
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			UPDATE factory_lessons SET state = $3, lesson = COALESCE(NULLIF($4, ''), lesson), decided_by = $5, decided_at = NOW()
+			UPDATE factory_lessons SET state = $3, lesson = COALESCE(NULLIF($4, ''), lesson), decided_by = $5, decided_at = NOW(),
+				retire_proposed = '', merged_into = ''
 			WHERE factory_id = $1 AND id = $2`, factoryID, id, state, text, by); err != nil {
 			return err
 		}

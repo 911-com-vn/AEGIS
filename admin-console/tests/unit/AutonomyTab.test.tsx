@@ -33,7 +33,7 @@ describe('AutonomyTab', () => {
     vi.mocked(autonomy.listLessons).mockResolvedValue({
       items: [
         { advice: '', lesson: { id: 'les_1', state: 'candidate', kind: 'rejected', lesson: 'Ask first', evidence: '', evidence_url: '', stats: { ...stats, uses: 0 } } },
-        { advice: 'retire', lesson: { id: 'les_2', state: 'active', kind: 'stuck', lesson: 'Old', evidence: '', evidence_url: '', stats } },
+        { advice: 'retire', lesson: { id: 'les_2', state: 'active', kind: 'stuck', lesson: 'Old', evidence: '', evidence_url: '', retire_proposed: 'unused', stats } },
       ],
     });
     vi.mocked(autonomy.listEngineOutages).mockResolvedValue({
@@ -58,6 +58,12 @@ describe('AutonomyTab', () => {
     await waitFor(() => expect(autonomy.decideLesson).toHaveBeenCalledWith('fac_1', 'les_1', 'active', 'Ask the owner first'));
     expect(screen.getByText('Chưa thấy tác dụng, nên loại')).toBeInTheDocument();
     expect(screen.getByText(/10\/20 khi có bài học, 3\/4 khi không có/)).toBeInTheDocument();
+  });
+
+  it('keeps a lesson that the curator would retire', async () => {
+    fireEvent.click(await screen.findByText('Giữ lại'));
+    expect(screen.getByText('Lâu không dùng, nên loại')).toBeInTheDocument();
+    await waitFor(() => expect(autonomy.decideLesson).toHaveBeenCalledWith('fac_1', 'les_2', 'active', 'Old'));
   });
 
   it('saves who may give work and the limits', async () => {
