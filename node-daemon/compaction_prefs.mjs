@@ -1,11 +1,9 @@
 // node-daemon/compaction_prefs.mjs — F17-Δ9 #18:
-// Per-user/engine context compaction window preferences.
+// How many tokens a conversation may have before it is shortened. Only used for
+// engines whose conversation the node keeps; the others know their own limit.
 
 export const DEFAULT_COMPACTION_WINDOWS = Object.freeze({
-  claude: 180_000,
-  codex: 160_000,
-  agy: 180_000,
-  opencode: 120_000,
+  deepseek: 100_000,
 });
 
 export function resolveCompactWindow(engine, overrides = {}) {

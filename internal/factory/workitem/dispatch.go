@@ -323,7 +323,24 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 		auditDetail += ",mcp=" + strings.Join(mcpNames, "|")
 	}
 	s.svcAudit(ctx, *wi, actorID, "stage.started", runID, "ok", auditDetail)
-	afterCommit(ctx, func(ctx context.Context) { s.svcSend(ctx, sr, task) })
+	var sameSession []StageRun
+	if s.cfg.SessionHistory != nil && task.SessionID != "" && spec.ContextMode != "blind_review" {
+		for _, r := range runs {
+			if r.SessionKey == sessionKey {
+				sameSession = append(sameSession, r)
+			}
+		}
+	}
+	workspaceID := wi.WorkspaceID
+	afterCommit(ctx, func(ctx context.Context) {
+		if n := len(sameSession); n > 0 {
+			taskCtx["session_last_run"] = sameSession[n-1].RunID
+			if history := s.cfg.SessionHistory(ctx, workspaceID, sameSession); history != "" {
+				taskCtx["session_replay"] = history
+			}
+		}
+		s.svcSend(ctx, sr, task)
+	})
 	return &sr, "", nil
 }
 

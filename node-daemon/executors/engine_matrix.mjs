@@ -257,7 +257,8 @@ export function effortArgs(engine, level) {
  * @param {string} engine
  * @param {string} prompt
  * @param {string} [sessionId] empty/absent ⇒ fresh session
- * @param {{model?: string, reasoningLevel?: string}} [opts]
+ * @param {{model?: string, reasoningLevel?: string, newSession?: boolean}} [opts]
+ *   newSession: do not go on with the latest session either (agy, qodercli)
  * @returns {{command: string, args: string[]}}
  */
 export function engineCommand(engine, prompt, sessionId, opts = {}) {
@@ -268,7 +269,7 @@ export function engineCommand(engine, prompt, sessionId, opts = {}) {
   ];
   const baseArgs = sessionId
     ? [...spec.resumePrefix, sessionId, ...spec.resumeSuffix]
-    : [...spec.freshArgs];
+    : spec.freshArgs.filter((a) => !(opts.newSession && a === '--continue'));
   // If the CLI ends its prefix with `-p` (like agy 1.3.3), keep `-p` adjacent
   // to `prompt` so `-p` never swallows `--model`/`--effort`.
   const args = selectors.length && baseArgs[baseArgs.length - 1] === '-p'

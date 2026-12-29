@@ -62,8 +62,7 @@ import { checkCliUpdateAvailable } from './cli_update_check.mjs';
 import { createCoalescedPass } from './coalesced_passes.mjs';
 import { buildHandoffPacket } from './handoff.mjs';
 import { appendWorkStep } from './work_steps.mjs';
-import { shouldPrepareCompaction, createCacheExpiryCompactor } from './compaction.mjs';
-import { resolveCompactWindow } from './compaction_prefs.mjs';
+import { clipOutput, replayOf, runWithReplay, sessionIsHere, withReplay } from './session_replay.mjs';
 import { writeAtomicJson } from './atomic_json.mjs';
 import { isPathInsideWorkspace } from './workspace_sandbox_guard.mjs';
 import { runToolHookFailOpen } from './interceptors/tool_hook_gate.mjs';
@@ -460,13 +459,6 @@ const initPromise = (async () => {
       tunnel.updateIdentity(patch);
     }
   });
-  const cacheCompactor = createCacheExpiryCompactor({
-    usedTokens: () => 0,
-    onCompact: (sessionId) => {
-      daemonLog.write(`[${new Date().toISOString()}] cache_expiry_compaction session=${sessionId}`);
-    },
-  });
-  ownedResources.register('cache-compactor', () => cacheCompactor.dispose());
 
   tunnel = createTunnel({
     url: argv['gateway-url'],
@@ -713,10 +705,11 @@ const initPromise = (async () => {
         const secrets = collectSecrets({ ...process.env, ...pickEngineEnv(engine), AEGIS_WORKLOAD_TOKEN: workloadToken, AEGIS_RUN_TOKEN: d.run_token || '' });
         const scrub = createSecretScrubber(secrets);
         const streamScrub = createStreamScrubber(secrets);
+        const replay = replayOf(d, scrub);
+        const sessionHere = !replay || sessionIsHere({ baseDir: sessionsRoot, sessionId: d.session_id, lastRunId: d.context?.session_last_run });
         let streaming = null; // the last event of a text that arrives in pieces
         let seq = 0;
         const subagentTracker = createSubagentTracker(run_id);
-        let compactionNotified = false;
         let ended = false;
         const emitEnv = (rawType, extra = {}, { fromEngine = false } = {}) => {
           let type = rawType;
@@ -758,6 +751,8 @@ const initPromise = (async () => {
         const send = (type, extra, fromEngine) => {
           seq += 1;
           let payload = scrubDeep(extra, scrub, fromEngine ? undefined : DAEMON_FIELDS);
+          // Scrubbed first: half a secret would not be recognised.
+          if ((type === 'run.tool.result' || payload?.kind === 'tool_status') && typeof payload.output === 'string') payload = { ...payload, output: clipOutput(payload.output) };
           if (type === 'failed' && payload?.error && !payload.diagnostic) {
             payload = { ...payload, diagnostic: classifyProviderError(payload.error) };
           }
@@ -810,23 +805,11 @@ const initPromise = (async () => {
           } catch { /* best effort */ }
         };
 
-        const checkCompactionThreshold = (usage) => {
-          if (!usage || typeof usage !== 'object') return;
-          const usedTokens = Number(usage.inputTokens ?? usage.input_tokens ?? usage.total_tokens ?? 0);
-          if (!Number.isFinite(usedTokens) || usedTokens <= 0) return;
-          const compactAtTokens = resolveCompactWindow(engine, d.context?.compaction_windows);
-          if (!compactionNotified && shouldPrepareCompaction({ usedTokens, compactAtTokens })) {
-            compactionNotified = true;
-            emitEnv('run.note', {
-              kind: 'compaction_recommended',
-              detail: `context usage ${usedTokens}/${compactAtTokens} tokens (>=65%); pre-compaction recommended`,
-              used_tokens: usedTokens,
-              compact_at_tokens: compactAtTokens,
-            });
-          }
-          if (d.session_id && Number(d.context?.cache_ttl_ms) > 0) {
-            cacheCompactor.idle(d.session_id, Number(d.context.cache_ttl_ms));
-          }
+        let replayed = false;
+        const noteReplay = (why) => {
+          if (replayed) return;
+          replayed = true;
+          emitEnv('run.note', { kind: 'session_replay', detail: `${why}; the agent got a replay of the recorded history (${replay.length} characters)` });
         };
 
         // agy + engines not in the Linux image (MacOS binary) -> host CLI;
@@ -845,7 +828,6 @@ const initPromise = (async () => {
             }
             if (ev?.usage) {
               subagentTracker.recordUsage(ev.session_id || 'main', ev.usage);
-              checkCompactionThreshold(ev.usage);
             }
             if (evType === 'run.tool.invoked') {
               recordRunStep('tool_use', ev.tool_name || ev.tool || 'tool', ev.command || ev.args_digest);
@@ -854,7 +836,6 @@ const initPromise = (async () => {
           } else if (kind === 'eof') {
             if (e.usage) {
               subagentTracker.recordUsage('main', e.usage);
-              checkCompactionThreshold(e.usage);
             }
             const defer = shouldDeferDoneForSubagent({
               engine,
@@ -952,6 +933,8 @@ const initPromise = (async () => {
                       runCancels.cancel(run_id);
                     }
                   }
+                } else if (item.kind === 'tool_result') {
+                  emitEnv('run.tool.result', { engine, output: item.output, is_error: item.is_error });
                 } else if (item.kind === 'delta') {
                   sawDelta = true;
                   emitEnv('run.output.delta', { engine, text: item.text });
@@ -1148,7 +1131,8 @@ const initPromise = (async () => {
         // explicitly asks for engine=mock.
         if (engine === 'mock') {
           console.log(`aegis-node: run ${run_id} engine=mock (keyless test path)`);
-          runMockEngine(prompt, onAgentEvent, { sessionId: d.session_id });
+          if (!sessionHere) noteReplay('the session is not on this node');
+          runMockEngine(sessionHere ? prompt : withReplay(replay, prompt), onAgentEvent, { sessionId: d.session_id });
           return;
         }
         // F-learnings Task 11 production: ACP wire engine - one JSON-RPC
@@ -1212,6 +1196,9 @@ const initPromise = (async () => {
           }, {
             cwd: runCwd,
             sessionId: d.session_id || undefined,
+            replay,
+            sessionStale: !sessionHere,
+            onReplay: noteReplay,
             preset: acpPreset || undefined,
             flavor: acpFlavor || undefined,
             model: acpModel || undefined,
@@ -1245,6 +1232,7 @@ const initPromise = (async () => {
           activeRunsCount += 1;
           const interrupt = new AbortController();
           runCancel.onInterrupt(() => { interrupt.abort(); return true; });
+          const spent = { usd: 0 };
           void runTransientWithRetry({
             fn: () => new Promise((resolve, reject) => {
               if (runCancel.cancelled || runCancel.interrupted) {
@@ -1278,7 +1266,13 @@ const initPromise = (async () => {
                     resolve();
                   }
                 }
-              }, { sessionId: d.session_id, model, signal: AbortSignal.any([runCancel.signal, interrupt.signal]) });
+              }, {
+                sessionId: d.session_id, model, signal: AbortSignal.any([runCancel.signal, interrupt.signal]),
+                replay, sessionStale: !sessionHere, onReplay: noteReplay,
+                compactionWindows: d.context?.compaction_windows, spent,
+                onSpent: (usd) => emitEnv('run.note', { detail: 'model cost of the summary', cost_usd: usd }),
+                onCompact: (c) => emitEnv('run.note', { kind: 'compaction', detail: `the conversation was shortened from about ${c.before_tokens} to ${c.after_tokens} tokens (${c.why})`, ...c }),
+              });
             }),
             onRetryUpdate: (u) => {
               emitEnv('run.note', { kind: 'retry', detail: `${u.tag} attempt ${u.attempt}/${u.max_attempts}`, ...u });
@@ -1295,31 +1289,41 @@ const initPromise = (async () => {
           if (!runTmp) return;
           activeRunsCount += 1;
           console.log(`aegis-node: run ${run_id} engine=${engine} (host CLI)`);
-          let hostChild = null;
-          hostChild = runCodingAgent(engine, prompt, (e) => {
-            onAgentEvent(e);
-            if (e.kind === 'eof' || e.kind === 'failed' || e.kind === 'error') {
-              activeRunsCount = Math.max(0, activeRunsCount - 1);
-              if (hostChild?.pid) {
-                trackedChildPids.delete(hostChild.pid);
-                exitTracker.markExited(hostChild.pid, e.code ?? (e.kind === 'eof' ? 0 : 1));
+          const start = (text, onEvent, session) => {
+            let child = null;
+            child = runCodingAgent(engine, text, (e) => {
+              if (child?.pid && (e.kind === 'eof' || e.kind === 'error')) {
+                trackedChildPids.delete(child.pid);
+                exitTracker.markExited(child.pid, e.code ?? (e.kind === 'eof' ? 0 : 1));
               }
-              runTmp.cleanup();
-            }
-          }, {
-            cwd: runCwd,
-            sessionId: d.session_id,
-            toolArgs: toolPlan.args,
-            model, reasoningLevel,
-            env: {
-              ...buildSafeChildEnv(engine, process.env),
-              ...(caBundle && !process.env.NODE_EXTRA_CA_CERTS ? { NODE_EXTRA_CA_CERTS: caBundle } : {}),
-              ...runTmp.env,
+              onEvent(e);
+            }, {
+              cwd: runCwd,
+              ...session,
+              toolArgs: toolPlan.args,
+              model, reasoningLevel,
+              env: {
+                ...buildSafeChildEnv(engine, process.env),
+                ...(caBundle && !process.env.NODE_EXTRA_CA_CERTS ? { NODE_EXTRA_CA_CERTS: caBundle } : {}),
+                ...runTmp.env,
+              },
+            });
+            if (child?.pid) trackedChildPids.add(child.pid);
+            return child;
+          };
+          const host = runWithReplay({
+            start, prompt, sessionId: d.session_id, replay, here: sessionHere, onReplay: noteReplay,
+            stopped: () => runCancel.cancelled || runCancel.interrupted,
+            onEvent: (e) => {
+              onAgentEvent(e);
+              if (e.kind === 'eof' || e.kind === 'failed' || e.kind === 'error') {
+                activeRunsCount = Math.max(0, activeRunsCount - 1);
+                runTmp.cleanup();
+              }
             },
           });
-          if (hostChild?.pid) trackedChildPids.add(hostChild.pid);
-          runCancel.onStop(() => hostChild?.stop?.());
-          runCancel.onInterrupt(() => hostChild?.interrupt?.() ?? false);
+          runCancel.onStop(() => host.child?.stop?.());
+          runCancel.onInterrupt(() => host.child?.interrupt?.() ?? false);
         } else {
           // W14: resolve the container credential env BEFORE staging/spawning.
           // With egressBroker=true this returns ONLY AEGIS_BROKER_URL +
@@ -1396,6 +1400,9 @@ const initPromise = (async () => {
           // (arch §15.3). Container names carry the attempt number so a
           // still-terminating container cannot collide with its replacement.
           const policy = retryPolicyFromEnv();
+          // The CLI keeps its sessions in the home directory of its container, so
+          // none outlives the run that made it.
+          if (replay) noteReplay('the session was kept in a container that is gone');
           const runAttempt = async ({ attempt }) => {
             quotaWatch = createQuotaWatch(engine);
             // For Claude inside the worker container, enable stream-json so
@@ -1414,7 +1421,7 @@ const initPromise = (async () => {
                 ? ''
                 : (d.session_id || '');
             const sessionsRoot = process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions';
-            const promptEnvelope = preparePromptEnvelope(prompt, {
+            const promptEnvelope = preparePromptEnvelope(withReplay(replay, prompt), {
               hostDir: join(sessionsRoot, 'envelopes'),
               containerDir: '/home/agent/.sessions/envelopes',
               runId: run_id,

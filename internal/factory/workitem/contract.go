@@ -116,6 +116,10 @@ type Config struct {
 	// Decisions, when set, returns what was decided before that fits a work item,
 	// fenced for a prompt.
 	Decisions func(ctx context.Context, wi WorkItem) string
+	// SessionHistory, when set, returns what earlier runs of an agent session did,
+	// oldest first and fenced for a prompt. The node uses it only when the engine
+	// cannot open the session itself.
+	SessionHistory func(ctx context.Context, workspaceID string, earlier []StageRun) string
 	// OnDecision, when set, writes down what was decided about a work item. It
 	// may run in the transaction of the item, and more than once per decision.
 	OnDecision func(ctx context.Context, wi WorkItem, d Decision)

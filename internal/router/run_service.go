@@ -2,6 +2,8 @@ package router
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"log"
 	"strings"
 	"time"
@@ -236,7 +238,7 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 		Engine:         body.Engine,
 		Model:          body.Model,
 		ReasoningLevel: body.ReasoningLevel,
-		SessionID:      body.SessionID,
+		SessionID:      callerSession(body.WorkspaceID, p.ID, body.SessionID),
 		// F17 §8.1: profile used to be parsed then silently dropped.
 		Profile:      body.Profile,
 		RunnerLabels: cluster.SanitizeLabels(body.RunnerLabels),
@@ -355,4 +357,15 @@ func (s *RunService) Cancel(ctx context.Context, p auth.Principal, runID string)
 		return fiber.StatusServiceUnavailable, out
 	}
 	return fiber.StatusOK, out
+}
+
+// callerSession names a session of one caller. Nodes keep the history of a
+// session in a file with this name, so what a caller sends must not choose the
+// file, nor reach the session of someone else or of a factory.
+func callerSession(workspaceID, principalID, id string) string {
+	if id == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(workspaceID + "\x00" + principalID + "\x00" + id))
+	return "call_" + hex.EncodeToString(sum[:])[:32]
 }

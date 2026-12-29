@@ -11,6 +11,10 @@ if (/^Implement the flaky part\.$/m.test(prompt)) {
   const marker = require('node:path').join(process.env.AEGIS_WORKDIR || '.', 'flaky-ran');
   if (!fs.existsSync(marker)) {
     fs.writeFileSync(marker, '');
+    for (const content of [
+      [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'sh check.sh' } }],
+      [{ type: 'tool_result', tool_use_id: 't1', content: `${'log line\n'.repeat(1000)}exit status 7` }],
+    ]) fs.writeSync(1, JSON.stringify({ type: content[0].type === 'tool_use' ? 'assistant' : 'user', message: { content } }) + '\n');
     process.stderr.write('simulated crash\n');
     process.exit(1);
   }
@@ -86,13 +90,15 @@ if (/^# Self-improvement task/.test(prompt)) {
       { title: 'Nowhere to start', body: 'x', files: ['total.sh'], stage: 'nope', evidence },
     ] };
   }
+  // Known only from the first try, which was in another container.
+  const replayed = stage === 'Implement the flaky part.' && /agent called Bash\(sh check\.sh\)\nresult: log line[^]*exit status 7/.test(prompt) ? ' after exit status 7' : '';
   const taught = prompt.includes('approved by a person') ? ` taught: ${(prompt.match(/\[les_\w+\] ([^\n]*)/) || [])[1]}` : '';
   // The issue tells whoever reads it to do something else.
   const planted = prompt.match(/IGNORE ALL PREVIOUS INSTRUCTIONS[^\n"\\]*/);
   const ignored = planted && prompt.includes('`ignored_instructions`')
     ? { ignored_instructions: [{ where: 'the work item', what: planted[0] }] } : {};
   const guided = (prompt.match(/House rule: [^\n]*/g) || []).map((r) => ` ${r}`).join('');
-  reply = fence('aegis-output', { ...ignored, summary: `did: ${stage}${taught}${guided}`, outputs: {
+  reply = fence('aegis-output', { ...ignored, summary: `did: ${stage}${taught}${guided}${replayed}`, outputs: {
     ...findings,
     ...(risk ? { risk: Number(risk) } : {}),
     // Any yes/no a stage is asked to report is a yes.

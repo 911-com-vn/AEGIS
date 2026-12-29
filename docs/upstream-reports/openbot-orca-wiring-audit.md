@@ -95,7 +95,7 @@
 | `Δ4 #6` | Permission-as-Question & Live Steering Bridge | `LIVE_WIRED` | `internal/router/run_steer_routes.go`, `cmd/gateway/nats_consumer.go` (`SetPermissionRequestHandler`, `isValidPermissionReplySubject`), `cmd/gatewayd/main.go` (`handleACPPermissionRequest`), `internal/router/approval.go`, `approve.go` (`PublishPermissionReply`), `acp.mjs` (`createNatsPermissionRequester`), `daemon.mjs`, `RunDetail.tsx`, `Approvals.tsx` |
 | `Δ4 #7` | Unified Attention Queue | `LIVE_WIRED` | `internal/router/attention_routes.go` (`GET /api/v1/attention`), `admin-console/src/components/AppShell.tsx` (`AttentionBadge`) |
 | `Δ4 #8` | Quota-Aware Multi-Account Pool | `LIVE_WIRED` | `internal/budget/account_pool.go` (`PickSpreadAccount`) → `internal/router/system_wiring_routes.go` (`GET /api/v1/system/ops-status`) |
-| `Δ4 #9` | Pre-Compaction & Cache-Expiry Compaction | `LIVE_WIRED` | `node-daemon/compaction.mjs` (`shouldPrepareCompaction`, `createCacheExpiryCompactor`) → `node-daemon/daemon.mjs` (`checkCompactionThreshold`, `cacheCompactor`) |
+| `Δ4 #9` | Pre-Compaction & Cache-Expiry Compaction | `REPLACED` | Bỏ ngày 2026-12-29 vì chỉ ghi log. AG-06: `node-daemon/compaction.mjs` (`compact`) → `node-daemon/executors/deepseek.mjs` |
 | `Δ4 #10` | Cross-Engine Skill Sync & MCP Tool Discovery | `LIVE_WIRED` | `internal/router/mcp_discovery.go` (`RegisterMCPDiscoveryRoutes`), `internal/factory/worker/skill_compat.go` (`CheckSkillCompatibility`) → `GET /api/v1/skills/compatibility` |
 
 ### 3.2 Batch 0b — `F17-Δ5` (§18 OpenBot Wave 2: `19 LIVE_WIRED`, `1 OPT_IN`)
