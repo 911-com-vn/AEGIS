@@ -179,12 +179,19 @@ export function syncClaudeStaging(opts = {}) {
     ? JSON.parse(readFileSync(settingsPath, 'utf8'))
     : {};
   const hasOwnAttribution = 'attribution' in hostSettings || 'includeCoAuthoredBy' in hostSettings;
+  const hasOwnPermissions = 'permissions' in hostSettings;
+  const headlessDefaultAllow = [
+    'Read', 'Grep', 'Glob', 'Edit', 'Write',
+    'Bash(git *)', 'Bash(go *)', 'Bash(node *)', 'Bash(npm *)', 'Bash(pnpm *)',
+    'Bash(bash scripts/self-verify.sh *)',
+  ];
   const stagedMcp = filterReadOnly(mergedMcpServers(mcpSource, extra));
   let staged = {
     // OpenBot-inspired headless defaults (never override explicit user settings).
     disableRemoteControl: true,
     switchModelsOnFlag: false,
     ...(hasOwnAttribution ? {} : { attribution: { commit: '', pr: '' } }),
+    ...(hasOwnPermissions ? {} : { permissions: { allow: headlessDefaultAllow } }),
     ...hostSettings,
     mcpServers: stagedMcp,
   };

@@ -569,10 +569,11 @@ func (c *NatsConsumer) Close() {
 	c.cancel()
 }
 
-// publishToHubWithSubject ignores non-JSON control subjects (such as raw
-// runID payloads on `aegis.v1.<ws>.run.cancel`) before decoding JSON.
+// publishToHubWithSubject ignores non-event control subjects (such as raw
+// runID payloads on `aegis.v1.<ws>.run.cancel` and credential-bearing
+// DispatchTask payloads on `...dispatch`) before frame validation/JSON decode.
 func (c *NatsConsumer) publishToHubWithSubject(subject string, data []byte) {
-	if strings.HasSuffix(subject, ".run.cancel") {
+	if strings.HasSuffix(subject, ".run.cancel") || strings.HasSuffix(subject, ".dispatch") {
 		return
 	}
 	c.publishToHub(data)
