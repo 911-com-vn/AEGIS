@@ -234,7 +234,7 @@ func (j *HTTPJudgeCaller) Call(ctx context.Context, spec JudgeSpec, prompt Judge
 	})
 	req, err := http.NewRequestWithContext(redact.WithSensitiveHTTPLog(reqCtx), http.MethodPost, spec.BaseURL, bytes.NewReader(body))
 	if err != nil {
-		return JudgeOutput{}, &JudgeError{Code: ErrCodeJudgeProviderError, Retryable: false, Err: err}
+		return JudgeOutput{}, &JudgeError{Code: ErrCodeJudgeProviderError, Retryable: false, Err: redact.SanitizeHTTPError(redact.WithSensitiveHTTPLog(reqCtx), err)}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)

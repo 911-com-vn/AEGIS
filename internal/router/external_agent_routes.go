@@ -46,6 +46,10 @@ func RegisterExternalAgentRoutes(api fiber.Router, svc *externalagent.Service) {
 
 	g.Put("/:id/connection", authz.RequireAdminFlag, func(c fiber.Ctx) error {
 		p, _ := auth.PrincipalFrom(c)
+		cur, err := svc.Get(c.Params("id"))
+		if err != nil || !p.HasWorkspaceAccess(cur.WorkspaceID) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		}
 		var body struct {
 			ExpectedRevisionNo int    `json:"expected_revision_no"`
 			EndpointURL        string `json:"endpoint_url"`
@@ -87,6 +91,11 @@ func RegisterExternalAgentRoutes(api fiber.Router, svc *externalagent.Service) {
 	})
 
 	g.Post("/:id/rebind", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		p, _ := auth.PrincipalFrom(c)
+		cur, err := svc.Get(c.Params("id"))
+		if err != nil || !p.HasWorkspaceAccess(cur.WorkspaceID) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		}
 		h, err := svc.Rebind(c.Params("id"))
 		if err != nil {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
@@ -95,6 +104,11 @@ func RegisterExternalAgentRoutes(api fiber.Router, svc *externalagent.Service) {
 	})
 
 	g.Delete("/:id", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		p, _ := auth.PrincipalFrom(c)
+		cur, err := svc.Get(c.Params("id"))
+		if err != nil || !p.HasWorkspaceAccess(cur.WorkspaceID) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+		}
 		if err := svc.Delete(c.Params("id")); err != nil {
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": err.Error()})
 		}

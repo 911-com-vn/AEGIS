@@ -153,7 +153,7 @@ func (r *HTTPReranker) Rerank(ctx context.Context, query string, docs []ScoredSn
 	}
 	req, err := http.NewRequestWithContext(redact.WithSensitiveHTTPLog(ctx), http.MethodPost, r.Endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return nil, err
+		return nil, redact.SanitizeHTTPError(redact.WithSensitiveHTTPLog(ctx), err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if r.APIKey != "" {

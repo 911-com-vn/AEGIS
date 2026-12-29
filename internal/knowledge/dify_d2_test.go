@@ -50,6 +50,12 @@ func TestWeightedRerankAndDedup(t *testing.T) {
 	if _, err := errRR.Rerank(nil, "q", items[:2], 2); err == nil {
 		t.Fatal("expected HTTP 500 reranker response to return an error")
 	}
+
+	// DF-17 regression: malformed reranker URL with query secret must NOT leak.
+	badRR := NewHTTPReranker("://bad?api_key=TOPSECRET123", "k", "m")
+	if _, err := badRR.Rerank(nil, "q", items[:2], 2); err == nil || strings.Contains(err.Error(), "TOPSECRET123") {
+		t.Fatalf("reranker bad URL leaked secret or succeeded: %v", err)
+	}
 	_ = bytes.Buffer{}
 }
 

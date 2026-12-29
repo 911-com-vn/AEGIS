@@ -89,6 +89,20 @@ func (s *Service) Create(wsID, displayName, endpointURL, authKind, secretRef, ac
 	return h, rev, nil
 }
 
+// Get returns the current head for agentID (or ErrNotFound / ErrTombstoned).
+func (s *Service) Get(agentID string) (Head, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tombstones["external_agent\x00"+agentID] {
+		return Head{}, ErrTombstoned
+	}
+	h, ok := s.heads[agentID]
+	if !ok {
+		return Head{}, ErrNotFound
+	}
+	return h, nil
+}
+
 // SaveConnection creates a new immutable revision using optimistic concurrency
 // (expectedRevisionNo). Stale callers receive ErrRevisionConflict (HTTP 409)
 // and must choose "use latest" or "keep edits" explicitly (DF-11).
@@ -112,13 +126,16 @@ func (s *Service) SaveConnection(agentID string, expectedRevisionNo int, endpoin
 	revs := s.revisions[agentID]
 	prev := revs[len(revs)-1]
 	// DF-14: changing endpoint URL requires supplying fresh credential material
-	// (when auth is bearer, secretRef MUST be non-empty).
+	// (checked before generic bearer validation so callers get the specific error).
 	if err := redact.RequireCredentialOnDestinationChange(
 		map[string]string{"url": prev.EndpointURL},
 		map[string]string{"url": endpointURL},
 		strings.TrimSpace(secretRef) != "",
 	); err != nil {
 		return Head{}, Revision{}, err
+	}
+	if authKind == "bearer" && strings.TrimSpace(secretRef) == "" {
+		return Head{}, Revision{}, fmt.Errorf("secret_ref required for bearer auth")
 	}
 	now := time.Now().UTC()
 	nextNo := h.ActiveRevisionNo + 1

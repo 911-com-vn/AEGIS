@@ -632,7 +632,8 @@ func ValidateJudgeRouteURL(rawURL string, env []string) error {
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil {
-		return fmt.Errorf("invalid judge route URL: %w", err)
+		// DF-17 / R38: never echo raw URL or query string inside parse errors.
+		return errors.New("invalid judge route URL")
 	}
 	if u.User != nil {
 		return errors.New("judge route URL must not contain userinfo")
