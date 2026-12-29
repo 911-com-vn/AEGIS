@@ -171,6 +171,7 @@ kiểm bằng "nats stream ls" hoặc chạy test gateway.
 |---|---|
 | Node không nhận việc | healthcheck.mjs → NATS + staging + image |
 | Run không emit event | stream AEGIS_RUN_EVENTS + durable gateway_run_consumer (JetStream) |
+| Agent quên việc run trước đã làm | Tìm `run.note` loại `session_replay`. Không có: xem log gateway `session replay` (cần JetStream, stream còn giữ sự kiện của run trước) |
 | Model HTTP 4xx | model id sai (R12) → GET /models, set DEEPSEEK_MODEL |
 | Dispatch bị drop | standby gate (shouldSpawn, cluster Active) - F9.1 |
 | Hook không bơm dossier | staging đã merge hooks (claude: strategy hook)? |

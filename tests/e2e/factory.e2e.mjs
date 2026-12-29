@@ -449,6 +449,8 @@ test('a stage whose agent crashes is run again', { timeout: 120_000 }, async () 
   assert.equal(item.state, 'done', JSON.stringify(events.slice(-6)));
   assert.equal(events.filter((e) => e.type === 'stage.retry').length, 1);
   assert.equal(events.filter((e) => e.type === 'stage.failed').length, 1);
+  // The second try is told what the first one did.
+  assert.ok(completedSummaries(events).includes('did: Implement the flaky part. after exit status 7'), JSON.stringify(completedSummaries(events)));
 });
 
 test('a stage whose engine is out of quota waits, and loses no attempt', { timeout: 170_000 }, async () => {

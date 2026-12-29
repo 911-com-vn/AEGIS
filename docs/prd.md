@@ -154,6 +154,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Việc factory tự tìm ra khi quét | ✅ | Là đề xuất, chờ người nhận hoặc được nhận theo chính sách có giới hạn (nguồn, vùng file, rủi ro, số việc, hạn dùng). Factory mới mặc định chờ người; merge luôn là của người |
 | F20: Tự cải tiến | 🟡 | Đề xuất được đo trên benchmark với test ẩn trước khi tới người duyệt; tự chạy khi `auto: true`; mở PR nháp nếu định nghĩa nằm trong Git. Cần egress broker; mới thử với agent giả |
 | F20: Nhật ký quyết định | ✅ | Ghi tự động khi duyệt, merge, từ chối hoặc hoàn tác PR, trả lời agent, quyết đề xuất và bài học; không sửa, xóa được. Xem và ghi thêm ở tab Quyết định; agent nhận tối đa 5 mục liên quan |
+| F17: Phát lại phiên và nén hội thoại | ✅ | Không nối lại được phiên của engine thì agent nhận bản phát lại có trần của các run trước cùng phiên (trừ blind review). Riêng deepseek: hội thoại quá dài được tóm tắt, tràn ngữ cảnh thì nén và thử lại một lần |
 
 ### 4.7. Ứng dụng workspace (F21)
 

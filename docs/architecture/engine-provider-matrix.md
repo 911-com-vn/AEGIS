@@ -41,6 +41,19 @@ Mọi engine **phải** tiếp nối hội thoại qua các prompt liên tiếp 
 | acp | (protocol loadSession) | (JSON-RPC session — không CLI argv) |
 | mock | (in-process) | (in-process - scripted events, không CLI) |
 
+**Khi không nối lại được phiên.** CLI trong container giữ phiên ở thư mục home của
+container nên phiên mất theo container; agy, qodercli và deepseek mất phiên khi run
+chuyển sang node khác. Với run của factory, gateway đọc lại sự kiện của các run trước
+cùng phiên từ JetStream và gửi kèm bản tóm lược (tối đa 24.000 ký tự, mỗi kết quả
+công cụ giữ phần đầu và 400 ký tự cuối). Node chỉ đưa bản này cho agent khi phiên đã
+mất, một lần mỗi run, và ghi `run.note` loại `session_replay`. Blind review không bao
+giờ nhận.
+
+**Hội thoại quá dài.** Các CLI tự nén. Với deepseek, node thay phần cũ bằng bản tóm
+tắt khi hội thoại vượt khoảng 100.000 token, hoặc khi provider báo tràn ngữ cảnh (nén
+rồi thử lại một lần). Lịch sử trong `<session_id>.json` giữ nguyên; bản tóm tắt nằm ở
+`<session_id>.fold.json`.
+
 ## 3. Vì sao placement lại chia như vậy
 
 | engine | Lý do |

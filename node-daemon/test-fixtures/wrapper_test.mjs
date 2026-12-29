@@ -46,6 +46,17 @@ test('parseClaudeStreamLine scrubs before it shortens: half a secret is not foun
   assert.doesNotMatch(parseClaudeStreamLine(failed, scrub)[0].detail, /sk-ant/);
 });
 
+test('parseClaudeStreamLine passes on what a tool answered, scrubbed', () => {
+  const scrub = createSecretScrubber([{ name: 'K', value: 'sk-ant-0123456789abcdef' }]);
+  const line = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: [{ type: 'text', text: 'key sk-ant-0123456789abcdef\nexit status 3' }, { type: 'image', source: { data: 'x'.repeat(99) } }] }] } });
+  const [item, ...rest] = parseClaudeStreamLine(line, scrub);
+  assert.equal(rest.length, 0);
+  assert.equal(item.kind, 'tool_result');
+  assert.equal(item.is_error, false);
+  assert.match(item.output, /exit status 3\n\[image\]$/);
+  assert.doesNotMatch(item.output, /sk-ant/);
+});
+
 test('parseClaudeStreamLine extracts init, tool_use, text delta, and result', () => {
   const init = parseClaudeStreamLine(JSON.stringify({ type: 'system', subtype: 'init', model: 'claude-sonnet-4-6', tools: ['Read', 'Grep'] }));
   assert.equal(init.length, 1);
