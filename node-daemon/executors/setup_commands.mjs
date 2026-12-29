@@ -10,7 +10,9 @@ import { join } from 'node:path';
 const KEEP = /^(PATH|LANG|LC_[A-Z_]+|TERM|TMPDIR|HTTPS?_PROXY|NO_PROXY|https?_proxy|no_proxy)$/;
 
 /** @returns {string} '' on success, else what failed. */
-export function runSetupCommands(commands, cwd, { env = process.env, timeoutMs = 600_000 } = {}) {
+export function runSetupCommands(commands, cwd, {
+  env = process.env, timeoutMs = 600_000, wrap = (command, args) => ({ command, args }),
+} = {}) {
   if (!Array.isArray(commands) || commands.length === 0) return '';
   // Without a clone there is nowhere to remember it ran, and the directory is
   // shared by other work items.
@@ -22,7 +24,8 @@ export function runSetupCommands(commands, cwd, { env = process.env, timeoutMs =
   clean.HOME = '/tmp';
   for (const command of commands) {
     // Output goes to stderr so it is never read as the agent's reply.
-    const r = spawnSync('sh', ['-c', String(command)], { cwd, env: clean, stdio: ['ignore', 2, 2], timeout: timeoutMs });
+    const sh = wrap('sh', ['-c', String(command)]);
+    const r = spawnSync(sh.command, sh.args, { cwd, env: clean, stdio: ['ignore', 2, 2], timeout: timeoutMs });
     if (r.status !== 0) return `setup command failed (${r.status ?? r.signal}): ${command}`;
   }
   writeFileSync(marker, '');

@@ -111,6 +111,7 @@ func Restrict(cfg *Config) error {
 	}{
 		// Extra shared RW dirs NEVER receive REFER (blocks cross-dir rename/link escapes).
 		{kind: "rw", paths: cfg.RWPaths, rights: rwNoRefer},
+		{kind: "scratch", paths: cfg.Scratch, rights: homeRights},
 		{kind: "job dir", paths: []string{cfg.JobDir}, rights: roRights},
 		{kind: "ro file", paths: cfg.ROFiles, rights: fsReadFile},
 		{kind: "ro", paths: cfg.ROPaths, rights: roRights, optional: true},
