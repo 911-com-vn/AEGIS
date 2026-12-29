@@ -32,7 +32,7 @@ riêng. Không đăng ký máy này làm runner của repo public.
 | `--workspace-mount` | node | `~/aegis-work:/app/workspaces` |
 | Khóa của Claude và của Codex | node | Hai nhà cung cấp: Claude sửa, Codex review |
 
-Chạy migration (đến `0067`) trước khi khởi động gateway.
+Chạy migration (đến `0069`) trước khi khởi động gateway.
 
 ## Dùng chung một bản AEGIS (Windows)
 
@@ -82,6 +82,44 @@ curl -X PUT $AEGIS/api/v1/factories/$FACTORY/autonomy -H "Authorization: Bearer 
 `assigners` là những người mà nhãn `aegis` của họ khởi động việc. `reviewers` là những người mà yêu
 cầu "Request changes" của họ được gửi lại cho agent. Danh sách rỗng nghĩa là không ai cả.
 
+## Đề xuất: việc factory tự tìm ra
+
+Phát hiện của một lần quét là **đề xuất**, chưa phải việc: chưa được nhận thì không có run nào và không tốn
+gì. Mục **Đề xuất** ở tab **Tự chủ & Bài học** hiện nội dung, bằng chứng, mức rủi ro và lý do phải chờ. Admin
+bấm **Nhận việc này** hoặc **Từ chối** (phải ghi lý do). Đề xuất cũng có trong Operator Inbox và báo cáo ngày.
+
+| Việc đến từ | Có phải chờ không |
+|---|---|
+| Nhãn trên issue của người trong `assigners`, Console, API | Không, đã có người yêu cầu |
+| CI đỏ của nhánh chính (`ciFailures: true`), run theo lịch | Không, chủ factory đã bật trong định nghĩa. Muốn dừng thì tắt ở đó |
+| Phát hiện của lần quét | Có, trừ khi chính sách của factory tự nhận |
+
+**Chính sách tự nhận** (`acceptance` trong `PUT /factories/$FACTORY/autonomy`; bỏ trống thì giữ nguyên):
+
+```json
+{"acceptance": {"auto": true, "sources": ["scan-bugs"], "paths": ["docs/**", "internal/**"],
+  "max_risk": "medium", "max_open": 5, "max_total": 20, "expires_at": "2027-01-31T23:59:59Z"}}
+```
+
+- **Factory mới: tắt**, người nhận từng việc. **Factory có trước migration `0069`: bật, không giới hạn**, tức là
+  phát hiện vẫn chạy ngay như trước khi nâng cấp. Nên vào đặt giới hạn cho các factory này.
+- `sources` (tên automation) và `paths` để trống là không lọc. Không ghi `max_risk` thì là `low`, không ghi
+  `max_open` thì là 5. `max_open` và `max_total` bằng 0 là không giới hạn.
+- `max_open` đếm mọi việc từ đề xuất đã nhận mà chưa xong, kể cả PR đang chờ merge. `max_total` đếm từ lần lưu
+  chính sách gần nhất; lưu lại là đếm lại từ 0. Hai lần quét cùng lúc cũng không vượt được.
+- Hết hạn, đủ số lần hoặc ngoài giới hạn thì đề xuất chờ người. Lần quét sau thấy lại đúng chỗ đó thì chính
+  sách được xét lại. Người nhận thì không bị các giới hạn này chặn.
+- Mức rủi ro tính từ các file mà phát hiện nêu, theo cùng danh sách với `factory/risk.py`. Agent có thể phải
+  sửa thêm file khác; mức rủi ro của thay đổi thật nằm trên PR.
+- Đủ số PR mở (`max_open_prs`) thì phát hiện đáng lẽ được tự nhận bị bỏ như trước, lần quét sau báo lại. Trần
+  tiền mỗi ngày vẫn chặn run của mọi việc đã nhận.
+- Đã từ chối thì 90 ngày không đề xuất lại chỗ đó. Quá 30 ngày không ai xem thì tự hết hạn.
+- Ai hoặc chính sách nào đã nhận được ghi ở đề xuất, ở `source_ref.accepted_by` của việc và trong audit
+  (`factory.proposal.accepted`, `factory.proposal.refused`). Chính sách chỉ nhận việc: merge vẫn là của người.
+
+API: `GET /factories/$FACTORY/proposals`; `PUT /factories/$FACTORY/proposals/<id>` với
+`{"state": "accepted" | "refused", "reason": "..."}`.
+
 ## Hằng ngày
 
 Mọi thứ dưới đây nằm ở tab **Tự chủ & Bài học** của factory trên console.
@@ -89,7 +127,7 @@ Mọi thứ dưới đây nằm ở tab **Tự chủ & Bài học** của factor
 - **Báo cáo** gửi một lần mỗi ngày sau 00:00 UTC (7 giờ sáng Việt Nam) qua email và webhook đã cấu hình
   cho phê duyệt, sự kiện `factory.daily_report`.
 - **Quét ban đêm** lúc 18:23 UTC (1:23 sáng Việt Nam): lỗi, code thừa và đầu vào không an toàn, luân phiên
-  theo ngày. Mỗi lần quét tạo tối đa 3 việc nhỏ. Chỗ đã báo thì 7 ngày sau mới báo lại.
+  theo ngày. Mỗi lần quét tạo tối đa 3 đề xuất nhỏ (xem mục trên). Chỗ đã thành việc thì 7 ngày sau mới báo lại.
   Mỗi phát hiện phải trích nguyên văn mã nguồn (`evidence`: đường dẫn, dòng, đoạn trích). Node đối chiếu
   đoạn trích với đúng commit đã quét, trong repo riêng mà agent không với tới, rồi báo dòng thật và SHA-256
   của file. Phát hiện không có đoạn trích nào khớp, hoặc nêu file không có ở commit đó, không thành việc.

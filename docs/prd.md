@@ -151,6 +151,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | F20: Hạn mức chi tiêu theo thành viên | 🟡 | Chặn run của factory khi chạm trần. Chỉ tính run có báo chi phí; việc từ webhook/cron tính chung cho người dùng hệ thống |
 | F20: Số liệu factory | ✅ | |
 | F20: Lưu artifact | 🟡 | Chỉ lưu trên đĩa gateway, chưa có S3 |
+| Việc factory tự tìm ra khi quét | ✅ | Là đề xuất, chờ người nhận hoặc được nhận theo chính sách có giới hạn (nguồn, vùng file, rủi ro, số việc, hạn dùng). Factory mới mặc định chờ người; merge luôn là của người |
 | F20: Tự cải tiến | 🟡 | Đề xuất được đo trên benchmark với test ẩn trước khi tới người duyệt; tự chạy khi `auto: true`; mở PR nháp nếu định nghĩa nằm trong Git. Cần egress broker; mới thử với agent giả |
 
 ### 4.7. Ứng dụng workspace (F21)

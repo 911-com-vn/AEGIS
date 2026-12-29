@@ -1080,7 +1080,7 @@ test('outcomes become lessons that a person approves and later runs get', { time
 });
 
 test('a nightly scan hands its findings to the stage that repairs them', { timeout: 170_000 }, async () => {
-  const factoryID = await createFactory(publishing.replace(/$/, `    scan:
+  const scanning = () => createFactory(publishing.replace(/$/, `    scan:
       worker: impl
       prompt: Test the repository for problems.
       to: end
@@ -1096,6 +1096,23 @@ triggers:
 
 Look for problems.
 ` }] });
+  const [factoryID, asking] = [await scanning(), await scanning()];
+  await api('PUT', `/api/v1/factories/${factoryID}/autonomy`, { assigners: [], reviewers: [], daily_limit_usd: 20,
+    acceptance: { auto: true, sources: ['night'], paths: ['*.sh'], max_risk: 'medium', max_open: 1, max_total: 1 } });
+
+  // A new factory asks a person about what it found by itself.
+  const proposed = async () => (await api('GET', `/api/v1/factories/${asking}/proposals`)).items;
+  const waiting = await waitFor('the proposal', async () => (await proposed()).find((x) => x.title === 'Total is wrong'), 100_000);
+  assert.deepEqual([waiting.state, waiting.waiting_for, waiting.source, waiting.risk, waiting.files], ['waiting', 'policy_off', 'night', 'medium', ['total.sh']]);
+  assert.match(waiting.evidence, /total\.sh:1 [^]*echo 5 # the total/);
+  assert.ok(!(await api('GET', `/api/v1/factories/${asking}/work-items`)).items.some((w) => w.title === 'Total is wrong'), 'nothing starts before that');
+  assert.match((await api('GET', `/api/v1/factories/${asking}/report`)).text, /Đề xuất chờ quyết định \(1\)/);
+  const accepted = await api('PUT', `/api/v1/factories/${asking}/proposals/${waiting.id}`, { state: 'accepted', reason: 'worth it' });
+  assert.ok(accepted.work_item_id && accepted.decided_by !== 'policy', JSON.stringify(accepted));
+  await waitFor('its pull request', async () => (await api('GET', `/api/v1/factories/${asking}/publications`)).items.find((x) => x.work_item_id === accepted.work_item_id && x.pr_number), 60_000);
+  await api('POST', `/api/v1/factories/${asking}/pause`, { reason: 'done' });
+
+  // The other one has a policy, and nobody has to do anything.
   const p = await waitFor('a pull request from the scan', async () => (await api('GET', `/api/v1/factories/${factoryID}/publications`)).items.find((x) => x.pr_number), 140_000);
   assert.equal(live.pull(p.pr_number).title, 'Total is wrong');
   await api('POST', `/api/v1/factories/${factoryID}/pause`, { reason: 'done' });
@@ -1108,6 +1125,8 @@ Look for problems.
   const report = reports.find((r) => r?.findings.some((f) => f.work_item_id));
   assert.ok(report, JSON.stringify(reports));
   assert.match(report.commit, /^[0-9a-f]{40}$/);
+  const [byPolicy] = (await api('GET', `/api/v1/factories/${factoryID}/proposals`)).items;
+  assert.deepEqual([byPolicy.state, byPolicy.decided_by, byPolicy.work_item_id, byPolicy.policy.max_total], ['accepted', 'policy', p.work_item_id, 1]);
   const dropped = Object.fromEntries(report.findings.map((f) => [f.title, f.dropped]));
   assert.match(dropped['Invented quote'], /the quote is not in the file/);
   assert.match(dropped['Planted file'], /there is no such file/);
