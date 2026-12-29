@@ -67,3 +67,17 @@ func TestJobGetsTheVariablesNamedWithEnvFlag(t *testing.T) {
 		t.Error("an unset variable was passed to the job")
 	}
 }
+
+// Inside a worker container the environment was already chosen by the node, and
+// the agent needs all of it, its own HOME included.
+func TestInheritEnvLeavesTheEnvironmentAsItIs(t *testing.T) {
+	env, _, _ := envSeenByJob(t, "-inherit-env")
+	for k, v := range map[string]string{"AEGIS_API_TOKEN": "secret", "HOME": "/root/of/caller"} {
+		if env[k] != v {
+			t.Errorf("job %s=%q, want %q", k, env[k], v)
+		}
+	}
+	if v, ok := env["TMPDIR"]; ok {
+		t.Errorf("job got TMPDIR=%q", v)
+	}
+}
