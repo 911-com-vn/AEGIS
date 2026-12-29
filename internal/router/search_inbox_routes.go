@@ -146,6 +146,27 @@ func (p *PGSearchInboxProvider) Inbox(ctx context.Context, limit int) ([]Operato
 		}
 	}
 
+	rowsP, err := p.pool.Query(ctx, `
+		SELECT q.id, s.workspace_id, s.owner_id, q.path
+		FROM playbook_proposals q JOIN page_spaces s ON s.id = q.space_id
+		WHERE q.state = 'pending' ORDER BY q.created_at DESC LIMIT $1`, limit)
+	if err == nil {
+		for rowsP.Next() {
+			var id, ws, factory, path string
+			if rowsP.Scan(&id, &ws, &factory, &path) == nil {
+				href := "/admin/knowledge"
+				if factory != "" {
+					href = "/admin/factories/" + factory + "?tab=playbooks"
+				}
+				out = append(out, OperatorInboxItem{
+					Kind: "playbook_proposal", ID: id, WorkspaceID: ws, Title: "An agent proposes a change to the playbook " + path,
+					Urgency: "normal", ActionLabel: "Review change", Href: href,
+				})
+			}
+		}
+		rowsP.Close()
+	}
+
 	// Wave Org-3: Surface pending workspace join requests in Operator Inbox.
 	rowsJ, err := p.pool.Query(ctx, `
 		SELECT id, workspace_id, request_type, coalesce(NULLIF(agent_name, ''), NULLIF(email_snapshot, ''), principal_id, id)

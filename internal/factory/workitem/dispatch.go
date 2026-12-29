@@ -353,6 +353,11 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 	if len(known) > 0 {
 		stageCtx["grounding"] = strings.Join(known, "\n---\n")
 	}
+	playbooks := ""
+	if s.cfg.Playbooks != nil && wi.Source != "benchmark" {
+		playbooks = s.cfg.Playbooks(ctx, wi)
+		stageCtx["playbooks"] = playbooks
+	}
 	if s.cfg.Resolver != nil {
 		prep, err := s.cfg.Resolver.Prepare(ctx, StageRequest{
 			WorkItem: wi, Snapshot: snap, StageName: stageName, StageSpec: spec,
@@ -395,6 +400,9 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 	if len(spec.Outputs) > 0 {
 		b.WriteString("\nExpected outputs: ")
 		b.WriteString(strings.Join(spec.Outputs, ", "))
+	}
+	if playbooks != "" {
+		b.WriteString("\n\n" + playbooks)
 	}
 	b.WriteString("\n\n" + blueprint.UntrustedInputRule)
 	if mayAsk {
