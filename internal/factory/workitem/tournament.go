@@ -265,9 +265,10 @@ func undecided(children []StageRun, quota bool) *StageRun {
 	code := func(want string) func(StageRun) bool {
 		return func(r StageRun) bool { return r.ErrorCode == want }
 	}
-	// Out of quota or asking a person: nobody lost yet, so this comes first.
+	// Out of quota, asking a person or gone with the node: nobody lost yet, so
+	// this comes first.
 	if r := pick(func(r StageRun) bool {
-		return quota && r.State == "failed" && r.ErrorCode == ErrProviderQuota || r.ErrorCode == errNeedsInput
+		return r.ErrorCode == ErrNodeLost || quota && r.State == "failed" && r.ErrorCode == ErrProviderQuota || r.ErrorCode == errNeedsInput
 	}); r != nil {
 		return r
 	}

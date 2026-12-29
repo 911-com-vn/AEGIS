@@ -221,6 +221,11 @@ func (s *Service) svcWaitForQuota(ctx context.Context, wi *WorkItem, sr StageRun
 	if err := s.cfg.Quota.SaveReport(ctx, r); err != nil {
 		return err
 	}
+	return s.svcRunAgain(ctx, wi, sr, c, snap)
+}
+
+// svcRunAgain starts the same run once more, with the same attempt number.
+func (s *Service) svcRunAgain(ctx context.Context, wi *WorkItem, sr StageRun, c *blueprint.Compiled, snap definition.Snapshot) error {
 	if sr.Kind == KindForemanTurn {
 		_, candidates, gate, err := s.svcTurnContext(ctx, sr, *wi, svcScope(c, *wi))
 		if err != nil {
@@ -235,11 +240,11 @@ func (s *Service) svcWaitForQuota(ctx context.Context, wi *WorkItem, sr StageRun
 	return s.svcRunStage(ctx, wi, st, snap, "", "system:foreman", sr.Attempt)
 }
 
-// svcAttempts leaves out the runs that ended for lack of quota, and the
-// branches of a tournament: the tournament stands for the round.
+// svcAttempts leaves out the runs that ended for lack of quota or with their
+// node, and the branches of a tournament: the tournament stands for the round.
 func svcAttempts(runs []StageRun) []StageRun {
 	return slices.DeleteFunc(slices.Clone(runs), func(r StageRun) bool {
-		return r.ErrorCode == ErrProviderQuota || r.Purpose == PurposeTournamentAttempt
+		return r.ErrorCode == ErrProviderQuota || r.ErrorCode == ErrNodeLost || r.Purpose == PurposeTournamentAttempt
 	})
 }
 

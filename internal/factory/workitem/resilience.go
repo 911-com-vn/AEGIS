@@ -26,6 +26,9 @@ const (
 	// ErrNodeIncapable marks a run the work item's node cannot take. Running it
 	// again would meet the same node.
 	ErrNodeIncapable = "node_incapable"
+	// ErrNodeLost marks a run whose node was given up. It is no attempt at the
+	// work: the stage runs again at another node (relocate.go).
+	ErrNodeLost = "node_lost"
 )
 
 type afterCommitKey struct{}

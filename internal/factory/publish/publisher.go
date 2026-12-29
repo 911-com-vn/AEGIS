@@ -209,7 +209,7 @@ func (p *Publisher) createCommit(ctx context.Context, r *Row, parent string) (st
 	if err := checkChange(change, *r); err != nil {
 		return "", err
 	}
-	if err := p.checkSecrets(ctx, change, *r); err != nil {
+	if err := checkSecrets(ctx, p.GitHub, change, *r); err != nil {
 		return "", err
 	}
 	baseTree, err := p.GitHub.CommitTree(ctx, r.Repo, r.BaseSHA)
@@ -248,16 +248,16 @@ func (p *Publisher) createCommit(ctx context.Context, r *Row, parent string) (st
 
 // checkSecrets refuses credentials that the change adds. Those that the file
 // already had, such as samples in a test, are not new.
-func (p *Publisher) checkSecrets(ctx context.Context, c Change, r Row) error {
+func checkSecrets(ctx context.Context, gh *github.Client, c Change, r Row) error {
 	for _, f := range c.Files {
 		found := integration.SecretsIn(string(f.Content))
 		if len(found) == 0 {
 			continue
 		}
 		var old []byte
-		if !f.Added {
+		if !f.Added && gh != nil {
 			var err error
-			if old, err = p.GitHub.FileContent(ctx, r.Repo, f.Path, r.BaseSHA); err != nil && !errors.Is(err, github.ErrNotFound) {
+			if old, err = gh.FileContent(ctx, r.Repo, f.Path, r.BaseSHA); err != nil && !errors.Is(err, github.ErrNotFound) {
 				return err
 			}
 		}

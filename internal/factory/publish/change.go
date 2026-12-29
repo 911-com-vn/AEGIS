@@ -22,6 +22,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/nats-io/nats.go"
+
+	"github.com/aegis/aegis/internal/factory/integration/github"
 )
 
 const (
@@ -35,6 +37,12 @@ const (
 type refusal struct{ why string }
 
 func (e refusal) Error() string { return e.why }
+
+// IsRefusal reports whether asking again would give the same answer.
+func IsRefusal(err error) bool {
+	var r refusal
+	return errors.As(err, &r)
+}
 
 func refuse(format string, args ...any) error { return refusal{fmt.Sprintf(format, args...)} }
 
@@ -124,15 +132,25 @@ func checkChange(c Change, row Row) error {
 		}
 		forbidden = append(forbidden, re)
 	}
-	size := 0
 	for _, f := range c.Files {
-		if !safePath(f.Path) {
-			return refuse("invalid path %q", f.Path)
-		}
 		for i, re := range forbidden {
 			if re.MatchString(f.Path) {
 				return refuse("%s is protected by %q", f.Path, row.Forbidden[i])
 			}
+		}
+	}
+	return checkFiles(c.Files)
+}
+
+// checkFiles accepts ordinary files with safe names, within the limits.
+func checkFiles(files []File) error {
+	if len(files) > maxFiles {
+		return refuse("the change has %d files; %d are allowed", len(files), maxFiles)
+	}
+	size := 0
+	for _, f := range files {
+		if !safePath(f.Path) {
+			return refuse("invalid path %q", f.Path)
 		}
 		if f.Deleted {
 			continue
@@ -159,25 +177,44 @@ type Fetcher interface {
 type NATSFetcher struct{ Conn *nats.Conn }
 
 func (f NATSFetcher) Fetch(ctx context.Context, nodeID string, row Row) (Change, error) {
+	packed, err := f.fetch(ctx, nodeID, row, false)
+	if err != nil {
+		return Change{}, err
+	}
+	return unpack(packed)
+}
+
+// Checkpoint gets the state of a work item after a stage: the archive as the
+// node made it, and what is in it. The caller checks it with CheckCheckpoint.
+func (f NATSFetcher) Checkpoint(ctx context.Context, nodeID string, row Row) ([]byte, Change, error) {
+	packed, err := f.fetch(ctx, nodeID, row, true)
+	if err != nil {
+		return nil, Change{}, err
+	}
+	c, err := unpack(packed)
+	return packed, c, err
+}
+
+func (f NATSFetcher) fetch(ctx context.Context, nodeID string, row Row, checkpoint bool) ([]byte, error) {
 	if f.Conn == nil {
-		return Change{}, errors.New("no NATS connection")
+		return nil, errors.New("no NATS connection")
 	}
 	if nodeID == "" || strings.ContainsAny(nodeID, ".*> \t\r\n") {
-		return Change{}, refuse("the node of run %s is unknown", row.RunID)
+		return nil, refuse("the node of run %s is unknown", row.RunID)
 	}
 	var packed []byte
 	for range fetchPartLimit {
 		req, err := json.Marshal(map[string]any{
-			"work_item_id": row.WorkItemID, "repository": row.Repo, "commit": row.CommitSHA, "offset": len(packed),
+			"work_item_id": row.WorkItemID, "repository": row.Repo, "commit": row.CommitSHA, "offset": len(packed), "checkpoint": checkpoint,
 		})
 		if err != nil {
-			return Change{}, err
+			return nil, err
 		}
 		cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 		msg, err := f.Conn.RequestWithContext(cctx, "aegis.v1.node."+nodeID+".change", req)
 		cancel()
 		if err != nil {
-			return Change{}, fmt.Errorf("node %s did not hand over the change: %w", nodeID, err)
+			return nil, fmt.Errorf("node %s did not hand over the change: %w", nodeID, err)
 		}
 		var part struct {
 			Error  string `json:"error"`
@@ -186,23 +223,23 @@ func (f NATSFetcher) Fetch(ctx context.Context, nodeID string, row Row) (Change,
 			Data   []byte `json:"data"`
 		}
 		if err := json.Unmarshal(msg.Data, &part); err != nil {
-			return Change{}, err
+			return nil, err
 		}
 		if part.Error != "" {
-			return Change{}, refuse("node %s: %s", nodeID, part.Error)
+			return nil, refuse("node %s: %s", nodeID, part.Error)
 		}
 		if part.Size > maxUnpacked || len(part.Data) == 0 {
-			return Change{}, refuse("node %s sent an invalid change", nodeID)
+			return nil, refuse("node %s sent an invalid change", nodeID)
 		}
 		if packed = append(packed, part.Data...); len(packed) < part.Size {
 			continue
 		}
 		if sum := sha256.Sum256(packed); hex.EncodeToString(sum[:]) != part.SHA256 {
-			return Change{}, errors.New("the change was damaged on the way")
+			return nil, errors.New("the change was damaged on the way")
 		}
-		return unpack(packed)
+		return packed, nil
 	}
-	return Change{}, refuse("the change has too many parts")
+	return nil, refuse("the change has too many parts")
 }
 
 func unpack(packed []byte) (Change, error) {
@@ -219,4 +256,44 @@ func unpack(packed []byte) (Change, error) {
 	}
 	var c Change
 	return c, json.Unmarshal(raw, &c)
+}
+
+// CheckCheckpoint decides whether a checkpoint may be stored: it is of the
+// commit that the node named, holds only ordinary files, and no credential that
+// was not in the repository before. github may be nil; a file that was changed
+// and looks as if it had one is then refused.
+func CheckCheckpoint(ctx context.Context, gh *github.Client, c Change, row Row) error {
+	if c.Base != row.BaseSHA || c.Commit != row.CommitSHA || c.Tree != row.TreeSHA {
+		return refuse("the node sent another commit than the one it named")
+	}
+	if err := checkFiles(c.Files); err != nil {
+		return err
+	}
+	return checkSecrets(ctx, gh, c, row)
+}
+
+// StoredFirst publishes from the checkpoint that the gateway keeps, so that the
+// node may be gone. Stored returns nil when there is none.
+type StoredFirst struct {
+	Stored func(ctx context.Context, row Row) ([]byte, error)
+	// Holds says whether the node still holds the work item. A node that the item
+	// moved away from is not asked.
+	Holds func(ctx context.Context, workItemID, nodeID string) (bool, error)
+	Node  Fetcher
+}
+
+func (f StoredFirst) Fetch(ctx context.Context, nodeID string, row Row) (Change, error) {
+	packed, err := f.Stored(ctx, row)
+	if err != nil {
+		return Change{}, err
+	}
+	if packed != nil {
+		return unpack(packed)
+	}
+	if holds, err := f.Holds(ctx, row.WorkItemID, nodeID); err != nil {
+		return Change{}, err
+	} else if !holds {
+		return Change{}, refuse("the work item has moved away from node %s, and no checkpoint has the change", nodeID)
+	}
+	return f.Node.Fetch(ctx, nodeID, row)
 }

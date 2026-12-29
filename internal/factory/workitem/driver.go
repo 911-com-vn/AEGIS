@@ -331,6 +331,16 @@ func (s *Service) svcHandleTerminalRun(ctx context.Context, wi *WorkItem, sr Sta
 	if sr.State != "completed" && sr.ErrorCode == ErrProviderQuota && s.cfg.Quota != nil {
 		return s.svcWaitForQuota(ctx, wi, sr, c, snap)
 	}
+	if sr.State != "completed" && sr.ErrorCode == ErrNodeLost {
+		wi.ActiveStageRunID = ""
+		if _, err := s.svcAppendEvent(ctx, wi.ID, "stage.failed", "system", "system:foreman", sr.ID, "", "", map[string]any{
+			"stage_run_id": sr.ID, "run_id": sr.RunID, "error_code": sr.ErrorCode, "error_message": sr.ErrorMessage,
+		}); err != nil {
+			return err
+		}
+		s.svcAudit(ctx, *wi, "system:foreman", "stage.failed", sr.RunID, "failed", sr.ErrorCode)
+		return s.svcRunAgain(ctx, wi, sr, c, snap)
+	}
 	if sr.Kind == KindForemanTurn {
 		return s.svcHandleForemanTerminal(ctx, wi, sr, c, snap)
 	}
