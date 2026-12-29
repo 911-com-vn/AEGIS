@@ -431,7 +431,6 @@ func fxAllCodes() []string {
 func fxKnownGaps() map[string]string {
 	return map[string]string{
 		"E0104_TREE_TOO_LARGE": "no fixture on purpose: the case needs a file above the 1 MiB per-file cap, which the fixture set itself must respect",
-		"E0525_SKILL_INVALID": "declared in errors.go but the validator never emits it",
 		"E0527_HARNESS_UNSUPPORTED": "declared in errors.go but the validator never emits it",
 		"E0528_HOOKS_UNSUPPORTED": "declared in errors.go but the validator never emits it",
 		"E0529_AUTH_SECRET_NOT_FORWARDABLE": "declared in errors.go but the validator never emits it",

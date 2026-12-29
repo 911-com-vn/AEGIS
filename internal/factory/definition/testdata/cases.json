@@ -579,15 +579,15 @@
   },
   {
     "target_code": "E0525",
-    "reason": "Reserved: skill shape validation is declared in errors.go but the validator does not emit it yet.",
+    "reason": "The name of a skill must equal its directory; a worker cannot load the skill otherwise.",
     "options": {},
     "inject_files": [],
-    "notes": "No fixture can trigger E0525_SKILL_INVALID: the code is declared in errors.go but never emitted. Kept so the gap is visible.",
-    "implemented": false,
     "name": "E0525_SKILL_INVALID",
     "expected_json": "invalid/E0525_SKILL_INVALID/expected.json",
-    "expected_codes": [],
-    "target_reported": false
+    "expected_codes": [
+      "E0525_SKILL_INVALID"
+    ],
+    "target_reported": true
   },
   {
     "target_code": "E0526",

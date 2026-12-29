@@ -23,7 +23,6 @@ func TestValidateWarnsAboutSkillFrontmatter(t *testing.T) {
 		"license type":           {"license: 2\n", []string{field + " /license"}, 4},
 		"metadata type":          {"metadata: x\n", []string{field + " /metadata"}, 4},
 		"metadata value":         {"metadata:\n  author: me\n  version: 1.0\n", []string{field + " /metadata/version"}, 6},
-		"not YAML":               {"allowed-tools: [\n", nil, 0},
 	} {
 		for _, path := range []string{"skills/lint/SKILL.md", "workers/foreman/skills/lint/SKILL.md"} {
 			t.Run(name+" "+path, func(t *testing.T) {
@@ -46,6 +45,34 @@ func TestValidateWarnsAboutSkillFrontmatter(t *testing.T) {
 					t.Fatalf("got %v, want %v", got, tc.want)
 				}
 			})
+		}
+	}
+}
+
+func TestValidateRejectsASkillThatCannotLoad(t *testing.T) {
+	validate := func(path, content string, opts Options) (*Result, []Diagnostic) {
+		return Validate(fstest.MapFS{
+			"factory.yaml":              {Data: []byte("schemaVersion: \"0.2.0\"\nname: f\nrepositories: []\nworkerDefaults: {}\n")},
+			"workers/foreman/worker.md": {Data: []byte("---\nworkerRole: foreman\n---\nCoordinate.\n")},
+			path:                        {Data: []byte(content)},
+		}, opts)
+	}
+	for name, content := range map[string]string{
+		"other name":     "---\nname: other\ndescription: d\n---\nx\n",
+		"no name":        "---\ndescription: d\n---\nx\n",
+		"no description": "---\nname: lint\n---\nx\n",
+		"no frontmatter": "x\n",
+		"not YAML":       "---\nname: lint\ndescription: d\nallowed-tools: [\n---\nx\n",
+		"too large":      "---\nname: lint\ndescription: d\n---\n" + strings.Repeat("x", MaxSkillFileBytes),
+	} {
+		for _, path := range []string{"skills/lint/SKILL.md", "workers/foreman/skills/lint/SKILL.md"} {
+			res, diags := validate(path, content, Options{})
+			if res.OK || len(diags) != 1 || diags[0].Code != ErrSkillInvalid || diags[0].Path != path {
+				t.Errorf("%s in %s: ok=%v diagnostics=%v", name, path, res.OK, diags)
+			}
+			if res, diags := validate(path, content, Options{Stored: true}); !res.OK {
+				t.Errorf("%s in %s: a definition accepted earlier is now refused: %v", name, path, diags)
+			}
 		}
 	}
 }

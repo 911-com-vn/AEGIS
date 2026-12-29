@@ -55,8 +55,7 @@ Cùng nội dung khác line ending → cùng hash. Thứ tự file cũng không 
 
 | Mã | Lý do |
 |---|---|
-| `E0525_SKILL_INVALID` | Đã khai báo trong `errors.go` nhưng validator **chưa emit**; thư mục case có `expected_diagnostics: []` và `"implemented": false` |
-| `E0527_HARNESS_UNSUPPORTED` | Như trên |
+| `E0527_HARNESS_UNSUPPORTED` | Đã khai báo trong `errors.go` nhưng validator **chưa emit**; thư mục case có `expected_diagnostics: []` và `"implemented": false` |
 | `E0528_HOOKS_UNSUPPORTED` | Như trên |
 | `E0529_AUTH_SECRET_NOT_FORWARDABLE` | Như trên |
 | `E0103_TREE_SYMLINK` | Cần symlink tạo lúc runtime (Windows + git không giữ symlink trong cây) |

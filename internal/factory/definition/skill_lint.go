@@ -2,7 +2,6 @@ package definition
 
 import (
 	"fmt"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -12,13 +11,11 @@ const maxSkillCompatibilityRunes = 500
 // scanSkillFrontmatter reports optional SKILL.md fields that AEGIS ignores or
 // that break the Agent Skills format. These are warnings: such skills load, and
 // definitions already in use must stay valid. What stops a skill from loading is
-// reported by the worker package (E0525).
+// an error (validateSkills).
 func scanSkillFrontmatter(t *Tree) []Diagnostic {
 	var diags []Diagnostic
 	for _, p := range t.SkillFiles {
-		parts := strings.Split(p, "/")
-		// skills/<name>/SKILL.md or workers/<worker>/skills/<name>/SKILL.md
-		if (len(parts) != 3 && len(parts) != 5) || parts[len(parts)-1] != "SKILL.md" || parts[len(parts)-3] != "skills" {
+		if skillDir(p) == "" {
 			continue
 		}
 		fm, _, _, _, code, _ := splitFrontmatter(t.filesByPath[p].Content, false)

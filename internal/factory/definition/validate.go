@@ -50,6 +50,11 @@ func validateTree(tree *Tree, initialDiags []Diagnostic, opts Options) (*Result,
 
 		// L4: Semantic rules & blueprint graph checks
 		diags = append(diags, validateSemantic(tree)...)
+
+		// A skill that no worker could load (E0525).
+		if !opts.Stored {
+			diags = append(diags, validateSkills(tree)...)
+		}
 	}
 
 	sorted, truncated := sortAndCapDiagnostics(diags, opts.MaxErrors)

@@ -489,6 +489,7 @@ func TestDiscoverSkillsScopesOverrideAndHashes(t *testing.T) {
 }
 
 func TestDiscoverSkillsValidationE0525(t *testing.T) {
+	const MaxSkillFileBytes = definition.MaxSkillFileBytes
 	bigBody := strings.Repeat("x", MaxSkillFileBytes)
 	tooLongName := strings.Repeat("a", 65)
 
