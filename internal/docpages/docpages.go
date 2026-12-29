@@ -407,32 +407,53 @@ func (s Store) Search(ctx context.Context, workspaceID, query string, alternativ
 	}
 
 	sp := Space(workspaceID)
-	list, err := s.Pages.List(ctx, sp)
+	patterns := make([]string, len(terms))
+	likeEscaper := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	for i, t := range terms {
+		patterns[i] = "%" + likeEscaper.Replace(t) + "%"
+	}
+
+	// Single SQL query over active current revisions avoids N+1 Pages.Read loops.
+	rows, err := s.Pages.DB.Query(ctx, `
+		SELECT p.path, p.title, r.revision, r.sha256, r.content
+		FROM page_spaces sp
+		JOIN pages p ON p.space_id = sp.id
+		JOIN page_revisions r ON r.page_id = p.id AND r.revision = p.revision
+		WHERE sp.workspace_id = $1
+		  AND sp.kind = $2
+		  AND sp.owner_id = $3
+		  AND NOT p.deleted
+		  AND NOT r.deleted
+		  AND (p.path ILIKE ANY($4) OR p.title ILIKE ANY($4) OR r.content ILIKE ANY($4))
+		ORDER BY p.path ASC
+	`, sp.WorkspaceID, sp.Kind, sp.Owner, patterns)
 	if err != nil {
 		return SearchResult{}, err
 	}
+	defer rows.Close()
 
 	var hits []SearchHit
-	for _, pg := range list {
-		if pg.Deleted {
-			continue
+	for rows.Next() {
+		var path, title, sha, content string
+		var rev int
+		if err := rows.Scan(&path, &title, &rev, &sha, &content); err != nil {
+			return SearchResult{}, err
 		}
-		rev, err := s.Pages.Read(ctx, sp, pg.Path, 0)
-		if err != nil || rev.Deleted {
-			continue
-		}
-		score, matches := scorePage(pg.Title, rev.Path, rev.Content, terms)
+		score, matches := scorePage(title, path, content, terms)
 		if score == 0 {
 			continue
 		}
 		hits = append(hits, SearchHit{
-			Path:     rev.Path,
-			Revision: rev.Revision,
-			SHA256:   rev.SHA256,
-			Title:    pg.Title,
+			Path:     path,
+			Revision: rev,
+			SHA256:   sha,
+			Title:    title,
 			Score:    score,
 			Matches:  matches,
 		})
+	}
+	if err := rows.Err(); err != nil {
+		return SearchResult{}, err
 	}
 
 	sort.Slice(hits, func(i, j int) bool {
