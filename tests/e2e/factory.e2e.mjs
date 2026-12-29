@@ -635,6 +635,34 @@ test('a GitHub issue is answered on the issue, and the spend ceiling stops the n
   await waitFor('the refusal to be reported', async () => repliesTo(9).some((b) => /is (blocked|failed)/.test(b)), 60_000);
 });
 
+test('webhook work runs as the service account of its factory, and stops when that is revoked', { timeout: 150_000 }, async () => {
+  const factoryID = await createFactory(evalBlueprint, { files: [{ path: 'automations/triage/automation.md', content: automation }] });
+  const { account, token } = await api('POST', '/api/v1/service-accounts', {
+    workspace_id: 'ws_default', name: `e2e ${factoryID}`, scopes: ['work_item.read'], factory_id: factoryID, spend_limit_usd: 50, token: {},
+  });
+  await api('PUT', '/api/v1/service-accounts/assignments', { target_kind: 'factory', target_id: factoryID, account_id: account.id });
+
+  await openIssue(31);
+  const items = async () => (await api('GET', `/api/v1/factories/${factoryID}/work-items`)).items;
+  await waitFor('the item to finish', async () => (await items())[0]?.state === 'done', 90_000);
+  const as = (path) => fetch(GATEWAY + path, { headers: { Authorization: `Bearer ${token.token}` } });
+  const [done] = await items();
+  const seen = await as(`/api/v1/work-items/${done.id}`);
+  assert.equal(seen.status, 200);
+  assert.equal((await seen.json()).created_by, account.id);
+  assert.equal((await as('/api/v1/principals')).status, 403);
+  await waitFor('the spend of the account', async () => (await api('GET', `/api/v1/service-accounts/${account.id}`)).spent_usd > 0, 20_000);
+
+  await api('PATCH', `/api/v1/service-accounts/${account.id}`, { state: 'revoked' });
+  assert.equal((await as(`/api/v1/work-items/${done.id}`)).status, 401);
+  await openIssue(32);
+  await waitFor('the next item to be blocked', async () => (await items()).some((i) => i.id !== done.id && i.state === 'blocked'), 60_000);
+  const next = (await items()).find((i) => i.id !== done.id);
+  const events = (await api('GET', `/api/v1/work-items/${next.id}/events`)).items;
+  assert.ok(events.some((e) => e.payload.reason === 'service_account_revoked'), JSON.stringify(events));
+  assert.ok(events.every((e) => e.type !== 'stage.started'), JSON.stringify(events));
+});
+
 test('a worker asks a person on the issue, and the answer runs the same stage again', { timeout: 150_000 }, async () => {
   // The case before leaves the webhook principal without any budget.
   await api('PUT', '/api/v1/workspaces/ws_default/spend-limits', {

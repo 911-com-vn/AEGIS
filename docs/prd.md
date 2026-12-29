@@ -152,7 +152,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | F19: Nhận việc từ GitHub, Linear, Slack | ✅ | Có kiểm tra chữ ký |
 | F19: Chạy theo lịch cron | ✅ | Khóa Redis chống chạy trùng |
 | F19: Trả lời ngược về nơi gửi | 🟡 | Trả lời khi nhận việc, xong bước, cần duyệt, cần hỏi và kết thúc. Cần token của GitHub/Linear/Slack; mới thử với GitHub giả |
-| F20: Hạn mức chi tiêu theo thành viên | 🟡 | Chặn run của factory khi chạm trần. Chỉ tính run có báo chi phí; việc từ webhook/cron tính chung cho người dùng hệ thống |
+| F20: Hạn mức chi tiêu theo thành viên | 🟡 | Chặn run của factory khi chạm trần. Chỉ tính run có báo chi phí; việc từ webhook, lịch và quét tính cho tài khoản dịch vụ mà automation hoặc factory chỉ định, chưa chỉ định thì tính chung cho người dùng hệ thống. Run mà tài khoản dịch vụ tự gọi cũng được tính và chặn |
 | F20: Số liệu factory | ✅ | |
 | F20: Lưu artifact | 🟡 | Chỉ lưu trên đĩa gateway, chưa có S3 |
 | Việc factory tự tìm ra khi quét | ✅ | Là đề xuất, chờ người nhận hoặc được nhận theo chính sách có giới hạn (nguồn, vùng file, rủi ro, số việc, hạn dùng). Factory mới mặc định chờ người; merge luôn là của người |

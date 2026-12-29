@@ -161,6 +161,11 @@ func callMCPTool(c fiber.Ctx, p auth.Principal, reg *MCPRegistry, gate *PolicyGa
 	if !ok {
 		return fiber.StatusNotFound, fiber.Map{"error": "not_found"}
 	}
+	if ok, err := serviceAccountMayUseTool(c.Context(), p, name, args); err != nil {
+		return fiber.StatusServiceUnavailable, fiber.Map{"error": "unavailable"}
+	} else if !ok {
+		return fiber.StatusForbidden, fiber.Map{"error": "scope_denied", "tool": name, "required": serviceAccountTools[name]}
+	}
 	// An agent inside a run has no more access than whoever started it.
 	if MCPAccessCheckHook != nil && (!MCPAccessCheckHook(c.Context(), p.ID, name) ||
 		(p.InitiatedBy != "" && p.InitiatedBy != p.ID && !MCPAccessCheckHook(c.Context(), p.InitiatedBy, name))) {

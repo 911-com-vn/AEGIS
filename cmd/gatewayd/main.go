@@ -721,6 +721,7 @@ func main() {
 	var f20Deps *router.F20Deps
 	var f21Deps *router.F21Deps
 	var cronStore automation.CronStore
+	var accounts *serviceAccounts
 	var opsPool *pgxpool.Pool
 	if sharedPool != nil {
 		pool := sharedPool
@@ -756,6 +757,7 @@ func main() {
 
 		var scoring *factoryScoring
 		spend := newFactorySpend(pool, taskBudget)
+		accounts = newServiceAccounts(pool, spend, runStore)
 		runObserver = spend.observe(runObserver)
 		reportPools = spend.runPoolReport
 
@@ -787,7 +789,7 @@ func main() {
 
 		prs = newPullRequests(pool, runStore)
 		prs.ledger = auditLedger
-		workItemSvc = workitem.NewService(workitem.Config{
+		workItemSvc = workitem.NewService(accounts.bind(workitem.Config{
 			Store:          workitem.NewPostgresStore(pool),
 			Factory:        defStore,
 			Enqueuer:       spend.gate(wiEnq),
@@ -836,12 +838,12 @@ func main() {
 			Publish:        prs.requestFunc(),
 			GateTTLSeconds: gateTTL,
 			StageTimeout:   stageTimeout,
-		})
+		}))
 
 		// F18/F19/F20: production eval, integration and improvement/metrics/artifacts.
 		wiStore := workitem.NewPostgresStore(pool)
 		evalDeps, webhookDeps, integrationDeps, f20Deps, f21Deps, cronStore = wireFactoryPhases(
-			pool, defStore, wiStore, workItemSvc, workerSvc, auditLedger, taskBudget, wiEnq,
+			pool, defStore, wiStore, workItemSvc, workerSvc, auditLedger, taskBudget, accounts.enqueuer(wiEnq),
 		)
 		if evalDeps != nil {
 			log.Printf("gatewayd: F18 eval routes wired -> postgres")
@@ -934,7 +936,7 @@ func main() {
 			runHooks.add(improvementResultHook(f20Deps.SelfImprove))
 			sweepImprovements(f20Deps.SelfImprove, stageTimeout)
 			go every(context.Background(), improvementPoll(), func(ctx context.Context) error {
-				return tickImprovements(ctx, f20Deps.SelfImprove, pool, prs.github, prs.hold)
+				return tickImprovements(ctx, f20Deps.SelfImprove, pool, prs.github, prs.hold, accounts.improver)
 			})
 		}
 		gateway.SetRunEventListener(runHooks.dispatch)
@@ -1146,7 +1148,12 @@ func main() {
 	runEvents := keepRunEvents(opsPool)
 	defer runEvents.Close()
 	runTokens := router.NewRunTokens(runTokenKey(), runStore)
+	if accounts != nil {
+		runTokens.Accounts = accounts.store.Principal
+	}
 	app := gateway.NewApp(gateway.Config{
+		ServiceAccounts: accounts.accounts(),
+		GuardEnqueuer:   accounts.enqueuer,
 		HTTPAddr:        cfg.HTTPAddr,
 		NATSURL:         cfg.NATSURL,
 		RedisAddr:       cfg.RedisAddr,
@@ -1220,6 +1227,7 @@ func main() {
 	router.RegisterMCPDiscoveryRoutes(app.App, app.IDP, app.MCPRegistry, auditLedger)
 	router.RegisterKnowledgeRoutes(app.API, opsPool)
 	router.RegisterPolicyConfigRoutes(app.API, auditLedger)
+	router.RegisterServiceAccountRoutes(app.API, accounts.accounts(), auditLedger)
 	registerWorkItemWatchdogRoutes(app.API, opsPool, auditLedger)
 	registerMCPGovernanceRoutes(app.API, auditLedger)
 	registerToolResults(app, opsPool, runEvents, runStore)
@@ -1296,7 +1304,7 @@ func main() {
 			rid := func() string { return time.Now().Format("20060102150405.000000000") }
 			for now := range t.C {
 				autoTickGuard.Run(func() {
-					if _, terr := automation.Tick(context.Background(), automationStore, autoQ, automationLocker, rid, now); terr != nil {
+					if _, terr := automation.Tick(context.Background(), automationStore, accounts.enqueuer(autoQ), automationLocker, rid, now); terr != nil {
 						log.Printf("gatewayd: automation tick: %v", terr)
 					}
 					if cronStore != nil && workItemSvc != nil {
@@ -1312,7 +1320,7 @@ func main() {
 	}
 	closePreviewTickets := wirePreviewTicketStore(context.Background(), cfg.RedisAddr)
 	defer closePreviewTickets()
-	stopOutbox := wireOutboxDispatcher(context.Background(), dsn, sharedSQLDB, cfg.RedisAddr, automationStore, automationLocker)
+	stopOutbox := wireOutboxDispatcher(context.Background(), dsn, sharedSQLDB, cfg.RedisAddr, automationStore, automationLocker, accounts.enqueuer)
 	defer stopOutbox()
 	// P1-F5: wire the EscalationWorker. P1-C4 made the decision endpoint
 	// actually persist; the worker can now read pending approvals and
@@ -1511,7 +1519,7 @@ func main() {
 			router.RegisterOAuthRelayRoutesOnAPI(app.App, app.API, oauthRelay)
 			var fuEnq queue.Enqueuer
 			if q, qerr := queue.New(cfg.RedisAddr); qerr == nil {
-				fuEnq = q
+				fuEnq = accounts.enqueuer(q)
 			}
 			fd := &router.FollowupDispatcher{
 				OpsDB:     opsDB,
@@ -1614,12 +1622,7 @@ func main() {
 				metrics.Default.RunsFinished.WithLabelValues("orphaned").Add(float64(len(orphaned)))
 				log.Printf("aegis-gateway: boot orphan sweep marked %d stale run(s) orphaned", len(orphaned))
 			}
-			handler := queue.NewDispatchHandler(disp, watch.publisher(withRunTokens(pub, runTokens, runStore, mcpURL()))).WithAffinity(newNodeAffinity(opsPool), blockUnroutable(workItemSvc)).WithGiveUp(failUnplaced(pub.PublishRaw, runStore)).WithPrincipalGuard(func(_ context.Context, principalID string) error {
-				if router.IsPrincipalSuspended(principalID) {
-					return queue.ErrPrincipalSuspended
-				}
-				return nil
-			}).WithCancelCheck(func(runID string) bool {
+			handler := queue.NewDispatchHandler(disp, watch.publisher(withRunTokens(pub, runTokens, runStore, mcpURL()))).WithAffinity(newNodeAffinity(opsPool), blockUnroutable(workItemSvc)).WithGiveUp(failUnplaced(pub.PublishRaw, runStore)).WithPrincipalGuard(accounts.guard).WithCancelCheck(func(runID string) bool {
 				status, ok := runStore.Get(runID)
 				return ok && status == cluster.RunCancelled
 			}).WithNodeAssignedHook(func(runID, nodeID, engine, model string) {

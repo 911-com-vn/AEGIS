@@ -152,7 +152,7 @@ func sweepImprovements(engine *selfimprove.Engine, maxAge time.Duration) {
 // tickImprovements starts improvement runs for factories that ask for it
 // (x-aegis.selfImprovement.auto), and closes proposals whose pull request a
 // person merged or closed.
-func tickImprovements(ctx context.Context, engine *selfimprove.Engine, pool *pgxpool.Pool, client *ghclient.Client, hold func(context.Context, string) string) error {
+func tickImprovements(ctx context.Context, engine *selfimprove.Engine, pool *pgxpool.Pool, client *ghclient.Client, hold func(context.Context, string) string, improver func(context.Context, string) (string, error)) error {
 	type factory struct{ id, workspace string }
 	rows, err := pool.Query(ctx, `
 		SELECT f.id, f.workspace_id FROM factories f JOIN factory_definitions d ON d.id = f.definition_id
@@ -174,9 +174,14 @@ func tickImprovements(ctx context.Context, engine *selfimprove.Engine, pool *pgx
 			errs = append(errs, err)
 			continue
 		}
+		who, err := improver(ctx, f.id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("no improvement of %s: %w", f.id, err))
+			continue
+		}
 		for _, trigger := range []string{"threshold", "age"} {
 			_, _, err := engine.Tick(ctx, selfimprove.TickInput{WorkspaceID: f.workspace, FactoryID: f.id, Trigger: trigger,
-				Principal: auth.Principal{ID: "system:self_improvement", Kind: auth.KindAgent}})
+				Principal: auth.Principal{ID: who, Kind: auth.KindAgent}})
 			errs = append(errs, err)
 		}
 	}

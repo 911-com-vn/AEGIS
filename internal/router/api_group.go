@@ -12,7 +12,8 @@ const APIPrefix = "/api/v1"
 
 // NewAPIGroup returns THE /api/v1 group. It is created once per app and handed
 // to every Register*Routes function, so the whole surface shares one middleware
-// chain: bearer auth (R1), audit recording (N5/R3), then workspace attribution.
+// chain: bearer auth (R1), audit recording (N5/R3), then workspace attribution
+// and the closed list of what a service account may call.
 //
 // One group instead of one per feature, because:
 //   - In Fiber v3 the middlewares of every group registered BEFORE the matching
@@ -28,5 +29,5 @@ const APIPrefix = "/api/v1"
 // concrete route does not run for that route, so per-function middlewares
 // (WeakETag, slow-RPC ring) must be registered before that function's routes.
 func NewAPIGroup(app *fiber.App, idp auth.IdentityProvider, ledger audit.Ledger) fiber.Router {
-	return app.Group(APIPrefix, auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger, authorityChain), factoryAuditWorkspace)
+	return app.Group(APIPrefix, auth.RequireBearerHandler(idp), audit.RecordMiddlewareFor(ledger, authorityChain), factoryAuditWorkspace, requireServiceAccountScope)
 }

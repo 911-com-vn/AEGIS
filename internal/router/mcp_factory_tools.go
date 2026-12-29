@@ -102,6 +102,9 @@ func RegisterWorkItemMCPTools(reg *MCPRegistry, svc *workitem.Service) {
 		if err != nil || !p.HasWorkspaceAccess(wi.WorkspaceID) {
 			return nil, errMCPNotFound
 		}
+		if p.ServiceAccountID != "" && req.BudgetUSD != 0 {
+			return nil, mcpFail(403, "service_account_cannot_raise_budget")
+		}
 		msg, wi, err := svc.Followup(ctx, req.WorkItemID, req.Body, "", req.BudgetUSD, "agent", p.ID)
 		if err != nil {
 			return nil, err

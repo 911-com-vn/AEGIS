@@ -212,7 +212,32 @@ kiện sai thứ tự khi có từ hai gateway.
 | Run chạy nhưng màn hình xem không có sự kiện | log `run events are not shared` (Redis), `the feed of run events` (NATS), §4 |
 | Model HTTP 4xx | model id sai (R12) → GET /models, set DEEPSEEK_MODEL |
 | Dispatch bị drop | standby gate (shouldSpawn, cluster Active) - F9.1 |
+| Việc dừng với lý do `service_account_*` | Tài khoản dịch vụ của factory đã bị thu hồi, tắt, đình chỉ hoặc hết hạn. Xem mục Tài khoản dịch vụ |
 | Hook không bơm dossier | staging đã merge hooks (claude: strategy hook)? |
+
+### Tài khoản dịch vụ
+
+Danh tính cho máy, tích hợp và việc tự chạy. Quản trị viên quản lý ở màn Principals, hoặc qua
+`/api/v1/service-accounts`. Cần Postgres (migration `0075`). Mọi thay đổi đều ghi audit.
+
+- **Token** (`asa_…`) chỉ hiện một lần; gateway chỉ lưu SHA-256. Mặc định 90 ngày, tối đa 365 ngày, mỗi tài khoản
+  tối đa 20 token còn hạn. Gửi trong header `Authorization: Bearer`, không gửi trong URL. Dùng được với `/api/v1`
+  và các công cụ MCP. "Đổi token" làm token cũ hỏng ngay.
+- **Quyền** là danh sách đóng: `factory.read`, `work_item.read`, `work_item.write`, `run.read`, `run.write`,
+  `data.read`, `data.write`. Route nào không có trong `internal/router/service_account_scope.go` thì tài khoản
+  không gọi được. Không bao giờ có quyền quản trị, duyệt, sửa định nghĩa factory, nâng ngân sách, tạo tài khoản
+  hay token. Agent trong run do tài khoản khởi động cũng chỉ có các quyền này.
+- **Tài khoản của một factory** chỉ chạm được factory đó, và không có quyền `run.*`, `data.*`.
+- **Việc tự chạy:** chọn tài khoản cho factory ở màn Principals, hoặc cho một automation bằng
+  `PUT /api/v1/service-accounts/assignments` với `{"target_kind":"automation","target_id":"…","account_id":"…"}`.
+  Automation được ưu tiên hơn factory; `account_id` rỗng là bỏ chỉ định. Chỉ áp dụng cho việc tạo sau đó.
+- **Thu hồi** có hiệu lực ở request kế tiếp và lần giao việc kế tiếp, trên mọi gateway dùng chung database. Việc
+  đang chờ không chạy và dừng ở trạng thái `blocked` với lý do; automation của workspace ghi lý do vào `last_error`.
+  Run đã nằm trên node vẫn chạy hết nhưng agent của nó mất công cụ của gateway; muốn dừng thì hủy run. Tắt rồi bật
+  lại được, thu hồi thì không. Bật lại xong, trả lời vào việc bị chặn để nó chạy tiếp.
+- **Hạn mức** theo kỳ của workspace (mặc định là tháng), nằm chung chỗ với hạn mức thành viên, nên màn hạn mức chi
+  tiêu cũng hiện tài khoản. `0` là khóa. Không đặt thì theo mức mặc định của workspace, nếu workspace có đặt.
+- Một địa chỉ IP thử quá 120 token sai trong một phút thì mọi token `asa_` từ địa chỉ đó nhận 429 đến phút sau.
 
 ## 9. Người chịu trách nhiệm
 

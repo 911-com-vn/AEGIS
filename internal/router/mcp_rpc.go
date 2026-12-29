@@ -75,7 +75,8 @@ func mcpRPCHandler(reg *MCPRegistry, gate *PolicyGate) fiber.Handler {
 		case "ping":
 			return reply(fiber.Map{})
 		case "tools/list":
-			return reply(fiber.Map{"tools": mcpRPCTools(reg, gate)})
+			who, _ := auth.PrincipalFrom(c)
+			return reply(fiber.Map{"tools": serviceAccountToolsOf(who, mcpRPCTools(reg, gate))})
 		case "tools/call":
 			var p struct {
 				Name      string         `json:"name"`
