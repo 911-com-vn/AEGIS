@@ -140,8 +140,8 @@ AEGIS chọn bản thắng bằng kết quả kiểm chứng: đạt, ít dòng 
   bản thắng và xóa các bản thua khi bước kế tiếp bắt đầu. Với `x-aegis.publish`, pull request cũng lấy bản thắng.
 - Không bản nào đạt thì bản làm việc chính giữ nguyên. Nếu blueprint quay lại đúng bước đó, mỗi lần thử làm
   tiếp trong bản sao của mình.
-- Một vòng `bestOf: 3` tính là 4 lần chạy trong `maxEntries` và trong trần 10 lần, nên đặt `maxEntries` từ 5
-  trở lên nếu muốn có vòng thứ hai.
+- Cả vòng `bestOf` tính là một lần chạy trong `maxEntries` và trong trần 10 lần, nên tốn gấp mấy lần một bước
+  thường. `budget.maxRunsPerTask` vẫn đếm từng lần thử.
 - Bước dừng với lỗi `workspace_promote_failed` khi node không còn giữ bản thắng (ví dụ thư mục đã bị xóa).
   Thay đổi đó đã mất: hãy tạo work item mới.
 

@@ -256,3 +256,99 @@ func TestBestOfFinishesInPostgres(t *testing.T) {
 		t.Fatalf("published %+v", *published)
 	}
 }
+
+// A gateway that stops between the commit and the queue loses attempts.
+func TestAttemptsNeverSentDoNotHoldTheTournament(t *testing.T) {
+	lose := func(h *wifHarness, runIDs ...string) {
+		h.store.mu.Lock()
+		defer h.store.mu.Unlock()
+		for _, id := range runIDs {
+			sr := h.store.runs[svcStageRunIDForRun(id)]
+			sr.State, sr.CreatedAt = "queued", sr.CreatedAt.Add(-2*dispatchGrace)
+			h.store.runs[sr.ID] = sr
+		}
+	}
+	start := func(t *testing.T) (*wifHarness, []string, *[]string) {
+		h, _ := bestOfHarness(t, bestOfFactory)
+		cancelled := &[]string{}
+		h.svc.cfg.CancelRun = func(_ context.Context, _, runID string) error { *cancelled = append(*cancelled, runID); return nil }
+		var ids []string
+		for _, task := range h.enqueuer.recorded() {
+			ids = append(ids, task.RunID)
+		}
+		return h, ids, cancelled
+	}
+	verified := HarnessVerifyPayload(map[string]any{"harness_verify": map[string]any{"passed": true, "exit_code": 0}})
+	ctx := context.Background()
+
+	t.Run("one is lost, another wins", func(t *testing.T) {
+		h, ids, cancelled := start(t)
+		for _, id := range ids[:2] {
+			if err := h.svc.OnRunTerminal(ctx, id, "completed", "```aegis-output\n{\"summary\":\"ok\"}\n```", verified, "", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lose(h, ids[2])
+		if err := h.svc.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		tasks := h.enqueuer.recorded()
+		if len(tasks) != 4 || tasks[3].Context["stage"] != "review" || len(*cancelled) != 1 || (*cancelled)[0] != ids[2] {
+			t.Fatalf("%d runs, cancelled %v", len(tasks), *cancelled)
+		}
+	})
+	t.Run("all are lost, again and again", func(t *testing.T) {
+		h, ids, _ := start(t)
+		for round := 2; round <= 3; round++ {
+			lose(h, ids...)
+			if err := h.svc.Tick(ctx); err != nil {
+				t.Fatal(err)
+			}
+			tasks := h.enqueuer.recorded()
+			if len(tasks) != 3*round || tasks[len(tasks)-1].Context["stage"] != "implement" {
+				t.Fatalf("round %d: %d runs; the stage has to start again", round, len(tasks))
+			}
+			ids = ids[:0]
+			for _, task := range tasks[len(tasks)-3:] {
+				ids = append(ids, task.RunID)
+			}
+		}
+		lose(h, ids...)
+		if err := h.svc.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if wi, _ := h.store.Get(ctx, h.wi.ID); wi.State != StateBlocked || len(h.enqueuer.recorded()) != 9 {
+			t.Fatalf("state %s after %d runs", wi.State, len(h.enqueuer.recorded()))
+		}
+	})
+}
+
+func TestBestOfRoundIsOneEntry(t *testing.T) {
+	h, _ := bestOfHarness(t, strings.Replace(strings.Replace(bestOfFactory, "        bestOf: 3\n", "        bestOf: 3\n        maxEntries: 2\n", 1), "      to: review\n", "      to: implement\n", 1))
+	finishAttempts(t, h, 0, 1, 2, 3)
+	if n := len(h.enqueuer.recorded()); n != 6 {
+		t.Fatalf("%d runs, want a second round", n)
+	}
+	finishAttempts(t, h, 3, 1, 2, 3)
+	wi, _ := h.store.Get(context.Background(), h.wi.ID)
+	if n := len(h.enqueuer.recorded()); n != 6 || wi.State != StateBlocked {
+		t.Fatalf("%d runs, state %s; two entries are allowed", n, wi.State)
+	}
+}
+
+// The findings of a scan are read from the final run.
+func TestFinalRunOfABestOfStageIsTheWinner(t *testing.T) {
+	h, _ := bestOfHarness(t, strings.Replace(bestOfFactory, "      to: review\n", "      to: end\n", 1))
+	attempts := h.enqueuer.recorded()
+	finishAttempts(t, h, 0, 50, 10, 90)
+	runs, err := h.store.ListStageRuns(context.Background(), h.wi.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := FinalRun(runs); last == nil || last.OutputJSON["summary"] != "try 2" || last.RunID != attempts[1].RunID {
+		t.Fatalf("final run %+v", last)
+	}
+	if FinalRun(nil) != nil {
+		t.Fatal("no runs, no final run")
+	}
+}

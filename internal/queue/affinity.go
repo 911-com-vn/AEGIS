@@ -15,6 +15,8 @@ type NodeAffinity interface {
 	Node(ctx context.Context, key string) (string, error)
 	// Bind records the node of the first run; later calls keep the first one.
 	Bind(ctx context.Context, key, nodeID string) error
+	// Lock keeps other gateways from choosing a node for key until unlock.
+	Lock(ctx context.Context, key string) (unlock func(), err error)
 }
 
 // UnroutableFunc is told about a run that no amount of retrying can place.
