@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseMount, prepareWorkspace, withoutCredentials } from '../executors/workitem_workspace.mjs';
+import { snapshot } from '../executors/trusted_repo.mjs';
 import { runSetupCommands } from '../executors/setup_commands.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' }).trim();
@@ -92,4 +93,16 @@ test('a failed setup command is reported and tried again', async (t) => {
   const { dir } = await prepareWorkspace({ mount, spec: spec('wi_1') });
   assert.match(runSetupCommands(['exit 3'], dir), /setup command failed \(3\)/);
   assert.equal(runSetupCommands(['true'], dir), '');
+});
+
+test('line endings stay as they are where git converts them, as on Windows', async (t) => {
+  const { tmp, mount } = fixture(t);
+  const config = join(tmp, 'gitconfig');
+  writeFileSync(config, '[core]\n\tautocrlf = true\n\teol = crlf\n');
+  const before = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = config;
+  t.after(() => { if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = before; });
+  const ws = await prepareWorkspace({ mount, spec: spec('wi_1') });
+  assert.equal(readFileSync(join(ws.dir, 'a.txt'), 'utf8'), 'two\n');
+  assert.deepEqual((await snapshot({ repo: ws.harness, dir: ws.dir })).files, [], 'nothing changed yet');
 });

@@ -34,6 +34,17 @@ riêng. Không đăng ký máy này làm runner của repo public.
 
 Chạy migration (đến `0065`) trước khi khởi động gateway.
 
+## Dùng chung một bản AEGIS (Windows)
+
+Chủ dự án chọn cách này (2026-12-29): factory `aegis-self` chạy trên chính bản AEGIS ở `C:\AEGIS`, không
+dựng bản điều phối riêng. Mỗi việc vẫn làm trong một bản sao riêng ở `C:\.aegis-workitems-AEGIS`, nên
+code đang sửa dở trong `C:\AEGIS` không bị đụng tới.
+
+- Node: `AEGIS_WORKSPACE_SRC=C:\AEGIS`, `AEGIS_WORKER_IMAGE=company/aegis-worker-dev:v1`.
+- Docker phải thấy ổ C ở `/mnt/c`: `docker run --rm -v /mnt/c/AEGIS:/w alpine ls /w/go.mod`.
+- Đổi lại: bản cập nhật lỗi sẽ dừng luôn hệ thống đi sửa lỗi. Trước khi cập nhật, giữ lại `gatewayd.exe`
+  cũ và ghi lại commit đang chạy để quay về được.
+
 ## Bật
 
 ```bash
