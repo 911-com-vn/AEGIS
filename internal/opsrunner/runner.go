@@ -17,18 +17,20 @@ var ErrApprovalRequired = errors.New("opsrunner: approval required")
 type StepKind string
 
 const (
-	StepRecordWrite   StepKind = "record_write"
-	StepApprovalGate  StepKind = "approval_gate"
-	StepNotify        StepKind = "notify"
+	StepRecordWrite  StepKind = "record_write"
+	StepApprovalGate StepKind = "approval_gate"
+	StepNotify       StepKind = "notify"
 )
 
 // Step defines one deterministic Business Ops step.
 type Step struct {
-	ID      string         `json:"id"`
-	Kind    StepKind       `json:"kind"`
-	Table   string         `json:"table,omitempty"`
-	Payload map[string]any `json:"payload,omitempty"`
-	Message string         `json:"message,omitempty"`
+	ID       string         `json:"id"`
+	Kind     StepKind       `json:"kind"`
+	Table    string         `json:"table,omitempty"`
+	Provider string         `json:"provider,omitempty"`
+	Question string         `json:"question,omitempty"`
+	Payload  map[string]any `json:"payload,omitempty"`
+	Message  string         `json:"message,omitempty"`
 }
 
 // Plan represents a Profile A run.
@@ -65,6 +67,7 @@ type StepResult struct {
 	Kind       StepKind  `json:"kind"`
 	Status     string    `json:"status"` // ok | awaiting_approval | failed
 	Ref        string    `json:"ref,omitempty"`
+	Output     any       `json:"output,omitempty"`
 	Error      string    `json:"error,omitempty"`
 	ExecutedAt time.Time `json:"executed_at"`
 }
@@ -74,6 +77,7 @@ type Runner struct {
 	Records   RecordWriter
 	Approvals ApprovalGate
 	Notifier  OutboundNotifier
+	Providers *ProviderRegistry
 	Audit     AuditLogger
 	Now       func() time.Time
 }
@@ -159,6 +163,39 @@ func (r *Runner) Execute(ctx context.Context, plan Plan) ([]StepResult, error) {
 			res.Status = "ok"
 			results = append(results, res)
 			r.audit(ctx, plan, "opsrunner.step.completed", "ok", step.ID)
+
+		case StepContextQuery:
+			if r.Providers == nil {
+				res.Status, res.Error = "failed", "context provider registry not configured"
+				results = append(results, res)
+				r.audit(ctx, plan, "opsrunner.step.failed", "error", step.ID+": "+res.Error)
+				return results, errors.New(res.Error)
+			}
+			params := make(map[string]any, len(step.Payload)+1)
+			for k, v := range step.Payload {
+				params[k] = v
+			}
+			if step.Table != "" {
+				if _, exists := params["table"]; !exists {
+					params["table"] = step.Table
+				}
+			}
+			ans, err := r.Providers.Query(ctx, step.Provider, QueryRequest{
+				WorkspaceID: plan.WorkspaceID,
+				PrincipalID: plan.PrincipalID,
+				RunID:       plan.RunID,
+				Question:    step.Question,
+				Params:      params,
+			})
+			if err != nil {
+				res.Status, res.Error = "failed", err.Error()
+				results = append(results, res)
+				r.audit(ctx, plan, "opsrunner.step.failed", "error", step.ID+": "+res.Error)
+				return results, err
+			}
+			res.Status, res.Ref, res.Output = "ok", ans.ProviderID, ans
+			results = append(results, res)
+			r.audit(ctx, plan, "opsrunner.step.completed", "ok", step.ID+":"+ans.ProviderID)
 
 		default:
 			res.Status, res.Error = "failed", fmt.Sprintf("unsupported step kind %q", step.Kind)

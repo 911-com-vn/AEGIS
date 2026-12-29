@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ var (
 	ErrContextUnauthorized = errors.New("context_provider_unauthorized")
 	ErrContextNotFound     = errors.New("context_provider_not_found")
 	ErrContextTimeout      = errors.New("context_provider_timeout")
+	ErrContextInvalidQuery = errors.New("context_provider_invalid_query")
 )
 
 // QueryRequest is a caller-attributed read query against a business data source.
@@ -98,6 +100,21 @@ func (r *ProviderRegistry) Register(p ContextProvider) error {
 	r.providers[id] = p
 	r.mu.Unlock()
 	return nil
+}
+
+// Specs returns all registered provider specifications sorted by ID.
+func (r *ProviderRegistry) Specs() []ContextProviderSpec {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
+	out := make([]ContextProviderSpec, 0, len(r.providers))
+	for _, p := range r.providers {
+		out = append(out, p.Spec())
+	}
+	r.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
 }
 
 // Query runs a single read-only query with authorization, wall-clock timeout,

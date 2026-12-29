@@ -1240,6 +1240,7 @@ func main() {
 	registerOrgRoutes(app.API, opsPool, auditLedger)
 	registerMemoryRoutes(app.API, opsPool, auditLedger)
 	registerFactoryQualityRoutes(app.API, opsPool, auditLedger)
+	registerOpsProviders(app, opsPool, auditLedger)
 	if prs != nil {
 		router.RegisterPublicationRoutes(app.API, factoryStore, prs.store, prs.learned, workItemSvc, auditLedger)
 		router.RegisterDecisionRoutes(app.API, factoryStore, prs.decided.PostgresStore)
