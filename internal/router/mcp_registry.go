@@ -8,6 +8,7 @@ import (
 
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/authz"
+	"github.com/aegis/aegis/internal/redact"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -97,6 +98,44 @@ func (r *MCPServerRegistry) Upsert(spec MCPServerSpec) error {
 	spec.Headers = cloneStringMap(spec.Headers)
 
 	r.mu.Lock()
+	if existing, ok := r.servers[name]; ok {
+		hasExistingCreds := len(existing.Env) > 0 || len(existing.Headers) > 0
+		if hasExistingCreds {
+			hasFreshCreds := redact.HasFreshSecretValue(spec.Env, MaskedMCPSecret) ||
+				redact.HasFreshSecretValue(spec.Headers, MaskedMCPSecret)
+			oldDest := map[string]string{
+				"transport": existing.Transport,
+				"url":       existing.URL,
+				"command":   existing.Command,
+				"args":      strings.Join(existing.Args, "\x00"),
+			}
+			newDest := map[string]string{
+				"transport": spec.Transport,
+				"url":       spec.URL,
+				"command":   spec.Command,
+				"args":      strings.Join(spec.Args, "\x00"),
+			}
+			if err := redact.RequireCredentialOnDestinationChange(oldDest, newDest, hasFreshCreds); err != nil {
+				r.mu.Unlock()
+				return err
+			}
+		}
+		// Preserve existing stored secrets when caller echoes back the masked sentinel.
+		for k, v := range spec.Env {
+			if v == MaskedMCPSecret {
+				if prev, ok := existing.Env[k]; ok {
+					spec.Env[k] = prev
+				}
+			}
+		}
+		for k, v := range spec.Headers {
+			if v == MaskedMCPSecret {
+				if prev, ok := existing.Headers[k]; ok {
+					spec.Headers[k] = prev
+				}
+			}
+		}
+	}
 	r.servers[name] = spec
 	cb := r.onUpsert
 	r.mu.Unlock()

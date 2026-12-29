@@ -994,6 +994,18 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 		return c.JSON(fiber.Map{"ok": true, "count": len(body.Files)})
 	})
 
+	// DF-18: Admin connectivity self-check for optional malware scanner (EICAR).
+	api.Get("/system/file-scan/check", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		scanner := CurrentFileScanner()
+		if scanner == nil {
+			return c.JSON(fiber.Map{"enabled": false, "status": ScanStatusUnavailable})
+		}
+		if err := scanner.Check(c.Context()); err != nil {
+			return c.Status(http.StatusBadGateway).JSON(fiber.Map{"enabled": true, "status": ScanStatusUnavailable, "error": err.Error()})
+		}
+		return c.JSON(fiber.Map{"enabled": true, "status": "ok"})
+	})
+
 	// FIFO Follow-up Queue + BusyMessageMode (F17-Δ5 #7, F17-Δ6 #21) — Postgres 0024 when wired.
 	if d.Followups != nil || d.OpsDB != nil {
 		requireRunAccess := func(c fiber.Ctx) error {
