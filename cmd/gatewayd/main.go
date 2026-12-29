@@ -1246,6 +1246,7 @@ func main() {
 		router.RegisterDecisionMCPTool(app.MCPRegistry, prs.decided.PostgresStore, runStore)
 		registerPlaybooks(app, factoryStore, opsPool, runStore, auditLedger)
 		registerDocPages(app, opsPool, auditLedger)
+		registerAgentFS(app, opsPool, auditLedger)
 		router.RegisterEngineQuotaRoutes(app.API, factoryStore, workitem.PostgresQuota{Pool: prs.pool}, auditLedger)
 		prs.start(context.Background(), workItemSvc, cfg.NATSURL, newFanOutNotifier(emailNotifier, webhookNotifier))
 	}
