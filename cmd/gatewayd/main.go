@@ -786,6 +786,7 @@ func main() {
 		}
 
 		prs = newPullRequests(pool, runStore)
+		prs.ledger = auditLedger
 		workItemSvc = workitem.NewService(workitem.Config{
 			Store:          workitem.NewPostgresStore(pool),
 			Factory:        defStore,

@@ -53,8 +53,14 @@ func (s PostgresStore) Factories(ctx context.Context) ([]Factory, error) {
 
 // Newest implements Store.
 func (s PostgresStore) Newest(ctx context.Context, factoryID, origin string) (*Item, error) {
+	return newest(ctx, s.Pool, factoryID, origin)
+}
+
+func newest(ctx context.Context, q interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}, factoryID, origin string) (*Item, error) {
 	var it Item
-	err := s.Pool.QueryRow(ctx, `SELECT state, created_at FROM work_items WHERE factory_id = $1 AND source_ref->>'origin' = $2
+	err := q.QueryRow(ctx, `SELECT state, created_at FROM work_items WHERE factory_id = $1 AND source_ref->>'origin' = $2
 		ORDER BY created_at DESC LIMIT 1`, factoryID, origin).Scan(&it.State, &it.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

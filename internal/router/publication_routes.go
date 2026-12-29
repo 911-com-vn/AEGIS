@@ -1,6 +1,7 @@
 package router
 
 import (
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -204,16 +205,83 @@ func RegisterPublicationRoutes(api fiber.Router, factories FactoryStore, store *
 		if body.MaxOpenPRs < 1 || body.MaxOpenPRs > 50 || !(body.DailyLimitUSD >= 0 && body.DailyLimitUSD <= 100_000) {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "out_of_range"})
 		}
+		if body.Acceptance != nil {
+			if err := body.Acceptance.Check(time.Now()); err != nil {
+				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+			}
+		}
 		if err := store.SaveSettings(c.Context(), f.ID, f.WorkspaceID, p.ID, body); err != nil {
 			return internalErr(c, "save_autonomy_settings", err)
+		}
+		saved, err := store.Settings(c.Context(), f.ID)
+		if err != nil {
+			return internalErr(c, "autonomy_settings", err)
+		}
+		if ledger != nil {
+			command := "assigners=" + strings.Join(body.Assigners, ",") + "; reviewers=" + strings.Join(body.Reviewers, ",")
+			if body.Acceptance != nil {
+				policy, _ := json.Marshal(saved.Acceptance)
+				command += "; acceptance=" + string(policy)
+			}
+			_, _ = ledger.Append(c.Context(), audit.Event{
+				WorkspaceID: f.WorkspaceID, TaskID: "fac:" + f.ID, PrincipalID: p.ID,
+				Action: "factory.autonomy.updated", Outcome: "ok", Command: command,
+			})
+		}
+		return c.JSON(fiber.Map{"settings": saved})
+	})
+
+	proposals := intake.PostgresStore{PostgresStore: store}
+	api.Get("/factories/:id/proposals", func(c fiber.Ctx) error {
+		f, _, ok, err := load(c)
+		if !ok {
+			return err
+		}
+		items, err := proposals.Proposals(c.Context(), f.ID, false)
+		if err != nil {
+			return internalErr(c, "list_proposals", err)
+		}
+		return c.JSON(fiber.Map{"items": items})
+	})
+
+	// What is accepted here starts an agent, so only a person decides.
+	api.Put("/factories/:id/proposals/:proposal", func(c fiber.Ctx) error {
+		f, p, ok, err := load(c)
+		if !ok {
+			return err
+		}
+		if p.Kind != auth.KindHuman || !authz.HasAdminFlag(p) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "admin_required"})
+		}
+		var body struct {
+			State  string `json:"state"`
+			Reason string `json:"reason"`
+		}
+		if err := c.Bind().Body(&body); err != nil || (body.State != intake.Accepted && body.State != intake.Refused) || len(body.Reason) > 2000 {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_body"})
+		}
+		if body.Reason = strings.TrimSpace(body.Reason); body.State == intake.Refused && body.Reason == "" {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "reason_required"})
+		}
+		got, err := proposals.Decide(c.Context(), f.ID, strings.Clone(c.Params("proposal")), body.State == intake.Accepted, p.ID, body.Reason, items)
+		var known factoryHTTPError
+		switch {
+		case errors.Is(err, intake.ErrProposalNotFound):
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "proposal_not_found"})
+		case errors.Is(err, intake.ErrProposalDecided):
+			return c.Status(http.StatusConflict).JSON(fiber.Map{"error": "proposal_already_decided"})
+		case err != nil && errors.As(wiError(err), &known):
+			return c.Status(known.status).JSON(fiber.Map{"error": known.code})
+		case err != nil:
+			return internalErr(c, "decide_proposal", err)
 		}
 		if ledger != nil {
 			_, _ = ledger.Append(c.Context(), audit.Event{
 				WorkspaceID: f.WorkspaceID, TaskID: "fac:" + f.ID, PrincipalID: p.ID,
-				Action: "factory.autonomy.updated", Outcome: "ok",
-				Command: "assigners=" + strings.Join(body.Assigners, ",") + "; reviewers=" + strings.Join(body.Reviewers, ","),
+				Action: "factory.proposal." + got.State, Outcome: "ok",
+				Command: "proposal=" + got.ID + "; work_item=" + got.WorkItemID + "; reason=" + body.Reason,
 			})
 		}
-		return c.JSON(fiber.Map{"settings": body})
+		return c.JSON(got)
 	})
 }
