@@ -2,13 +2,16 @@ package preview
 
 import (
 	"context"
-	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/redact"
 )
+
+const maxPreviewRespBytes = 16 << 20 // 16 MiB cap on proxied preview responses
 
 type RegisterInput struct {
 	ArtifactID  string
@@ -134,8 +137,11 @@ func (s *Service) Proxy(ctx context.Context, artifactID, path string, p auth.Pri
 	if !validUpstreamURL(up.BaseURL) {
 		return Response{}, ErrSSRFBlocked
 	}
-	// Sanitize path: only relative paths, no traversal or scheme override.
-	if strings.Contains(path, "://") || strings.Contains(path, "..") {
+	// Sanitize path: only relative paths, no traversal (raw or percent-encoded), control chars, or scheme override.
+	if strings.Contains(path, "://") || strings.Contains(path, "..") || strings.ContainsAny(path, "\r\n\x00\\") {
+		return Response{}, ErrInvalidInput
+	}
+	if unescaped, uerr := url.PathUnescape(path); uerr != nil || strings.Contains(unescaped, "..") || strings.ContainsAny(unescaped, "\r\n\x00\\") {
 		return Response{}, ErrInvalidInput
 	}
 	if path == "" {
@@ -161,7 +167,7 @@ func (s *Service) Proxy(ctx context.Context, artifactID, path string, p auth.Pri
 		return Response{}, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := redact.ReadBounded(resp.Body, maxPreviewRespBytes)
 	if err != nil {
 		return Response{}, err
 	}
@@ -182,7 +188,7 @@ func (s *Service) Proxy(ctx context.Context, artifactID, path string, p auth.Pri
 }
 
 func validUpstreamURL(raw string) bool {
-	u, err := url.Parse(raw)
+	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
 		return false
 	}
@@ -192,10 +198,12 @@ func validUpstreamURL(raw string) bool {
 	if u.User != nil || u.Host == "" {
 		return false
 	}
-	host := strings.ToLower(u.Hostname())
-	if host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "169.254.169.254" ||
-		strings.HasPrefix(host, "10.") || strings.HasPrefix(host, "192.168.") {
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(u.Hostname()), "."))
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return !redact.IsBlockedIP(ip)
 	}
 	return true
 }

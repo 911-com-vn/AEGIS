@@ -5,6 +5,7 @@ import (
     "encoding/json"
     "net/http"
     "net/http/httptest"
+    "sync/atomic"
     "testing"
 )
 
@@ -50,4 +51,36 @@ func TestEmailNotifierDevModeNoop(t *testing.T) {
 func TestNotifierInterfaceImplemented(t *testing.T) {
     var _ Notifier = NewWebhookNotifier(nil, nil)
     var _ Notifier = NewEmailNotifier("")
+}
+
+func TestWebhookNotifierBlocksRedirectsAndMetadataSSRF(t *testing.T) {
+    var redirectHits atomic.Int32
+    sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        redirectHits.Add(1)
+        w.WriteHeader(http.StatusOK)
+    }))
+    defer sink.Close()
+
+    redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        http.Redirect(w, r, sink.URL+"/steal", http.StatusFound)
+    }))
+    defer redirector.Close()
+
+    n := NewWebhookNotifier([]byte("hmac-secret"), map[string]string{
+        "ws_redir": redirector.URL,
+        "ws_meta":  "http://169.254.169.254/latest/meta-data/",
+        "ws_user":  "http://user:pass@127.0.0.1:80/hook",
+    })
+    if err := n.Send(context.Background(), "ws_redir", "approval.create", []byte(`{}`)); err != nil {
+        t.Fatalf("redirecting webhook returned unexpected transport error: %v", err)
+    }
+    if redirectHits.Load() != 0 {
+        t.Fatalf("WebhookNotifier followed 302 redirect (%d hits), leaking HMAC signature", redirectHits.Load())
+    }
+    if err := n.Send(context.Background(), "ws_meta", "approval.create", []byte(`{}`)); err == nil {
+        t.Fatal("expected cloud metadata webhook URL blocked")
+    }
+    if err := n.Send(context.Background(), "ws_user", "approval.create", []byte(`{}`)); err == nil {
+        t.Fatal("expected userinfo webhook URL blocked")
+    }
 }

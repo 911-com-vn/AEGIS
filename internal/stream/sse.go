@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -457,11 +458,85 @@ func (h *Handler) ServeSSE(w http.ResponseWriter, r *http.Request, runID, lastEv
 	sub, cancel := h.hub.Subscribe(runID, lastEventID, h.SubBuffer)
 	defer cancel()
 
-	var moderator *redact.StreamModerator
+	var (
+		moderator    *redact.StreamModerator
+		rawBuffered  strings.Builder
+		emittedText  strings.Builder
+		lastDeltaEv  Event
+		hasDeltaEv   bool
+		modFailed    bool
+		modFinalized bool
+	)
 	if h.ModeratorFactory != nil {
 		moderator = h.ModeratorFactory()
 	} else if os.Getenv("AEGIS_STREAM_MODERATION") == "1" {
 		moderator = redact.NewStreamModerator(0, nil)
+	}
+
+	writeModeratedDelta := func(baseEv Event, baseObj map[string]any, fullOrApproved string, isFullCandidate bool) error {
+		prev := emittedText.String()
+		evOut := baseEv
+		obj := make(map[string]any, len(baseObj)+1)
+		for k, v := range baseObj {
+			obj[k] = v
+		}
+		if isFullCandidate {
+			if moderator.DirectOutput() {
+				if prev != "" {
+					obj["replace"] = true
+				}
+				obj["delta"] = fullOrApproved
+				emittedText.Reset()
+				emittedText.WriteString(fullOrApproved)
+			} else if strings.HasPrefix(fullOrApproved, prev) {
+				slice := fullOrApproved[len(prev):]
+				if slice == "" {
+					return nil
+				}
+				obj["delta"] = slice
+				emittedText.WriteString(slice)
+			} else {
+				if prev != "" {
+					obj["replace"] = true
+				}
+				obj["delta"] = fullOrApproved
+				emittedText.Reset()
+				emittedText.WriteString(fullOrApproved)
+			}
+		} else {
+			if fullOrApproved == "" {
+				return nil
+			}
+			obj["delta"] = fullOrApproved
+			emittedText.WriteString(fullOrApproved)
+		}
+		patched, err := json.Marshal(obj)
+		if err != nil {
+			return err
+		}
+		evOut.Data = patched
+		if err := writeEvent(w, evOut); err != nil {
+			return err
+		}
+		flush()
+		return nil
+	}
+
+	flushModeratedTail := func() error {
+		if moderator == nil || modFinalized || modFailed || !hasDeltaEv || moderator.DirectOutput() {
+			return nil
+		}
+		modFinalized = true
+		ans, _, err := moderator.Finalize(rawBuffered.String())
+		if err != nil {
+			modFailed = true
+			return nil
+		}
+		baseObj := map[string]any{}
+		if len(lastDeltaEv.Data) > 0 {
+			_ = json.Unmarshal(lastDeltaEv.Data, &baseObj)
+		}
+		return writeModeratedDelta(lastDeltaEv, baseObj, ans, true)
 	}
 
 	done := r.Context().Done()
@@ -490,7 +565,7 @@ func (h *Handler) ServeSSE(w http.ResponseWriter, r *http.Request, runID, lastEv
 		case <-done:
 			return nil
 		case <-drainC:
-			return nil
+			return flushModeratedTail()
 		case <-heartbeatC:
 			if _, err := io.WriteString(w, ": heartbeat\n\n"); err != nil {
 				return err
@@ -498,25 +573,54 @@ func (h *Handler) ServeSSE(w http.ResponseWriter, r *http.Request, runID, lastEv
 			flush()
 		case ev, ok := <-sub:
 			if !ok {
-				return nil
+				return flushModeratedTail()
 			}
-			if moderator != nil && (ev.Type == "run.output.delta" || ev.Type == "output") && len(ev.Data) > 0 {
-				var obj map[string]any
-				if json.Unmarshal(ev.Data, &obj) == nil {
-					if d, ok := obj["delta"].(string); ok && d != "" {
-						if approved, repl, mErr := moderator.Append(d); mErr == nil {
-							if repl != nil {
-								obj["delta"] = *repl
-								if patched, jErr := json.Marshal(obj); jErr == nil {
-									ev.Data = patched
-								}
-							} else if approved != "" {
-								obj["delta"] = approved
-								if patched, jErr := json.Marshal(obj); jErr == nil {
-									ev.Data = patched
-								}
+			if moderator != nil {
+				if (ev.Type == "run.output.delta" || ev.Type == "output") && len(ev.Data) > 0 {
+					var obj map[string]any
+					if json.Unmarshal(ev.Data, &obj) == nil {
+						if d, ok := obj["delta"].(string); ok && d != "" {
+							if modFailed || moderator.DirectOutput() {
+								// Fail closed / stop emitting further deltas after DirectOutput.
+								continue
 							}
+							hasDeltaEv = true
+							lastDeltaEv = ev
+							rawBuffered.WriteString(d)
+							approved, repl, mErr := moderator.Append(d)
+							if mErr != nil {
+								// Fail closed: never emit unmoderated raw delta on evaluator error.
+								modFailed = true
+								continue
+							}
+							if repl != nil {
+								if err := writeModeratedDelta(ev, obj, *repl, true); err != nil {
+									return err
+								}
+								if drain != nil {
+									drain.Reset(drainTimeout)
+								}
+								continue
+							}
+							if approved != "" {
+								if err := writeModeratedDelta(ev, obj, approved, false); err != nil {
+									return err
+								}
+								if drain != nil {
+									drain.Reset(drainTimeout)
+								}
+								continue
+							}
+							// Buffering (< BufferSize): hold back raw delta until checked or Finalize.
+							if drain != nil {
+								drain.Reset(drainTimeout)
+							}
+							continue
 						}
+					}
+				} else if ev.End || strings.HasPrefix(ev.Type, "run.completed") || strings.HasPrefix(ev.Type, "run.failed") || strings.HasPrefix(ev.Type, "run.cancelled") {
+					if err := flushModeratedTail(); err != nil {
+						return err
 					}
 				}
 			}

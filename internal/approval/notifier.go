@@ -10,12 +10,16 @@ import (
     "errors"
     "io"
     "log"
+    "net"
     "net/http"
     "net/smtp"
+    "net/url"
+    "strings"
     "time"
 
     "github.com/aegis/aegis/internal/automation"
     "github.com/aegis/aegis/internal/cluster"
+    "github.com/aegis/aegis/internal/redact"
 )
 
 // Notifier dispatches an approval event to one or more channels.
@@ -30,14 +34,53 @@ type WebhookNotifier struct {
     client *http.Client
 }
 
+func configuredLoopbackHostPorts(urls map[string]string) []string {
+    var out []string
+    for _, raw := range urls {
+        u, err := url.Parse(strings.TrimSpace(raw))
+        if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+            continue
+        }
+        host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+        if host == "" {
+            continue
+        }
+        isLoopback := host == "localhost"
+        if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+            isLoopback = true
+        }
+        if !isLoopback {
+            continue
+        }
+        port := u.Port()
+        if port == "" {
+            if u.Scheme == "https" {
+                port = "443"
+            } else {
+                port = "80"
+            }
+        }
+        out = append(out, net.JoinHostPort(host, port))
+    }
+    return out
+}
+
 func NewWebhookNotifier(secret []byte, urls map[string]string) *WebhookNotifier {
-    return &WebhookNotifier{secret: secret, urls: urls, client: &http.Client{Timeout: 10 * time.Second}}
+    return &WebhookNotifier{
+        secret: secret,
+        urls:   urls,
+        client: redact.NewSSRFSafeHTTPClientWithAllowedLoopback(10*time.Second, configuredLoopbackHostPorts(urls)),
+    }
 }
 
 func (w *WebhookNotifier) Send(ctx context.Context, wsID, eventType string, body []byte) error {
-    url, ok := w.urls[wsID]
+    targetURL, ok := w.urls[wsID]
     if !ok {
         return errors.New("notifier: no webhook URL for workspace " + wsID)
+    }
+    u, err := url.Parse(strings.TrimSpace(targetURL))
+    if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Hostname() == "" {
+        return redact.ErrSSRFBlocked
     }
     payloadBytes := body
     if eventType == "slack.card" || len(body) > MaxSlackTextChars {
@@ -58,19 +101,19 @@ func (w *WebhookNotifier) Send(ctx context.Context, wsID, eventType string, body
             }
         }
     }
-    req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(payloadBytes))
+    req, err := http.NewRequestWithContext(redact.WithSensitiveHTTPLog(ctx), "POST", targetURL, bytes.NewReader(payloadBytes))
     if err != nil {
         return err
     }
     req.Header.Set("Content-Type", "application/json")
     req.Header.Set("X-AEGIS-Signature", w.Sign(payloadBytes))
     req.Header.Set("X-AEGIS-Event", eventType)
-    resp, err := w.client.Do(req)
+    resp, err := redact.DoSensitiveHTTP(w.client, req)
     if err != nil {
         return err
     }
     defer resp.Body.Close()
-    _, _ = io.Copy(io.Discard, resp.Body)
+    _, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
     return nil
 }
 

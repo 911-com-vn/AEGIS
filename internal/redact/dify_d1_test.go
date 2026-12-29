@@ -111,15 +111,25 @@ func TestValidatePublicHTTPURL_SSRF(t *testing.T) {
 	for _, blocked := range []string{
 		"http://127.0.0.1:8080/a",
 		"http://localhost/a",
+		"http://sub.localhost/a",
 		"http://169.254.169.254/latest/meta-data/",
 		"http://10.0.0.1/internal",
 		"http://100.64.0.1/cgnat",
+		"http://240.0.0.1/reserved",
+		"http://255.255.255.255/broadcast",
+		"https://user:pass@1.1.1.1/userinfo",
 		"http://[::1]/loopback",
 		"file:///etc/passwd",
 	} {
 		if err := ValidatePublicHTTPURL(context.Background(), blocked); !errors.Is(err, ErrSSRFBlocked) {
 			t.Fatalf("expected %q SSRF-blocked, got %v", blocked, err)
 		}
+		if err := ValidatePublicHTTPURLSyntax(blocked); !errors.Is(err, ErrSSRFBlocked) {
+			t.Fatalf("expected syntax %q SSRF-blocked, got %v", blocked, err)
+		}
+	}
+	if err := ValidatePublicHTTPURLSyntax("https://agent.example.com/a2a"); err != nil {
+		t.Fatalf("expected valid public URL syntax to pass, got %v", err)
 	}
 }
 

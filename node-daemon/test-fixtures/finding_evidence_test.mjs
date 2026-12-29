@@ -10,7 +10,7 @@ import { checkFindings, createAnswer, findingsOf, quoteID } from '../executors/f
 import { prepareWorkspace } from '../executors/workitem_workspace.mjs';
 import { engineEventType, parseTurnEvent, runEnvelope } from '../interceptors/wrapper.mjs';
 
-const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' }).trim();
+const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'core.autocrlf=false', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' }).trim();
 const SOURCE = 'package a\n\nfunc Total() int {  \r\n\treturn 5 // wrong\n}\n\nfunc Other() int {\n\treturn 5 // wrong\n}\n';
 const TOTAL = 'func Total() int {\n\treturn 5 // wrong';
 

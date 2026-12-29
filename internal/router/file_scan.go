@@ -81,7 +81,13 @@ func (s *HTTPFileScanner) Scan(ctx context.Context, target ScanTarget) ScanVerdi
 	}
 	client := s.Client
 	if client == nil {
-		client = &http.Client{Timeout: defaultFileScanTimeout, Transport: redact.SafeTransport(nil)}
+		client = &http.Client{
+			Timeout:   defaultFileScanTimeout,
+			Transport: redact.SafeTransport(nil),
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 	}
 	req, err := http.NewRequestWithContext(
 		redact.WithSensitiveHTTPLog(ctx),

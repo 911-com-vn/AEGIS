@@ -172,9 +172,34 @@ func RegisterAuthzRuleRoutes(api fiber.Router, store AuthzRuleStore, mode func()
 	fail := func(c fiber.Ctx, status int, code string) error {
 		return c.Status(status).JSON(fiber.Map{"error": code})
 	}
+	// Require a human admin with explicit access to the target workspace so a
+	// scoped admin cannot read/mutate deny rules in another tenant, and an
+	// agent carrying an admin flag cannot delete deny rules blocking itself.
+	requireRuleAdmin := func(c fiber.Ctx) (auth.Principal, string, bool) {
+		p, ok := auth.PrincipalFrom(c)
+		if !ok || p.ID == "" {
+			_ = fail(c, fiber.StatusUnauthorized, "unauthorized")
+			return auth.Principal{}, "", false
+		}
+		if p.Kind != auth.KindHuman {
+			_ = fail(c, fiber.StatusForbidden, "human_required")
+			return auth.Principal{}, "", false
+		}
+		ws := strings.Clone(strings.TrimSpace(c.Params("ws")))
+		if ws == "" || !p.HasWorkspaceAccess(ws) {
+			_ = fail(c, fiber.StatusNotFound, "workspace_not_found")
+			return auth.Principal{}, "", false
+		}
+		c.Locals("audit.workspace_id", ws)
+		return p, ws, true
+	}
 	const route = "/workspaces/:ws/authz/rules"
 	api.Get(route, authz.RequireAdminFlag, func(c fiber.Ctx) error {
-		rules, err := store.ListRules(c.Context(), c.Params("ws"))
+		_, ws, ok := requireRuleAdmin(c)
+		if !ok {
+			return nil
+		}
+		rules, err := store.ListRules(c.Context(), ws)
 		if err != nil {
 			return fail(c, fiber.StatusServiceUnavailable, "unavailable")
 		}
@@ -184,7 +209,10 @@ func RegisterAuthzRuleRoutes(api fiber.Router, store AuthzRuleStore, mode func()
 		return c.JSON(fiber.Map{"items": rules, "mode": mode()})
 	})
 	api.Post(route, authz.RequireAdminFlag, func(c fiber.Ctx) error {
-		p, _ := auth.PrincipalFrom(c)
+		p, ws, ok := requireRuleAdmin(c)
+		if !ok {
+			return nil
+		}
 		var r AuthzRule
 		if err := c.Bind().Body(&r); err != nil {
 			return fail(c, fiber.StatusBadRequest, "bad_request")
@@ -197,7 +225,7 @@ func RegisterAuthzRuleRoutes(api fiber.Router, store AuthzRuleStore, mode func()
 		}
 		var b [12]byte
 		_, _ = rand.Read(b[:])
-		r.ID, r.WorkspaceID, r.CreatedBy = "azr_"+hex.EncodeToString(b[:]), c.Params("ws"), p.ID
+		r.ID, r.WorkspaceID, r.CreatedBy = "azr_"+hex.EncodeToString(b[:]), ws, p.ID
 		saved, err := store.AddRule(c.Context(), r)
 		if err != nil {
 			return fail(c, fiber.StatusServiceUnavailable, "unavailable")
@@ -206,7 +234,11 @@ func RegisterAuthzRuleRoutes(api fiber.Router, store AuthzRuleStore, mode func()
 		return c.Status(fiber.StatusCreated).JSON(fiber.Map{"rule": saved})
 	})
 	api.Delete(route+"/:rule", authz.RequireAdminFlag, func(c fiber.Ctx) error {
-		err := store.DeleteRule(c.Context(), c.Params("ws"), c.Params("rule"))
+		_, ws, ok := requireRuleAdmin(c)
+		if !ok {
+			return nil
+		}
+		err := store.DeleteRule(c.Context(), ws, c.Params("rule"))
 		if errors.Is(err, ErrAuthzRuleNotFound) {
 			return fail(c, fiber.StatusNotFound, "rule_not_found")
 		}
