@@ -1,6 +1,6 @@
 # Kế hoạch: áp dụng các điểm tốt của Agno vào AEGIS
 
-**Ngày:** 2026-12-29 · **Đối chiếu:** AEGIS `main` tại `5693ed3`, Agno tại `394164c` · **Trạng thái:** kế hoạch, chưa có code
+**Ngày:** 2026-12-29 · **Đối chiếu:** AEGIS `main` tại `5693ed3`, Agno tại `394164c` · **Trạng thái:** chủ dự án duyệt 2026-12-29, làm lần lượt không chờ số liệu giữa các đợt; Đợt 1 có code, mới thử với agent giả
 
 Nguồn: báo cáo `agno-architecture-adoption-study.md` (26 mục, mã `AG-01` đến `AG-26`) và hai mục từ lần
 đọc thứ hai (`Q1`, `Q2`). Báo cáo đọc AEGIS ở khoảng migration `0044`, nên cột **Đã có** dưới đây lấy từ
@@ -130,7 +130,7 @@ hồi quyền ngay khi gỡ tài khoản.
 
 | Mục | Trạng thái | PR |
 |---|---|---|
-| Đợt 1: AG-18, Q1, AG-01, AG-04, AG-26 | ⬜ | |
+| Đợt 1: AG-18, Q1, AG-01, AG-04, AG-26 | ✅ code, 🟡 chưa thử model thật | #106 |
 | Đợt 2: AG-02, AG-03, AG-05, AG-10, AG-11, Q2 | ⬜ | |
 | Đợt 3: AG-08, AG-17, AG-06, AG-07, AG-19, AG-20, AG-12 | ⬜ | |
 | Đợt 4: AG-21, AG-22, AG-16, AG-24, AG-25 | ⬜ | |
