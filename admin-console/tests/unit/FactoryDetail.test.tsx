@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   createMemoryRouter,
@@ -38,6 +38,16 @@ vi.mock('~/api/factories', async (importOriginal) => {
 vi.mock('~/api/metrics');
 vi.mock('~/api/improvements');
 vi.mock('~/api/runs');
+
+beforeAll(() => {
+  // Under parallel Vitest load (6 workers in verify container), lazy tabs can
+  // take >1s to mount on first render.
+  configure({ asyncUtilTimeout: 5000 });
+});
+
+afterAll(() => {
+  configure({ asyncUtilTimeout: 1000 });
+});
 
 const BASE_FACTORY: factoriesApi.FactoryDetail = {
   id: 'fac_1',
