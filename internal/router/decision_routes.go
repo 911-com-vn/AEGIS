@@ -90,7 +90,7 @@ func RegisterDecisionRoutes(api fiber.Router, factories FactoryStore, store *dec
 			return fail(c, http.StatusBadRequest, "too_long")
 		}
 		if body.Link != "" {
-			if u, err := url.Parse(body.Link); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			if u, err := url.Parse(body.Link); err != nil || u.Scheme != "https" || u.Host == "" {
 				return fail(c, http.StatusBadRequest, "invalid_link")
 			}
 		}

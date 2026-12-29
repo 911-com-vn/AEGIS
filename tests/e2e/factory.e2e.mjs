@@ -1066,6 +1066,16 @@ test('outcomes become lessons that a person approves and later runs get', { time
   assert.deepEqual([report.trouble.map((x) => x.reason), report.refused.map((x) => x.reason), report.new_lessons], [['reverted'], ['Ask before you change totals.'], 2]);
   assert.match(text, /Hỏng sau khi merge \(1\)/);
 
+  // Both outcomes are in the decision log, the revert under its merge.
+  const log = await waitFor('both decisions', async () => {
+    const { items } = await api('GET', `/api/v1/workspaces/ws_default/decisions?factory_id=${factoryID}`);
+    return items.length === 2 && items.some((d) => d.later.length) && items;
+  }, 20_000);
+  const [mergedEntry, refusedEntry] = [log.find((d) => d.later.length), log.find((d) => !d.later.length)];
+  assert.match(mergedEntry.decision, /^Merged pull request #\d+: Merged too early$/);
+  assert.match(mergedEntry.later[0].outcome, /broke the invoices/);
+  assert.deepEqual([refusedEntry.made_by, refusedEntry.reasoning], ['github:owner', 'Ask before you change totals.']);
+
   // Nothing reaches an agent before a person approved it.
   const id = found.find((l) => l.lesson.kind === 'rejected').lesson.id;
   const summary = async (p) => (await api('GET', `/api/v1/work-items/${p.work_item_id}/events`)).items.find((e) => e.type === 'stage.completed').payload.summary;
