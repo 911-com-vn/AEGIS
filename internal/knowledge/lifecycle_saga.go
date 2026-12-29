@@ -11,7 +11,7 @@ import (
 
 // DF-09: Lease-driven outbox saga runner (inspired by Dify lifecycle_saga.py).
 // Claims one row in a short transaction, closes the tx before executing I/O,
-// and settles state via lease-owner CAS (DIFY-DATA-03 / R41).
+// and settles state via lease-owner CAS (DIFY-DATA-03).
 
 var ErrLifecycleLeaseLost = errors.New("knowledge_lifecycle_lease_lost")
 

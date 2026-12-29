@@ -17,8 +17,7 @@ FROM golang:1.27.1-bookworm AS runner
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/aegis-runner cmd/aegis-runner
-COPY internal/sandbox/hardening internal/sandbox/hardening
-COPY internal/sandbox/landlock internal/sandbox/landlock
+COPY internal/sandbox internal/sandbox
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/aegis-runner ./cmd/aegis-runner
 
 # ----------------------------------------------------------------------------

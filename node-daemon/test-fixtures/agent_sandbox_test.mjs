@@ -30,6 +30,7 @@ test('the home directory is readable except the shared sessions volume', () => {
   assert.equal(args[args.length - 5], '--');
   assert.ok(args.includes('-landlock') && args.includes('-inherit-env'));
   assert.deepEqual(values(args, '-cwd'), ['/w']);
+  assert.deepEqual(values(args, '-mode'), ['stdio']);
   assert.deepEqual(values(args, '-ro').filter((p) => p.startsWith(dir)), [join(dir, '.claude')]);
   assert.deepEqual(values(args, '-ro-file'), [join(dir, '.claude.json')]);
   // Of the sessions volume, only this attempt's own hook feed, made beforehand

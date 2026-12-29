@@ -32,7 +32,8 @@ export function exitStatus(code, env) {
 export function sandboxed(command, args, workdir, env, { home = HOME } = {}) {
   if (env?.[SANDBOX_ENV] !== '1') return { command, args };
   // /tmp is the runner's primary directory; -inherit-env keeps the real HOME.
-  const flags = ['-landlock', '-inherit-env', '-home', '/tmp', '-cwd', workdir];
+  // stdio mode passes the agent's output through as it is.
+  const flags = ['-landlock', '-inherit-env', '-mode', 'stdio', '-home', '/tmp', '-cwd', workdir];
   const grant = (flag, path) => { if (existsSync(path)) flags.push(flag, path); };
   for (const p of ['/var/tmp', '/dev/shm']) grant('-scratch', p);
   // The daemon's own code and tools, and the Go toolchain of the dev image.

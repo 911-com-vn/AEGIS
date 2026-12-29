@@ -132,3 +132,63 @@ func BuildMetadataSQL(conds []MetadataCondition, catalog map[string]MetadataFiel
 	}
 	return strings.Join(clauses, " AND "), args, nil
 }
+
+// DefaultMetadataCatalog defines the standard allowlisted JSONB metadata fields
+// used by Knowledge v2 automatic query filtering (DF-08).
+var DefaultMetadataCatalog = map[string]MetadataFieldType{
+	"repo":       FieldTypeString,
+	"owner":      FieldTypeString,
+	"tier":       FieldTypeString,
+	"service":    FieldTypeString,
+	"priority":   FieldTypeNumber,
+	"updated_at": FieldTypeTime,
+}
+
+// ExtractQueryFilters parses structured filter tokens (e.g. `repo:aegis`,
+// `tier:p1`, `priority>=2`, `updated_at>2026-01-01`) from a search query and
+// returns the cleaned natural-language query plus normalized MetadataConditions.
+func ExtractQueryFilters(query string, catalog map[string]MetadataFieldType) (cleanQuery string, conds []MetadataCondition) {
+	if len(catalog) == 0 {
+		return query, nil
+	}
+	tokens := strings.Fields(query)
+	var kept []string
+	for _, tok := range tokens {
+		matched := false
+		for _, sep := range []string{">=", "<=", "!=", ":", "=", ">", "<"} {
+			idx := strings.Index(tok, sep)
+			if idx <= 0 || idx+len(sep) >= len(tok) {
+				continue
+			}
+			key := strings.ToLower(strings.TrimSpace(tok[:idx]))
+			val := strings.TrimSpace(tok[idx+len(sep):])
+			ft, ok := catalog[key]
+			if !ok {
+				continue
+			}
+			op := sep
+			if op == ":" {
+				op = "is"
+				if ft == FieldTypeNumber {
+					op = "="
+				} else if ft == FieldTypeTime {
+					op = "is"
+				}
+			}
+			norm, err := NormalizeMetadataConditions([]MetadataCondition{{Field: key, Operator: op, Value: val}}, catalog)
+			if err == nil && len(norm) == 1 {
+				conds = append(conds, norm[0])
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			kept = append(kept, tok)
+		}
+	}
+	cleanQuery = strings.TrimSpace(strings.Join(kept, " "))
+	if cleanQuery == "" {
+		cleanQuery = query
+	}
+	return cleanQuery, conds
+}

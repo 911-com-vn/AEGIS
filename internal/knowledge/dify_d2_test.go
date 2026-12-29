@@ -139,3 +139,14 @@ func TestCapabilityBroker(t *testing.T) {
 		t.Fatalf("expected ErrCapabilityExpired, got %v", err)
 	}
 }
+
+func TestSplitQAAndExtractQueryFilters(t *testing.T) {
+	qa := SplitQA("Q: What is AEGIS?\nA: Agent control plane.\n\nIntro ignored.\n\nQuestion: Is it Go?\nAnswer: Yes.")
+	if len(qa) != 2 || qa[0].Kind != ChunkKindQA {
+		t.Fatalf("expected 2 QA chunks, got %+v", qa)
+	}
+	clean, conds := ExtractQueryFilters("repo:aegis priority>=3 hybrid search", DefaultMetadataCatalog)
+	if clean != "hybrid search" || len(conds) != 2 || conds[1].Operator != "≥" {
+		t.Fatalf("unexpected extracted filters: clean=%q conds=%+v", clean, conds)
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/factory/integration"
+	"github.com/aegis/aegis/internal/redact"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -47,6 +48,7 @@ type WebhookDeps struct {
 	Now        func() time.Time
 	rateMu     *sync.Mutex // a pointer: WebhookDeps is passed by value
 	buckets    map[string]f19Bucket
+	limiter    *redact.MemoryRateLimiter // DF-19 / R40: per-caller + global ceiling + Retry-After
 }
 
 type f19Bucket struct {
@@ -71,6 +73,12 @@ func RegisterFactoryWebhookRoutes(app *fiber.App, deps WebhookDeps) {
 	deps.rateMu = &sync.Mutex{}
 	if deps.Now == nil {
 		deps.Now = time.Now
+	}
+	deps.limiter = &redact.MemoryRateLimiter{
+		Window:       time.Minute,
+		PerCallerMax: int64(deps.RateLimit),
+		GlobalMax:    int64(deps.RateLimit * 10),
+		Now:          deps.Now,
 	}
 	app.Post("/api/v1/webhooks/:source", func(c fiber.Ctx) error {
 		if c.Params("source") == "approvals" {
@@ -554,6 +562,14 @@ func f19BestEffortDeliveryID(source string, raw []byte, hdr http.Header, sha str
 }
 
 func f19AllowRate(c fiber.Ctx, deps *WebhookDeps, source string) bool {
+	if deps.limiter != nil {
+		dec := deps.limiter.Allow(source + ":" + c.IP())
+		if !dec.Allowed {
+			c.Set("Retry-After", dec.RetryAfterHeader())
+			return false
+		}
+		return true
+	}
 	deps.rateMu.Lock()
 	defer deps.rateMu.Unlock()
 	key := source + ":" + c.IP()
