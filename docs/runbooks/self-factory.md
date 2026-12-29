@@ -45,6 +45,44 @@ code đang sửa dở trong `C:\AEGIS` không bị đụng tới.
 - Đổi lại: bản cập nhật lỗi sẽ dừng luôn hệ thống đi sửa lỗi. Trước khi cập nhật, giữ lại `gatewayd.exe`
   cũ và ghi lại commit đang chạy để quay về được.
 
+### Bật bằng một lệnh
+
+```powershell
+cd C:\AEGIS
+powershell -ExecutionPolicy Bypass -File scripts\start-self-factory.ps1 -CheckOnly   # chỉ kiểm tra
+powershell -ExecutionPolicy Bypass -File scripts\start-self-factory.ps1
+```
+
+Script kiểm tra điều kiện, hỏi khóa, bật gateway và một node, chờ cả hai sẵn sàng, tạo factory nếu chưa có rồi đặt
+giới hạn: 20 USD mỗi ngày, 5 PR mở, tắt tự nhận đề xuất. Còn thiếu điều kiện nào thì script liệt kê hết và không bật gì.
+
+- **Cần có trước:** Postgres, Redis và NATS (có JetStream) đang chạy; mọi migration đã chạy; `npm ci --prefix node-daemon`;
+  `AEGIS_PG_DSN` (hoặc `DATABASE_URL`) và `AEGIS_REDIS_ADDR` trong `C:\AEGIS\.env` hoặc trong biến môi trường. Biến môi
+  trường được ưu tiên hơn `.env`. Thiếu image thì script hỏi có build không; thiếu `gatewayd.exe` thì tự build.
+- **Script hỏi:** token GitHub (chỉ gateway nhận), khóa Anthropic và khóa OpenAI (chỉ node nhận), login GitHub của người
+  giao việc và duyệt. Khóa đã có trong `.env` thì không hỏi lại. Khóa gõ vào không hiện trên màn hình, không vào log và
+  không ghi ra đĩa, nên sau khi khởi động lại máy phải nhập lại.
+- **Khóa của Claude** có thể bỏ trống nếu user Windows này đã đăng nhập Claude Code (`.claude\.credentials.json`). Codex
+  thì phải có khóa: đăng nhập Codex trên máy không được đưa vào container.
+- **Đăng nhập:** chưa có `AEGIS_OIDC_ISSUER` thì gateway chỉ chạy với `AEGIS_DEV_AUTH=1`; script hỏi trước khi đặt. Khóa ký của chế
+  độ này nằm công khai trong repo, nên script cho gateway nghe ở `127.0.0.1:8443`, trừ khi bạn tự đặt
+  `AEGIS_GATEWAY_HTTP_ADDR`.
+- **NATS không có TLS:** gateway bỏ qua sự kiện của run, nên bước nào của factory cũng hết giờ.
+  `AEGIS_DEV_ALLOW_PLAINTEXT_TAP=1` bắt gateway tin các sự kiện đó. Rủi ro: ai chạm được vào NATS đều giả được kết quả, ví
+  dụ "test đã qua" hay "đã duyệt", và đọc được prompt, code cùng token của run. Script giải thích rồi hỏi; trả lời không
+  thì không bật gì. Chỉ đồng ý khi NATS không mở ra mạng. Cách an toàn: TLS và mật khẩu, xem `deploy/nats/README.md`.
+- **Node khác:** node nào nhận engine `claude` hoặc `codex` (hoặc không khai báo `engine:*`) cũng có thể nhận việc của
+  factory này. Script cảnh báo; node đó phải dùng cùng `AEGIS_WORKER_IMAGE` và `AEGIS_WORKSPACE_SRC`, nếu không thì tắt nó.
+- **Chạy lại lúc nào cũng được:** cái gì đang chạy thì giữ nguyên, factory không bị tạo lần hai. Nếu ai đó đã đổi giới hạn,
+  script cho xem khác biệt và hỏi trước khi ghi đè.
+- **Gateway do bạn tự bật** thì script không đụng tới: hãy tắt nó rồi chạy lại, hoặc thêm `-UseRunningGateway` nếu nó đã có
+  token GitHub và nhận sự kiện của run.
+- **Đổi khóa hoặc bản mới:** `-Restart`. **Tắt:** `-Stop`. Cả hai chỉ dừng những gì script đã bật, và dừng ngay: run đang chạy
+  sẽ bị ngắt.
+- Log và số tiến trình nằm ở `%LOCALAPPDATA%\AEGIS\self-factory`. Phiên của agent nằm ở `C:\.aegis-sessions-AEGIS`
+  (đổi bằng `AEGIS_AGENT_SESSIONS`).
+- **`docker run` chạy mà không có kết quả:** đặt `AEGIS_DOCKER_CMD`, ví dụ `wsl -d Ubuntu-24.04 -- docker`.
+
 ## Mỗi factory một repo
 
 Một factory làm việc trên repo đã khai báo khi tạo (`repository`, hoặc `repositories` trong
