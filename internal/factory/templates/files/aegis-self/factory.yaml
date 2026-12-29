@@ -172,3 +172,8 @@ blueprint:
       worker: scout
       prompt: Look through this repository for what the work item asks. Change nothing. Report "findings" in outputs as a list of at most 3 objects with title, body, files, evidence and stage.
       to: end
+    # Deep adversarial security scan (read-only) with bundled security-audit skill.
+    security_scan:
+      worker: security-reviewer
+      prompt: Run an adversarial security audit on recent changes and high-risk routes in AEGIS using your security-audit skill. Change nothing. Report at most 3 verified findings in outputs.findings with exact verbatim code quotes.
+      to: end

@@ -40,3 +40,36 @@ func TestRenderRefusesUnsafeInput(t *testing.T) {
 		t.Errorf("unknown template: %v", err)
 	}
 }
+
+func TestAegisSelfIncludesSecurityReviewerWorkerAndSkill(t *testing.T) {
+	rendered, err := Render("aegis-self", "911-com-vn/AEGIS")
+	if err != nil {
+		t.Fatalf("render aegis-self: %v", err)
+	}
+	byPath := map[string]string{}
+	var snap definition.Snapshot
+	for _, f := range rendered {
+		byPath[f.Path] = string(f.Content)
+		snap.Files = append(snap.Files, definition.File{Path: f.Path, Content: string(f.Content)})
+	}
+	for _, want := range []string{
+		"workers/security-reviewer/worker.md",
+		"workers/security-reviewer/skills/security-audit/SKILL.md",
+		"automations/scan-security/automation.md",
+	} {
+		if _, ok := byPath[want]; !ok {
+			t.Fatalf("aegis-self missing expected file %q", want)
+		}
+	}
+	compiled, err := blueprint.Compile(snap)
+	if err != nil {
+		t.Fatalf("compile aegis-self: %v", err)
+	}
+	st, ok := compiled.Stages["security_scan"]
+	if !ok {
+		t.Fatal("aegis-self blueprint missing security_scan stage")
+	}
+	if st.Worker != "security-reviewer" {
+		t.Fatalf("security_scan worker = %q, want security-reviewer", st.Worker)
+	}
+}
