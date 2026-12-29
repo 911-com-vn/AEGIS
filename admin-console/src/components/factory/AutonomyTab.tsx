@@ -3,15 +3,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   clearEngineOutage,
   decideLesson,
+  decideProposal,
   getAutonomy,
   getReport,
   listEngineOutages,
   listLessons,
+  listProposals,
   listPublications,
   promoteLesson,
   saveAutonomy,
+  type AcceptancePolicy,
   type AutonomySettings,
   type LessonItem,
+  type Proposal,
   type Publication,
 } from '~/api/autonomy';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
@@ -44,6 +48,17 @@ const AFTERMATH: Record<string, string> = {
   reverted: 'đã bị hoàn tác',
   broke_main: 'làm hỏng CI của nhánh chính',
   no_data: 'không có dữ liệu sau merge',
+};
+
+const RISK: Record<Proposal['risk'], string> = { low: 'thấp', medium: 'trung bình', high: 'cao' };
+const WAITING_FOR: Record<string, string> = {
+  policy_off: 'Factory này không tự nhận việc',
+  policy_expired: 'Chính sách tự nhận đã hết hạn',
+  policy_used_up: 'Đã nhận đủ tổng số lần',
+  max_open: 'Đã đủ số việc đang mở',
+  source: 'Nguồn này không được tự nhận',
+  path: 'Có file ngoài vùng được tự nhận',
+  risk: 'Rủi ro cao hơn mức được tự nhận',
 };
 
 // The address comes from GitHub through the gateway; never follow another scheme.
@@ -96,6 +111,135 @@ function SettingsForm({ factoryId, settings }: { factoryId: string; settings: Au
         {save.isPending ? 'Đang lưu…' : 'Lưu'}
       </Button>
     </form>
+  );
+}
+
+function PolicyForm({ factoryId, settings }: { factoryId: string; settings: AutonomySettings & { acceptance: AcceptancePolicy } }) {
+  const qc = useQueryClient();
+  const policy = settings.acceptance;
+  const [auto, setAuto] = useState(policy.auto);
+  const [sources, setSources] = useState(policy.sources.join(', '));
+  const [paths, setPaths] = useState(policy.paths.join(', '));
+  const [risk, setRisk] = useState(policy.max_risk);
+  const [maxOpen, setMaxOpen] = useState(String(policy.max_open));
+  const [maxTotal, setMaxTotal] = useState(String(policy.max_total));
+  const [until, setUntil] = useState(policy.expires_at?.slice(0, 10) ?? '');
+  const save = useMutation({
+    mutationFn: () => {
+      const { assigners, reviewers, daily_limit_usd, max_open_prs } = settings;
+      return saveAutonomy(factoryId, {
+        assigners, reviewers, daily_limit_usd, max_open_prs,
+        acceptance: {
+          auto, sources: names(sources), paths: names(paths), max_risk: risk,
+          max_open: Number(maxOpen), max_total: Number(maxTotal),
+          expires_at: until ? `${until}T23:59:59Z` : null,
+        },
+      });
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['autonomy', factoryId] });
+      emitToast('Đã lưu chính sách');
+    },
+    onError: fail,
+  });
+  const field = (label: string, hint: string, value: string, set: (v: string) => void, type = 'text') => (
+    <label className="block space-y-1 text-sm">
+      <span className="font-medium text-foreground">{label}</span>
+      <Input type={type} min={type === 'number' ? 0 : undefined} value={value} onChange={(e) => set(e.target.value)} />
+      <span className="block text-xs text-muted-foreground">{hint}</span>
+    </label>
+  );
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate();
+      }}
+    >
+      <label className="flex items-center gap-2 text-sm font-medium text-foreground">
+        <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} />
+        Tự nhận đề xuất trong giới hạn dưới đây
+      </label>
+      {auto ? (
+        <div className="grid gap-3 md:grid-cols-2">
+          {field('Lịch quét được tự nhận', 'Tên automation, ví dụ scan-bugs. Trống: mọi lịch quét.', sources, setSources)}
+          {field('Vùng file được tự nhận', 'Ví dụ docs/**, internal/router/*.go. Mọi file của đề xuất phải nằm trong đó. Trống: mọi file.', paths, setPaths)}
+          <label className="block space-y-1 text-sm">
+            <span className="font-medium text-foreground">Rủi ro cao nhất</span>
+            <select
+              className="block h-9 w-full rounded-md border border-border bg-background px-2 text-sm text-foreground"
+              value={risk}
+              onChange={(e) => setRisk(e.target.value as AcceptancePolicy['max_risk'])}
+            >
+              <option value="low">Thấp: chỉ tài liệu và file tĩnh</option>
+              <option value="medium">Trung bình: code thường</option>
+              <option value="high">Cao: cả đăng nhập, migration, bí mật, CI</option>
+            </select>
+          </label>
+          {field('Số việc mở tối đa', 'Việc từ đề xuất đã nhận mà chưa xong. 0 nghĩa là không giới hạn.', maxOpen, setMaxOpen, 'number')}
+          {field('Tổng số lần tự nhận', `Đã dùng ${policy.accepted ?? 0}. Lưu chính sách thì đếm lại từ 0. 0 nghĩa là không giới hạn.`, maxTotal, setMaxTotal, 'number')}
+          {field('Hết hạn', 'Hết ngày này (UTC) thì đề xuất lại chờ người. Trống: không hết hạn.', until, setUntil, 'date')}
+        </div>
+      ) : null}
+      <Button type="submit" size="sm" disabled={save.isPending}>
+        Lưu chính sách
+      </Button>
+    </form>
+  );
+}
+
+function ProposalRow({ factoryId, proposal: p }: { factoryId: string; proposal: Proposal }) {
+  const qc = useQueryClient();
+  const [reason, setReason] = useState('');
+  const decide = useMutation({
+    mutationFn: (state: 'accepted' | 'refused') => decideProposal(factoryId, p.id, state, reason.trim()),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['proposals', factoryId] });
+      void qc.invalidateQueries({ queryKey: ['factory-report', factoryId] });
+    },
+    onError: fail,
+  });
+  if (p.state !== 'waiting') {
+    return (
+      <li className="py-2 text-sm">
+        <Badge variant={p.state === 'accepted' ? 'success' : 'secondary'}>{p.state === 'accepted' ? 'Đã nhận' : 'Đã từ chối'}</Badge>{' '}
+        {p.title}
+        <span className="block text-xs text-muted-foreground">
+          {p.decided_by === 'policy' ? 'Chính sách tự nhận' : p.decided_by}
+          {p.decided_at ? ` · ${new Date(p.decided_at).toLocaleString('vi-VN')}` : ''}
+          {p.reason ? ` · ${p.reason}` : ''}
+          {p.work_item_id ? ` · ${p.work_item_id}` : ''}
+        </span>
+      </li>
+    );
+  }
+  return (
+    <li className="space-y-2 py-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-medium text-foreground">{p.title}</span>
+        <Badge variant={p.risk === 'high' ? 'destructive' : 'outline'}>rủi ro {RISK[p.risk]}</Badge>
+        <span className="text-xs text-muted-foreground">
+          {p.source} · {new Date(p.created_at).toLocaleString('vi-VN')}
+          {p.waiting_for ? ` · ${WAITING_FOR[p.waiting_for] ?? p.waiting_for}` : ''}
+        </span>
+      </div>
+      <p className="whitespace-pre-wrap break-words text-foreground">{p.body}</p>
+      <p className="break-words text-xs text-muted-foreground">File: {p.files.join(', ')}</p>
+      <details>
+        <summary className="cursor-pointer text-xs">Bằng chứng</summary>
+        <pre className="overflow-x-auto whitespace-pre-wrap break-words text-xs">{p.evidence}</pre>
+      </details>
+      <Input aria-label={`Lý do cho ${p.title}`} placeholder="Lý do (bắt buộc khi từ chối)" maxLength={2000} value={reason} onChange={(e) => setReason(e.target.value)} />
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" disabled={decide.isPending} onClick={() => decide.mutate('accepted')}>
+          Nhận việc này
+        </Button>
+        <Button type="button" size="sm" variant="outline" disabled={decide.isPending || !reason.trim()} onClick={() => decide.mutate('refused')}>
+          Từ chối
+        </Button>
+      </div>
+    </li>
   );
 }
 
@@ -218,6 +362,7 @@ function EngineOutages({ factoryId }: { factoryId: string }) {
 export function AutonomyTab({ factoryId }: { factoryId: string }) {
   const settings = useQuery({ queryKey: ['autonomy', factoryId], queryFn: () => getAutonomy(factoryId) });
   const report = useQuery({ queryKey: ['factory-report', factoryId], queryFn: () => getReport(factoryId) });
+  const proposals = useQuery({ queryKey: ['proposals', factoryId], queryFn: () => listProposals(factoryId) });
   const pulls = useQuery({ queryKey: ['publications', factoryId], queryFn: () => listPublications(factoryId) });
   const lessons = useQuery({ queryKey: ['lessons', factoryId], queryFn: () => listLessons(factoryId) });
   const section = 'space-y-3 rounded-lg border border-border bg-card p-4';
@@ -230,6 +375,21 @@ export function AutonomyTab({ factoryId }: { factoryId: string }) {
         <h2 className={heading}>24 giờ qua</h2>
         {report.error ? <QueryErrorBanner resource="báo cáo" error={report.error} /> : null}
         <pre className="whitespace-pre-wrap break-words font-sans text-sm text-foreground">{report.data?.text}</pre>
+      </section>
+
+      <section className={section}>
+        <h2 className={heading}>Đề xuất</h2>
+        <p className="text-sm text-muted-foreground">
+          Việc factory tự tìm ra khi quét. Chưa nhận thì chưa chạy và chưa tốn gì. Quá 30 ngày thì tự hết hạn.
+        </p>
+        {proposals.error ? <QueryErrorBanner resource="đề xuất" error={proposals.error} /> : null}
+        {proposals.data?.items.length === 0 ? <p className="text-sm text-muted-foreground">Chưa có đề xuất nào.</p> : null}
+        <ul className="divide-y divide-border">
+          {proposals.data?.items.map((p) => <ProposalRow key={p.id} factoryId={factoryId} proposal={p} />)}
+        </ul>
+        {settings.data?.settings.acceptance ? (
+          <PolicyForm factoryId={factoryId} settings={{ ...settings.data.settings, acceptance: settings.data.settings.acceptance }} />
+        ) : null}
       </section>
 
       <section className={section}>
