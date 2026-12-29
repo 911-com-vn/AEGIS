@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseTurnEvent, newTurnEvent, parseClaudeStreamLine } from '../interceptors/wrapper.mjs';
+import { createSecretScrubber } from '../secret_scrub.mjs';
 
 test('parseTurnEvent handles valid JSONL line', () => {
   const line = JSON.stringify({
@@ -34,6 +35,15 @@ test('newTurnEvent generates a ULID-shaped turn_id', () => {
   });
   assert.match(ev.turn_id, /^trn_[0-9A-HJKMNP-TV-Z]{26}$/);
   assert.equal(ev.engine, 'mock-inline');
+});
+
+test('parseClaudeStreamLine scrubs before it shortens: half a secret is not found later', () => {
+  const secret = 'sk-ant-0123456789abcdef';
+  const scrub = createSecretScrubber([{ name: 'K', value: secret }]);
+  const said = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'x'.repeat(190) + secret } }] } });
+  assert.doesNotMatch(parseClaudeStreamLine(said, scrub)[0].input, /sk-ant/);
+  const failed = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', is_error: true, content: 'x'.repeat(230) + secret }] } });
+  assert.doesNotMatch(parseClaudeStreamLine(failed, scrub)[0].detail, /sk-ant/);
 });
 
 test('parseClaudeStreamLine extracts init, tool_use, text delta, and result', () => {
