@@ -1227,6 +1227,7 @@ func main() {
 	router.RegisterMCPDiscoveryRoutes(app.App, app.IDP, app.MCPRegistry, auditLedger)
 	router.RegisterKnowledgeRoutes(app.API, opsPool)
 	registerKnowledgeMCP(app.MCPRegistry, opsPool, nil)
+	_ = registerExternalAgents(app.API)
 	router.RegisterPolicyConfigRoutes(app.API, auditLedger)
 	router.RegisterServiceAccountRoutes(app.API, accounts.accounts(), auditLedger)
 	registerWorkItemWatchdogRoutes(app.API, opsPool, auditLedger)
