@@ -5,10 +5,10 @@ date: "2026-12-29"
 title: "Security Audit Pass 3 — Post-Agno/Dify Surface Hardening"
 scope: "internal/router, internal/sandbox/snapshot, internal/redact, internal/approval, internal/factory/externalagent, internal/knowledge, internal/workspace/preview, cmd/gatewayd"
 status: "pr_open"
-pr: ""
-pr_url: ""
+pr: "119"
+pr_url: "https://github.com/911-com-vn/AEGIS/pull/119"
 branch: "security/audit-pass3"
-commit: ""
+commit: "74f1f52"
 summary: "Audited 502 changed files since Pass 2 (origin/main f95c7d8); closed 8 confirmed security findings (5 HIGH, 3 MEDIUM) including cross-tenant deny-rule & AgentFS fallthrough/IDOR bugs, zstd decompression bomb + symlink restore, non-atomic HITL/trace CAS races, and outbound SSRF/redirect gaps — all backed by race-clean regression tests. Pending independent live-verifier red-team sign-off."
 ---
 
