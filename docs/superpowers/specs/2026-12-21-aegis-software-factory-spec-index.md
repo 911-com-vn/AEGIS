@@ -227,6 +227,7 @@ F15 → F16 → (F17 song song F18) → F19 → F20. Mỗi phase spec tự chứ
 - Bảng mới: `work_item_messages`, `decision_evidence` (F16); `worker_snapshots` (`wsnap_`), `worker_invocations` (`winv_`) (F17); `benchmark_runs` (`brun_`) (F18); `integration_replies` (F19); `artifacts`, `improvement_proposals`/`improvement_failures`, `factory_pull_requests`, `factory_pr_events`, `metrics_snapshots` (F20).
 - Route mới: `GET /api/v1/work-items/{id}/messages` (F16); `GET /api/v1/workers` (F17); `POST /api/v1/factories/{id}/benchmarks/{suite}/tasks/promote` (F18); `GET /api/v1/factories/{id}/integrations/deliveries`, `POST /api/v1/automations/{id}/fire` (F19); các route metrics/improvements/artifacts (F20).
 - Event mới: `work_item.message` (F16 — human touchpoint).
+- Event mới: `work_item.findings` (AG-01 — mỗi phát hiện của một lần quét thành việc nào, hoặc vì sao bị bỏ).
 - State: `done → running` (reopen bằng follow-up).
 - Request field `start_stage` (tạo work item từ stage cụ thể).
 

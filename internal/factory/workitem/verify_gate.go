@@ -14,7 +14,8 @@ const verifyOutputKey = "_verify"
 var reFullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // HarnessVerifyPayloadFromJSON decodes raw JSON bytes from a trusted NATS
-// terminal envelope and extracts harness_verify via HarnessVerifyPayload.
+// terminal envelope and extracts what the daemon vouches for: harness_verify via
+// HarnessVerifyPayload, and harness_evidence.
 func HarnessVerifyPayloadFromJSON(raw []byte) map[string]any {
 	if len(raw) == 0 {
 		return nil
@@ -23,7 +24,14 @@ func HarnessVerifyPayloadFromJSON(raw []byte) map[string]any {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return nil
 	}
-	return HarnessVerifyPayload(m)
+	out := HarnessVerifyPayload(m)
+	if ev, ok := sanitizeEvidence(m["harness_evidence"]); ok {
+		if out == nil {
+			out = map[string]any{}
+		}
+		out[evidenceOutputKey] = ev
+	}
+	return out
 }
 
 // HarnessVerifyPayload extracts the daemon-produced harness_verify structure
@@ -143,12 +151,12 @@ func sanitizeHarnessVerify(raw map[string]any) map[string]any {
 	return out
 }
 
-// AttachTrustedVerify strips any agent-forged _verify key from agentJSON and
-// attaches the daemon-supplied _verify object from trustedJSON (if present).
+// AttachTrustedVerify strips any agent-forged _verify and _evidence keys from
+// agentJSON and attaches the daemon-supplied ones from trustedJSON (if present).
 func AttachTrustedVerify(agentJSON, trustedJSON map[string]any) map[string]any {
 	out := make(map[string]any, len(agentJSON)+1)
 	for k, v := range agentJSON {
-		if k == verifyOutputKey {
+		if k == verifyOutputKey || k == evidenceOutputKey {
 			continue
 		}
 		out[k] = v
@@ -156,6 +164,9 @@ func AttachTrustedVerify(agentJSON, trustedJSON map[string]any) map[string]any {
 	if trustedJSON != nil {
 		if raw, ok := trustedJSON[verifyOutputKey].(map[string]any); ok && len(raw) > 0 {
 			out[verifyOutputKey] = sanitizeHarnessVerify(raw)
+		}
+		if ev, ok := sanitizeEvidence(trustedJSON[evidenceOutputKey]); ok {
+			out[evidenceOutputKey] = ev
 		}
 	}
 	return out

@@ -860,7 +860,7 @@ test('verified work becomes a draft pull request that follows CI, reviews and th
   const upstream = join(work, 'live-dev');
   const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   execFileSync('git', ['clone', '-q', join(work, 'live.git'), upstream], { stdio: 'ignore' });
-  writeFileSync(join(upstream, 'total.sh'), 'echo 5\n');
+  writeFileSync(join(upstream, 'total.sh'), 'echo 5 # the total\n');
   git(upstream, 'checkout', '-q', '-b', 'main');
   git(upstream, 'add', '-A');
   git(upstream, 'commit', '-qm', 'one');
@@ -1015,9 +1015,19 @@ Look for problems.
   await api('POST', `/api/v1/factories/${factoryID}/pause`, { reason: 'done' });
   const { items } = await api('GET', `/api/v1/factories/${factoryID}/work-items`);
   assert.equal(items.filter((w) => w.title === 'Total is wrong').length, 1);
-  assert.ok(!items.some((w) => w.title === 'Nowhere to start'));
-  const scan = items.find((w) => w.title === 'Night scan');
-  assert.equal(scan.state, 'done');
+  assert.ok(!items.some((w) => ['Nowhere to start', 'Invented quote', 'Planted file'].includes(w.title)));
+  // The clock may have started a second scan, which finds the same again.
+  const scans = items.filter((w) => w.title === 'Night scan' && w.state === 'done');
+  const reports = await Promise.all(scans.map(async (w) => (await api('GET', `/api/v1/work-items/${w.id}/events`)).items.find((e) => e.type === 'work_item.findings')?.payload));
+  const report = reports.find((r) => r?.findings.some((f) => f.work_item_id));
+  assert.ok(report, JSON.stringify(reports));
+  assert.match(report.commit, /^[0-9a-f]{40}$/);
+  const dropped = Object.fromEntries(report.findings.map((f) => [f.title, f.dropped]));
+  assert.match(dropped['Invented quote'], /the quote is not in the file/);
+  assert.match(dropped['Planted file'], /there is no such file/);
+  assert.match(dropped['Nowhere to start'], /work cannot start/);
+  const got = await api('GET', `/api/v1/work-items/${items.find((x) => x.title === 'Total is wrong').id}`);
+  assert.match((got.work_item ?? got).body, new RegExp(`commit ${report.commit}[^]*total\\.sh:1 [^]*echo 5 # the total`));
 });
 
 test('an improvement is proposed only after it solved more real tasks, graded by hidden tests', { timeout: 170_000 }, async () => {

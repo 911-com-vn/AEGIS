@@ -303,7 +303,8 @@ func (p *pullRequests) onFinished(wi workitem.WorkItem, items *workitem.Service)
 	if err != nil || len(runs) == 0 {
 		return
 	}
-	outputs, _ := runs[len(runs)-1].OutputJSON["outputs"].(map[string]any)
+	run := runs[len(runs)-1]
+	outputs, _ := run.OutputJSON["outputs"].(map[string]any)
 	if outputs["findings"] == nil {
 		return
 	}
@@ -313,7 +314,18 @@ func (p *pullRequests) onFinished(wi workitem.WorkItem, items *workitem.Service)
 		return
 	}
 	f, stages := intake.OfSnapshot(snap)
-	if err := p.intake.Findings(ctx, f, wi, outputs, stages); err != nil {
+	outcomes, err := p.intake.Findings(ctx, f, wi, run.OutputJSON, stages)
+	if err != nil {
+		log.Printf("gatewayd: findings of %s: %v", wi.ID, err)
+	}
+	if len(outcomes) == 0 {
+		return
+	}
+	payload := map[string]any{"findings": outcomes}
+	if ev := workitem.EvidenceOf(run.OutputJSON); ev != nil && ev.Commit != "" {
+		payload["commit"] = ev.Commit
+	}
+	if err := items.RecordFindings(ctx, wi.ID, run.ID, payload); err != nil {
 		log.Printf("gatewayd: findings of %s: %v", wi.ID, err)
 	}
 }
