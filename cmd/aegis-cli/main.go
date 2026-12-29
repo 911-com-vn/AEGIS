@@ -28,6 +28,12 @@ func main() {
 		runAudit(os.Args[2:])
 	case "factory":
 		runFactory(os.Args[2:])
+	case "connect":
+		runConnect(os.Args[2:])
+	case "disconnect":
+		runDisconnect(os.Args[2:])
+	case "status":
+		runConnectStatus(os.Args[2:])
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -70,7 +76,10 @@ subcommands:
     reject <id> --reason <text>
   audit         verify the audit_ledger hash chain (P1-C5)
     verify     [--dsn <postgres://...>] [--from-seq N] [--limit N]
-  factory       validate a factory definition tree offline: validate <path> [--json] [--github-annotations] [--quiet] [--max-errors N]`)
+  factory       validate a factory definition tree offline: validate <path> [--json] [--github-annotations] [--quiet] [--max-errors N]
+  connect       connect local coding clients (claude-code, claude-desktop, codex, cursor) to AEGIS MCP
+  disconnect    remove AEGIS MCP entries from local coding clients
+  status        verify live MCP connectivity for connected local coding clients`)
 }
 
 func runApproval(args []string) {

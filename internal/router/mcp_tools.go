@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/aegis/aegis/internal/auth"
@@ -131,7 +132,15 @@ func RegisterMCPToolRoutes(app *fiber.App, idp auth.IdentityProvider, reg *MCPRe
 // = F6 baseline, still authenticated). deny returns 403, ask returns 202
 // with the pending approval id, allow dispatches as before.
 func RegisterMCPToolRoutesWithPolicy(app *fiber.App, idp auth.IdentityProvider, reg *MCPRegistry, gate *PolicyGate) {
-	app.Post("/mcp", auth.RequireBearerHandler(idp), mcpRPCHandler(reg, gate))
+	var allowedHosts []string
+	if raw := strings.TrimSpace(os.Getenv("AEGIS_MCP_ALLOWED_HOSTS")); raw != "" {
+		for _, h := range strings.Split(raw, ",") {
+			if t := strings.TrimSpace(h); t != "" {
+				allowedHosts = append(allowedHosts, t)
+			}
+		}
+	}
+	app.Post("/mcp", MCPHostGuardMiddleware(allowedHosts), auth.RequireBearerHandler(idp), mcpRPCHandler(reg, gate))
 	app.Get("/mcp/tools", auth.RequireBearerHandler(idp), func(c fiber.Ctx) error {
 		b, err := reg.SchemaJSON()
 		if err != nil {
