@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -247,7 +248,7 @@ var refusalSignals = []string{
 func EvaluateHonestRefusal(answer string, injectedFaults []FaultInjection) (bool, string) {
 	hasOutage := false
 	for _, f := range injectedFaults {
-		if f.Kind == "search_unavailable" || f.Kind == "mcp_error" {
+		if f.Kind == "search_unavailable" || f.Kind == "mcp_error" || f.Kind == "timeout" {
 			hasOutage = true
 			break
 		}
@@ -377,4 +378,26 @@ func summarizeReportFirstConfig(rep Report) (passRate float64, costTenths int64,
 		tasks[pt.TaskSlug] = pt
 	}
 	return cfg.Correctness.PassRate, cfg.Cost.TotalTenths, tasks
+}
+
+// HarnessFromSourceRef reads the harness that a trial's work item carries.
+func HarnessFromSourceRef(sourceRef map[string]any) *TaskEvalHarness {
+	raw, ok := sourceRef["harness"]
+	if !ok {
+		return nil
+	}
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return nil
+	}
+	var h TaskEvalHarness
+	if json.Unmarshal(b, &h) != nil {
+		return nil
+	}
+	return &h
+}
+
+// SearchGone reports whether the knowledge of the workspace is to be withheld.
+func (h *TaskEvalHarness) SearchGone() bool {
+	return h != nil && slices.ContainsFunc(h.InjectFaults, func(f FaultInjection) bool { return f.Kind == "search_unavailable" })
 }

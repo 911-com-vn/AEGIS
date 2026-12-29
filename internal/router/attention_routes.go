@@ -1,6 +1,7 @@
 package router
 
 import (
+	"github.com/aegis/aegis/internal/auth"
 	"context"
 	"sort"
 	"sync"
@@ -126,7 +127,8 @@ func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister
 		if alerts != nil {
 			if list, err := alerts.InstructionAlerts(c.Context(), maxAttentionItems); err == nil {
 				for _, a := range list {
-					if !canAccessWorkspace(c, a.WorkspaceID) {
+					p, _ := auth.PrincipalFrom(c)
+					if !canAccessWorkspace(c, a.WorkspaceID) || !factoryReadable(p, a.WorkspaceID, a.FactoryID) {
 						continue
 					}
 					alertCount++

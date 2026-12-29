@@ -119,14 +119,15 @@ func (e *NativePolicyEngine) AddRule(r ScopeRule) {
 	e.mu.Unlock()
 }
 
-// SetRules replaces all rules atomically.
+// SetRules replaces all rules at once: no request sees a half loaded set.
 func (e *NativePolicyEngine) SetRules(rules []ScopeRule) {
-	e.mu.Lock()
-	e.rules = nil
-	e.mu.Unlock()
+	next := &NativePolicyEngine{}
 	for _, r := range rules {
-		e.AddRule(r)
+		next.AddRule(r)
 	}
+	e.mu.Lock()
+	e.rules = next.rules
+	e.mu.Unlock()
 }
 
 // CheckResource evaluates deny-overrides for (p, workspaceID, resourceType, resourceID, action).
@@ -278,9 +279,15 @@ func ruleMatchesPrincipal(r ScopeRule, p auth.Principal) bool {
 	if p.ServiceAccountID != "" && subj == p.ServiceAccountID {
 		return true
 	}
-	for _, f := range p.Flags {
-		if strings.TrimSpace(f) == subj {
-			return true
+	// An agent in a run has no more access than whoever started it.
+	if p.InitiatedBy != "" && subj == p.InitiatedBy {
+		return true
+	}
+	for _, list := range [][]string{p.Flags, p.Groups} {
+		for _, f := range list {
+			if strings.TrimSpace(f) == subj {
+				return true
+			}
 		}
 	}
 	return false

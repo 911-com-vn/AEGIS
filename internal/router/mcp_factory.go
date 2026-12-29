@@ -102,7 +102,9 @@ func RegisterFactoryMCPTools(reg *MCPRegistry, store FactoryStore, git FactoryGi
 		}
 		out := make([]map[string]any, 0, len(items))
 		for _, f := range items {
-			out = append(out, factoryDTO(f))
+			if factoryReadable(p, f.WorkspaceID, f.ID) {
+				out = append(out, factoryDTO(f))
+			}
 		}
 		resp := map[string]any{"items": out}
 		if next != "" {

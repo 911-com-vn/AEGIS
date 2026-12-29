@@ -43,6 +43,9 @@ func registerStage4Governance(
 	sessions *queue.SessionSerializer,
 ) *queue.PendingPromptStore {
 	prompts := queue.NewPendingPromptStore()
+	router.RunQueuedHook = func(runID, workspaceID, prompt, added string) {
+		prompts.Register(runID, workspaceID, prompt, added)
+	}
 	if sessions != nil {
 		prevCancel := router.RunCancelledHook
 		router.RunCancelledHook = func(ctx context.Context, runID, cancelledBy string) {

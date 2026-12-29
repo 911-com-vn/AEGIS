@@ -136,6 +136,13 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
 - `DATABASE_URL` (dùng cho `db/migrations/run.sh`) và `AEGIS_PG_DSN` là **hai tên
   khác nhau cho cùng một database** - đặt cùng giá trị.
 
+- Sửa prompt của run đang chờ (`PATCH /api/v1/runs/:id/prompt`): bản sửa được giữ trong bộ nhớ của gateway đã
+  nhận run. Khi chạy nhiều gateway, gateway khác giao run thì bản sửa **bị bỏ qua**, nên chỉ dùng khi chạy một
+  gateway.
+- Luật cấm (`/api/v1/workspaces/:ws/authz/rules`, hoặc mục **Luật cấm** ở màn Principals): mọi gateway nạp lại
+  trong 5 giây. `AEGIS_AUTHZ_DENY_MODE=observe` thì chỉ ghi log. Luật áp cho factory và những thứ thuộc nó;
+  danh sách approval chưa được lọc theo luật.
+
 ## 4. NATS phải bật JetStream
 
 Durable consumer gateway_run_consumer trên stream AEGIS_RUN_EVENTS (hoặc stream khác cùng

@@ -826,6 +826,7 @@ func main() {
 				time.AfterFunc(time.Second, func() { prs.onFinished(wi, workItemSvc) })
 			},
 			Grounding:      workItemGrounding,
+			Documents:      documentsFor(pool),
 			Hold:           prs.hold,
 			Quota:          workitem.PostgresQuota{Pool: pool},
 			Lessons:        prs.lessonsFor,
@@ -1243,16 +1244,19 @@ func main() {
 	registerOrgRoutes(app.API, opsPool, auditLedger)
 	registerMemoryRoutes(app.API, opsPool, auditLedger)
 	registerFactoryQualityRoutes(app.API, opsPool, auditLedger)
+	registerOpsProviders(app, opsPool, auditLedger)
 	if prs != nil {
 		router.RegisterPublicationRoutes(app.API, factoryStore, prs.store, prs.learned, workItemSvc, auditLedger)
 		router.RegisterDecisionRoutes(app.API, factoryStore, prs.decided.PostgresStore)
 		router.RegisterDecisionMCPTool(app.MCPRegistry, prs.decided.PostgresStore, runStore)
 		registerPlaybooks(app, factoryStore, opsPool, runStore, auditLedger)
 		registerDocPages(app, opsPool, auditLedger)
+		registerAgentFS(app, opsPool, auditLedger)
 		router.RegisterEngineQuotaRoutes(app.API, factoryStore, workitem.PostgresQuota{Pool: prs.pool}, auditLedger)
 		prs.start(context.Background(), workItemSvc, cfg.NATSURL, newFanOutNotifier(emailNotifier, webhookNotifier))
 	}
 	pendingPrompts := registerStage4Governance(app, factoryStore, runStore, auditLedger, sessionSerializer)
+	wireAuthz(context.Background(), app, opsPool, runStore)
 
 	// Admin Console /api/v1/nodes, /api/v1/nodes/revocations & /api/v1/factories/snapshots/gc
 	// mounted on app.API so every request passes through audit.RecordMiddlewareFor (R1/R3).

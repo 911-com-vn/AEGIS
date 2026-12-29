@@ -13,6 +13,7 @@ import (
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/factory/fence"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/aegis/aegis/internal/metrics"
@@ -67,6 +68,14 @@ type RunRequest struct {
 
 // Dispatch starts a run for p. 202 means it was queued; 200 means the
 // idempotency key had already started one.
+// RunQueuedHook, when set, is told about each run of a caller before it is
+// queued: its prompt as given, and what was added after it.
+var RunQueuedHook func(runID, workspaceID, prompt, added string)
+
+// DispatchDocumentsHook, when set, returns passages of the documents of a
+// workspace that fit a prompt, fenced.
+var DispatchDocumentsHook func(ctx context.Context, workspaceID, task string) string
+
 func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunRequest) (int, fiber.Map) {
 	// Before the idempotency lookup, which would otherwise return a run ID
 	// from the other workspace.
@@ -241,6 +250,15 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 			prompt += "\n\n" + m
 		}
 	}
+	// Nodes read the prompt only, so what was found for this run goes into it.
+	if g, ok := ctxMap["grounding"].(string); ok && g != "" {
+		prompt += "\n\n" + fence.Wrap("knowledge retrieved for this task", g)
+	}
+	if DispatchDocumentsHook != nil {
+		if d := DispatchDocumentsHook(ctx, body.WorkspaceID, body.Prompt); d != "" {
+			prompt += "\n\n" + d
+		}
+	}
 	task := queue.DispatchTask{
 		WorkspaceID: body.WorkspaceID,
 		PrincipalID: body.PrincipalID,
@@ -308,6 +326,10 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 	if s.Queue == nil {
 		failRun()
 		return fiber.StatusServiceUnavailable, fiber.Map{"error": "scheduler not configured"}
+	}
+	// Registered first: a worker may take the run at once.
+	if RunQueuedHook != nil {
+		RunQueuedHook(runID, body.WorkspaceID, body.Prompt, strings.TrimPrefix(task.Prompt, body.Prompt))
 	}
 	if _, err := s.Queue.Enqueue(ctx, task); err != nil {
 		failRun()

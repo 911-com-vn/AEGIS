@@ -323,6 +323,9 @@ func (h *DispatchHandler) dispatch(ctx context.Context, task DispatchTask) error
 		if h.sessions != nil {
 			h.sessions.ReleaseRun(task.RunID)
 		}
+		if h.prompts != nil {
+			h.prompts.Forget(task.RunID)
+		}
 		log.Printf("queue: run %s was cancelled while queued; not dispatching", task.RunID)
 		return nil
 	}

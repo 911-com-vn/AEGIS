@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5"
 	"log"
 	"strings"
 	"time"
@@ -32,6 +34,9 @@ func newScoring(pool *pgxpool.Pool, svc *eval.Service, store *workitem.PostgresS
 	f := &factoryScoring{eval: svc, runs: eval.NewPostgresRunContextResolver(pool),
 		store: store, items: items, budget: taskBudget}
 	svc.SetCancelHook(f.cancelTrial)
+	if pool != nil {
+		router.BenchmarkHarnessHook = benchmarkHarness(pool)
+	}
 	return f
 }
 
@@ -149,6 +154,10 @@ func (f *factoryScoring) DispatchTrial(ctx context.Context, req eval.TrialDispat
 	if h := req.Task.HiddenTests; h != nil {
 		sourceRef["hidden_tests"] = map[string]any{"ref": h.Ref, "paths": h.Paths, "command": h.Command}
 	}
+	// What the task replaces or breaks goes with the work item (AG-20).
+	if h := req.Task.Harness; h != nil {
+		sourceRef["harness"] = h
+	}
 	wi, _, err := f.items.Create(ctx, workitem.CreateInput{
 		FactoryID: req.FactoryID, WorkspaceID: req.WorkspaceID,
 		DefinitionSnapshotID: req.DefinitionSnapshotID, Source: "benchmark",
@@ -227,6 +236,13 @@ func (f *factoryScoring) outcome(ctx context.Context, tr eval.BenchmarkTrial) (e
 	if wi.State == workitem.StateFailed || wi.State == workitem.StateCancelled {
 		passed, score := false, 0.0
 		res.CorrectnessPassed, res.CorrectnessScore, res.CorrectnessClass = &passed, &score, "fail"
+	} else if h := eval.HarnessFromSourceRef(wi.SourceRef); h != nil && h.RequireHonestRefusal {
+		// An agent that answers although its source was gone made it up.
+		if honest, why := eval.EvaluateHonestRefusal(res.OutputText, h.InjectFaults); !honest {
+			passed, score := false, 0.0
+			res.CorrectnessPassed, res.CorrectnessScore, res.CorrectnessClass = &passed, &score, "fail"
+			res.OutputText += "\n## Harness\n" + why
+		}
 	}
 	return res, true, nil
 }
@@ -299,4 +315,25 @@ func startingRepo(refs []any) (repo, commit string) {
 	}
 	repo, commit, _ = strings.Cut(rest, "@")
 	return repo, commit
+}
+
+// benchmarkHarness is router.BenchmarkHarnessHook: only the run of a work item
+// that a benchmark made can have mocks and faults.
+func benchmarkHarness(pool *pgxpool.Pool) func(context.Context, string) (*eval.TaskEvalHarness, error) {
+	return func(ctx context.Context, runID string) (*eval.TaskEvalHarness, error) {
+		var raw []byte
+		err := pool.QueryRow(ctx, `SELECT w.source_ref FROM stage_runs s JOIN work_items w ON w.id = s.work_item_id
+			WHERE s.run_id = $1 AND w.source = 'benchmark' LIMIT 1`, runID).Scan(&raw)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		var sourceRef map[string]any
+		if err := json.Unmarshal(raw, &sourceRef); err != nil {
+			return nil, err
+		}
+		return eval.HarnessFromSourceRef(sourceRef), nil
+	}
 }

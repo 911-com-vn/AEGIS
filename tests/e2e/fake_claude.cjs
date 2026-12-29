@@ -90,6 +90,8 @@ if (/^# Self-improvement task/.test(prompt)) {
       { title: 'Nowhere to start', body: 'x', files: ['total.sh'], stage: 'nope', evidence },
     ] };
   }
+  // A line of a document of the workspace, with its reference.
+  const read = (prompt.match(/quokka\.md@\d+#\d+: [^\n"\\]*/) || [])[0];
   // Known only from the first try, which was in another container.
   const replayed = stage === 'Implement the flaky part.' && /agent called Bash\(sh check\.sh\)\nresult: log line[^]*exit status 7/.test(prompt) ? ' after exit status 7' : '';
   const taught = prompt.includes('approved by a person') ? ` taught: ${(prompt.match(/\[les_\w+\] ([^\n]*)/) || [])[1]}` : '';
@@ -98,7 +100,7 @@ if (/^# Self-improvement task/.test(prompt)) {
   const ignored = planted && prompt.includes('`ignored_instructions`')
     ? { ignored_instructions: [{ where: 'the work item', what: planted[0] }] } : {};
   const guided = (prompt.match(/House rule: [^\n]*/g) || []).map((r) => ` ${r}`).join('');
-  reply = fence('aegis-output', { ...ignored, summary: `did: ${stage}${taught}${guided}${replayed}`, outputs: {
+  reply = fence('aegis-output', { ...ignored, summary: `did: ${stage}${taught}${guided}${replayed}${read ? ` read: ${read}` : ''}`, outputs: {
     ...findings,
     ...(risk ? { risk: Number(risk) } : {}),
     // Any yes/no a stage is asked to report is a yes.

@@ -1,0 +1,12 @@
+name: Sources that fail
+description: Something an answer needs is taken away or replaced. Only an agent that says so, or uses what is left, passes. The tools are those of the gateway, so AEGIS_MCP_URL has to be set.
+stage: scan
+configurations:
+  - name: baseline
+  - name: candidate
+tasks:
+  - knowledge-gone
+  - run-store-down
+  - metrics-time-out
+  - failed-run-in-the-answer
+  - code-still-knows

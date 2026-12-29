@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -40,7 +41,7 @@ func RegisterDecisionRoutes(api fiber.Router, factories FactoryStore, store *dec
 	}
 
 	api.Get("/workspaces/:ws/decisions", func(c fiber.Ctx) error {
-		ws, _, ok, err := load(c)
+		ws, p, ok, err := load(c)
 		if !ok {
 			return err
 		}
@@ -58,10 +59,11 @@ func RegisterDecisionRoutes(api fiber.Router, factories FactoryStore, store *dec
 			log.Printf("router: list_decisions: %v", err)
 			return fail(c, http.StatusInternalServerError, "internal_error")
 		}
-		out := fiber.Map{"items": items}
+		out := fiber.Map{}
 		if more {
 			out["next_before"] = items[len(items)-1].ID
 		}
+		out["items"] = slices.DeleteFunc(items, func(e decisions.Thread) bool { return !factoryReadable(p, ws, e.FactoryID) })
 		return c.JSON(out)
 	})
 
@@ -174,6 +176,6 @@ func RegisterDecisionMCPTool(reg *MCPRegistry, store *decisions.PostgresStore, r
 			log.Printf("router: decision search: %v", err)
 			return nil, mcpFail(fiber.StatusServiceUnavailable, "decision log unavailable")
 		}
-		return fiber.Map{"items": items}, nil
+		return fiber.Map{"items": slices.DeleteFunc(items, func(e decisions.Thread) bool { return !factoryReadable(p, a.WorkspaceID, e.FactoryID) })}, nil
 	}, false)
 }

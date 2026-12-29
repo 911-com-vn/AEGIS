@@ -17,6 +17,7 @@ import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { CreatePrincipalModal } from '~/components/CreatePrincipalModal';
 import { PrincipalDetailDrawer } from '~/components/PrincipalDetailDrawer';
 import { AccountSwitchCheckPanel } from '~/components/AccountSwitchCheckPanel';
+import { AuthzRulesPanel } from '~/components/AuthzRulesPanel';
 import { ServiceAccountsPanel } from '~/components/ServiceAccountsPanel';
 import { emitToast } from '~/components/ToastHost';
 import { describeFlag, FLAG_CATALOG, getFlagWarning, isHighRiskFlag } from '~/lib/flag_catalog';
@@ -384,6 +385,8 @@ export default function Principals() {
       )}
 
       <ServiceAccountsPanel />
+
+      <AuthzRulesPanel />
 
       <AccountSwitchCheckPanel locale={locale} />
 
