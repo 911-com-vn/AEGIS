@@ -35,6 +35,7 @@ const (
 	fsRefer      uint64 = 1 << 13 // ABI v2 (Linux >= 5.19)
 
 	prSetNoNewPrivs = 38
+	oPath           = 0x200000 // Linux O_PATH (not exported in stdlib syscall)
 )
 
 type rulesetAttr struct {
@@ -124,7 +125,7 @@ func Restrict(cfg *Config) error {
 }
 
 func addPathRule(rulesetFD int, path string, rights uint64) error {
-	fd, err := syscall.Open(path, syscall.O_PATH|syscall.O_CLOEXEC, 0)
+	fd, err := syscall.Open(path, oPath|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return err
 	}
