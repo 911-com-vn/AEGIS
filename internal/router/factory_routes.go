@@ -431,6 +431,11 @@ func factoryList(c fiber.Ctx, store FactoryStore) error {
 	}
 	out := make([]fiber.Map, 0, len(items))
 	for _, f := range items {
+		if DefaultPolicyEngine != nil {
+			if dec := DefaultPolicyEngine.CheckResource(p, f.WorkspaceID, "factory", f.ID, "read"); !dec.Allowed {
+				continue
+			}
+		}
 		d := factoryDTO(f)
 		if f.DefinitionID != "" {
 			if snap, serr := factorySnapshotForFactory(c.Context(), store, f.ID, f.DefinitionID); serr == nil {

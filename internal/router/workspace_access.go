@@ -60,12 +60,24 @@ func principalCanAccessAll(p auth.Principal, recs []cluster.RunRecord) bool {
 }
 
 // accessibleRuns keeps the records the caller may see, preserving order.
+// DefaultPolicyEngine is the optional AG-22 deny-overrides policy engine used
+// to carve denied resources out of factory and run list endpoints.
+var DefaultPolicyEngine authz.PolicyEngine
+
 func accessibleRuns(c fiber.Ctx, recs []cluster.RunRecord) []cluster.RunRecord {
+	p, hasP := auth.PrincipalFrom(c)
 	out := make([]cluster.RunRecord, 0, len(recs))
 	for _, rec := range recs {
-		if canAccessWorkspace(c, rec.WorkspaceID) {
-			out = append(out, rec)
+		if !canAccessWorkspace(c, rec.WorkspaceID) {
+			continue
 		}
+		if hasP && DefaultPolicyEngine != nil {
+			dec := DefaultPolicyEngine.CheckResource(p, rec.WorkspaceID, "run", rec.RunID, "read")
+			if !dec.Allowed {
+				continue
+			}
+		}
+		out = append(out, rec)
 	}
 	return out
 }
