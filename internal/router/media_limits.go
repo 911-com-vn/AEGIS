@@ -13,9 +13,10 @@ const (
 )
 
 type MediaAttachmentMeta struct {
-	Name        string `json:"name"`
-	ContentType string `json:"content_type,omitempty"`
-	SizeBytes   int64  `json:"size_bytes"`
+	Name         string `json:"name"`
+	ContentType  string `json:"content_type,omitempty"`
+	SizeBytes    int64  `json:"size_bytes"`
+	SampleBase64 string `json:"sample_base64,omitempty"`
 }
 
 func ValidateAttachments(files []MediaAttachmentMeta) error {

@@ -6,10 +6,11 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 )
 
 // SafeHTTPLogMessage is emitted instead of dynamic transport errors inside a
-// sensitive HTTP call scope (DF-17, inspired by Dify request_log_protection).
+// sensitive HTTP call scope (DF-17 / R38, inspired by Dify request_log_protection).
 const SafeHTTPLogMessage = "sensitive HTTP request failed; dynamic transport details redacted"
 
 type sensitiveLogCtxKey struct{}
@@ -46,14 +47,45 @@ func (e *SensitiveTransportError) Error() string {
 func (e *SensitiveTransportError) Timeout() bool   { return e.timedOut }
 func (e *SensitiveTransportError) Temporary() bool { return e.timedOut }
 
+// SanitizeHTTPError strips *url.Error wrappers produced by net/http.(*Client).Do
+// so raw URLs and query parameters can NEVER leak into logs or returned errors
+// when IsSensitiveHTTPLog(ctx) is true (fixes DF-17 / R38).
+func SanitizeHTTPError(ctx context.Context, err error) error {
+	if err == nil || !IsSensitiveHTTPLog(ctx) {
+		return err
+	}
+	var stErr *SensitiveTransportError
+	if errors.As(err, &stErr) {
+		return stErr
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return classifySensitiveTransportErr(urlErr.Err)
+	}
+	return classifySensitiveTransportErr(err)
+}
+
+// DoSensitiveHTTP marks req's context as sensitive, executes client.Do(req),
+// and strips any *url.Error wrapper before returning the error.
+func DoSensitiveHTTP(client *http.Client, req *http.Request) (*http.Response, error) {
+	if client == nil {
+		client = &http.Client{Transport: SafeTransport(nil)}
+	}
+	sCtx := WithSensitiveHTTPLog(req.Context())
+	resp, err := client.Do(req.WithContext(sCtx))
+	if err != nil {
+		return nil, SanitizeHTTPError(sCtx, err)
+	}
+	return resp, nil
+}
+
 type safeRoundTripper struct {
 	base http.RoundTripper
 }
 
 // SafeTransport wraps base so transport errors produced while
 // IsSensitiveHTTPLog(req.Context()) is true never leak URL credentials, paths,
-// or dynamic diagnostics into logs or upstream error chains. Concurrent
-// non-sensitive requests continue returning normal errors.
+// or dynamic diagnostics into logs or upstream error chains.
 func SafeTransport(base http.RoundTripper) http.RoundTripper {
 	if base == nil {
 		base = http.DefaultTransport

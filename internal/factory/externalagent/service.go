@@ -14,31 +14,30 @@ import (
 
 // Service implements DF-11..DF-13 invariants in-memory (and backs tests / opt-in runtime).
 type Service struct {
-	mu          sync.Mutex
-	Flags       RuntimeFlags
-	Client      *http.Client
-	heads       map[string]Head
-	revisions   map[string][]Revision
-	invocations map[string]Invocation
-	tombstones  map[string]bool // entity_kind + "\x00" + entity_id
-	seq         int
+	mu                  sync.Mutex
+	Flags               RuntimeFlags
+	Client              *http.Client
+	AllowPrivateForTest bool // test-only override for loopback httptest servers
+	heads               map[string]Head
+	revisions           map[string][]Revision
+	invocations         map[string]Invocation
+	tombstones          map[string]bool // entity_kind + "\x00" + entity_id
+	seq                 int
 }
 
 func NewService(flags RuntimeFlags) *Service {
 	return &Service{
-		Flags: flags,
-		Client: &http.Client{
-			Timeout:   5 * time.Second,
-			Transport: redact.SafeTransport(nil),
-			CheckRedirect: func(*http.Request, []*http.Request) error {
-				return http.ErrUseLastResponse
-			},
-		},
+		Flags:       flags,
+		Client:      redact.NewSSRFSafeHTTPClient(5 * time.Second),
 		heads:       map[string]Head{},
 		revisions:   map[string][]Revision{},
 		invocations: map[string]Invocation{},
 		tombstones:  map[string]bool{},
 	}
+}
+
+func validAuthKind(k string) bool {
+	return k == "none" || k == "bearer"
 }
 
 func (s *Service) nextID(prefix string) string {
@@ -50,6 +49,15 @@ func (s *Service) nextID(prefix string) string {
 func (s *Service) Create(wsID, displayName, endpointURL, authKind, secretRef, actor string) (Head, Revision, error) {
 	if !s.Flags.AllowNewAdmission() {
 		return Head{}, Revision{}, ErrDisabled
+	}
+	if strings.TrimSpace(wsID) == "" || strings.TrimSpace(displayName) == "" || strings.TrimSpace(endpointURL) == "" {
+		return Head{}, Revision{}, fmt.Errorf("workspace_id, display_name, and endpoint_url required")
+	}
+	if !validAuthKind(authKind) {
+		return Head{}, Revision{}, fmt.Errorf("invalid auth_kind %q (expected none or bearer)", authKind)
+	}
+	if authKind == "bearer" && strings.TrimSpace(secretRef) == "" {
+		return Head{}, Revision{}, fmt.Errorf("secret_ref required for bearer auth")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -98,13 +106,17 @@ func (s *Service) SaveConnection(agentID string, expectedRevisionNo int, endpoin
 	if h.ActiveRevisionNo != expectedRevisionNo {
 		return Head{}, Revision{}, ErrRevisionConflict
 	}
+	if !validAuthKind(authKind) {
+		return Head{}, Revision{}, fmt.Errorf("invalid auth_kind %q (expected none or bearer)", authKind)
+	}
 	revs := s.revisions[agentID]
 	prev := revs[len(revs)-1]
-	// DF-14: changing endpoint URL requires supplying fresh credential material.
+	// DF-14: changing endpoint URL requires supplying fresh credential material
+	// (when auth is bearer, secretRef MUST be non-empty).
 	if err := redact.RequireCredentialOnDestinationChange(
 		map[string]string{"url": prev.EndpointURL},
 		map[string]string{"url": endpointURL},
-		secretRef != "" || authKind == "none",
+		strings.TrimSpace(secretRef) != "",
 	); err != nil {
 		return Head{}, Revision{}, err
 	}
@@ -130,14 +142,24 @@ func (s *Service) SaveConnection(agentID string, expectedRevisionNo int, endpoin
 }
 
 // VerifyAgentCard reads only the public A2A Agent Card (GET /.well-known/agent.json)
-// and NEVER sends a business request (DF-11).
+// and NEVER sends a business request (DF-11). Enforces SSRF protection and
+// DF-17 *url.Error redaction.
 func (s *Service) VerifyAgentCard(ctx context.Context, endpointURL string) (map[string]any, error) {
-	cardURL := strings.TrimRight(strings.TrimSpace(endpointURL), "/") + "/.well-known/agent.json"
-	req, err := http.NewRequestWithContext(redact.WithSensitiveHTTPLog(ctx), http.MethodGet, cardURL, nil)
-	if err != nil {
-		return nil, err
+	if !s.AllowPrivateForTest {
+		if err := redact.ValidatePublicHTTPURL(ctx, endpointURL); err != nil {
+			return nil, err
+		}
 	}
-	resp, err := s.Client.Do(req)
+	cardURL := strings.TrimRight(strings.TrimSpace(endpointURL), "/") + "/.well-known/agent.json"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cardURL, nil)
+	if err != nil {
+		return nil, redact.SanitizeHTTPError(redact.WithSensitiveHTTPLog(ctx), err)
+	}
+	client := s.Client
+	if client == nil {
+		client = redact.NewSSRFSafeHTTPClient(5 * time.Second)
+	}
+	resp, err := redact.DoSensitiveHTTP(client, req)
 	if err != nil {
 		return nil, err
 	}

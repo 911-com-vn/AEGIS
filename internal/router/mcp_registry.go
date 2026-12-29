@@ -99,39 +99,48 @@ func (r *MCPServerRegistry) Upsert(spec MCPServerSpec) error {
 
 	r.mu.Lock()
 	if existing, ok := r.servers[name]; ok {
+		oldDest := map[string]string{
+			"transport": existing.Transport,
+			"url":       existing.URL,
+			"command":   existing.Command,
+			"args":      strings.Join(existing.Args, "\x00"),
+		}
+		newDest := map[string]string{
+			"transport": spec.Transport,
+			"url":       spec.URL,
+			"command":   spec.Command,
+			"args":      strings.Join(spec.Args, "\x00"),
+		}
+		destChanged := redact.RequireCredentialOnDestinationChange(oldDest, newDest, false) != nil
 		hasExistingCreds := len(existing.Env) > 0 || len(existing.Headers) > 0
-		if hasExistingCreds {
-			hasFreshCreds := redact.HasFreshSecretValue(spec.Env, MaskedMCPSecret) ||
-				redact.HasFreshSecretValue(spec.Headers, MaskedMCPSecret)
-			oldDest := map[string]string{
-				"transport": existing.Transport,
-				"url":       existing.URL,
-				"command":   existing.Command,
-				"args":      strings.Join(existing.Args, "\x00"),
-			}
-			newDest := map[string]string{
-				"transport": spec.Transport,
-				"url":       spec.URL,
-				"command":   spec.Command,
-				"args":      strings.Join(spec.Args, "\x00"),
-			}
-			if err := redact.RequireCredentialOnDestinationChange(oldDest, newDest, hasFreshCreds); err != nil {
+
+		// DF-14 / R37: on destination change, NEVER carry over masked/stored
+		// secrets — even if the caller also injects an unrelated fresh key.
+		if destChanged && hasExistingCreds {
+			if hasMaskedValue(spec.Env) || hasMaskedValue(spec.Headers) {
 				r.mu.Unlock()
-				return err
+				return redact.ErrDestinationChangeRequiresCredential
+			}
+			if !hasReplacementForExistingCreds(existing.Env, spec.Env) &&
+				!hasReplacementForExistingCreds(existing.Headers, spec.Headers) {
+				r.mu.Unlock()
+				return redact.ErrDestinationChangeRequiresCredential
 			}
 		}
-		// Preserve existing stored secrets when caller echoes back the masked sentinel.
-		for k, v := range spec.Env {
-			if v == MaskedMCPSecret {
-				if prev, ok := existing.Env[k]; ok {
-					spec.Env[k] = prev
+		if !destChanged {
+			// Preserve existing stored secrets ONLY when destination is unchanged.
+			for k, v := range spec.Env {
+				if v == MaskedMCPSecret {
+					if prev, ok := existing.Env[k]; ok {
+						spec.Env[k] = prev
+					}
 				}
 			}
-		}
-		for k, v := range spec.Headers {
-			if v == MaskedMCPSecret {
-				if prev, ok := existing.Headers[k]; ok {
-					spec.Headers[k] = prev
+			for k, v := range spec.Headers {
+				if v == MaskedMCPSecret {
+					if prev, ok := existing.Headers[k]; ok {
+						spec.Headers[k] = prev
+					}
 				}
 			}
 		}
@@ -303,4 +312,23 @@ func maskStringMap(src map[string]string) map[string]string {
 		dst[k] = MaskedMCPSecret
 	}
 	return dst
+}
+
+func hasMaskedValue(m map[string]string) bool {
+	for _, v := range m {
+		if strings.TrimSpace(v) == MaskedMCPSecret {
+			return true
+		}
+	}
+	return false
+}
+
+func hasReplacementForExistingCreds(existing, incoming map[string]string) bool {
+	for k := range existing {
+		v := strings.TrimSpace(incoming[k])
+		if v != "" && v != MaskedMCPSecret {
+			return true
+		}
+	}
+	return false
 }

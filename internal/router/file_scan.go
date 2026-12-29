@@ -102,7 +102,7 @@ func (s *HTTPFileScanner) Scan(ctx context.Context, target ScanTarget) ScanVerdi
 		req.Header.Set("Authorization", "Bearer "+s.APIKey)
 	}
 
-	resp, err := client.Do(req)
+	resp, err := redact.DoSensitiveHTTP(client, req)
 	if err != nil {
 		return ScanVerdict{Status: ScanStatusUnavailable, Problem: "network"}
 	}

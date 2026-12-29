@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aegis/aegis/internal/knowledge"
@@ -61,6 +62,9 @@ func (s *pgKnowledgeMCPStore) Search(ctx context.Context, workspaceID, query, mo
 	case "research":
 		budget = 4800
 	}
+	if vaults == nil {
+		vaults = []string{}
+	}
 	if s.prov != nil {
 		return s.prov.Retrieve(ctx, knowledge.RetrieveQuery{
 			WorkspaceID:  workspaceID,
@@ -70,27 +74,56 @@ func (s *pgKnowledgeMCPStore) Search(ctx context.Context, workspaceID, query, mo
 		})
 	}
 	// Fallback to Postgres FTS when no embedder is configured.
+	// Normalize nil/empty vaults via coalesce(cardinality(...), 0) = 0 (fixes DF-10).
 	rows, err := s.pool.Query(ctx, `
-SELECT body, vault, coalesce(source, ''), confidence, token_count
+SELECT body, vault, coalesce(source, ''), confidence, token_count,
+       ts_rank_cd(fts, websearch_to_tsquery('simple', $3)) AS kw_score
 FROM knowledge_records
 WHERE workspace_id = $1
-  AND (cardinality($2::text[]) = 0 OR vault = ANY($2::text[]))
+  AND (coalesce(cardinality($2::text[]), 0) = 0 OR vault = ANY($2::text[]))
   AND fts @@ websearch_to_tsquery('simple', $3)
-ORDER BY ts_rank_cd(fts, websearch_to_tsquery('simple', $3)) DESC
+ORDER BY kw_score DESC
 LIMIT $4`, workspaceID, vaults, query, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []knowledge.Snippet
+	var scored []knowledge.ScoredSnippet
 	for rows.Next() {
-		var sn knowledge.Snippet
-		if err := rows.Scan(&sn.Text, &sn.Vault, &sn.Source, &sn.Confidence, &sn.Tokens); err != nil {
+		var sn knowledge.ScoredSnippet
+		if err := rows.Scan(&sn.Text, &sn.Vault, &sn.Source, &sn.Confidence, &sn.Tokens, &sn.KeywordScore); err != nil {
 			return nil, err
 		}
-		out = append(out, sn)
+		scored = append(scored, sn)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if s.reranker != nil && len(scored) > 1 {
+		if reranked, err := s.reranker.Rerank(ctx, query, scored, limit); err == nil && len(reranked) > 0 {
+			scored = reranked
+		}
+		// Fail-open to FTS rank on reranker error (N3).
+	}
+	var out []knowledge.Snippet
+	sum := 0
+	for _, sn := range scored {
+		toks := sn.Tokens
+		if toks <= 0 && sn.Text != "" {
+			toks = (len([]rune(sn.Text)) + 3) / 4
+		}
+		if sum+toks > budget && len(out) > 0 {
+			break
+		}
+		sum += toks
+		out = append(out, sn.Snippet)
+	}
+	return out, nil
+}
+
+func escapeLikePattern(p string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(p)
 }
 
 func (s *pgKnowledgeMCPStore) Grep(ctx context.Context, workspaceID, pattern, cursor string, deadline time.Duration) ([]knowledge.Snippet, string, error) {
@@ -105,9 +138,9 @@ SELECT id, body, vault, coalesce(source, ''), confidence, token_count
 FROM knowledge_records
 WHERE workspace_id = $1
   AND id > $2
-  AND body ILIKE '%' || $3 || '%'
+  AND body ILIKE '%' || $3 || '%' ESCAPE '\'
 ORDER BY id ASC
-LIMIT 21`, workspaceID, afterID, pattern)
+LIMIT 21`, workspaceID, afterID, escapeLikePattern(pattern))
 	if err != nil {
 		return nil, "", err
 	}

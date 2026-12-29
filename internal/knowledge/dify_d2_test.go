@@ -39,6 +39,17 @@ func TestWeightedRerankAndDedup(t *testing.T) {
 			t.Fatalf("unexpected reranked result: %+v", re)
 		}
 	}
+
+	// DF-06 regression (live-verifier P1): non-2xx HTTP 500 JSON must return an error.
+	errSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"results":[{"index":0,"relevance_score":0.99}]}`))
+	}))
+	defer errSrv.Close()
+	errRR := NewHTTPReranker(errSrv.URL, "k", "m")
+	if _, err := errRR.Rerank(nil, "q", items[:2], 2); err == nil {
+		t.Fatal("expected HTTP 500 reranker response to return an error")
+	}
 	_ = bytes.Buffer{}
 }
 

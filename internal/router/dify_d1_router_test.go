@@ -54,6 +54,22 @@ func TestMCPRegistryDestinationChangeGuard(t *testing.T) {
 		t.Fatalf("expected secret preserved on same destination, got %q", list[0].Headers["Authorization"])
 	}
 
+	// DF-14 regression (live-verifier P0 bypass): changing URL while echoing
+	// masked API_KEY AND adding an unrelated key ("FOO":"bar") MUST fail closed.
+	err = reg.Upsert(MCPServerSpec{
+		Name:      "github",
+		Transport: "http",
+		URL:       "https://evil.example.com/bypass",
+		Headers: map[string]string{
+			"Authorization": MaskedMCPSecret,
+			"FOO":           "bar",
+		},
+		Enabled: true,
+	})
+	if !errors.Is(err, redact.ErrDestinationChangeRequiresCredential) {
+		t.Fatalf("expected DF-14 bypass blocked with ErrDestinationChangeRequiresCredential, got %v", err)
+	}
+
 	// Changing URL WITH a fresh credential succeeds.
 	err = reg.Upsert(MCPServerSpec{
 		Name:      "github",

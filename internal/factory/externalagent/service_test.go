@@ -71,7 +71,7 @@ func TestExternalAgentLifecycleFactsUsageAndTombstones(t *testing.T) {
 		t.Fatalf("expected ErrTombstoned on late callback, got %v", err)
 	}
 
-	// DF-11: Verify reads Agent Card via GET only.
+	// DF-11 regression (live-verifier P1): loopback SSRF MUST be blocked by default.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/.well-known/agent.json" {
 			http.Error(w, "bad", http.StatusMethodNotAllowed)
@@ -80,8 +80,17 @@ func TestExternalAgentLifecycleFactsUsageAndTombstones(t *testing.T) {
 		_, _ = w.Write([]byte(`{"name":"demo-a2a","version":"1.0"}`))
 	}))
 	defer srv.Close()
+	if _, err := svc.VerifyAgentCard(context.Background(), srv.URL); !errors.Is(err, redact.ErrSSRFBlocked) {
+		t.Fatalf("expected SSRF block on loopback by default, got %v", err)
+	}
+	svc.AllowPrivateForTest = true
+	svc.Client = srv.Client()
 	card, err := svc.VerifyAgentCard(context.Background(), srv.URL)
 	if err != nil || card["name"] != "demo-a2a" {
-		t.Fatalf("verify card failed: %+v %v", card, err)
+		t.Fatalf("verify card failed with test opt-in: %+v %v", card, err)
+	}
+	// Invalid auth_kind must fail closed.
+	if _, _, err := svc.Create("ws_1", "Bad", "https://a.example", "magic", "", "usr_1"); err == nil {
+		t.Fatal("expected invalid auth_kind rejected")
 	}
 }

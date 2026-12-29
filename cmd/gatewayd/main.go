@@ -1547,7 +1547,7 @@ func main() {
 				}
 			}()
 			oauthProxy := router.NewOAuthProxyStore()
-			_ = initD1SecurityWiring()
+			refreshLocker := initD1SecurityWiring()
 			releasePolicy := config.NewReleaseAssetPolicy()
 			pluginConsent := router.NewPluginConsentStore()
 			bootEv := audit.AuthEvent{EventType: "gateway.boot", PrincipalID: "system", Outcome: "ok", Reason: "gatewayd started"}
@@ -1582,8 +1582,9 @@ func main() {
 				ApprovalCards:     cardStore,
 				AutoPolicy:        autoPolicy,
 				MCPAccess:         mcpAccess,
-				OAuthProxy:        oauthProxy,
-				WebhookHistory:    webhookHist,
+				OAuthProxy:         oauthProxy,
+				OAuthRefreshLocker: refreshLocker,
+				WebhookHistory:     webhookHist,
 				ReleasePolicy:     releasePolicy,
 				PluginConsent:     pluginConsent,
 				Notifications:     notifyReg,

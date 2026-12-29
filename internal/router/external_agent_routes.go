@@ -31,6 +31,9 @@ func RegisterExternalAgentRoutes(api fiber.Router, svc *externalagent.Service) {
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid body"})
 		}
+		if body.WorkspaceID == "" || !p.HasWorkspaceAccess(body.WorkspaceID) {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "workspace_forbidden"})
+		}
 		h, rev, err := svc.Create(body.WorkspaceID, body.DisplayName, body.EndpointURL, body.AuthKind, body.SecretRef, p.ID)
 		if errors.Is(err, externalagent.ErrDisabled) {
 			return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": err.Error()})

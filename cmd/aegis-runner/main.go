@@ -44,6 +44,8 @@ func main() {
 
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = cwd
+	// DF-01: confine temp directories to the job's writable cwd (matches Dify runtime).
+	cmd.Env = append(os.Environ(), "TMPDIR="+cwd, "TMP="+cwd, "TEMP="+cwd)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

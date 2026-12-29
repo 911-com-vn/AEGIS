@@ -238,7 +238,7 @@ func (j *HTTPJudgeCaller) Call(ctx context.Context, spec JudgeSpec, prompt Judge
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
-	resp, err := client.Do(req)
+	resp, err := redact.DoSensitiveHTTP(client, req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
 			return JudgeOutput{}, &JudgeError{Code: ErrCodeJudgeTimeout, Retryable: true, Err: err}

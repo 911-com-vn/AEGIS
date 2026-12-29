@@ -96,6 +96,31 @@ func TestSensitiveHTTPTransport(t *testing.T) {
 	if _, err := rtTLS.RoundTrip(req3); err == nil || !strings.Contains(err.Error(), "tls_error") {
 		t.Fatalf("expected tls_error category, got %v", err)
 	}
+
+	// DF-17 regression (live-verifier P0): DoSensitiveHTTP must strip *url.Error
+	// so query strings/API keys never leak from net/http.(*Client).Do.
+	client := &http.Client{Transport: SafeTransport(fakeRT{err: errors.New("boom")})}
+	req4, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1:1/secret?api_key=TOPSECRET123", nil)
+	_, err = DoSensitiveHTTP(client, req4)
+	if err == nil || strings.Contains(err.Error(), "TOPSECRET123") || strings.Contains(err.Error(), "127.0.0.1") {
+		t.Fatalf("DoSensitiveHTTP leaked URL/secret: %v", err)
+	}
+}
+
+func TestValidatePublicHTTPURL_SSRF(t *testing.T) {
+	for _, blocked := range []string{
+		"http://127.0.0.1:8080/a",
+		"http://localhost/a",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://10.0.0.1/internal",
+		"http://100.64.0.1/cgnat",
+		"http://[::1]/loopback",
+		"file:///etc/passwd",
+	} {
+		if err := ValidatePublicHTTPURL(context.Background(), blocked); !errors.Is(err, ErrSSRFBlocked) {
+			t.Fatalf("expected %q SSRF-blocked, got %v", blocked, err)
+		}
+	}
 }
 
 func TestReadBounded(t *testing.T) {

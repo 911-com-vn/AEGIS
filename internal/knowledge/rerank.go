@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"sort"
@@ -162,11 +163,14 @@ func (r *HTTPReranker) Rerank(ctx context.Context, query string, docs []ScoredSn
 	if client == nil {
 		client = &http.Client{Timeout: 2 * time.Second, Transport: redact.SafeTransport(nil)}
 	}
-	resp, err := client.Do(req)
+	resp, err := redact.DoSensitiveHTTP(client, req)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("reranker HTTP %d", resp.StatusCode)
+	}
 	raw, err := redact.ReadBounded(resp.Body, 1<<20)
 	if err != nil {
 		return nil, err
