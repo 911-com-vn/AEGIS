@@ -370,22 +370,48 @@ export function buildAgentRunArgs(opts) {
   ];
 }
 
+const VERIFY_CACHE_VOLUME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
+
+/**
+ * Parse AEGIS_VERIFY_CACHE_VOLUME. Empty/invalid returns '' so callers fall back
+ * to an ephemeral container tmpfs cache (never cross-run bind-mount on /mnt/c).
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {string}
+ */
+export function resolveVerifyCacheVolume(env = process.env) {
+  const raw = String(env?.AEGIS_VERIFY_CACHE_VOLUME ?? '').trim();
+  return VERIFY_CACHE_VOLUME_RE.test(raw) ? raw : '';
+}
+
 /**
  * Args for a container that checks what an agent wrote. It has no network, no
  * credentials, and no mount but the commit under test and a build cache that
- * lives as long as the verification. /tmp may run programs, because compilers
- * put the tests they build there.
- * @param {{name: string, image: string, isolation?: string, dir: string, cache?: string, env?: Record<string, string>, command: string[]}} opts
+ * lives as long as the verification (or an operator-configured named volume for
+ * fast ext4 Go build caching). /tmp may run programs, because compilers put the
+ * tests they build there.
+ * @param {{name: string, image: string, isolation?: string, dir: string, cache?: string, cacheVolume?: string, cpus?: number|string, env?: Record<string, string>, command: string[]}} opts
  */
-export function buildVerifyArgs({ name, image, isolation, dir, cache, env = {}, command }) {
+export function buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolume, cpus, env = {}, command }) {
+  const cpuRaw = cpus ?? process.env.AEGIS_VERIFY_CPUS;
+  const cpuNum = Number(cpuRaw);
+  const cpuFlag = Number.isFinite(cpuNum) && cpuNum >= 1 && cpuNum <= 64 ? `--cpus=${cpuNum}` : null;
+  const flags = DEFAULT_FLAGS
+    .filter((f) => !f.startsWith('--tmpfs=') && (!cpuFlag || !f.startsWith('--cpus=')));
+  const vol = cacheVolume && VERIFY_CACHE_VOLUME_RE.test(cacheVolume) ? cacheVolume : '';
+  const cacheArgs = vol
+    ? [`-v=${vol}:/cache`, '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/tmp']
+    : cache === 'tmpfs' || !cache
+      ? ['--tmpfs=/cache:rw,exec,nosuid,size=4g', '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/cache']
+      : [`-v=${dockerMountSpec(`${cache}:/cache`)}`, '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/cache'];
   return [
     'run', '--rm', `--name=${name}`,
-    ...DEFAULT_FLAGS.filter((f) => !f.startsWith('--tmpfs=')),
+    ...(cpuFlag ? [cpuFlag] : []),
+    ...flags,
     '--tmpfs=/tmp:rw,exec,nosuid,size=2g',
     ...isolationRuntimeArgs(isolation),
     '--network=none',
     `-v=${dockerMountSpec(`${dir}:/app/workspaces`)}`,
-    ...(cache ? [`-v=${dockerMountSpec(`${cache}:/cache`)}`, '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/cache'] : []),
+    ...cacheArgs,
     '-e=HOME=/tmp',
     ...Object.entries(env).map(([k, v]) => `-e=${k}=${v}`),
     '-w=/app/workspaces',

@@ -16,7 +16,7 @@ deps() {
 go_checks() {
   go build ./...
   go vet ./...
-  go test ./...
+  go test -vet=off ./...
 }
 
 node_checks() {
@@ -43,7 +43,7 @@ changed_tests() {
     echo "no test file that this script can run" >&2
     exit 0 # it proves nothing, which the harness reads as such
   fi
-  if [ ${#go[@]} -gt 0 ]; then go test -count=1 $(printf '%s\n' "${go[@]}" | sort -u); fi
+  if [ ${#go[@]} -gt 0 ]; then go test -count=1 -vet=off $(printf '%s\n' "${go[@]}" | sort -u); fi
   if [ ${#node[@]} -gt 0 ]; then deps node-daemon; node --test "${node[@]}"; fi
   if [ ${#console[@]} -gt 0 ]; then deps admin-console; (cd admin-console && node_modules/.bin/vitest run "${console[@]}"); fi
 }

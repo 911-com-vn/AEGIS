@@ -166,6 +166,16 @@ test('the sandbox has no network, no credentials and only its own mounts', () =>
   for (const want of ['--network=none', '--cap-drop=ALL', '--read-only', '--user=10001:10001']) assert.ok(args.includes(want), want);
   assert.deepEqual(args.filter((a) => a.startsWith('-v=')), ['-v=/d:/app/workspaces', '-v=/c:/cache']);
   assert.ok(!args.join(' ').match(/KEY|TOKEN|docker\.sock/));
+
+  const tmpfsArgs = buildVerifyArgs({ name: 'n', image: 'i', dir: '/d', cache: 'tmpfs', command: ['true'] });
+  assert.deepEqual(tmpfsArgs.filter((a) => a.startsWith('-v=')), ['-v=/d:/app/workspaces']);
+  assert.ok(tmpfsArgs.includes('--tmpfs=/cache:rw,exec,nosuid,size=4g'));
+  assert.ok(tmpfsArgs.includes('-e=GOCACHE=/cache/go'));
+
+  const volArgs = buildVerifyArgs({ name: 'n', image: 'i', dir: '/d', cacheVolume: 'aegis-verify-gocache', cpus: 6, command: ['true'] });
+  assert.deepEqual(volArgs.filter((a) => a.startsWith('-v=')), ['-v=/d:/app/workspaces', '-v=aegis-verify-gocache:/cache']);
+  assert.ok(volArgs.includes('--cpus=6'));
+  assert.ok(volArgs.includes('-e=GOTMPDIR=/tmp'));
 });
 
 test('risk comes from the rules of the base commit', async (t) => {

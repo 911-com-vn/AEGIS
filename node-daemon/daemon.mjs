@@ -1411,7 +1411,17 @@ const initPromise = (async () => {
             // stream live into NATS/SSE instead of staying silent until Stop.
             // Place before toolPlan.args so variadic --disallowedTools stays last.
             const effectiveToolArgs = engine === 'claude'
-              ? ['--output-format', 'stream-json', '--verbose', ...toolPlan.args]
+              ? [
+                  '--output-format', 'stream-json',
+                  '--verbose',
+                  // Non-interactive `claude -p` defaults to `default` permission
+                  // mode (interactive approval), which denies Edit/Write/Bash when
+                  // stdin is ignored. Only bypass prompts for UNRESTRICTED profiles
+                  // inside the isolated worker container; restricted profiles
+                  // (e.g. readonly) MUST stay off bypass per AO fail-closed invariant.
+                  ...(!toolPolicy ? ['--permission-mode', 'bypassPermissions'] : []),
+                  ...toolPlan.args,
+                ]
               : toolPlan.args;
             // Claude CLI `--resume` requires an RFC 4122 UUID of an existing
             // Claude session; synthetic AEGIS session keys (`sess_*` from F17
