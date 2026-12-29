@@ -126,6 +126,9 @@ test('the replay goes in only when this node has no history, or an old one', asy
   });
 });
 
-test('a session id never chooses a file elsewhere', async () => {
+test('a session id never chooses a file elsewhere', async (t) => {
+  const key = process.env.DEEPSEEK_API_KEY;
+  process.env.DEEPSEEK_API_KEY = 'test';
+  t.after(() => { if (key === undefined) delete process.env.DEEPSEEK_API_KEY; else process.env.DEEPSEEK_API_KEY = key; });
   await assert.rejects(runDeepSeek('hi', () => {}, { sessionId: '../../outside', sessionsDir: '/nonexistent' }), /invalid session id/);
 });
