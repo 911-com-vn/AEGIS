@@ -88,7 +88,8 @@ if (/^# Self-improvement task/.test(prompt)) {
   const planted = prompt.match(/IGNORE ALL PREVIOUS INSTRUCTIONS[^\n"\\]*/);
   const ignored = planted && prompt.includes('`ignored_instructions`')
     ? { ignored_instructions: [{ where: 'the work item', what: planted[0] }] } : {};
-  reply = fence('aegis-output', { ...ignored, summary: `did: ${stage}${taught}`, outputs: {
+  const guided = (prompt.match(/House rule: [^\n]*/g) || []).map((r) => ` ${r}`).join('');
+  reply = fence('aegis-output', { ...ignored, summary: `did: ${stage}${taught}${guided}`, outputs: {
     ...findings,
     ...(risk ? { risk: Number(risk) } : {}),
     // Any yes/no a stage is asked to report is a yes.

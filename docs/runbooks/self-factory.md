@@ -32,7 +32,7 @@ riêng. Không đăng ký máy này làm runner của repo public.
 | `--workspace-mount` | node | `~/aegis-work:/app/workspaces` |
 | Khóa của Claude và của Codex | node | Hai nhà cung cấp: Claude sửa, Codex review |
 
-Chạy migration (đến `0067`) trước khi khởi động gateway.
+Chạy migration (đến `0071`) trước khi khởi động gateway.
 
 ## Dùng chung một bản AEGIS (Windows)
 
@@ -100,6 +100,12 @@ Mọi thứ dưới đây nằm ở tab **Tự chủ & Bài học** của factor
 - **Bài học** sinh ra khi PR bị đóng kèm lý do, bị yêu cầu sửa, bị hoàn tác, hoặc khi agent hết lượt mà
   chưa qua kiểm chứng. Agent chỉ nhận bài học bạn đã duyệt; bạn sửa lời văn được trước khi duyệt. Một
   phần năm số việc chạy không có bài học để so sánh.
+- **Sổ tay** (tab "Sổ tay" của factory; của cả workspace thì ở màn Knowledge) là các trang Markdown do người
+  viết. Agent nhận toàn văn các trang trong `always/` (tối đa khoảng 1500 token) và mục lục các trang còn
+  lại; trang dài thì agent đọc bằng công cụ `aegis_playbook_read` (cần `AEGIS_MCP_URL`). Benchmark chạy
+  không có sổ tay. Agent chỉ đề xuất sửa được (`aegis_playbook_propose`); bạn duyệt trên cùng màn hình và
+  đề xuất chưa duyệt không vào prompt nào. Hai người cùng sửa thì người lưu sau thấy bản của người trước để
+  gộp. Xóa nhầm thì khôi phục từ Lịch sử; mỗi trang giữ 200 bản gần nhất.
 - **Sau khi merge**, AEGIS theo dõi 24 giờ. CI của `main` hỏng vì PR đó thì có một PR nháp hoàn tác
   (`aegis/revert-<số PR>`) và một việc sửa lỗi; bạn chọn một trong hai.
 - **PR nháp chờ duyệt:** đọc thẻ bằng chứng ở đầu PR. Muốn sửa thì dùng "Request changes"; AEGIS sửa
