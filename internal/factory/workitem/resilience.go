@@ -100,7 +100,7 @@ func (s *Service) svcMayRetry(ctx context.Context, sr StageRun) (bool, error) {
 		return false, err
 	}
 	failures := 0
-	for _, r := range runs {
+	for _, r := range svcAttempts(runs) {
 		if r.Kind != KindStage || r.Stage != sr.Stage {
 			continue
 		}
@@ -119,7 +119,7 @@ func (s *Service) svcStageEntries(ctx context.Context, wiID, stage string) (int,
 		return 0, err
 	}
 	n := 0
-	for _, r := range runs {
+	for _, r := range svcAttempts(runs) {
 		if r.Kind == KindStage && r.Stage == stage {
 			n++
 		}

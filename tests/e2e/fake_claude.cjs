@@ -16,6 +16,22 @@ if (/^Implement the flaky part\.$/m.test(prompt)) {
   }
 }
 
+// "Implement the metered part." finds the usage limit used up the first time.
+// The body says when it resets: "resets=<seconds from now>".
+if (/^Implement the metered part\.$/m.test(prompt)) {
+  const fs = require('node:fs');
+  const marker = require('node:path').join(process.env.AEGIS_WORKDIR || '.', 'metered-ran');
+  if (!fs.existsSync(marker)) {
+    fs.writeFileSync(marker, '');
+    const resetsAt = Math.floor(Date.now() / 1000) + Number(prompt.match(/resets=(\d+)/)[1]);
+    for (const ev of [
+      { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt, rateLimitType: 'five_hour' } },
+      { type: 'result', subtype: 'success', is_error: true, result: "You've hit your limit", num_turns: 1, duration_ms: 5, total_cost_usd: 0 },
+    ]) fs.writeSync(1, JSON.stringify(ev) + '\n');
+    process.exit(1);
+  }
+}
+
 let reply;
 if (/^# Self-improvement task/.test(prompt)) {
   // Only answers usefully when it was shown the evidence and the worker file.

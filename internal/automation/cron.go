@@ -68,6 +68,12 @@ type cronOptions struct {
 	maxSpread      time.Duration
 	isFactoryPaused func(ctx context.Context, factoryID string) bool
 	onSkip          func(ctx context.Context, automationID, reason string)
+	startHold       func(ctx context.Context, a FactoryAutomation) string
+}
+
+// WithStartHold skips a due occurrence while fn says why its work could not start.
+func WithStartHold(fn func(ctx context.Context, a FactoryAutomation) string) CronOption {
+	return func(o *cronOptions) { o.startHold = fn }
 }
 
 func WithCronAdmission(a *integration.Admission, source, chain string) CronOption {
@@ -214,6 +220,14 @@ func CronTick(ctx context.Context, store CronStore, create CronCreateFunc, locke
 		}
 		if spread > 0 && !IsScheduleDue(prev, now, a.ID, occ, isOnce, spread) {
 			continue
+		}
+		if cfg.startHold != nil && a.FactoryID != "" {
+			if why := cfg.startHold(ctx, a); why != "" {
+				if cfg.onSkip != nil {
+					cfg.onSkip(ctx, a.ID, why)
+				}
+				continue
+			}
 		}
 		ttl := next.Sub(prev)
 		if ttl < time.Minute {

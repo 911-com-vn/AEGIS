@@ -84,7 +84,8 @@ export async function runDeepSeek(prompt, onEvent, opts = {}) {
   }
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    onEvent({ kind: 'error', error: 'deepseek HTTP ' + res.status + ': ' + body.slice(0, 200) });
+    const after = res.headers?.get?.('retry-after');
+    onEvent({ kind: 'error', error: 'deepseek HTTP ' + res.status + ': ' + body.slice(0, 200) + (after ? ' (retry-after: ' + after.slice(0, 40) + ')' : '') });
     return;
   }
 

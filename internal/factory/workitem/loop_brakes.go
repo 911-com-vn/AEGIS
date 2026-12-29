@@ -119,7 +119,7 @@ func (s *Service) svcEvaluateLoopBrake(ctx context.Context, wi WorkItem, sr Stag
 		return dec, err
 	}
 	if fp != "" && isDiagnosticFailure(sr) {
-		for _, r := range runs {
+		for _, r := range svcAttempts(runs) {
 			if r.ID == sr.ID || r.Kind != KindStage || r.Stage != sr.Stage || r.State != "failed" {
 				continue
 			}

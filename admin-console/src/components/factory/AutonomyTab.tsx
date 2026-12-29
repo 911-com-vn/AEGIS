@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  clearEngineOutage,
   decideLesson,
   getAutonomy,
   getReport,
+  listEngineOutages,
   listLessons,
   listPublications,
   promoteLesson,
@@ -165,6 +167,54 @@ function LessonRow({ factoryId, item }: { factoryId: string; item: LessonItem })
   );
 }
 
+function EngineOutages({ factoryId }: { factoryId: string }) {
+  const qc = useQueryClient();
+  const outages = useQuery({
+    queryKey: ['engine-quota', factoryId],
+    queryFn: () => listEngineOutages(factoryId),
+    refetchInterval: 30_000,
+  });
+  const clear = useMutation({
+    mutationFn: (engine: string) => clearEngineOutage(factoryId, engine),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['engine-quota', factoryId] });
+      emitToast('Việc đang chờ sẽ chạy lại trong ít phút');
+    },
+    onError: fail,
+  });
+  if (outages.error) return <QueryErrorBanner resource="hạn mức engine" error={outages.error} />;
+  if (!outages.data?.items.length) return null;
+  return (
+    <section className="space-y-3 rounded-lg border border-border bg-card p-4">
+      <h2 className="text-base font-semibold text-foreground">Engine hết hạn mức</h2>
+      <ul className="divide-y divide-border">
+        {outages.data.items.map((o) => (
+          <li key={o.engine} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant={o.confirmed ? 'destructive' : 'warning'}>{o.engine}</Badge>
+                <span>
+                  {o.reset_known ? 'Mở lại lúc' : 'Không rõ giờ mở lại, thử lại lúc'} {new Date(o.until).toLocaleString('vi-VN')}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {o.confirmed
+                  ? 'Cả workspace đang chờ engine này.'
+                  : 'Mới một việc báo hết, chỉ việc đó chờ. Các việc khác vẫn chạy.'}{' '}
+                Số việc đang chờ: {o.waiting}.
+              </p>
+              {o.message ? <p className="break-words text-xs text-muted-foreground">{o.message}</p> : null}
+            </div>
+            <Button type="button" size="sm" variant="outline" disabled={clear.isPending} onClick={() => clear.mutate(o.engine)}>
+              Chạy lại ngay
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function AutonomyTab({ factoryId }: { factoryId: string }) {
   const settings = useQuery({ queryKey: ['autonomy', factoryId], queryFn: () => getAutonomy(factoryId) });
   const report = useQuery({ queryKey: ['factory-report', factoryId], queryFn: () => getReport(factoryId) });
@@ -174,6 +224,8 @@ export function AutonomyTab({ factoryId }: { factoryId: string }) {
   const heading = 'text-base font-semibold text-foreground';
   return (
     <div className="space-y-4">
+      <EngineOutages factoryId={factoryId} />
+
       <section className={section}>
         <h2 className={heading}>24 giờ qua</h2>
         {report.error ? <QueryErrorBanner resource="báo cáo" error={report.error} /> : null}

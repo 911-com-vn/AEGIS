@@ -34,7 +34,7 @@ import { preparePromptEnvelope } from './envelope_spillover.mjs';
 import { createSubagentTracker, shouldDeferDoneForSubagent } from './executors/subagent_tracker.mjs';
 import { scrubAgyEnvironment } from './agy_env_sanitizer.mjs';
 import { createRunTemp, defaultTempRoot, sweepProviderTemp } from './provider_temp.mjs';
-import { classifyProviderError } from './diagnostics.mjs';
+import { classifyProviderError, createQuotaWatch, diagnoseProviderOutput, lastErrorLines } from './diagnostics.mjs';
 import { startHeartbeatLoop } from './watchdog.mjs';
 import { createBreadcrumbRing } from './crash_breadcrumbs.mjs';
 import { createEventLoopDelayProbe } from './event_loop_probe.mjs';
@@ -838,12 +838,17 @@ const initPromise = (async () => {
             });
             recordRunStep(eof.type, `exit=${eof.exitCode}`, JSON.stringify(rollup));
             if (eof.recordSuccess) runtimeBreaker.recordSuccess();
-            if (eof.recordFailure) runtimeBreaker.recordFailure();
+            const said = eof.type === 'failed' ? lastErrorLines(e.stderrTail) : '';
+            const provider = said ? diagnoseProviderOutput(said) : null;
+            const outOfQuota = provider?.category === 'quota';
+            // A used-up limit says nothing about this node.
+            if (eof.recordFailure && !outOfQuota) runtimeBreaker.recordFailure();
             lastRunEndedAt = Date.now();
             const basePayload = {
               status: eof.status,
               exit_code: eof.exitCode,
-              ...(eof.error ? { error: eof.error } : {}),
+              ...(eof.error ? { error: outOfQuota ? `${eof.error}: ${scrub(said)}` : eof.error } : {}),
+              ...(outOfQuota ? { diagnostic: provider } : {}),
               ...(e.usage ? { usage: e.usage } : {}),
               ...(rollup.inputTokens > 0 || rollup.outputTokens > 0 || Object.keys(rollup.bySubagent).length > 0 ? { subagent_rollup: rollup } : {}),
             };
@@ -866,9 +871,11 @@ const initPromise = (async () => {
             }
           } else if (kind === 'failed' || kind === 'error') {
             recordRunStep('failed', e.error || 'failed');
-            if (kind === 'error' && !runCancel.cancelled) runtimeBreaker.recordFailure();
+            // Only the API and ACP engines get here with an error of the provider.
+            const provider = e.error ? diagnoseProviderOutput(e.error) : null;
+            if (kind === 'error' && !runCancel.cancelled && provider?.category !== 'quota') runtimeBreaker.recordFailure();
             lastRunEndedAt = Date.now();
-            emitEnv('failed', { status: 'FAILED', error: e.error || '' });
+            emitEnv('failed', { status: 'FAILED', error: e.error || '', ...(provider ? { diagnostic: provider } : {}) });
           }
         };
         // Container runs decide their terminal event AFTER the process exits,
@@ -885,7 +892,9 @@ const initPromise = (async () => {
         const containerLoopGuard = createLoopGuard({ maxToolFailures: 5, maxRepeatedSteps: 8, cycleLen: 3 });
         let containerToolCalls = 0;
         let loopGuardTripped = false;
+        let quotaWatch = createQuotaWatch(engine);
         const onAgentStreamEvent = (e) => {
+          if (e.kind === 'raw_stdout' && typeof e.line === 'string') quotaWatch.line(e.line);
           if (e.kind === 'raw_stdout' && engine === 'claude' && typeof e.line === 'string') {
             const parsed = parseClaudeStreamLine(e.line);
             if (parsed !== null) {
@@ -1347,6 +1356,7 @@ const initPromise = (async () => {
           // still-terminating container cannot collide with its replacement.
           const policy = retryPolicyFromEnv();
           const runAttempt = async ({ attempt }) => {
+            quotaWatch = createQuotaWatch(engine);
             // For Claude inside the worker container, enable stream-json so
             // intermediate tool calls (Read/Grep/Glob) and assistant text
             // stream live into NATS/SSE instead of staying silent until Stop.
@@ -1478,9 +1488,12 @@ const initPromise = (async () => {
             });
             console.log(`aegis-node: run ${run_id} completed (engine=${engine}, seq=${seq}, attempts=${result.attempts})`);
           } else {
+            const quota = result.last?.dockerError ? null : quotaWatch.verdict(result.last?.stderrTail);
             emitEnv('failed', {
               status: 'FAILED',
-              error: result.last?.dockerError ? `container_start_failed: ${result.last.dockerError}` : result.reason,
+              error: result.last?.dockerError ? `container_start_failed: ${result.last.dockerError}`
+                : quota ? `${result.reason}: ${scrub(quota.text).slice(0, 500)}` : result.reason,
+              ...(quota ? { diagnostic: quota.diagnostic } : {}),
               exit_code: result.last?.code ?? null,
               attempts: result.attempts,
             });

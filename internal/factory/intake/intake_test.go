@@ -192,3 +192,20 @@ func TestOnlyALabelByAListedPersonStartsWork(t *testing.T) {
 		})
 	}
 }
+
+func TestNoNewWorkWhileItsEngineIsOut(t *testing.T) {
+	in, _, c := setup(red())
+	why := "claude is out of quota"
+	in.Hold = func(_ context.Context, id, _ string) string {
+		if id != "fac_1" {
+			t.Errorf("asked about %q", id)
+		}
+		return why
+	}
+	for _, want := range []int{0, 1} {
+		if err := in.Tick(t.Context()); err != nil || len(c.got) != want {
+			t.Fatalf("err = %v, %d items, want %d", err, len(c.got), want)
+		}
+		why = ""
+	}
+}

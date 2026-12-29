@@ -28,6 +28,13 @@ describe('AutonomyTab', () => {
         { advice: 'retire', lesson: { id: 'les_2', state: 'active', kind: 'stuck', lesson: 'Old', evidence: '', evidence_url: '', stats } },
       ],
     });
+    vi.mocked(autonomy.listEngineOutages).mockResolvedValue({
+      items: [
+        { engine: 'claude', confirmed: true, until: '2026-12-29T12:00:00Z', reset_known: true, message: "You've hit your limit", waiting: 4 },
+        { engine: 'codex', confirmed: false, until: '2026-12-29T11:00:00Z', reset_known: false, message: '', waiting: 1 },
+      ],
+    });
+    vi.mocked(autonomy.clearEngineOutage).mockResolvedValue({});
     vi.mocked(autonomy.saveAutonomy).mockImplementation(async (_id, settings) => ({ settings }));
     vi.mocked(autonomy.decideLesson).mockResolvedValue({});
     render(
@@ -53,6 +60,14 @@ describe('AutonomyTab', () => {
         assigners: ['owner'], reviewers: ['owner', 'second'], daily_limit_usd: 20, max_open_prs: 5,
       }),
     );
+  });
+
+  it('shows which engine is out until when, and clears it', async () => {
+    expect(await screen.findByText(/Cả workspace đang chờ engine này\.\s+Số việc đang chờ: 4/)).toBeInTheDocument();
+    expect(screen.getByText(/^Mở lại lúc .*2026/)).toBeInTheDocument();
+    expect(screen.getByText(/Không rõ giờ mở lại, thử lại lúc/)).toBeInTheDocument();
+    fireEvent.click(screen.getAllByText('Chạy lại ngay')[1]!);
+    await waitFor(() => expect(autonomy.clearEngineOutage).toHaveBeenCalledWith('fac_1', 'codex'));
   });
 
   it('links to GitHub and to nothing else', async () => {

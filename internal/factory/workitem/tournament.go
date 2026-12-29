@@ -205,6 +205,18 @@ func (s *Service) svcAdvanceTournament(ctx context.Context, wi *WorkItem, parent
 	}
 
 	winner, ranking := SelectTournamentWinner(children)
+	if winner == nil && s.cfg.Quota != nil {
+		// Nobody lost: a branch could not finish. The stage waits as a whole.
+		for _, r := range children {
+			if r.State == "failed" && r.ErrorCode == ErrProviderQuota {
+				claimed, err := s.cfg.Store.ClaimStageRunTerminal(ctx, parent.ID, "failed", "", r.OutputJSON, r.ErrorCode, r.ErrorMessage)
+				if err != nil || claimed == nil {
+					return err
+				}
+				return s.svcHandleTerminalRun(ctx, wi, *claimed, c, snap)
+			}
+		}
+	}
 	rankingMaps := make([]map[string]any, 0, len(ranking))
 	var losers []string
 	for _, sc := range ranking {
