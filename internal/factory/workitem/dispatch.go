@@ -171,10 +171,22 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 	if prepErr != nil {
 		return nil, "dispatch_failed", prepErr
 	}
+	runs, err := s.cfg.Store.ListStageRuns(ctx, wi.ID)
+	if err != nil {
+		return nil, "dispatch_failed", err
+	}
+	winner, lastRun := svcWorkspaceBase(runs)
+	// Attempts go on in their own checkouts until the main one has changed.
+	slotStart := stageName + ":" + lastRun
 	scopePath := strings.Join(wi.CurrentScopeNames(), "/")
 	sessionKey := fmt.Sprintf("%s|%s|%s", wi.ID, scopePath, worker)
 	if branchSlot != "" {
-		sessionKey = fmt.Sprintf("%s|%s|%s|%s", wi.ID, scopePath, worker, branchSlot)
+		sessionKey = fmt.Sprintf("%s|%s|%s|%s|%s", wi.ID, scopePath, worker, branchSlot, slotStart)
+		if prepared.SessionID != "" {
+			// The resolver knows the worker only, and attempts must not share a session.
+			sum := sha256.Sum256([]byte(prepared.SessionID + "|" + branchSlot + "|" + slotStart))
+			prepared.SessionID = "sess_" + hex.EncodeToString(sum[:])[:24]
+		}
 	}
 	if spec.ContextMode == "blind_review" {
 		// F16-Δ12: blind review always runs in a fresh session per attempt.
@@ -204,6 +216,15 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 	if workspace := svcWorkspace(*wi, tree, worker); workspace != nil {
 		if branchSlot != "" {
 			workspace["branch_slot"] = branchSlot
+			workspace["slot_start"] = slotStart
+		}
+		if winner != nil {
+			promote := map[string]any{"slot": winner.Branch, "id": winner.ID}
+			if kind != KindStage {
+				// A foreman turn may be on a node without the checkouts.
+				promote["optional"] = true
+			}
+			workspace["promote"] = promote
 		}
 		taskCtx["workspace"] = workspace
 	}

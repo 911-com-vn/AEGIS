@@ -129,6 +129,48 @@ func SelectTournamentWinner(children []StageRun) (*StageRun, []TournamentScore) 
 	return &win, scores
 }
 
+func tournamentAttempts(runs []StageRun, parentID string) []StageRun {
+	var out []StageRun
+	for _, r := range runs {
+		if r.SubjectStageRunID == parentID && r.Purpose == PurposeTournamentAttempt {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// tournamentWinners returns the chosen attempt of each finished Best-of-N
+// stage, by the ID of its parent run.
+func tournamentWinners(runs []StageRun) map[string]*StageRun {
+	out := map[string]*StageRun{}
+	for _, r := range runs {
+		if r.Purpose == PurposeTournament && r.State == "completed" {
+			if w, _ := SelectTournamentWinner(tournamentAttempts(runs, r.ID)); w != nil {
+				out[r.ID] = w
+			}
+		}
+	}
+	return out
+}
+
+// svcWorkspaceBase tells which files the next run of a work item starts from:
+// the last winner, which the node has to put in the main checkout first (nil
+// before there is one), and the last run that changed the main checkout.
+func svcWorkspaceBase(runs []StageRun) (winner *StageRun, last string) {
+	winners := tournamentWinners(runs)
+	for _, r := range runs {
+		if r.Kind != KindStage {
+			continue
+		}
+		if w := winners[r.ID]; w != nil {
+			winner, last = w, w.ID
+		} else if r.Purpose == "" {
+			last = r.ID
+		}
+	}
+	return winner, last
+}
+
 // svcStartTournament spawns a synthetic parent stage_run and N isolated child
 // attempt runs sharing the same work item and node.
 func (s *Service) svcStartTournament(ctx context.Context, wi *WorkItem, st blueprint.StageSpec, snap definition.Snapshot, decisionID, actorID string, attempt, n int) error {
@@ -189,12 +231,7 @@ func (s *Service) svcAdvanceTournament(ctx context.Context, wi *WorkItem, parent
 	if err != nil {
 		return err
 	}
-	var children []StageRun
-	for _, r := range allRuns {
-		if r.SubjectStageRunID == parent.ID && r.Purpose == PurposeTournamentAttempt {
-			children = append(children, r)
-		}
-	}
+	children := tournamentAttempts(allRuns, parent.ID)
 	if len(children) == 0 {
 		return nil
 	}

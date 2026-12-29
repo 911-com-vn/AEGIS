@@ -92,6 +92,7 @@ func (s *Service) svcFinish(ctx context.Context, wi *WorkItem, c *blueprint.Comp
 	if err != nil {
 		return err
 	}
+	runs = decidedRuns(runs)
 	// The newest verification counts, whatever an older one said.
 	var last *StageRun
 	var verify map[string]any
@@ -148,6 +149,23 @@ func (s *Service) svcFinish(ctx context.Context, wi *WorkItem, c *blueprint.Comp
 		return err
 	}
 	return s.cfg.Publish(ctx, pub)
+}
+
+// decidedRuns leaves one run per Best-of-N stage: the tournament, which has the
+// winner's output, under the run ID of the winner, whose node has the change.
+func decidedRuns(runs []StageRun) []StageRun {
+	winners := tournamentWinners(runs)
+	out := make([]StageRun, 0, len(runs))
+	for _, r := range runs {
+		if r.Purpose == PurposeTournamentAttempt {
+			continue
+		}
+		if w := winners[r.ID]; w != nil {
+			r.RunID = w.RunID
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 func checksSomething(c *blueprint.Compiled) bool {

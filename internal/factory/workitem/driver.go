@@ -299,8 +299,8 @@ func (s *Service) svcRecordGroupRun(ctx context.Context, wi *WorkItem, frame Sco
 		sr.Worker = "foreman"
 	}
 	for _, r := range runs {
-		if r.Kind != KindStage {
-			continue
+		if r.Kind != KindStage || r.Purpose == PurposeTournamentAttempt {
+			continue // the tournament itself has the output of its winner
 		}
 		if r.Stage == frame.Group && r.Purpose == purposeGroupReview {
 			sr.Attempt = r.Attempt + 1
