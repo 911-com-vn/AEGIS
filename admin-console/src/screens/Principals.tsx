@@ -17,6 +17,7 @@ import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { CreatePrincipalModal } from '~/components/CreatePrincipalModal';
 import { PrincipalDetailDrawer } from '~/components/PrincipalDetailDrawer';
 import { AccountSwitchCheckPanel } from '~/components/AccountSwitchCheckPanel';
+import { ServiceAccountsPanel } from '~/components/ServiceAccountsPanel';
 import { emitToast } from '~/components/ToastHost';
 import { describeFlag, FLAG_CATALOG, getFlagWarning, isHighRiskFlag } from '~/lib/flag_catalog';
 import { useLocale } from '~/hooks/useLocale';
@@ -381,6 +382,8 @@ export default function Principals() {
           </table>
         </div>
       )}
+
+      <ServiceAccountsPanel />
 
       <AccountSwitchCheckPanel locale={locale} />
 

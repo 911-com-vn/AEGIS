@@ -9,7 +9,7 @@ export type RiskClass =
   | 'egress'
   | 'destructive';
 export type ApprovalState = 'pending' | 'approved' | 'denied' | 'expired';
-export type PrincipalKind = 'human' | 'agent';
+export type PrincipalKind = 'human' | 'agent' | 'service';
 export type RunStatus =
   | 'PENDING'
   | 'QUEUED'
