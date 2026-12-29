@@ -29,7 +29,7 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
 
   const [newScopeKind, setNewScopeKind] = useState<'workspace' | 'factory' | 'agent'>('factory');
   const [newScopeId, setNewScopeId] = useState('fac_core_backend');
-  const [newKind, setNewKind] = useState<'fact' | 'rule' | 'lesson' | 'playbook' | 'decision'>('rule');
+  const [newKind, setNewKind] = useState<'fact' | 'rule' | 'lesson' | 'decision'>('rule');
   const [newTitle, setNewTitle] = useState('');
   const [newContent, setNewContent] = useState('');
   const [newLocked, setNewLocked] = useState(false);
@@ -180,11 +180,10 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
             className="h-8 rounded-md border border-border bg-background px-2 text-xs"
             value={newKind}
             onChange={(e) =>
-              setNewKind(e.target.value as 'fact' | 'rule' | 'lesson' | 'playbook' | 'decision')
+              setNewKind(e.target.value as 'fact' | 'rule' | 'lesson' | 'decision')
             }
           >
             <option value="rule">rule</option>
-            <option value="playbook">playbook</option>
             <option value="lesson">lesson</option>
             <option value="fact">fact</option>
             <option value="decision">decision</option>
@@ -201,7 +200,7 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
           <Input
             aria-label="Memory content"
             className="h-8 flex-1 text-xs"
-            placeholder="Rule, playbook, or learned lesson to persist..."
+            placeholder="Rule or learned lesson to persist..."
             value={newContent}
             onChange={(e) => setNewContent(e.target.value)}
           />

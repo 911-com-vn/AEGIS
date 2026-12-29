@@ -4,6 +4,7 @@ import { listKnowledgeRecords, type KnowledgeRecordItem } from '~/api/knowledge'
 import { listWorkspaces } from '~/api/workspaces';
 import { MemoryReviewPanel } from '~/components/MemoryReviewPanel';
 import { FactoryMemoryPanel } from '~/components/FactoryMemoryPanel';
+import { PlaybooksPanel } from '~/components/PlaybooksPanel';
 import { TaskSessionsPanel } from '~/components/TaskSessionsPanel';
 import { EmptyState } from '~/components/EmptyState';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
@@ -151,6 +152,8 @@ export default function Knowledge() {
           )}
         </select>
       </div>
+
+      <PlaybooksPanel key={memoryWs} space={{ workspaceId: memoryWs }} />
 
       <FactoryMemoryPanel workspaceId={memoryWs} />
 
