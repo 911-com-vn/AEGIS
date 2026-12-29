@@ -527,6 +527,28 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 				return c.Status(status).Send(body)
 			}
 		}
+		created := false
+		if claimer, ok := idem.(approval.IdempotencyClaimer); ok && key != "" {
+			first, err := claimer.Begin(c.Context(), key)
+			if err != nil {
+				return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"error": "idempotency store unavailable"})
+			}
+			if !first {
+				// Another gateway works on it, or has just finished.
+				for range 20 {
+					if body, status, ok := idem.Get(c.Context(), key); ok {
+						return c.Status(status).Send(body)
+					}
+					time.Sleep(100 * time.Millisecond)
+				}
+				return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "a request with this Idempotency-Key is in progress"})
+			}
+			defer func() {
+				if !created {
+					claimer.Abandon(context.WithoutCancel(c.Context()), key)
+				}
+			}()
+		}
 		ttl := time.Duration(req.TTLSeconds) * time.Second
 		if ttl <= 0 {
 			ttl = 1 * time.Hour
@@ -568,6 +590,7 @@ func RegisterApprovalRoutesWithDeps(api fiber.Router, store ApprovalStore, idem 
 		if err := store.Create(c.Context(), a); err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
+		created = true
 		maybeAutoApproveAndNotifyCard(c.Context(), store, ledger, &a)
 		// F5: fan-out notification (non-blocking — failure is logged).
 		if notifier != nil {

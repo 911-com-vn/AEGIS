@@ -12,8 +12,8 @@ type entry struct {
 	expiresAt time.Time
 }
 
-// InMemoryStore is a thread-safe in-memory idempotency store.
-// Production wiring (F3) will swap for a Redis-backed implementation.
+// InMemoryStore is a thread-safe in-memory idempotency store, for one gateway
+// without a database. PostgresRunKeys is the shared one.
 type InMemoryStore struct {
 	mu      sync.RWMutex
 	entries map[string]entry
@@ -73,6 +73,9 @@ func (s *InMemoryStore) Reserve(ws, idempotencyKey, runID string) (existing stri
 	s.entries[k] = entry{runID: runID, expiresAt: now.Add(s.ttl)}
 	return runID, true
 }
+
+// Keep does nothing: a claim lasts from the start.
+func (s *InMemoryStore) Keep(_, _, _ string) {}
 
 // Release drops the claim runID holds on (ws, key), so a request that failed
 // after Reserve can be retried with the same key. A claim held by another run

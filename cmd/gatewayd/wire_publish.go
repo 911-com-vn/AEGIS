@@ -219,8 +219,8 @@ func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsU
 			p.learn(ctx, r, lessons.Reverted, "The change \""+r.Card.Why+"\" was merged and then reverted: "+why, why)
 		}
 	}}
-	go p.intake.Run(ctx, poll)
-	go every(ctx, poll, func(ctx context.Context) error { return aftermath.Tick(ctx) })
+	go every(ctx, poll, oneGateway(p.pool, "intake", p.intake.Tick))
+	go every(ctx, poll, oneGateway(p.pool, "aftermath", aftermath.Tick))
 	go every(ctx, min(poll, time.Hour), st.ExpireProposals)
 	go every(ctx, min(poll, time.Hour), func(ctx context.Context) error { return p.sendReports(ctx, st, notifier) })
 	log.Printf("gatewayd: finished work of factories with x-aegis.publish becomes draft pull requests")

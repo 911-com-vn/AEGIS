@@ -49,6 +49,14 @@ type RunEvent struct {
 	Type       string
 	CostUSD    float64
 	OccurredAt time.Time
+	// StartedAt is when the run first reported something, if that is known.
+	StartedAt time.Time
+}
+
+// RunCharger is a TaskBudget that charges a run once, however many gateways see
+// it end. Each part is refused by itself when it exceeds the limit.
+type RunCharger interface {
+	ChargeRun(ctx context.Context, runID, taskID string, model int, runtime time.Duration, runtimeCharge int) error
 }
 
 // RunObserver receives every run event the gateway consumes. A nil observer is
@@ -112,7 +120,10 @@ func (a *RunAccountant) Observe(ev RunEvent) {
 	if a == nil || a.budget == nil || ev.RunID == "" {
 		return
 	}
-	started := ev.OccurredAt
+	started := ev.StartedAt
+	if started.IsZero() {
+		started = ev.OccurredAt
+	}
 	if started.IsZero() {
 		started = time.Now()
 	}
@@ -130,6 +141,9 @@ func (a *RunAccountant) Observe(ev RunEvent) {
 		a.runs[ev.RunID] = trackedRun{taskID: taskID, startedAt: started}
 	}
 	entry := a.runs[ev.RunID]
+	if started.Before(entry.startedAt) {
+		entry.startedAt = started
+	}
 	if entry.taskID == "" {
 		entry.taskID = taskID
 	}
@@ -145,6 +159,17 @@ func (a *RunAccountant) Observe(ev RunEvent) {
 	a.mu.Unlock()
 
 	if !ter || taskID == "" {
+		return
+	}
+
+	if once, ok := a.budget.(RunCharger); ok {
+		ran := time.Since(prev.startedAt)
+		if !ev.StartedAt.IsZero() && ev.OccurredAt.After(prev.startedAt) {
+			ran = ev.OccurredAt.Sub(prev.startedAt)
+		}
+		if err := once.ChargeRun(context.Background(), ev.RunID, taskID, TenthsFromUSD(prev.costUSD), max(ran, 0), a.rate.Charge(ran)); err != nil {
+			log.Printf("budget: run %s task %s: %v", ev.RunID, taskID, err)
+		}
 		return
 	}
 

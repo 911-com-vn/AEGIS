@@ -37,6 +37,18 @@ func affinityKey(task DispatchTask) string {
 	return key
 }
 
+// binding returns what records nodeID as the node of a work item.
+func (h *DispatchHandler) binding(ctx context.Context, key, nodeID string) func() {
+	if h.affinity == nil || key == "" {
+		return nil
+	}
+	return func() {
+		if err := h.affinity.Bind(ctx, key, nodeID); err != nil {
+			log.Printf("queue: work item %s not pinned to %s: %v", key, nodeID, err)
+		}
+	}
+}
+
 // pickNode chooses the node of one run; bind is set when it still has to be
 // recorded as the work item's node.
 func (h *DispatchHandler) pickNode(ctx context.Context, task DispatchTask, labels []string, tried map[string]bool) (nodeID string, bind func(), err error) {
@@ -52,11 +64,7 @@ func (h *DispatchHandler) pickNode(ctx context.Context, task DispatchTask, label
 		if err != nil || h.affinity == nil || key == "" {
 			return nodeID, nil, err
 		}
-		return nodeID, func() {
-			if err := h.affinity.Bind(ctx, key, nodeID); err != nil {
-				log.Printf("queue: work item %s not pinned to %s: %v", key, nodeID, err)
-			}
-		}, nil
+		return nodeID, h.binding(ctx, key, nodeID), nil
 	}
 	online, capable := h.disp.NodeFit(pinned, labels, task.Engine)
 	switch {

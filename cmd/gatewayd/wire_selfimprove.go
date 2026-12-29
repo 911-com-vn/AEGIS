@@ -132,21 +132,18 @@ func improvementResultHook(engine *selfimprove.Engine) func(gateway.RunEvent) {
 }
 
 // sweepImprovements fails improvement runs that never reported back.
-func sweepImprovements(engine *selfimprove.Engine, maxAge time.Duration) {
+func sweepImprovements(engine *selfimprove.Engine, maxAge time.Duration, pool *pgxpool.Pool) {
 	if maxAge <= 0 {
 		maxAge = 2 * time.Hour
 	}
-	go func() {
-		ticker := time.NewTicker(time.Minute)
-		defer ticker.Stop()
-		for range ticker.C {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			if _, err := engine.FailStale(ctx, maxAge, router.EmitRunCancel); err != nil {
-				log.Printf("gatewayd: F20 stale improvement runs: %v", err)
-			}
-			cancel()
+	go every(context.Background(), time.Minute, oneGateway(pool, "stale improvements", func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if _, err := engine.FailStale(ctx, maxAge, router.EmitRunCancel); err != nil {
+			return fmt.Errorf("F20 stale improvement runs: %w", err)
 		}
-	}()
+		return nil
+	}))
 }
 
 // tickImprovements starts improvement runs for factories that ask for it

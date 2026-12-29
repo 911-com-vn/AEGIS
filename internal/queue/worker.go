@@ -112,6 +112,7 @@ type DispatchHandler struct {
 	cancelled    func(runID string) bool
 	onNodePicked func(runID, nodeID, engine, model string)
 	affinity     NodeAffinity
+	placements   Placements
 	unroutable  UnroutableFunc
 	attemptMu   sync.Mutex
 	hostLimits  *HostLimits
@@ -165,7 +166,8 @@ func (h *DispatchHandler) WithPrincipalGuard(guard PrincipalGuard) *DispatchHand
 	return h
 }
 
-// WithCancelCheck drops queued runs that were cancelled before they started.
+// WithCancelCheck drops queued runs that need no node any more: they were
+// cancelled, or a node has them already.
 func (h *DispatchHandler) WithCancelCheck(cancelled func(runID string) bool) *DispatchHandler {
 	h.cancelled = cancelled
 	return h
@@ -235,8 +237,63 @@ func (h *DispatchHandler) answered(nodeID string, err error) {
 	}
 }
 
+// Placements remembers which node a run was sent to, for the gateway that has to
+// finish the dispatch when this one dies.
+type Placements interface {
+	// Node returns the node that the run was sent to, or "".
+	Node(ctx context.Context, runID string) (string, error)
+	// Offer is called before the run is sent, and Withdraw when the node did not
+	// take it.
+	Offer(ctx context.Context, runID, nodeID string) error
+	Withdraw(ctx context.Context, runID, nodeID string) error
+}
+
+// WithPlacements makes a repeated dispatch go to the same node.
+func (h *DispatchHandler) WithPlacements(p Placements) *DispatchHandler {
+	h.placements = p
+	return h
+}
+
+// offer sends the run to a node, with a note that it was sent there.
+func (h *DispatchHandler) offer(ctx context.Context, nodeID string, task DispatchTask) error {
+	if h.placements != nil && task.RunID != "" {
+		if err := h.placements.Offer(ctx, task.RunID, nodeID); err != nil {
+			return fmt.Errorf("note the node of the run: %w", err)
+		}
+	}
+	err := h.publisher.PublishDispatch(ctx, nodeID, task)
+	if err != nil && h.placements != nil && task.RunID != "" {
+		if werr := h.placements.Withdraw(context.WithoutCancel(ctx), task.RunID, nodeID); werr != nil {
+			log.Printf("queue: run %s: %v", task.RunID, werr)
+		}
+	}
+	return err
+}
+
+// sendAgain handles a run that a gateway sent to nodeID before it died. The node
+// may be working on it, so no other may get it. A node that knows the run
+// takes it without starting it twice (node-daemon/known_runs.mjs).
+func (h *DispatchHandler) sendAgain(ctx context.Context, nodeID string, task DispatchTask) error {
+	if online, _ := h.disp.NodeFit(nodeID, nil, ""); !online {
+		return fmt.Errorf("node %s may have run %s: %w", nodeID, task.RunID, cluster.ErrNoNodesAvailable)
+	}
+	if err := h.publisher.PublishDispatch(ctx, nodeID, task); err != nil {
+		return fmt.Errorf("publish dispatch to %s again: %w", nodeID, err)
+	}
+	return nil
+}
+
 // place sends the run to a node that takes it, trying each candidate once.
 func (h *DispatchHandler) place(ctx context.Context, task DispatchTask, labels []string) (string, func(), error) {
+	if h.placements != nil && task.RunID != "" {
+		nodeID, err := h.placements.Node(ctx, task.RunID)
+		if err != nil {
+			return "", nil, fmt.Errorf("node of the run: %w", err)
+		}
+		if nodeID != "" {
+			return nodeID, h.binding(ctx, affinityKey(task), nodeID), h.sendAgain(ctx, nodeID, task)
+		}
+	}
 	tried := map[string]bool{}
 	var lastErr error
 	for {
@@ -248,7 +305,7 @@ func (h *DispatchHandler) place(ctx context.Context, task DispatchTask, labels [
 			return "", nil, fmt.Errorf("pick node: %w", err)
 		}
 		if h.mayAsk(nodeID) {
-			err = h.publisher.PublishDispatch(ctx, nodeID, task)
+			err = h.offer(ctx, nodeID, task)
 			h.answered(nodeID, err)
 			if err == nil {
 				return nodeID, bind, nil
@@ -302,7 +359,7 @@ func (h *DispatchHandler) ProcessTask(ctx context.Context, t *asynq.Task) error 
 
 func (h *DispatchHandler) dispatch(ctx context.Context, task DispatchTask) error {
 	if h.cancelled != nil && h.cancelled(task.RunID) {
-		log.Printf("queue: run %s was cancelled while queued; not dispatching", task.RunID)
+		log.Printf("queue: run %s was cancelled or has started; not dispatching", task.RunID)
 		return nil
 	}
 	// F17-Δ4 #2: re-check principal suspension right before dispatch so a

@@ -38,6 +38,10 @@ type runWatch struct {
 
 	mu   sync.Mutex
 	runs map[string]watchedRun
+
+	// shared, when set, finds and marks the lost runs of all gateways. This one
+	// sees only some of the events and dispatches, so it does not judge itself.
+	shared func(ctx context.Context) ([]string, error)
 }
 
 func newRunWatch(next budget.RunObserver) *runWatch {
@@ -64,6 +68,9 @@ func (w *runWatch) Observe(ev budget.RunEvent) {
 }
 
 func (w *runWatch) placed(runID, nodeID string, now time.Time) {
+	if w.shared != nil {
+		return
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.runs[runID] = watchedRun{nodeID: nodeID, seen: now}
@@ -108,11 +115,20 @@ func (w *runWatch) sweep(reg *cluster.Registry, runs cluster.RunStore, hub *stre
 	for _, id := range reg.SweepOffline(nodeLostAfter) {
 		log.Printf("gatewayd: node %s offline: no heartbeat for %s", id, nodeLostAfter)
 	}
-	for _, id := range w.lost(reg, now) {
-		if status, ok := runs.Get(id); !ok || cluster.Terminal(status) {
-			continue
+	lost := w.lost(reg, now)
+	if w.shared != nil {
+		var err error
+		if lost, err = w.shared(context.Background()); err != nil {
+			log.Printf("gatewayd: looking for lost runs: %v", err)
 		}
-		runs.SetRecord(cluster.RunRecord{RunID: id, Status: cluster.RunOrphaned})
+	}
+	for _, id := range lost {
+		if w.shared == nil {
+			if status, ok := runs.Get(id); !ok || cluster.Terminal(status) {
+				continue
+			}
+			runs.SetRecord(cluster.RunRecord{RunID: id, Status: cluster.RunOrphaned})
+		}
 		metrics.Default.RunsFinished.WithLabelValues("orphaned").Inc()
 		log.Printf("gatewayd: run %s orphaned: its node is gone", id)
 		if hub != nil {

@@ -86,7 +86,7 @@ func validTaskID(id string) bool {
 	return true
 }
 
-func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched queue.Enqueuer, idem *idempotency.InMemoryStore, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider, approvalDeps *ApprovalDeps, tb budget.TaskBudget, runs cluster.RunStore) {
+func RegisterRoutes(app *fiber.App, api fiber.Router, hub *stream.Hub, sched queue.Enqueuer, idem idempotency.RunKeys, idp auth.IdentityProvider, ledger audit.Ledger, allowlist []string, prov knowledge.Provider, approvalDeps *ApprovalDeps, tb budget.TaskBudget, runs cluster.RunStore) {
 	runStarters = runs
 	if approvalDeps != nil && approvalDeps.RunStore != nil {
 		runStarters = approvalDeps.RunStore

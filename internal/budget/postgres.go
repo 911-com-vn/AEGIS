@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aegis/aegis/internal/pgpoolcfg"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -78,6 +79,42 @@ func (p *PostgresTaskBudget) TryCharge(ctx context.Context, taskID string, amoun
 		return ErrBudgetExceeded
 	}
 	return nil
+}
+
+// chargedFor is longer than any run event can come again.
+const chargedFor = 30 * 24 * time.Hour
+
+// ChargeRun implements RunCharger. The mark that the run was charged is written
+// together with the charge.
+func (p *PostgresTaskBudget) ChargeRun(ctx context.Context, runID, taskID string, model int, runtime time.Duration, runtimeCharge int) error {
+	if model <= 0 && runtimeCharge <= 0 {
+		return nil
+	}
+	var refused error
+	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `INSERT INTO shared_claims (key, expires_at) VALUES ('charge:' || $1, now() + $2::interval)
+			ON CONFLICT (key) DO NOTHING`, runID, chargedFor)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		charge := func(what string, amount int, ms int64, runtimeShare int) error {
+			if amount <= 0 {
+				return nil
+			}
+			tag, err := tx.Exec(ctx, `UPDATE task_budget SET spent_cents = spent_cents + $2, runtime_ms = runtime_ms + $3,
+				       runtime_charge_cents = runtime_charge_cents + $4, updated_at = now()
+				 WHERE task_id = $1 AND spent_cents + $2 <= limit_cents`, taskID, min(amount, maxCharge), ms, runtimeShare)
+			if err == nil && tag.RowsAffected() == 0 {
+				refused = errors.Join(refused, fmt.Errorf("%s charge of %d tenths refused: %w", what, amount, ErrBudgetExceeded))
+			}
+			return err
+		}
+		if err := charge("model", model, 0, 0); err != nil {
+			return err
+		}
+		return charge("runtime", runtimeCharge, runtime.Milliseconds(), runtimeCharge)
+	})
+	return errors.Join(err, refused)
 }
 
 func (p *PostgresTaskBudget) Spent(taskID string) int {

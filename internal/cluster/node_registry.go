@@ -88,6 +88,8 @@ type NodeStatus struct {
 	// ConfirmsDispatch is set for nodes that ask for a run before starting it
 	// (internal/queue/confirm.go).
 	ConfirmsDispatch bool `json:"-"`
+	// Gateway is the gateway with the node's tunnel, "" for this one.
+	Gateway string `json:"-"`
 }
 
 // SanitizeLabels trims, lowercases, dedupes and bounds runner labels. Invalid
@@ -151,6 +153,7 @@ type RunPlacement struct {
 type Registry struct {
 	mu    sync.RWMutex
 	nodes map[string]NodeStatus
+	onActive func(nodeID string, active bool)
 }
 
 func NewRegistry() *Registry {
@@ -174,8 +177,7 @@ func (r *Registry) Register(nodeID string, now time.Time) {
 		r.nodes[nodeID] = NodeStatus{NodeID: nodeID, Online: true, Active: true, LastHeartbeat: now}
 		return
 	}
-	s.Online = true
-	s.LastHeartbeat = now
+	heardHere(&s, now)
 	r.nodes[nodeID] = s
 }
 
@@ -208,8 +210,7 @@ func (r *Registry) TouchHeartbeat(nodeID string, now time.Time) {
 	if !ok {
 		return
 	}
-	s.Online = true
-	s.LastHeartbeat = now
+	heardHere(&s, now)
 	r.nodes[nodeID] = s
 }
 
@@ -235,7 +236,7 @@ func (r *Registry) RegisterNode(nodeID string, now time.Time, labels []string, c
 	if !ok {
 		s = NodeStatus{NodeID: nodeID, Active: true}
 	}
-	s.Online, s.LastHeartbeat = true, now
+	heardHere(&s, now)
 	s.Labels, s.ConfirmsDispatch = SanitizeLabels(labels), confirmsDispatch
 	r.nodes[nodeID] = s
 }
@@ -256,14 +257,14 @@ func (r *Registry) awayNodeFits(labels []string, engine string) bool {
 
 // SetActive is the only production writer of Active. Unknown nodes are a no-op.
 func (r *Registry) SetActive(nodeID string, active bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	s, ok := r.nodes[nodeID]
+	s, ok := r.Get(nodeID)
 	if !ok {
 		return
 	}
-	s.Active = active
-	r.nodes[nodeID] = s
+	r.MergeActive(nodeID, active)
+	if r.onActive != nil && s.Active != active {
+		r.onActive(nodeID, active)
+	}
 }
 
 // SetOffline marks the node offline without touching Active.

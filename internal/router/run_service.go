@@ -26,7 +26,7 @@ import (
 type RunService struct {
 	Runs      cluster.RunStore
 	Queue     queue.Enqueuer
-	Idem      *idempotency.InMemoryStore
+	Idem      idempotency.RunKeys
 	Ledger    audit.Ledger
 	Knowledge knowledge.Provider
 	Codegraph knowledge.CodegraphProvider
@@ -36,7 +36,6 @@ type RunService struct {
 // RunRequest is what a caller asks for when starting a run.
 type RunRequest struct {
 	WorkspaceID    string         `json:"workspace_id"`
-	PrincipalID    string         `json:"principal_id"`
 	Prompt         string         `json:"prompt"`
 	Profile        string         `json:"profile"`
 	Context        map[string]any `json:"context,omitempty"`
@@ -89,9 +88,6 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 	if sid := body.sessionID; sid != "" && IsSessionRevoked(sid) {
 		return fiber.StatusUnauthorized, fiber.Map{"error": "session_revoked"}
 	}
-	if body.PrincipalID != "" && IsPrincipalSuspended(body.PrincipalID) {
-		return fiber.StatusForbidden, fiber.Map{"error": "principal_suspended"}
-	}
 	// §8.1: the key is mandatory, from the header or the body.
 	idemKey := strings.TrimSpace(body.IdempotencyKey)
 	if h := body.idempotencyHeader; h != "" {
@@ -117,6 +113,9 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 	accepted := false
 	if s.Idem != nil {
 		if existing, created := s.Idem.Reserve(body.WorkspaceID, idemKey, runID); !created {
+			if existing == "" {
+				return fiber.StatusServiceUnavailable, fiber.Map{"error": "idempotency store unavailable"}
+			}
 			return fiber.StatusOK, fiber.Map{
 				"run_id":            existing,
 				"status":            "QUEUED",
@@ -204,7 +203,6 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 	// otherwise GET /tasks/:id reports an empty tree for a run the caller
 	// has just been told was accepted.
 	if s.Runs != nil {
-		// From the token: principal_id in the body is the caller's claim.
 		s.Runs.SetRecord(cluster.RunRecord{
 			RunID:         runID,
 			TaskID:        taskID,
@@ -228,7 +226,7 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 	}
 	task := queue.DispatchTask{
 		WorkspaceID: body.WorkspaceID,
-		PrincipalID: body.PrincipalID,
+		PrincipalID: p.ID,
 		TaskID:      taskID,
 		// Tenant placeholder; F3.5 replaces with the real OIDC tenant claim.
 		TenantID:       "tnt_default",
@@ -244,6 +242,8 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 		RunnerLabels: cluster.SanitizeLabels(body.RunnerLabels),
 		Context:      ctxMap,
 	}
+	// Only the token says who asks: people go before agents (queue.PrioritySemaphore).
+	delete(task.Context, "origin_kind")
 	if p.ID != "" {
 		task.DeptID = p.DeptID
 		if task.DeptID == "" {
@@ -252,9 +252,7 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 		if task.Context == nil {
 			task.Context = map[string]any{}
 		}
-		if _, exists := task.Context["origin_kind"]; !exists {
-			task.Context["origin_kind"] = string(p.Kind)
-		}
+		task.Context["origin_kind"] = string(p.Kind)
 		// F17-Δ20 #288 + Δ24 #397: record write attribution & structured title.
 		attr := cluster.WriteAttribution{
 			PrincipalID: p.ID,
@@ -267,13 +265,9 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 			task.Context["structured_title"] = title
 		}
 	}
-	mcpAgentID := body.PrincipalID
-	if p.ID != "" {
-		mcpAgentID = p.ID
-	}
 	var injectedMCP map[string]MCPServerSpec
 	if DispatchMCPServersForAgentHook != nil {
-		injectedMCP = DispatchMCPServersForAgentHook(body.Engine, mcpAgentID)
+		injectedMCP = DispatchMCPServersForAgentHook(body.Engine, p.ID)
 	} else if DispatchMCPServersHook != nil {
 		injectedMCP = DispatchMCPServersHook(body.Engine)
 	}
@@ -299,6 +293,9 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 		return fiber.StatusInternalServerError, fiber.Map{"error": "enqueue failed"}
 	}
 	accepted = true
+	if s.Idem != nil {
+		s.Idem.Keep(body.WorkspaceID, idemKey, runID)
+	}
 	metrics.Default.IncDispatch()
 	return fiber.StatusAccepted, fiber.Map{
 		"run_id":   runID,

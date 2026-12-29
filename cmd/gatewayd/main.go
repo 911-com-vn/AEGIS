@@ -518,14 +518,6 @@ func main() {
 		log.Printf("aegis-gateway: F12 interceptor policy loaded from %s (%d hook(s))", interceptorPath, len(pol.Hooks))
 	}
 
-	// F5: build the idempotency store (24h Redis primary, in-memory
-	// fallback per design D6). Real Redis would replace this with
-	// approval.NewRedisStore(redisAddr, 24h) — where redisAddr is the
-	// AEGIS_REDIS_ADDR value, i.e. "host:port" (a redis:// URL is also
-	// accepted, but host:port is what the variable means everywhere
-	// else; see internal/automation/lock.go for the same rule).
-	idem := approval.NewInMemoryStore(24 * time.Hour)
-
 	// F5: build the notifier (Email dev-mode no-op + Webhook HMAC).
 	emailNotifier := approval.NewEmailNotifier(os.Getenv("AEGIS_SMTP_URL"))
 	var webhookNotifier approval.Notifier
@@ -575,6 +567,8 @@ func main() {
 		defer sharedSQLDB.Close()
 		log.Printf("gatewayd: shared postgres pool opened (max_conns=%d)", sharedPool.Config().MaxConns)
 	}
+
+	runKeys, idem := sharedKeys(sharedPool)
 
 	var auditLedger audit.Ledger
 	if sharedSQLDB != nil {
@@ -660,6 +654,7 @@ func main() {
 	// F2 Task 7: node registry shared by the tunnel endpoint (node
 	// registration + heartbeat) and the dispatch worker (PickNode).
 	reg := cluster.NewRegistry()
+	shared := shareGateways(sharedPool, reg)
 
 	// F-learnings Task 1: declarative permission policy (arch 10.5).
 	// Unset path = the built-in policy (NewApp applies it). A
@@ -931,10 +926,10 @@ func main() {
 		if f20Deps != nil && f20Deps.SelfImprove != nil {
 			f20Deps.SelfImprove.Approval = approvalStore
 			runHooks.add(improvementResultHook(f20Deps.SelfImprove))
-			sweepImprovements(f20Deps.SelfImprove, stageTimeout)
-			go every(context.Background(), improvementPoll(), func(ctx context.Context) error {
+			sweepImprovements(f20Deps.SelfImprove, stageTimeout, pool)
+			go every(context.Background(), improvementPoll(), oneGateway(pool, "improvements", func(ctx context.Context) error {
 				return tickImprovements(ctx, f20Deps.SelfImprove, pool, prs.github, prs.hold)
-			})
+			}))
 		}
 		gateway.SetRunEventListener(runHooks.dispatch)
 		log.Printf("gatewayd: F16 work item service -> postgres (tick every 10s; run-event tap requires trusted NATS bus)")
@@ -1142,6 +1137,9 @@ func main() {
 	}
 
 	watch := newRunWatch(runObserver)
+	if shared != nil {
+		watch.shared = shared.orphans
+	}
 	runEvents := keepRunEvents(opsPool)
 	defer runEvents.Close()
 	runTokens := router.NewRunTokens(runTokenKey(), runStore)
@@ -1161,6 +1159,7 @@ func main() {
 		// variant of the approval endpoints is mounted.
 		ApprovalNotifier: permNotifier,
 		ApprovalIdem:     idem,
+		RunKeys:          runKeys,
 		ApprovalRouting:  routingCfg,
 		ApprovalStore:    approvalStore,
 		AuditLedger:      auditLedger,
@@ -1338,7 +1337,7 @@ func main() {
 	escLedger := auditLedger
 	transition := escalationTransition(storeAdapter, escLedger, permNotifier)
 	approval.LogIfNothingToDo(source)
-	worker := approval.WireWorker(source, sink, transition)
+	worker := approval.WireWorker(source, sink, oncePerApproval(sharedPool, transition))
 	// P1-F5: pass the MAIN shutdown context (not context.Background)
 	// so the worker exits when the gateway receives SIGTERM/SIGINT.
 	// (Defined later in main; capture into a closure variable.)
@@ -1405,6 +1404,7 @@ func main() {
 			pub.Confirms = confirmsDispatch(reg)
 			router.RegisterRunSteerRoutes(app.API, runStore, pub)
 			mcpReg := router.NewMCPServerRegistry()
+			refreshMCPServers(mainCtx, mcpReg, opsDB)
 			if opsDB != nil {
 				if specs, lerr := opsDB.ListMCPServers(context.Background()); lerr == nil {
 					for _, sp := range specs {
@@ -1605,7 +1605,7 @@ func main() {
 				log.Printf("aegis-gateway: loaded non-secret state snapshot (%d revoked sessions, cutoff=%d)", len(snap.RevokedSessions), snap.CutoffUnix)
 			}
 			log.Printf("aegis-gateway: telemetry enabled=%v (respects DO_NOT_TRACK)", metrics.TelemetryEnabled(os.Getenv))
-			if orphaned, oerr := cluster.SweepOrphanedRuns(runStore, waitingRuns(runStore, time.Now()), 30*time.Minute, time.Now()); oerr != nil {
+			if orphaned, oerr := cluster.SweepOrphanedRuns(runStore, runsOfLiveNodes(runStore, reg, waitingRuns(runStore, time.Now())), 30*time.Minute, time.Now()); oerr != nil {
 				log.Printf("aegis-gateway: boot orphan sweep failed: %v", oerr)
 			} else if len(orphaned) > 0 {
 				metrics.Default.RunsFinished.WithLabelValues("orphaned").Add(float64(len(orphaned)))
@@ -1618,7 +1618,7 @@ func main() {
 				return nil
 			}).WithCancelCheck(func(runID string) bool {
 				status, ok := runStore.Get(runID)
-				return ok && status == cluster.RunCancelled
+				return ok && status != cluster.RunQueued && status != cluster.RunOrphaned
 			}).WithNodeAssignedHook(func(runID, nodeID, engine, model string) {
 				if runStore == nil || runID == "" {
 					return
@@ -1630,6 +1630,9 @@ func main() {
 					Model:  model,
 				})
 			})
+			if sharedPool != nil {
+				handler.WithPlacements(runPlacements{sharedPool})
+			}
 			depts := queue.ParseDeptRoster(os.Getenv("AEGIS_FAIRSHARE_DEPTS"))
 			weights := queue.ParseDeptWeights(os.Getenv("AEGIS_FAIRSHARE_WEIGHTS"))
 			dispatchSrv = asynq.NewServer(

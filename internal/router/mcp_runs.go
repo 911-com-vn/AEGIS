@@ -178,7 +178,7 @@ func (t RunTools) dispatch(ctx context.Context, p auth.Principal, raw json.RawMe
 	}
 
 	status, body := t.Service.Dispatch(ctx, p, RunRequest{
-		WorkspaceID: a.WorkspaceID, PrincipalID: p.ID, Prompt: a.Prompt, Profile: a.Profile,
+		WorkspaceID: a.WorkspaceID, Prompt: a.Prompt, Profile: a.Profile,
 		IdempotencyKey: key, TaskID: taskID, BudgetUSD: a.BudgetUSD,
 		Engine: a.Engine, Model: a.Model, ReasoningLevel: a.ReasoningLevel,
 		parentRunID: a.ParentRunID,

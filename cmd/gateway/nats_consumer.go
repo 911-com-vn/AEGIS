@@ -328,11 +328,18 @@ const (
 	recordedTries = 5
 )
 
-// runOutput is the output of a run that ended. With JetStream it comes from the
-// stream: the gateways share the durable consumer, so none of them saw all of it.
-func (c *NatsConsumer) runOutput(ev wireRunEvent) (string, error) {
+// wholeRun is what the events of a run add up to.
+type wholeRun struct {
+	output  string
+	costUSD float64
+	started time.Time
+}
+
+// wholeRunOf adds up a run that ended. With JetStream the events come from the
+// stream: the gateways share the durable consumer, so none of them saw them all.
+func (c *NatsConsumer) wholeRunOf(ev wireRunEvent) (run wholeRun, err error) {
 	if c.recorded == nil {
-		return c.stdout.take(ev.RunID), nil
+		return wholeRun{output: c.stdout.take(ev.RunID)}, nil
 	}
 	ctx, cancel := context.WithTimeout(c.handlerContext(), recordedWait)
 	defer cancel()
@@ -345,12 +352,17 @@ func (c *NatsConsumer) runOutput(ev wireRunEvent) (string, error) {
 			continue
 		}
 		seen[e.EventID] = true
+		run.costUSD = max(run.costUSD, e.CostUSD)
+		if e.Type != "" && !e.OccurredAt.IsZero() && (run.started.IsZero() || e.OccurredAt.Before(run.started)) {
+			run.started = e.OccurredAt
+		}
 		out = append(out, e.outputText(normalizeRunEventType(e.Type))...)
 		if len(out) > 2*tapStdoutMaxBytes {
 			out = append([]byte(nil), out[len(out)-tapStdoutMaxBytes:]...)
 		}
 	}
-	return string(out[max(0, len(out)-tapStdoutMaxBytes):]), err
+	run.output = string(out[max(0, len(out)-tapStdoutMaxBytes):])
+	return run, err
 }
 
 // deliverTap feeds the optional listener. It is a no-op when no listener is
@@ -664,10 +676,10 @@ func (c *NatsConsumer) handleEvent(data []byte, again bool) (done bool) {
 	typ := normalizeRunEventType(ev.Type)
 	typ = ev.correctOutcome(typ)
 	status := runStatusOf(typ)
-	out := ""
-	if cluster.Terminal(status) && c.tap != nil && c.tapTrusted {
+	var whole wholeRun
+	if cluster.Terminal(status) {
 		var err error
-		if out, err = c.runOutput(ev); err != nil {
+		if whole, err = c.wholeRunOf(ev); err != nil {
 			log.Printf("nats_consumer: reading the output of run %s: %v", ev.RunID, err)
 			if again || c.handlerContext().Err() != nil {
 				return false
@@ -677,6 +689,7 @@ func (c *NatsConsumer) handleEvent(data []byte, again bool) (done bool) {
 	if !c.seenEvents.add(ev.EventID) {
 		return
 	}
+	ev.CostUSD = max(ev.CostUSD, whole.costUSD)
 	if c.runStore != nil && status != "" {
 		durationMS := ev.DurationMS
 		isTerminal := cluster.Terminal(status)
@@ -745,11 +758,12 @@ func (c *NatsConsumer) handleEvent(data []byte, again bool) (done bool) {
 			Type:       ev.Type,
 			CostUSD:    ev.CostUSD,
 			OccurredAt: ev.OccurredAt,
+			StartedAt:  whole.started,
 		})
 	}
 	// F16 tap rides next to the observer. It only receives events from a
 	// trusted (TLS + credentials) bus and is nil unless registered.
-	c.deliverTap(ev, data, out)
+	c.deliverTap(ev, data, whole.output)
 	if keep := currentRunEventArchive(); keep != nil {
 		keep(ev.RunID, ev.EventID, ev.Type, ev.Seq, data)
 	}

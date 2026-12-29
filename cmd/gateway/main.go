@@ -93,6 +93,8 @@ type Config struct {
 	ApprovalNotifier approval.Notifier
 	ApprovalIdem     approval.IdempotencyStore
 	ApprovalRouting  *approval.RoutingConfig
+	// RunKeys keeps the idempotency keys of runs. Nil keeps them in this process.
+	RunKeys idempotency.RunKeys
 	// ApprovalStore is required when F5 deps are configured; nil falls back to F4.
 	ApprovalStore router.ApprovalStore
 	// ApprovalDeciders are the external systems allowed to decide approvals
@@ -192,7 +194,10 @@ func NewApp(cfg Config) *App {
 			runStore = cluster.NewRunStateStore()
 		}
 		gatewayApp.RunStore = runStore
-		idem := idempotency.NewInMemoryStore(24 * time.Hour)
+		idem := cfg.RunKeys
+		if idem == nil {
+			idem = idempotency.NewInMemoryStore(24 * time.Hour)
+		}
 		sched, err := queue.New(cfgAny.RedisAddr)
 		if err != nil {
 			log.Printf("aegis-gateway: queue init failed: %v (dispatch will return 503)", err)
@@ -343,7 +348,7 @@ func NewApp(cfg Config) *App {
 				Knowledge: prov, Budget: cfg.TaskBudget,
 			},
 			Hub:    hub,
-			Cycles: budget.NewInMemoryCycleDetector(),
+			Cycles: newCycleDetector(cfg.RedisAddr),
 		})
 		gatewayApp.MCPRegistry = mcpReg
 		if cfg.FactoryStore != nil {
@@ -378,6 +383,21 @@ func NewApp(cfg Config) *App {
 	}
 
 	return gatewayApp
+}
+
+// newCycleDetector counts repeated delegations across gateways when Redis is there.
+func newCycleDetector(redisAddr string) budget.CycleDetector {
+	if redisAddr == "" {
+		return budget.NewInMemoryCycleDetector()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	d, err := budget.NewRedisCycleDetector(ctx, redisAddr)
+	if err != nil {
+		log.Printf("aegis-gateway: WARNING repeated delegations are counted by this gateway alone: %v", err)
+		return budget.NewInMemoryCycleDetector()
+	}
+	return d
 }
 
 // Listen starts the HTTP/HTTPS server on the given address.

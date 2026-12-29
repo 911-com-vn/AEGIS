@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 )
@@ -50,7 +51,7 @@ func (d *RedisCycleDetector) Register(ctx context.Context, fp Fingerprint, promp
 	}
 	// Keep the entry alive for 24h; reset TTL on every register
 	// so an actively-cycling agent doesn't expire mid-loop.
-	d.rdb.Expire(ctx, key, 24*60*60)
+	d.rdb.Expire(ctx, key, 24*time.Hour)
 	if n >= 3 {
 		return ErrCycleDetected
 	}

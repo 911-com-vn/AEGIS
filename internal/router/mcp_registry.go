@@ -50,6 +50,7 @@ type MCPServerRegistry struct {
 	servers  map[string]MCPServerSpec
 	onUpsert func(MCPServerSpec) error
 	onDelete func(string) error
+	changes  int // made by this process
 }
 
 // NewMCPServerRegistry creates an empty registry.
@@ -63,6 +64,30 @@ func (r *MCPServerRegistry) SetPersistence(onUpsert func(MCPServerSpec) error, o
 	r.onUpsert = onUpsert
 	r.onDelete = onDelete
 	r.mu.Unlock()
+}
+
+// Refresh replaces the servers with those that list reads from the database,
+// where every gateway writes them, unless one was changed here meanwhile.
+func (r *MCPServerRegistry) Refresh(list func() ([]MCPServerSpec, error)) error {
+	r.mu.RLock()
+	before := r.changes
+	r.mu.RUnlock()
+	specs, err := list()
+	if err != nil {
+		return err
+	}
+	read := NewMCPServerRegistry()
+	for _, spec := range specs {
+		if err := read.Upsert(spec); err != nil {
+			return err
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.changes == before {
+		r.servers = read.servers
+	}
+	return nil
 }
 
 // Upsert validates and stores an MCP server specification.
@@ -98,6 +123,7 @@ func (r *MCPServerRegistry) Upsert(spec MCPServerSpec) error {
 
 	r.mu.Lock()
 	r.servers[name] = spec
+	r.changes++
 	cb := r.onUpsert
 	r.mu.Unlock()
 	if cb != nil {
@@ -114,6 +140,7 @@ func (r *MCPServerRegistry) Delete(name string) bool {
 		return false
 	}
 	delete(r.servers, name)
+	r.changes++
 	cb := r.onDelete
 	r.mu.Unlock()
 	if cb != nil {

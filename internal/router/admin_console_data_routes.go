@@ -21,6 +21,8 @@ var (
 	suspendedMu         sync.RWMutex
 	suspendedPrincipals = map[string]bool{}
 	revokedSessions     = map[string]bool{}
+	// suspensions counts the changes made by this process.
+	suspensions int
 
 	adminStoreMu       sync.RWMutex
 	adminPrincipalSt   identity.PrincipalStore = identity.NewMemoryPrincipalStore()
@@ -179,11 +181,35 @@ func SetPrincipalSuspended(id string, suspended bool) {
 	}
 	suspendedMu.Lock()
 	defer suspendedMu.Unlock()
+	suspensions++
 	if suspended {
 		suspendedPrincipals[id] = true
 	} else {
 		delete(suspendedPrincipals, id)
 	}
+}
+
+// RefreshSuspendedPrincipals replaces the suspensions with those that list reads
+// from the database, where every gateway writes them. A change made here while
+// list was reading wins; the next refresh sees it in the database.
+func RefreshSuspendedPrincipals(list func() ([]string, error)) error {
+	suspendedMu.RLock()
+	before := suspensions
+	suspendedMu.RUnlock()
+	ids, err := list()
+	if err != nil {
+		return err
+	}
+	next := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		next[id] = true
+	}
+	suspendedMu.Lock()
+	defer suspendedMu.Unlock()
+	if suspensions == before {
+		suspendedPrincipals = next
+	}
+	return nil
 }
 
 func appendPrincipalAudit(ctx context.Context, ledger audit.Ledger, actorID, action, wsID string) {
