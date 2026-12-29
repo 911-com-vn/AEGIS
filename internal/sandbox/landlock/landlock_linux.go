@@ -101,24 +101,31 @@ func Restrict(cfg *Config) error {
 			return fmt.Errorf("landlock cwd %q: %w", cfg.Cwd, err)
 		}
 	}
-	// Extra shared RW dirs NEVER receive REFER (blocks cross-dir rename/link escapes).
-	for _, p := range FilterExisting(cfg.RWPaths) {
-		if err := addPathRule(int(rulesetFD), p, rwNoRefer); err != nil {
-			return fmt.Errorf("landlock rw %q: %w", p, err)
+	// What the caller asked for must be there. The default system paths may be
+	// absent on a given distribution; any other failure to add them is fatal.
+	rules := []struct {
+		kind     string
+		paths    []string
+		rights   uint64
+		optional bool
+	}{
+		// Extra shared RW dirs NEVER receive REFER (blocks cross-dir rename/link escapes).
+		{kind: "rw", paths: cfg.RWPaths, rights: rwNoRefer},
+		{kind: "job dir", paths: []string{cfg.JobDir}, rights: roRights},
+		{kind: "ro file", paths: cfg.ROFiles, rights: fsReadFile},
+		{kind: "ro", paths: cfg.ROPaths, rights: roRights, optional: true},
+		{kind: "device", paths: cfg.RWDevFile, rights: fsReadFile | fsWriteFile, optional: true},
+	}
+	for _, r := range rules {
+		for _, p := range r.paths {
+			if p == "" {
+				continue
+			}
+			err := addPathRule(int(rulesetFD), p, r.rights)
+			if err != nil && !(r.optional && errors.Is(err, syscall.ENOENT)) {
+				return fmt.Errorf("landlock %s %q: %w", r.kind, p, err)
+			}
 		}
-	}
-	roDirs := FilterExisting(cfg.ROPaths)
-	if cfg.JobDir != "" {
-		roDirs = append(roDirs, FilterExisting([]string{cfg.JobDir})...)
-	}
-	for _, p := range roDirs {
-		_ = addPathRule(int(rulesetFD), p, roRights)
-	}
-	for _, p := range FilterExisting(cfg.ROFiles) {
-		_ = addPathRule(int(rulesetFD), p, fsReadFile)
-	}
-	for _, p := range FilterExisting(cfg.RWDevFile) {
-		_ = addPathRule(int(rulesetFD), p, fsReadFile|fsWriteFile)
 	}
 
 	if _, _, errno := syscall.Syscall6(syscall.SYS_PRCTL, prSetNoNewPrivs, 1, 0, 0, 0, 0); errno != 0 {
