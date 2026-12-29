@@ -177,14 +177,23 @@ func RegisterKnowledgeRoutes(g fiber.Router, pool *pgxpool.Pool) {
 		}
 		defer func() { _ = tx.Rollback(c.Context()) }()
 
-		if _, err := tx.Exec(c.Context(), `
+		var persistedID string
+		var authzRev int64
+		if err := tx.QueryRow(c.Context(), `
 INSERT INTO knowledge_documents (id, workspace_id, vault, title, source, doc_hash, content, metadata)
 VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::jsonb, '{}'::jsonb))
 ON CONFLICT (workspace_id, vault, doc_hash) DO UPDATE
     SET title = EXCLUDED.title, content = EXCLUDED.content, metadata = EXCLUDED.metadata,
         authz_revision = knowledge_documents.authz_revision + 1, updated_at = NOW()
-RETURNING id`, docID, body.WorkspaceID, body.Vault, body.Title, body.Source, hash, body.Content, body.Metadata); err != nil {
+RETURNING id, authz_revision`, docID, body.WorkspaceID, body.Vault, body.Title, body.Source, hash, body.Content, body.Metadata).Scan(&persistedID, &authzRev); err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
+		isReingest := persistedID != docID
+		docID = persistedID
+		if isReingest {
+			if _, err := tx.Exec(c.Context(), `DELETE FROM knowledge_chunks WHERE workspace_id = $1 AND document_id = $2`, body.WorkspaceID, docID); err != nil {
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+			}
 		}
 		ordToID := map[int]string{}
 		for _, ch := range chunks {
@@ -203,19 +212,29 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 			}
 		}
+		lifecycleOp := "provision"
+		if isReingest {
+			lifecycleOp = "reindex"
+		}
 		if _, err := tx.Exec(c.Context(), `
 INSERT INTO knowledge_lifecycle_outbox (workspace_id, document_id, op, status)
-VALUES ($1, $2, 'provision', 'pending')`, body.WorkspaceID, docID); err != nil {
+VALUES ($1, $2, $3, 'pending')`, body.WorkspaceID, docID, lifecycleOp); err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
 		if err := tx.Commit(c.Context()); err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		return c.Status(fiber.StatusCreated).JSON(fiber.Map{
-			"doc_id":      docID,
-			"doc_hash":    hash,
-			"chunk_count": len(chunks),
-			"outline":     knowledge.ExtractOutline(body.Content),
+		status := fiber.StatusCreated
+		if isReingest {
+			status = fiber.StatusOK
+		}
+		return c.Status(status).JSON(fiber.Map{
+			"doc_id":         docID,
+			"doc_hash":       hash,
+			"authz_revision": authzRev,
+			"reingested":     isReingest,
+			"chunk_count":    len(chunks),
+			"outline":        knowledge.ExtractOutline(body.Content),
 		})
 	})
 
