@@ -10,6 +10,7 @@ import (
 
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/factory/definition"
+	"github.com/aegis/aegis/internal/factory/eval"
 	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/aegis/aegis/internal/redact"
 	"github.com/aegis/aegis/internal/stream"
@@ -195,7 +196,7 @@ func callMCPTool(c fiber.Ctx, p auth.Principal, reg *MCPRegistry, gate *PolicyGa
 	toolCtx, cancel := context.WithCancel(c.Context())
 	defer cancel()
 	defer context.AfterFunc(c.RequestCtx(), cancel)()
-	out, err := reg.Dispatch(auth.WithPrincipal(toolCtx, p), name, args)
+	out, err := dispatchTool(auth.WithPrincipal(toolCtx, p), p, reg, name, args)
 	if err != nil {
 		return mcpErrorResponse(err)
 	}
@@ -246,4 +247,31 @@ func NewF6MCPRegistry(tools RunTools) *MCPRegistry {
 	r := NewMCPRegistry()
 	RegisterRunMCPTools(r, tools)
 	return r
+}
+
+// BenchmarkHarnessHook returns the mocks and faults of the run of a benchmark
+// trial, and nil for every other run.
+var BenchmarkHarnessHook func(ctx context.Context, runID string) (*eval.TaskEvalHarness, error)
+
+// dispatchTool runs a tool, or what a benchmark task puts in its place (AG-20).
+func dispatchTool(ctx context.Context, p auth.Principal, reg *MCPRegistry, name string, args json.RawMessage) (any, error) {
+	if p.RunID == "" || BenchmarkHarnessHook == nil {
+		return reg.Dispatch(ctx, name, args)
+	}
+	h, err := BenchmarkHarnessHook(ctx, p.RunID)
+	if err != nil {
+		// A trial must not measure the real tool by accident.
+		return nil, mcpFail(fiber.StatusServiceUnavailable, "unavailable")
+	}
+	if !h.HasChaos() {
+		return reg.Dispatch(ctx, name, args)
+	}
+	out, err := eval.NewMockToolRuntime(*h, func(ctx context.Context, _ string, _ any) (any, error) {
+		return reg.Dispatch(ctx, name, args)
+	}).Call(ctx, name, args)
+	if err != nil && (errors.Is(err, eval.ErrSearchUnavailable) || errors.Is(err, eval.ErrInjectedMCPFailure) ||
+		errors.Is(err, eval.ErrUnmockedToolCall) || errors.Is(err, context.DeadlineExceeded) || h.MockTools[name].Error != "") {
+		return nil, mcpFail(fiber.StatusServiceUnavailable, err.Error())
+	}
+	return out, err
 }

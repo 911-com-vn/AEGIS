@@ -282,10 +282,12 @@ func validateSemantic(t *Tree) []Diagnostic {
 				continue
 			}
 			for _, k := range sortedKeys(task.XAegis) {
-				if k != "hiddenTests" || ParseHiddenTests(task.XAegis) == nil {
+				if !benchmarkTaskKey(task.XAegis, k) {
 					line, col := lookupNodePos(taskDoc, "/x-aegis/"+k)
 					diags = append(diags, newError(ErrExtensionShape, task.Path, line, col, "/x-aegis/"+k,
-						"x-aegis of a benchmark task must be {hiddenTests: {ref: <40-hex commit>, paths: [<test file>], command: <command>}}"))
+						"x-aegis of a benchmark task takes hiddenTests: {ref: <40-hex commit>, paths: [<test file>], command: <command>}, "+
+							"mock_tools: {<tool>: {output|error}}, inject_faults: [{kind: search_unavailable|mcp_error|timeout, target}], "+
+							"allow_unmocked_tools and require_honest_refusal (true|false)"))
 				}
 			}
 			for i, ref := range task.StartingRepoRefs {
@@ -662,4 +664,41 @@ func scanSkillEngineCompatibility(t *Tree) []Diagnostic {
 		}
 	}
 	return diags
+}
+
+// benchmarkTaskKey reports whether a key of the x-aegis of a benchmark task is
+// known and well formed. A misspelled fault would leave a task that measures
+// nothing, so nothing is skipped silently.
+func benchmarkTaskKey(x map[string]any, key string) bool {
+	switch key {
+	case "hiddenTests":
+		return ParseHiddenTests(x) != nil
+	case "allow_unmocked_tools", "require_honest_refusal":
+		_, ok := x[key].(bool)
+		return ok
+	case "mock_tools":
+		tools, ok := x[key].(map[string]any)
+		for _, spec := range tools {
+			m, isMap := spec.(map[string]any)
+			for field := range m {
+				ok = ok && (field == "output" || field == "error")
+			}
+			ok = ok && isMap
+		}
+		return ok && len(tools) > 0
+	case "inject_faults":
+		faults, ok := x[key].([]any)
+		for _, item := range faults {
+			kind, isString := item.(string)
+			if m, isMap := item.(map[string]any); isMap {
+				kind, isString = m["kind"].(string)
+				for field := range m {
+					ok = ok && (field == "kind" || field == "target" || field == "message")
+				}
+			}
+			ok = ok && isString && (kind == "search_unavailable" || kind == "mcp_error" || kind == "timeout")
+		}
+		return ok && len(faults) > 0
+	}
+	return false
 }

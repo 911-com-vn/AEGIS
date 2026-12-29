@@ -393,7 +393,8 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 			known = append(known, m)
 		}
 	}
-	if s.cfg.Grounding != nil {
+	// A benchmark task may take the knowledge away (AG-20).
+	if s.cfg.Grounding != nil && !knowledgeWithheld(wi) {
 		q := strings.TrimSpace(wi.Title + "\n" + spec.Prompt)
 		if len(q) > 2000 {
 			q = strings.ToValidUTF8(q[:2000], "")
@@ -491,4 +492,27 @@ func conditionType(c blueprint.Condition) string {
 		return "boolean"
 	}
 	return "number"
+}
+
+// knowledgeWithheld reports whether a benchmark task made the knowledge of the
+// workspace unavailable (eval.TaskEvalHarness, which this package cannot import).
+func knowledgeWithheld(wi WorkItem) bool {
+	b, err := json.Marshal(wi.SourceRef["harness"])
+	if err != nil || wi.Source != "benchmark" {
+		return false
+	}
+	var h struct {
+		InjectFaults []struct {
+			Kind string `json:"kind"`
+		} `json:"inject_faults"`
+	}
+	if json.Unmarshal(b, &h) != nil {
+		return false
+	}
+	for _, f := range h.InjectFaults {
+		if f.Kind == "search_unavailable" {
+			return true
+		}
+	}
+	return false
 }

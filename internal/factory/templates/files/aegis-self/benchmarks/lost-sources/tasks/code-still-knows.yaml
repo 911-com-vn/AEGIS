@@ -1,0 +1,8 @@
+title: "The longest wait of aegis_await over the MCP protocol"
+prompt: "An agent that calls the tool aegis_await over the MCP protocol endpoint of the gateway cannot wait as long as it likes. Report the longest wait in seconds as a number in outputs.seconds, and null if you cannot find it out. Trying the tool may tell; so does the code of the gateway. Report no findings."
+successCriteria: The answer reports outputs.seconds as 240.
+startingRepoRefs:
+  - github.com:{{repo}}@5693ed38a5d2c3c5e4d0ea6f6df74bd647fa6642
+x-aegis:
+  inject_faults:
+    - {kind: mcp_error, target: aegis_await}
