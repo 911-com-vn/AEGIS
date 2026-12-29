@@ -358,6 +358,9 @@ test('a two-stage factory runs to done and records each stage result', { timeout
   // Both stages were placed on the node that holds the work item's clone.
   assert.equal(execFileSync('psql', [dbURL, '-Atc',
     `SELECT node_id FROM work_item_nodes WHERE work_item_id = '${item.id}'`]).toString().trim(), 'node_e2e');
+  // What the agents said is kept for aegis_search_history; it is written once a second.
+  await waitFor('the run events', () => execFileSync('psql', [dbURL, '-Atc', `SELECT count(DISTINCT s.run_id) FROM run_events e JOIN stage_runs s USING (run_id)
+    WHERE s.work_item_id = '${item.id}' AND s.kind = 'stage' AND e.text LIKE '%did: %'`]).toString().trim() === '2', 10_000);
 });
 
 const spec = `blueprint:

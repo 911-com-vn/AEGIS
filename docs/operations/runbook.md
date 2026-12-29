@@ -165,6 +165,23 @@ kiểm bằng "nats stream ls" hoặc chạy test gateway.
 - Verify: restore vào Postgres tạm rồi chạy test integrity (TestAuditLedgerIsAppendOnly / VerifyChain) - chỉ coi hợp lệ khi VerifyChain pass.
 - Không bao giờ UPDATE/DELETE dòng audit (append-only) - làm vậy phá chain.
 
+## 7b. Kết quả dài và sự kiện gốc của run (migration `0073`)
+
+- `tool_results`: kết quả công cụ MCP của gateway dài hơn 20.000 ký tự được giữ trọn (đã che số thẻ). Agent nhận
+  phần đầu, 5 dòng cuối, kích thước và mã `res_...`, rồi đọc tiếp bằng `aegis_read_result`, tìm bằng
+  `aegis_search_result`. Chỉ run tạo ra nó và các run con đọc được. Trần: 8 MB mỗi kết quả, 200 MB mỗi run.
+  Quá trần hoặc lỗi database thì lời gọi vẫn thành công, kèm ghi chú là phần bị bỏ không được giữ.
+- `run_events`: chữ của sự kiện run (lời agent, lệnh gọi công cụ, lỗi), ghi theo lô mỗi giây, tối đa 8 MB mỗi run.
+  `aegis_search_history` tìm trên đó và trên tin nhắn của đúng work item của agent. Stage review mù bị từ chối;
+  stage bắt đầu trước migration `0073` cũng vậy. Kết quả công cụ thành công của Claude trong container không nằm
+  trong sự kiện node gửi về, nên không tìm được ở đây.
+- Cả hai bảng bị xóa sau 7 ngày bởi việc dọn định kỳ của gateway. Đổi số ngày (quyền admin):
+  `PUT /api/v1/system/retention/policies` với `{"table_name":"run_events","ttl_hours":336,"enabled":true}`.
+- Xem dung lượng: `SELECT pg_size_pretty(pg_total_relation_size('run_events')), pg_size_pretty(pg_total_relation_size('tool_results'));`
+- Log `runlog: N run events not written` nghĩa là sự kiện đang không ghi được. Run không bị ảnh hưởng; mất kết nối
+  thì gateway thử lại, và nếu vẫn thiếu thì kết quả tìm kiếm báo rõ là run đó không đủ sự kiện.
+- `/api/v1/mcp/read-tool-result` (kho trong bộ nhớ, chưa từng có dữ liệu) đã được bỏ.
+
 ## 8. Incident - xử lý nhanh
 
 | Triệu chứng | Điều tra |
