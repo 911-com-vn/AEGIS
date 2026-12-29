@@ -34,6 +34,7 @@ import { buildEscalatingStopSteps, withControlTimeout } from '../arch_p0_wave_k.
 import { isBootstrapReady } from '../arch_p1_wave_m.mjs';
 import { createCapabilityProbeCache } from '../concurrency_wave_i.mjs';
 import { warnIfCursorHeadlessMcpDisabled } from '../system_wave_e.mjs';
+import { withReplay } from '../session_replay.mjs';
 import { createRunResourceLedger, emitPhaseEvent } from './acp_lifecycle.mjs';
 
 export {
@@ -257,6 +258,8 @@ export function mapACPUpdate(update, opts = {}) {
       return [{ kind: 'stdout', event: { type: 'run.note', kind: 'plan', detail: plan.map((s) => `[${s.status}] ${s.title}`).join(' · '), steps: plan } }];
     }
     if (update.status === 'failed' || update.status === 'completed') {
+      const output = typeof normOut?.stdout === 'string' ? normOut.stdout
+        : (Array.isArray(update.content) ? update.content : []).map((c) => c?.content?.text).filter((t) => typeof t === 'string').join('\n');
       return [{
         kind: 'stdout',
         event: {
@@ -266,6 +269,7 @@ export function mapACPUpdate(update, opts = {}) {
           status: update.status,
           ...(update.toolCallId ? { tool_call_id: update.toolCallId } : {}),
           ...(normOut?.exitCode !== undefined ? { exit_code: normOut.exitCode } : {}),
+          ...(output ? { output } : {}),
         },
       }];
     }
@@ -693,7 +697,8 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
 
       const meta = flavor.sessionMeta ? { _meta: flavor.sessionMeta } : {};
       let sessionSetup = null;
-      if (opts.sessionId && canLoad) {
+      let loaded = false;
+      if (opts.sessionId && canLoad && !opts.sessionStale) {
         try {
           sessionSetup = await request('session/load', {
             sessionId: opts.sessionId,
@@ -702,6 +707,7 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
             ...meta,
           });
           sessionId = sessionSetup?.sessionId ?? opts.sessionId;
+          loaded = true;
         } catch (loadErr) {
           if (!flavor.sessionNotFound?.(loadErr, opts.sessionId)) throw loadErr;
           sessionSetup = await request('session/new', { cwd, mcpServers: opts.mcpServers ?? [], ...meta });
@@ -760,7 +766,9 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
         },
       });
 
-      const text = opts.promptText ?? String(prompt ?? '');
+      const replay = loaded ? '' : (opts.replay ?? '');
+      if (replay) opts.onReplay?.('the agent could not load the session');
+      const text = withReplay(replay, opts.promptText ?? String(prompt ?? ''));
       emitPhaseEvent(onPhaseEvent, {
         phase: 'startup',
         durationMs: Date.now() - startupAt,

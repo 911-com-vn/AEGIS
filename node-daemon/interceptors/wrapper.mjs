@@ -76,6 +76,13 @@ export function runEnvelope(own, payload) {
   return { ...payload, ...own };
 }
 
+function resultText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return JSON.stringify(content ?? '');
+  // An image is of no use as text, and it is large.
+  return content.map((c) => (typeof c?.text === 'string' ? c.text : `[${c?.type ?? 'content'}]`)).join('\n');
+}
+
 function summarizeToolInput(input) {
   if (!input || typeof input !== 'object') return '';
   const path = input.file_path || input.path || input.pattern || input.command || input.query || input.url;
@@ -149,13 +156,15 @@ export function parseClaudeStreamLine(line, scrub = (text) => text) {
   if (obj.type === 'user' && Array.isArray(obj.message?.content)) {
     const out = [];
     for (const block of obj.message.content) {
-      if (block?.type === 'tool_result' && block.is_error) {
-        const msg = scrub(typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? ''));
+      if (block?.type !== 'tool_result') continue;
+      const msg = scrub(resultText(block.content));
+      if (block.is_error) {
         out.push({
           kind: 'note',
           detail: `tool_result error: ${msg.slice(0, 240)}`,
         });
       }
+      if (msg) out.push({ kind: 'tool_result', output: msg, is_error: block.is_error === true });
     }
     return out;
   }
