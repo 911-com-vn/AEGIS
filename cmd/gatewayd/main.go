@@ -1226,6 +1226,7 @@ func main() {
 	router.RegisterAttentionRoutes(app.API, approvalStore, runStore, router.NewPGSearchInboxProvider(opsPool))
 	router.RegisterMCPDiscoveryRoutes(app.App, app.IDP, app.MCPRegistry, auditLedger)
 	router.RegisterKnowledgeRoutes(app.API, opsPool)
+	registerKnowledgeMCP(app.MCPRegistry, opsPool, nil)
 	router.RegisterPolicyConfigRoutes(app.API, auditLedger)
 	router.RegisterServiceAccountRoutes(app.API, accounts.accounts(), auditLedger)
 	registerWorkItemWatchdogRoutes(app.API, opsPool, auditLedger)
