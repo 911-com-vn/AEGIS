@@ -244,7 +244,7 @@ type PreparedInvocation struct {
 1. **Catalog** block [3] luôn có cho mọi skill visible (tên + description).
 2. **Activated** (body đầy đủ) nếu: (a) `name` xuất hiện trong `StageSpec.Prompt`/inputs (word-boundary, case-insensitive); hoặc (b) token description (lowercase, ≥3 ký tự, bỏ stopword) trùng ≥2 token với stage prompt + work item title/body. Xếp hạng theo số token trùng; cắt tối đa 3 / 2.400 token.
 3. Không match → chỉ catalog (model có thể tự nhắc tên skill trong câu trả lời nhưng F17 chỉ nạp theo 2 điều kiện trên).
-**`allowed-tools`:** KHÔNG dùng để cấp quyền/preapprove — mọi tool invocation vẫn qua PolicyGate R13 + approval broker; bỏ qua field này (ghi log debug).
+**`allowed-tools`:** KHÔNG dùng để cấp quyền/preapprove — mọi tool invocation vẫn qua PolicyGate R13 + approval broker; bỏ qua field này. Khi kiểm tra định nghĩa, người viết nhận cảnh báo `W0531_SKILL_ALLOWED_TOOLS_IGNORED`.
 **Improve from failures (defer):** không có write path ở F17. `worker_snapshots.skills[].sha256` + `worker_invocations.skill_names` là neo để F20 (self-improvement) đối chiếu failure → đề xuất sửa skill qua definition PR/proposal (D5). F17 không tự sửa file.
 
 ## 7. Model router
@@ -383,6 +383,8 @@ Quy ước: `E05xx` = diagnostic của F15 (validate/apply, reject definition); 
 | `E0524_ROUTER_TARGET` | target `router:…`/`auto`/engine sai/thiếu model ở engine không hỗ trợ selector | reject |
 | `E0526_ROUTER_RULE_INVALID` | `rules` sai shape, `when` rỗng, khoá lạ | reject |
 | `E0525_SKILL_INVALID` | thiếu/sai frontmatter, name≠dir, file quá lớn | reject |
+| `W0531_SKILL_ALLOWED_TOOLS_IGNORED` | skill khai `allowed-tools` | cảnh báo; skill vẫn nạp |
+| `W0532_SKILL_FIELD_INVALID` | `compatibility` không phải chuỗi hoặc quá 500 ký tự; `license` không phải chuỗi; `metadata` không phải map chuỗi | cảnh báo; skill vẫn nạp |
 | `E0409_REF_ROUTER_MISSING` | `model: router:<slug>` không có file / shared alias chưa hỗ trợ | F15 reject |
 | `E0527_HARNESS_UNSUPPORTED` | `harness.type` không map được (oz/pi/gemini…) | reject — thêm `x-aegis.engine` |
 | `E0528_HOOKS_UNSUPPORTED` | worker/workerDefaults có `hooks` | reject (OFS unsupported capability) |

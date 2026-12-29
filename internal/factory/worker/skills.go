@@ -84,7 +84,8 @@ func splitSkillFrontmatter(content string) (fm, body string, ok bool) {
 // parseSkillFile validates one SKILL.md against §6: <= 64 KiB, frontmatter
 // with name (matching directory, Agent Skills pattern, <= 64 chars) and
 // description (1..1024 characters). allowed-tools is intentionally ignored:
-// it never grants tool permissions.
+// it never grants tool permissions. The factory validator warns about it and
+// about malformed optional fields (W0531, W0532).
 func parseSkillFile(content, dir, scope string) (Skill, error) {
 	if len(content) > MaxSkillFileBytes {
 		return Skill{}, skillErrorf(dir, "file is %d bytes, above the %d byte limit", len(content), MaxSkillFileBytes)

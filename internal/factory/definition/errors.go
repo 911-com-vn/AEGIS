@@ -86,6 +86,8 @@ const (
 	WarnSecretLikeContent     = "W0304_SECRET_LIKE_CONTENT"
 	WarnScorerBudgetDefaulted  = "W0305_SCORER_BUDGET_DEFAULTED"
 	WarnSkillEngineMismatch    = "W0530_SKILL_ENGINE_MISMATCH"
+	WarnSkillAllowedTools      = "W0531_SKILL_ALLOWED_TOOLS_IGNORED"
+	WarnSkillFieldInvalid      = "W0532_SKILL_FIELD_INVALID"
 	WarnBlindReviewNotReadonly = "W0540_BLIND_REVIEW_NOT_READONLY"
 )
 
