@@ -46,6 +46,9 @@ type StageRequest struct {
 	RunID      string
 	ModelHint  string
 	Grounding  string
+	// Kind is KindForemanTurn when the prompt is the foreman's own: it holds the
+	// work item and asks for a decision. Anything else needs both added.
+	Kind string
 }
 
 type PreparedInvocation struct {

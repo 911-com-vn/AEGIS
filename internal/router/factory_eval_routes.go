@@ -162,7 +162,7 @@ func f18Compile(c fiber.Ctx, deps EvalDeps, f definition.Factory, fdefID string)
 	if env == nil {
 		env = os.Environ()
 	}
-	def, diags := eval.ValidateSnapshotWithEnv(snap, definition.Options{WorkspaceID: f.WorkspaceID}, env)
+	def, diags := eval.ValidateSnapshotWithEnv(snap, definition.Options{WorkspaceID: f.WorkspaceID, Stored: true}, env)
 	if def == nil {
 		first := ""
 		for _, d := range diags {

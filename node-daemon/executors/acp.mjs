@@ -116,6 +116,7 @@ export function createNatsPermissionRequester({
   timeoutMs = Number(process.env.AEGIS_ACP_PERMISSION_TIMEOUT_MS) || DEFAULT_ACP_PERMISSION_TIMEOUT_MS,
   makeId = () => randomBytes(12).toString('hex'),
   log = () => {},
+  scrub = (v) => v,
 } = {}) {
   const effectiveTimeout = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
     ? Number(timeoutMs)
@@ -180,11 +181,11 @@ export function createNatsPermissionRequester({
         workspace_id: workspaceId,
         node_id: nodeId || '',
         principal_id: principalId || '',
-        tool_title: String(params?.toolCall?.title ?? 'tool'),
-        tool_kind: String(params?.toolCall?.kind ?? 'other'),
+        tool_title: scrub(String(params?.toolCall?.title ?? 'tool')),
+        tool_kind: scrub(String(params?.toolCall?.kind ?? 'other')),
         risk_class: permissionRiskClass(params),
-        question: question ?? null,
-        options: Array.isArray(params?.options) ? params.options : [],
+        question: scrub(question ?? null),
+        options: scrub(Array.isArray(params?.options) ? params.options : []),
         reply_subject: replySubject,
         timeout_ms: effectiveTimeout,
       };

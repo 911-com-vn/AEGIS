@@ -99,7 +99,7 @@ import { hasAuthProbe, loadAuthCredentialEnvelope, probeAuthStatus } from './aut
 import { buildSelfImprovePrompt } from './executors/self_improve.mjs';
 import { handleHookEventLine, startHookEventTail } from './hook_events.mjs';
 import { policyForProfile, resolveEnginePolicy } from './tool_policy.mjs';
-import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.mjs';
+import { collectSecrets, createSecretScrubber, createStreamScrubber, scrubDeep } from './secret_scrub.mjs';
 import { parseStandbyPayload, shouldSpawn, standbySubject } from './standby_gate.mjs';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -120,6 +120,17 @@ function rawDockerImagePresent(image) {
   } catch {
     return false;
   }
+}
+
+// In events that the daemon makes itself, these are its own words and hashes. A
+// password such as "container" must not change them.
+const DAEMON_FIELDS = new Set(['status', 'kind', 'engine', 'isolation', 'id', 'commit', 'sha256', 'base_sha', 'commit_sha', 'tree_sha']);
+
+/** The field of an event whose text arrives in pieces cut at any point, or ''. */
+function streamedField(type, ev) {
+  if (type === 'run.output.delta' && typeof ev?.text === 'string') return 'text';
+  if (type === 'run.note' && ev?.kind === 'thought' && typeof ev.detail === 'string') return 'detail';
+  return '';
 }
 
 const cachedDockerImagePresent = createCachedImageProbe(rawDockerImagePresent, { ttlMs: 60_000 });
@@ -691,22 +702,23 @@ const initPromise = (async () => {
           console.warn(`aegis-node: ${plan.note}`);
         }
         // Every event passes through here, so this is the one place that has to
-        // be right. Secrets are scrubbed from the OUTBOUND record: stdout is
-        // forwarded verbatim into NATS, SSE and the append-only audit ledger
-        // (never deleted, arch §15.2), so a credential printed by the agent
-        // would otherwise be written to permanent storage (arch §11.2.2).
+        // be right. Secrets are scrubbed from the OUTBOUND record: what an agent
+        // says and does is forwarded into NATS, SSE and the append-only audit
+        // ledger (never deleted, arch §15.2), so a credential printed by the
+        // agent would otherwise be written to permanent storage (arch §11.2.2).
         // The set is the union of what this run forwards and every
         // credential-looking variable the node itself holds.
-        const scrub = createSecretScrubber(
-          // Include the per-run workload token so it can never leak through
-          // stdout into NATS/audit (W14).
-          collectSecrets({ ...process.env, ...pickEngineEnv(engine), AEGIS_WORKLOAD_TOKEN: workloadToken, AEGIS_RUN_TOKEN: d.run_token || '' }),
-        );
+        // Include the per-run workload token so it can never leak through
+        // stdout into NATS/audit (W14).
+        const secrets = collectSecrets({ ...process.env, ...pickEngineEnv(engine), AEGIS_WORKLOAD_TOKEN: workloadToken, AEGIS_RUN_TOKEN: d.run_token || '' });
+        const scrub = createSecretScrubber(secrets);
+        const streamScrub = createStreamScrubber(secrets);
+        let streaming = null; // the last event of a text that arrives in pieces
         let seq = 0;
         const subagentTracker = createSubagentTracker(run_id);
         let compactionNotified = false;
         let ended = false;
-        const emitEnv = (rawType, extra = {}) => {
+        const emitEnv = (rawType, extra = {}, { fromEngine = false } = {}) => {
           let type = rawType;
           if (type === 'completed' || type === 'failed' || type === 'cancelled') {
             // Engines report a stopped process as an exit or an error. This is
@@ -726,8 +738,26 @@ const initPromise = (async () => {
             runCancel.end();
             void disposeHarness();
           }
+          const field = fromEngine ? streamedField(type, extra) : '';
+          if (streaming?.type !== type || streaming.field !== field) flushStream();
+          if (field) {
+            streaming = { type, field, extra };
+            const text = streamScrub.push(extra[field]);
+            if (!text && extra[field]) return;
+            extra = { ...extra, [field]: text };
+          }
+          send(type, extra, fromEngine);
+        };
+        const flushStream = () => {
+          if (!streaming) return;
+          const { type, field, extra } = streaming;
+          streaming = null;
+          const rest = streamScrub.flush();
+          if (rest) send(type, { ...extra, [field]: rest }, true);
+        };
+        const send = (type, extra, fromEngine) => {
           seq += 1;
-          let payload = type === 'stdout' ? scrubDeep(extra, scrub) : extra;
+          let payload = scrubDeep(extra, scrub, fromEngine ? undefined : DAEMON_FIELDS);
           if (type === 'failed' && payload?.error && !payload.diagnostic) {
             payload = { ...payload, diagnostic: classifyProviderError(payload.error) };
           }
@@ -759,6 +789,7 @@ const initPromise = (async () => {
         let harnessRepo = '';
         // What the daemon vouches for at the end of a run.
         const harnessResults = async () => {
+          flushStream();
           const verified = verify ? await verify() : null;
           const evidence = answer ? await checkFindings({ repo: harnessRepo, answer: answer.text() }) : null;
           return { ...(verified ? { harness_verify: verified } : {}), ...(evidence ? { harness_evidence: evidence } : {}) };
@@ -819,7 +850,7 @@ const initPromise = (async () => {
             if (evType === 'run.tool.invoked') {
               recordRunStep('tool_use', ev.tool_name || ev.tool || 'tool', ev.command || ev.args_digest);
             }
-            emitEnv(evType, ev);
+            emitEnv(evType, ev, { fromEngine: true });
           } else if (kind === 'eof') {
             if (e.usage) {
               subagentTracker.recordUsage('main', e.usage);
@@ -901,7 +932,7 @@ const initPromise = (async () => {
         const onAgentStreamEvent = (e) => {
           if (e.kind === 'raw_stdout' && typeof e.line === 'string') quotaWatch.line(e.line);
           if (e.kind === 'raw_stdout' && engine === 'claude' && typeof e.line === 'string') {
-            const parsed = parseClaudeStreamLine(e.line);
+            const parsed = parseClaudeStreamLine(e.line, scrub);
             if (parsed !== null) {
               for (const item of parsed) {
                 if (item.kind === 'tool_use') {
@@ -947,7 +978,7 @@ const initPromise = (async () => {
           const kind = e.kind === 'raw_stdout' ? 'stdout' : e.kind;
           if (kind === 'stdout' || kind === 'turn_event') {
             if (e.kind === 'turn_event') sawStopTurn = true;
-            emitEnv('stdout', e.event ?? (e.line ? { line: e.line } : {}));
+            emitEnv('stdout', e.event ?? (e.line ? { line: e.line } : {}), { fromEngine: true });
           } else if (kind === 'error') {
             console.warn(`aegis-node: run ${run_id} stream error: ${e.error}`);
           }
@@ -1153,6 +1184,7 @@ const initPromise = (async () => {
             nodeId,
             principalId: d.principal_id || '',
             log: (m) => console.warn(m),
+            scrub: (v) => scrubDeep(v, scrub),
           });
           const acpMcpServers = [
             ...formatAcpMcpServers(gatewayMcpServer(gatewayTools, { inline: true })),

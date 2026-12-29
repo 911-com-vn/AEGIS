@@ -164,7 +164,7 @@ func (s *Service) compileSnapshot(ctx context.Context, fdefID string) (*Compiled
 	if snap.ID == "" {
 		snap.ID = fdefID
 	}
-	def, _ := ValidateSnapshotWithEnv(snap, definition.Options{}, s.cfg.Env)
+	def, _ := ValidateSnapshotWithEnv(snap, definition.Options{Stored: true}, s.cfg.Env)
 	if def == nil {
 		return nil, ErrInvalidRequest
 	}

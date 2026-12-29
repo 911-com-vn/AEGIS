@@ -567,7 +567,7 @@ Triage the issue.
 
 async function openIssue(number) {
   const body = JSON.stringify({
-    action: 'opened', issue: { number, title: 'It breaks' },
+    action: 'opened', issue: { number, title: 'It breaks', user: { login: 'someone', type: 'User' } },
     repository: { full_name: 'acme/demo-app' }, sender: { login: 'someone', type: 'User' },
   });
   const res = await fetch(`${GATEWAY}/api/v1/webhooks/github`, {
@@ -631,6 +631,8 @@ test('a worker asks a person on the issue, and the answer runs the same stage ag
       prompt: Implement the specification.
       to: end
 `, { files: [{ path: 'automations/triage/automation.md', content: automation }] });
+  // The question goes to the issue because its author may give the factory work.
+  await api('PUT', `/api/v1/factories/${factoryID}/autonomy`, { assigners: ['someone'], reviewers: [], daily_limit_usd: 20 });
   await openIssue(21);
   await waitFor('the question on the issue', async () => repliesTo(21).some((b) => b.includes('AEGIS needs an answer: Red or blue?')), 90_000);
   assert.ok(repliesTo(21).every((b) => !b.includes('Mixed both paints')), repliesTo(21).join('\n'));

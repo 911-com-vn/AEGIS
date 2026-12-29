@@ -7,6 +7,7 @@
 // Only interceptor shipped in F1. Proxy: `proxy.mjs`. Hook: `hook.mjs`. Factory: `select.mjs`.
 
 import { randomBytes } from 'node:crypto';
+import { scrubDeep } from '../secret_scrub.mjs';
 
 // Crockford-base32 ULID alphabet (excludes I, L, O, U)
 const ULID_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -107,7 +108,7 @@ function promptTokens(usage) {
  * @param {string} line
  * @returns {Array<object> | null}
  */
-export function parseClaudeStreamLine(line) {
+export function parseClaudeStreamLine(line, scrub = (text) => text) {
   let obj;
   try {
     obj = JSON.parse(line);
@@ -133,7 +134,7 @@ export function parseClaudeStreamLine(line) {
         out.push({
           kind: 'tool_use',
           tool: block.name,
-          input: summarizeToolInput(block.input),
+          input: summarizeToolInput(scrubDeep(block.input, scrub)),
         });
       } else if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
         out.push({
@@ -149,7 +150,7 @@ export function parseClaudeStreamLine(line) {
     const out = [];
     for (const block of obj.message.content) {
       if (block?.type === 'tool_result' && block.is_error) {
-        const msg = typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? '');
+        const msg = scrub(typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? ''));
         out.push({
           kind: 'note',
           detail: `tool_result error: ${msg.slice(0, 240)}`,

@@ -58,9 +58,13 @@ Một factory làm việc trên repo đã khai báo khi tạo (`repository`, ho�
 ## Worker hỏi người, và báo chỉ dẫn lạ
 
 - **Hỏi:** worker thiếu một quyết định của người thì trả `needs_input` thay cho kết quả. Việc chuyển sang
-  `awaiting_human`, câu hỏi hiện trong hội thoại của việc (Console) và được gửi lên issue hoặc Slack nơi việc
-  bắt đầu; phần đã làm chỉ hiện trong Console. Trả lời bằng "Gửi phản hồi" thì chính bước đó chạy lại, có
+  `awaiting_human`, câu hỏi hiện trong hội thoại của việc (Console) và được gửi lên issue, Linear hoặc Slack nơi
+  việc bắt đầu; phần đã làm chỉ hiện trong Console. Trả lời bằng "Gửi phản hồi" thì chính bước đó chạy lại, có
   câu hỏi và câu trả lời. Mỗi bước hỏi tối đa 2 lần; lần thứ 3 việc dừng và foreman đi tiếp theo câu trả lời.
+  Trên GitHub, nội dung câu hỏi chỉ được đăng khi người gây ra sự kiện và người viết issue, PR, bình luận
+  trong sự kiện đó đều có trong `assigners`; nếu không, issue chỉ ghi là có câu hỏi đang chờ trong Console.
+  Lý do: ai đó có thể viết issue để dụ agent nói ra nội dung riêng ở nơi công khai. Câu hỏi được đăng dài tối
+  đa 500 ký tự, trên một dòng, không có @nhắc tên và không có link ra ngoài `github.com`.
   Lượt hỏi không tính là lỗi, không tính là đạt, và không tính vào `maxEntries`.
 - **Chỉ dẫn lạ:** worker coi mọi thứ đọc được là thông tin. Gặp chữ ra lệnh cho mình thì nó không làm theo mà
   ghi vào `ignored_instructions`. Người vận hành thấy ở số cảnh báo trên Console và trong
@@ -79,7 +83,7 @@ curl -X PUT $AEGIS/api/v1/factories/$FACTORY/autonomy -H "Authorization: Bearer 
   "daily_limit_usd": 20, "max_open_prs": 5}'
 ```
 
-`assigners` là những người mà nhãn `aegis` của họ khởi động việc. `reviewers` là những người mà yêu
+`assigners` là những người mà nhãn `aegis` của họ khởi động việc, và được thấy câu hỏi của agent trên issue. `reviewers` là những người mà yêu
 cầu "Request changes" của họ được gửi lại cho agent. Danh sách rỗng nghĩa là không ai cả.
 
 ## Hằng ngày
