@@ -28,6 +28,7 @@ import (
 
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/factory/replay"
 	"github.com/aegis/aegis/internal/metrics"
 	"github.com/aegis/aegis/internal/natsconn"
 	"github.com/aegis/aegis/internal/stream"
@@ -298,35 +299,70 @@ func normalizeRunEventType(t string) string {
 	return strings.ToLower(strings.TrimPrefix(t, "run."))
 }
 
+// outputText is what an event adds to the output of its run.
+func (e wireRunEvent) outputText(typ string) string {
+	switch typ {
+	case "stdout", "turn_event", "output.delta", "output.chunk":
+	default:
+		return ""
+	}
+	chunk := cmp.Or(e.Line, e.Text, e.Delta)
+	if chunk == "" {
+		chunk = e.contentText()
+	}
+	if chunk == "" {
+		chunk = e.assistantText()
+	}
+	// Line-based stdout gets a newline separator; streaming deltas are
+	// appended verbatim so fenced blocks split across chunks survive.
+	if chunk != "" && typ != "output.delta" && typ != "output.chunk" && !strings.HasSuffix(chunk, "\n") {
+		chunk += "\n"
+	}
+	return chunk
+}
+
+const (
+	recordedWait = 20 * time.Second
+	// recordedTries is how often an event is delivered again because the events
+	// before it could not be read.
+	recordedTries = 5
+)
+
+// runOutput is the output of a run that ended. With JetStream it comes from the
+// stream: the gateways share the durable consumer, so none of them saw all of it.
+func (c *NatsConsumer) runOutput(ev wireRunEvent) (string, error) {
+	if c.recorded == nil {
+		return c.stdout.take(ev.RunID), nil
+	}
+	ctx, cancel := context.WithTimeout(c.handlerContext(), recordedWait)
+	defer cancel()
+	events, err := c.recorded(ctx, ev.WorkspaceID, ev.RunID)
+	var out []byte
+	seen := map[string]bool{}
+	for _, data := range events {
+		var e wireRunEvent
+		if json.Unmarshal(data, &e) != nil || (e.EventID != "" && seen[e.EventID]) {
+			continue
+		}
+		seen[e.EventID] = true
+		out = append(out, e.outputText(normalizeRunEventType(e.Type))...)
+		if len(out) > 2*tapStdoutMaxBytes {
+			out = append([]byte(nil), out[len(out)-tapStdoutMaxBytes:]...)
+		}
+	}
+	return string(out[max(0, len(out)-tapStdoutMaxBytes):]), err
+}
+
 // deliverTap feeds the optional listener. It is a no-op when no listener is
 // registered or when the bus connection is not trusted (TLS + credentials).
-func (c *NatsConsumer) deliverTap(ev wireRunEvent, data []byte) {
+// out is the output of a run that ended.
+func (c *NatsConsumer) deliverTap(ev wireRunEvent, data []byte, out string) {
 	if c.tap == nil || !c.tapTrusted || ev.RunID == "" {
 		return
 	}
 	typ := normalizeRunEventType(ev.Type)
-	switch typ {
-	case "stdout", "turn_event", "output.delta", "output.chunk":
-		// Line-based stdout gets a newline separator; streaming deltas are
-		// appended verbatim so fenced blocks split across chunks survive.
-		raw := typ == "output.delta" || typ == "output.chunk"
-		chunk := ev.Line
-		if chunk == "" {
-			chunk = ev.Text
-		}
-		if chunk == "" {
-			chunk = ev.Delta
-		}
-		if chunk == "" {
-			chunk = ev.contentText()
-		}
-		if chunk == "" {
-			chunk = ev.assistantText()
-		}
-		if chunk != "" {
-			if !raw && !strings.HasSuffix(chunk, "\n") {
-				chunk += "\n"
-			}
+	if chunk := ev.outputText(typ); chunk != "" {
+		if c.recorded == nil {
 			c.stdout.append(ev.RunID, chunk)
 		}
 		return
@@ -342,7 +378,6 @@ func (c *NatsConsumer) deliverTap(ev wireRunEvent, data []byte) {
 	default:
 		return
 	}
-	out := c.stdout.take(ev.RunID)
 	if ev.ResultText != "" {
 		if out != "" && !strings.HasSuffix(out, "\n") {
 			out += "\n"
@@ -381,13 +416,15 @@ type NatsConsumer struct {
 	observer budget.RunObserver
 	// tap is the optional F16 run-event listener. It is only invoked when
 	// tapTrusted is true (TLS + credentials in the NATS URL).
-	tap           RunEventListener
-	tapTrusted    bool
-	stdout        runStdoutBuffer
-	fenceMu       sync.Mutex
-	writeFence    *cluster.ClosedRunWriteFence
-	statusHistory map[string][]string
-	seenEvents    recentIDs
+	tap        RunEventListener
+	tapTrusted bool
+	// recorded reads the events of a run back from the stream. Without
+	// JetStream it is nil, and stdout keeps what this process saw.
+	recorded   func(ctx context.Context, workspaceID, runID string) ([][]byte, error)
+	stdout     runStdoutBuffer
+	fenceMu    sync.Mutex
+	writeFence *cluster.ClosedRunWriteFence
+	seenEvents recentIDs
 	// feeding is true while feed (run_feed.go) gives the hub its events.
 	feeding atomic.Bool
 }
@@ -456,58 +493,24 @@ func (c *NatsConsumer) fence() *cluster.ClosedRunWriteFence {
 	return c.writeFence
 }
 
-func (c *NatsConsumer) recordAndFoldStatus(runID, typ string) string {
-	var evName string
+// runStatusOf is the status that an event gives its run, or "". The run store
+// decides whether the run still takes it.
+func runStatusOf(typ string) string {
 	switch typ {
 	case "queued":
-		evName = "queued"
-	case "started", "stdout", "turn", "auth_probe", "tool.invoked", "note", "turn_event", "output.delta", "output.chunk":
-		evName = "started"
-	case "completed", "finished":
-		evName = "completed"
-	case "failed":
-		evName = "failed"
-	case "cancelled":
-		evName = "cancelled"
-	case "orphaned":
-		evName = "orphaned"
-	default:
-		return ""
-	}
-	c.fenceMu.Lock()
-	if c.statusHistory == nil {
-		c.statusHistory = make(map[string][]string)
-	}
-	if _, ok := c.statusHistory[runID]; !ok && len(c.statusHistory) >= tapMaxBufferedRuns {
-		for k := range c.statusHistory {
-			delete(c.statusHistory, k)
-			break
-		}
-	}
-	hist := append(c.statusHistory[runID], evName)
-	if len(hist) > 64 {
-		hist = hist[len(hist)-64:]
-	}
-	c.statusHistory[runID] = hist
-	folded := cluster.FoldRunStatusEvents(hist)
-	c.fenceMu.Unlock()
-
-	switch folded {
-	case "DONE":
-		return cluster.RunCompleted
-	case "ERROR":
-		return cluster.RunFailed
-	case "RUNNING":
-		return cluster.RunRunning
-	case "QUEUED":
 		return cluster.RunQueued
-	case "CANCELLED":
+	case "started", "stdout", "turn", "auth_probe", "tool.invoked", "note", "turn_event", "output.delta", "output.chunk":
+		return cluster.RunRunning
+	case "completed", "finished":
+		return cluster.RunCompleted
+	case "failed":
+		return cluster.RunFailed
+	case "cancelled":
 		return cluster.RunCancelled
-	case "ORPHANED":
+	case "orphaned":
 		return cluster.RunOrphaned
-	default:
-		return ""
 	}
+	return ""
 }
 
 func isValidPermissionToken(s string) bool {
@@ -578,6 +581,29 @@ func (c *NatsConsumer) publishToHubWithSubject(subject string, data []byte) {
 	c.publishToHub(data)
 }
 
+// handleDurable handles one message of the durable consumer and settles it.
+func (c *NatsConsumer) handleDurable(msg *nats.Msg) {
+	if strings.HasSuffix(msg.Subject, ".run.cancel") {
+		_ = msg.AckSync()
+		return
+	}
+	again := true
+	if meta, err := msg.Metadata(); err == nil && meta.NumDelivered >= recordedTries {
+		again = false
+	}
+	if !c.handleEvent(msg.Data, again) {
+		_ = msg.NakWithDelay(2 * time.Second)
+		return
+	}
+	// AckSync, not Ack: an async Ack is not confirmed to the server before
+	// the connection closes, so a graceful gateway restart right after
+	// delivering an event would LOSE the ack and the durable consumer would
+	// redeliver from before it - breaking T2 resume-on-restart. AckSync
+	// round-trips to confirm each ack; slower per message, but durability
+	// is the whole point of the JetStream path.
+	_ = msg.AckSync()
+}
+
 // correctOutcome is a defensive guard: a host/ACP agent that exited non-zero must
 // never fold into COMPLETED/DONE even if an older daemon emitted type="completed".
 func (e *wireRunEvent) correctOutcome(typ string) string {
@@ -595,9 +621,14 @@ func (e *wireRunEvent) correctOutcome(typ string) string {
 	return e.Type
 }
 
-// publishToHub is the local callback used by both the JetStream and
-// the core-NATS paths; shared shape.
-func (c *NatsConsumer) publishToHub(data []byte) {
+// publishToHub handles one message.
+func (c *NatsConsumer) publishToHub(data []byte) { c.handleEvent(data, false) }
+
+// handleEvent handles one message, and reports false when nothing was done
+// because the output of the run could not be read. It does so only if the
+// message can come again.
+func (c *NatsConsumer) handleEvent(data []byte, again bool) (done bool) {
+	done = true
 	var ev wireRunEvent
 	if err := json.Unmarshal(data, &ev); err != nil {
 		log.Printf("nats_consumer: bad payload: %v", err)
@@ -625,18 +656,27 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 		// run's credentials and must not reach those who watch the run.
 		return
 	}
-	if ev.RunID == "" || !c.seenEvents.add(ev.EventID) {
+	// F17-Δ21 #312: Reject stale non-terminal writes after a run closes.
+	f := c.fence()
+	if ev.RunID == "" || !f.AllowWrite(ev.RunID) {
 		return
 	}
-	// F17-Δ21 #312 + F17-Δ19 #267: Reject stale non-terminal writes after a run
-	// closes, and fold real accumulated status history per run.
 	typ := normalizeRunEventType(ev.Type)
 	typ = ev.correctOutcome(typ)
-	f := c.fence()
-	if !f.AllowWrite(ev.RunID) {
+	status := runStatusOf(typ)
+	out := ""
+	if cluster.Terminal(status) && c.tap != nil && c.tapTrusted {
+		var err error
+		if out, err = c.runOutput(ev); err != nil {
+			log.Printf("nats_consumer: reading the output of run %s: %v", ev.RunID, err)
+			if again || c.handlerContext().Err() != nil {
+				return false
+			}
+		}
+	}
+	if !c.seenEvents.add(ev.EventID) {
 		return
 	}
-	status := c.recordAndFoldStatus(ev.RunID, typ)
 	if c.runStore != nil && status != "" {
 		durationMS := ev.DurationMS
 		isTerminal := cluster.Terminal(status)
@@ -691,9 +731,6 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	}
 	if cluster.Terminal(status) {
 		f.Close(ev.RunID)
-		c.fenceMu.Lock()
-		delete(c.statusHistory, ev.RunID)
-		c.fenceMu.Unlock()
 	}
 	if t := ev.PromptTokens; t != nil {
 		metrics.Default.AddPromptTokens(t.Uncached, t.CacheRead, t.CacheWrite)
@@ -712,7 +749,7 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	}
 	// F16 tap rides next to the observer. It only receives events from a
 	// trusted (TLS + credentials) bus and is nil unless registered.
-	c.deliverTap(ev, data)
+	c.deliverTap(ev, data, out)
 	if keep := currentRunEventArchive(); keep != nil {
 		keep(ev.RunID, ev.EventID, ev.Type, ev.Seq, data)
 	}
@@ -731,6 +768,7 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	if cluster.Terminal(status) {
 		c.hub.ScheduleClose(ev.RunID, stream.DefaultTerminalRetain)
 	}
+	return
 }
 
 // tryJetStream attempts to create (or reuse) a JetStream stream +
@@ -796,8 +834,7 @@ func (c *NatsConsumer) tryJetStream(nc *nats.Conn) (*nats.Subscription, bool, er
 	sub, err := js.PullSubscribe(runEventsSubjects, runEventsConsumer)
 	if err != nil {
 		sub, err = js.Subscribe(runEventsSubjects, func(msg *nats.Msg) {
-			c.publishToHubWithSubject(msg.Subject, msg.Data)
-			_ = msg.AckSync()
+			c.handleDurable(msg)
 		}, nats.Durable(runEventsConsumer), nats.ManualAck())
 		if err != nil {
 			return nil, false, fmt.Errorf("durable subscribe: %w", err)
@@ -836,6 +873,9 @@ func (c *NatsConsumer) run(nc *nats.Conn) {
 		sub, isPush, err := c.tryJetStream(nc)
 		if err == nil {
 			durable, failures = true, 0
+			if c.recorded == nil {
+				c.recorded = replay.Reader{Conn: nc}.Events
+			}
 			stopFeed := c.startFeed(nc, sub)
 			if isPush {
 				<-c.ctx.Done()
@@ -919,14 +959,7 @@ func (c *NatsConsumer) consumeJetStream(sub *nats.Subscription) error {
 			continue
 		}
 		for _, msg := range msgs {
-			c.publishToHubWithSubject(msg.Subject, msg.Data)
-			// AckSync, not Ack: an async Ack is not confirmed to the server before
-			// the connection closes, so a graceful gateway restart right after
-			// delivering an event would LOSE the ack and the durable consumer would
-			// redeliver from before it - breaking T2 resume-on-restart. AckSync
-			// round-trips to confirm each ack; slower per message, but durability
-			// is the whole point of the JetStream path.
-			_ = msg.AckSync()
+			c.handleDurable(msg)
 		}
 	}
 }

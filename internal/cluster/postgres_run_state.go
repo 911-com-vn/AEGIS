@@ -71,7 +71,12 @@ type lastWritten struct {
 	durationMS              int64
 	createdAt               time.Time
 	cachedAt                time.Time
+	writtenAt               time.Time // by this process
 }
+
+// runSeenEvery is how often an event that changes nothing still moves
+// updated_at. Every gateway can then see that the run is alive.
+const runSeenEvery = 15 * time.Second
 
 // NewPostgresRunStoreWithDB wraps an externally managed *sql.DB without taking ownership.
 func NewPostgresRunStoreWithDB(db *sql.DB) *PostgresRunStore {
@@ -122,17 +127,11 @@ func (s *PostgresRunStore) recordLastLocked(rec RunRecord) {
 		}
 	}
 	prev := s.last[rec.RunID]
-	lane, createdAt := rec.Lane, rec.CreatedAt
-	if lane == "" {
-		lane = prev.lane
-	}
-	if createdAt.IsZero() {
-		createdAt = prev.createdAt
-	}
 	s.last[rec.RunID] = lastWritten{
-		status: rec.Status, task: rec.TaskID, workspace: rec.WorkspaceID, lane: lane,
+		status: rec.Status, task: rec.TaskID, workspace: rec.WorkspaceID, lane: rec.Lane,
 		engine: rec.Engine, model: rec.Model, nodeID: rec.NodeID,
-		costUSD: rec.CostUSD, durationMS: rec.DurationMS, createdAt: createdAt, cachedAt: time.Now(),
+		costUSD: rec.CostUSD, durationMS: rec.DurationMS, createdAt: rec.CreatedAt, cachedAt: time.Now(),
+		writtenAt: prev.writtenAt,
 	}
 }
 
@@ -151,9 +150,8 @@ func (s *PostgresRunStore) Set(runID, status string) {
 
 // SetRecord writes a run record.
 //
-// Fields left empty are resolved from what was last written, which matches the
-// in-memory store and stops a status-only event from erasing attribution. The
-// write is skipped entirely when nothing changed.
+// Fields left empty keep what the row has, so a status-only event does not erase
+// attribution. The write is skipped when nothing changed (see runSeenEvery).
 //
 // A failed write is NOT cached, so the next event for that run retries it. The
 // methods return no error because their callers are a NATS delivery callback
@@ -163,6 +161,7 @@ func (s *PostgresRunStore) SetRecord(rec RunRecord) {
 	if rec.RunID == "" {
 		return
 	}
+	given := rec
 	s.mu.Lock()
 	prev := s.last[rec.RunID]
 	if rec.TaskID == "" {
@@ -189,12 +188,9 @@ func (s *PostgresRunStore) SetRecord(rec RunRecord) {
 	if rec.DurationMS <= 0 {
 		rec.DurationMS = prev.durationMS
 	}
-	if rec.Status == "" {
-		// Nothing to record: no status has ever been supplied for this run.
-		s.mu.Unlock()
-		return
-	}
-	if prev.status == rec.Status && prev.task == rec.TaskID && prev.workspace == rec.WorkspaceID &&
+	rec.Status = nextStatus(prev.status, rec.Status)
+	if (final(rec.Status) || time.Since(prev.writtenAt) < runSeenEvery) &&
+		prev.status == rec.Status && prev.task == rec.TaskID && prev.workspace == rec.WorkspaceID &&
 		prev.engine == rec.Engine && prev.model == rec.Model && prev.nodeID == rec.NodeID &&
 		prev.costUSD == rec.CostUSD && prev.durationMS == rec.DurationMS {
 		s.mu.Unlock()
@@ -202,21 +198,45 @@ func (s *PostgresRunStore) SetRecord(rec RunRecord) {
 	}
 	s.mu.Unlock()
 
-	if err := s.upsert(context.Background(), rec); err != nil {
+	// Only what the caller gave: another gateway may have written the rest since.
+	stored, err := s.upsert(context.Background(), given)
+	if errors.Is(err, sql.ErrNoRows) {
+		return // no status has ever been supplied for this run
+	}
+	if err != nil {
 		log.Printf("cluster: run_state upsert %s failed (will retry on the next event): %v", rec.RunID, err)
 		return
 	}
 	s.mu.Lock()
-	s.recordLastLocked(rec)
+	s.recordLastLocked(stored)
+	last := s.last[rec.RunID]
+	last.writtenAt = time.Now()
+	s.last[rec.RunID] = last
 	s.mu.Unlock()
 }
 
-func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
+// upsert returns the row as it is afterwards. Other gateways write it too, so
+// the row and not the cache decides which status a run can take.
+func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) (RunRecord, error) {
+	if rec.Status == "" {
+		stored, err := scanRun(s.db.QueryRowContext(ctx, `
+			UPDATE run_state SET
+			       task_id = COALESCE(NULLIF($2, ''), task_id), workspace_id = COALESCE(NULLIF($3, ''), workspace_id),
+			       engine = COALESCE(NULLIF($4, ''), engine), model = COALESCE(NULLIF($5, ''), model),
+			       node_id = COALESCE(NULLIF($6, ''), node_id), cost_usd = GREATEST(cost_usd, NULLIF($7::double precision, 0)),
+			       duration_ms = COALESCE(NULLIF($8::bigint, 0), duration_ms), updated_at = now()
+			 WHERE run_id = $1 RETURNING `+runColumns,
+			rec.RunID, rec.TaskID, rec.WorkspaceID, rec.Engine, rec.Model, rec.NodeID, rec.CostUSD, rec.DurationMS))
+		if err != nil {
+			return stored, fmt.Errorf("update %s: %w", rec.RunID, err)
+		}
+		return stored, nil
+	}
 	var createdAt any
 	if !rec.CreatedAt.IsZero() {
 		createdAt = rec.CreatedAt
 	}
-	_, err := s.db.ExecContext(ctx, `
+	stored, err := scanRun(s.db.QueryRowContext(ctx, `
 		INSERT INTO run_state (
 			run_id, task_id, workspace_id, status, lane, prompt_preview, created_at, started_by,
 			engine, model, node_id, cost_usd, duration_ms, parent_run_id
@@ -226,8 +246,10 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 			NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), NULLIF($12::double precision, 0), NULLIF($13::bigint, 0), NULLIF($14, '')
 		)
 		ON CONFLICT (run_id) DO UPDATE
-		   -- cancelled is final: late events from a stopping agent must not reopen it
-		   SET status = CASE WHEN run_state.status = 'CANCELLED' THEN run_state.status ELSE EXCLUDED.status END,
+		   -- as nextStatus: a late event must not reopen a run
+		   SET status = CASE WHEN run_state.status IN ('COMPLETED', 'FAILED', 'CANCELLED')
+		                       OR (run_state.status = 'RUNNING' AND EXCLUDED.status = 'QUEUED')
+		                     THEN run_state.status ELSE EXCLUDED.status END,
 		       task_id = COALESCE(EXCLUDED.task_id, run_state.task_id),
 		       workspace_id = COALESCE(EXCLUDED.workspace_id, run_state.workspace_id),
 		       lane = COALESCE(EXCLUDED.lane, run_state.lane),
@@ -240,13 +262,14 @@ func (s *PostgresRunStore) upsert(ctx context.Context, rec RunRecord) error {
 		       cost_usd = GREATEST(run_state.cost_usd, EXCLUDED.cost_usd),
 		       duration_ms = COALESCE(EXCLUDED.duration_ms, run_state.duration_ms),
 		       parent_run_id = COALESCE(run_state.parent_run_id, EXCLUDED.parent_run_id),
-		       updated_at = now()`,
+		       updated_at = now()
+		RETURNING `+runColumns,
 		rec.RunID, rec.TaskID, rec.WorkspaceID, rec.Status, rec.Lane, rec.PromptPreview, createdAt, rec.StartedBy,
-		rec.Engine, rec.Model, rec.NodeID, rec.CostUSD, rec.DurationMS, rec.ParentRunID)
+		rec.Engine, rec.Model, rec.NodeID, rec.CostUSD, rec.DurationMS, rec.ParentRunID))
 	if err != nil {
-		return fmt.Errorf("upsert %s: %w", rec.RunID, err)
+		return stored, fmt.Errorf("upsert %s: %w", rec.RunID, err)
 	}
-	return nil
+	return stored, nil
 }
 
 const runColumns = `run_id, COALESCE(task_id, ''), COALESCE(workspace_id, ''), status,

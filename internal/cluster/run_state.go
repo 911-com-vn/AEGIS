@@ -97,6 +97,19 @@ func Terminal(status string) bool {
 	return false
 }
 
+// final reports whether a run keeps this status for good. An orphaned run may
+// report again.
+func final(status string) bool { return Terminal(status) && status != RunOrphaned }
+
+// nextStatus is the status of a run that had one and is given another. Events can
+// arrive late, so a run that ended stays ended and one that started stays started.
+func nextStatus(had, given string) string {
+	if given == "" || final(had) || (had == RunRunning && given == RunQueued) {
+		return had
+	}
+	return given
+}
+
 // Stoppable reports whether a cancel still makes sense. An orphaned run may be
 // alive on a node the gateway cannot see.
 func Stoppable(status string) bool { return status == RunOrphaned || !Terminal(status) }
@@ -146,14 +159,7 @@ func (s *RunStateStore) SetRecord(rec RunRecord) {
 	if rec.WorkspaceID == "" {
 		rec.WorkspaceID = prev.WorkspaceID
 	}
-	if rec.Status == "" {
-		rec.Status = prev.Status
-	}
-	// Cancelled is final: output still in flight from a stopping agent must not
-	// turn the run back into RUNNING or COMPLETED.
-	if prev.Status == RunCancelled {
-		rec.Status = RunCancelled
-	}
+	rec.Status = nextStatus(prev.Status, rec.Status)
 	// Card fields follow the same "carry over" rule; created_at sticks with the
 	// first moment the run is seen, unchanged forever after.
 	if rec.Lane == "" {
