@@ -116,19 +116,19 @@ type DispatchHandler struct {
 	cancelled    func(runID string) bool
 	onNodePicked func(runID, nodeID, engine, model string)
 	affinity     NodeAffinity
-	unroutable  UnroutableFunc
-	attemptMu   sync.Mutex
-	hostLimits  *HostLimits
-	prioritySem *PrioritySemaphore
-	turnSlots   *TurnSlots
-	slotMu      sync.Mutex
-	activeLanes map[string]int
-	silentMu    sync.Mutex
-	silent      map[string]time.Time // nodes that did not take a run, and when
-	giveUp      GiveUpFunc
-	started     time.Time
-	sessions    *SessionSerializer
-	prompts     *PendingPromptStore
+	unroutable   UnroutableFunc
+	attemptMu    sync.Mutex
+	hostLimits   *HostLimits
+	prioritySem  *PrioritySemaphore
+	turnSlots    *TurnSlots
+	slotMu       sync.Mutex
+	activeLanes  map[string]int
+	silentMu     sync.Mutex
+	silent       map[string]time.Time // nodes that did not take a run, and when
+	giveUp       GiveUpFunc
+	started      time.Time
+	sessions     *SessionSerializer
+	prompts      *PendingPromptStore
 }
 
 // NewDispatchHandler constructs the handler.
@@ -320,6 +320,9 @@ func (h *DispatchHandler) ProcessTask(ctx context.Context, t *asynq.Task) error 
 
 func (h *DispatchHandler) dispatch(ctx context.Context, task DispatchTask) error {
 	if h.cancelled != nil && h.cancelled(task.RunID) {
+		if h.sessions != nil {
+			h.sessions.ReleaseRun(task.RunID)
+		}
 		log.Printf("queue: run %s was cancelled while queued; not dispatching", task.RunID)
 		return nil
 	}
@@ -358,11 +361,17 @@ func (h *DispatchHandler) dispatch(ctx context.Context, task DispatchTask) error
 	}
 	// AG-16: serialize runs sharing the same session_id without burning attempts.
 	sessionClaimed := false
+	dispatched := false
 	if h.sessions != nil && task.SessionID != "" {
 		if !h.sessions.TryAcquire(task.SessionID, task.RunID) {
 			return fmt.Errorf("%w: %w (%s)", errWaiting, ErrSessionBusy, task.SessionID)
 		}
 		sessionClaimed = true
+		defer func() {
+			if sessionClaimed && !dispatched {
+				h.sessions.Release(task.SessionID, task.RunID)
+			}
+		}()
 	}
 	if h.prompts != nil && task.RunID != "" {
 		task.Prompt = h.prompts.ClaimForDispatch(task.RunID, task.Prompt)
@@ -397,11 +406,9 @@ func (h *DispatchHandler) dispatch(ctx context.Context, task DispatchTask) error
 	}
 	nodeID, bind, err := h.place(ctx, task, labels)
 	if err != nil {
-		if sessionClaimed {
-			h.sessions.Release(task.SessionID, task.RunID)
-		}
 		return err
 	}
+	dispatched = true
 	if h.onNodePicked != nil {
 		h.onNodePicked(task.RunID, nodeID, task.Engine, task.Model)
 	}

@@ -1144,7 +1144,8 @@ func main() {
 		}
 	}
 
-	watch := newRunWatch(runObserver)
+	sessionSerializer := queue.NewSessionSerializer()
+	watch := newRunWatch(wrapRunObserverWithSessions(runObserver, sessionSerializer))
 	runEvents := keepRunEvents(opsPool)
 	defer runEvents.Close()
 	runTokens := router.NewRunTokens(runTokenKey(), runStore)
@@ -1249,7 +1250,7 @@ func main() {
 		router.RegisterEngineQuotaRoutes(app.API, factoryStore, workitem.PostgresQuota{Pool: prs.pool}, auditLedger)
 		prs.start(context.Background(), workItemSvc, cfg.NATSURL, newFanOutNotifier(emailNotifier, webhookNotifier))
 	}
-	sessionSerializer, pendingPrompts := registerStage4Governance(app, factoryStore, runStore, auditLedger)
+	pendingPrompts := registerStage4Governance(app, factoryStore, runStore, auditLedger, sessionSerializer)
 
 	// Admin Console /api/v1/nodes, /api/v1/nodes/revocations & /api/v1/factories/snapshots/gc
 	// mounted on app.API so every request passes through audit.RecordMiddlewareFor (R1/R3).
