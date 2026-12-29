@@ -12,7 +12,7 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { buildVerifyArgs, resolveDockerCommand } from '../container.mjs';
+import { buildVerifyArgs, resolveDockerCommand, resolveVerifyCacheVolume } from '../container.mjs';
 import { checkout, snapshot, trustedGit } from './trusted_repo.mjs';
 
 const MAX_OUTPUT_TAIL_BYTES = 4096;
@@ -152,13 +152,13 @@ async function openToContainer(path) {
  * Run commands one after the other on a checkout, in one container.
  * @returns {Promise<{code: number, output: string, unavailable: boolean}>}
  */
-export async function runInSandbox({ dir, cache, commands, env, image, isolation, timeoutMs, exec = docker }) {
+export async function runInSandbox({ dir, cache, cacheVolume, commands, env, image, isolation, timeoutMs, exec = docker }) {
   await openToContainer(dir);
-  await openToContainer(cache);
+  if (cache && cache !== 'tmpfs' && !cacheVolume) await openToContainer(cache);
   const name = `aegis-verify-${randomBytes(8).toString('hex')}`;
   // Each command is one argument, so none of them is parsed twice.
   const script = 'for c in "$@"; do echo "\\$ $c"; sh -c "$c" || exit $?; done';
-  const r = await exec(buildVerifyArgs({ name, image, isolation, dir, cache, env, command: ['sh', '-c', script, 'verify', ...commands] }), {
+  const r = await exec(buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolume, env, command: ['sh', '-c', script, 'verify', ...commands] }), {
     timeoutMs,
     onTimeout: () => exec(['kill', name], { timeoutMs: 20_000 }),
   });
@@ -253,8 +253,9 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
     const work = await mkdtemp(join(tmp, '.aegis-verify-'));
     try {
       const make = async (name) => { const p = join(work, name); await mkdir(p); return p; };
-      const cache = await make('cache');
-      const run = (where, cmds, env) => runInSandbox({ dir: where, cache, commands: cmds, env, image, isolation, timeoutMs: left(), exec });
+      const cacheVolume = resolveVerifyCacheVolume(process.env);
+      const cache = cacheVolume ? '' : 'tmpfs';
+      const run = (where, cmds, env) => runInSandbox({ dir: where, cache, cacheVolume, commands: cmds, env, image, isolation, timeoutMs: left(), exec });
       const head = await make('head');
       await checkout({ repo, commit: snap.commit, dir: head });
 
