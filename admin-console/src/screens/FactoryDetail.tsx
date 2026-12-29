@@ -15,7 +15,6 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { emitToast } from '~/components/ToastHost';
 import { exportFactoryZip } from '~/api/paperclip_waves';
-import { slidingTabOffset } from '~/lib/wave_f_primitives';
 
 const DefinitionTab = lazy(() =>
   import('~/components/factory/DefinitionTab').then((m) => ({ default: m.DefinitionTab })),
@@ -179,14 +178,6 @@ export default function FactoryDetail() {
     tabRefs.current[nextIndex]?.focus();
   }
 
-  const tabIndex = Math.max(
-    0,
-    FACTORY_DETAIL_TABS.findIndex((t) => t.key === activeTab),
-  );
-  const tabSlider = slidingTabOffset(
-    tabIndex,
-    FACTORY_DETAIL_TABS.map((t) => t.label.length * 8 + 24),
-  );
 
   const factory = factoryQuery.data;
   const activeDefId = getActiveDefinitionId(factory);
@@ -385,12 +376,6 @@ export default function FactoryDetail() {
                   );
                 })}
               </div>
-              <div
-                aria-hidden="true"
-                data-slot="sliding-tab-indicator"
-                className="mt-2 h-0.5 bg-primary transition-all"
-                style={{ marginLeft: `${tabSlider.left}px`, width: `${tabSlider.width}px` }}
-              />
             </div>
 
             <div

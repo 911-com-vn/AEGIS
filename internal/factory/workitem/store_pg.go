@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -77,6 +78,9 @@ type queryRunner interface {
 // PostgresStore implements workitem.Store backed by PostgreSQL (pgx/v5).
 type PostgresStore struct {
 	pool *pgxpool.Pool
+
+	tickMu    sync.Mutex
+	tickAfter string // the last work item of the previous batch
 }
 
 var _ Store = (*PostgresStore)(nil)
@@ -1102,6 +1106,9 @@ func (s *PostgresStore) GetEvidence(ctx context.Context, id string) (Evidence, e
 // Blocked/awaiting_human items wait for external human input and need no tick,
 // nor do items that wait for an engine until their next look: they would take the
 // places in the batch of those that can go on.
+//
+// Each call goes on after the previous batch and starts over at the end. The
+// items that wait longest, such as those at a gate, would else fill every batch.
 func (s *PostgresStore) TickCandidates(ctx context.Context, limit int) ([]WorkItem, error) {
 	q, err := s.runner(ctx)
 	if err != nil {
@@ -1110,14 +1117,38 @@ func (s *PostgresStore) TickCandidates(ctx context.Context, limit int) ([]WorkIt
 	if limit <= 0 {
 		limit = defaultTickBatch
 	}
+	s.tickMu.Lock()
+	defer s.tickMu.Unlock()
+	after := s.tickAfter
+	out, err := tickBatch(ctx, q, after, limit)
+	if err == nil && len(out) < limit && after != "" {
+		var more []WorkItem
+		more, err = tickBatch(ctx, q, "", limit-len(out))
+		for _, wi := range more {
+			if wi.ID <= after {
+				out = append(out, wi)
+			}
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.tickAfter = ""
+	if len(out) == limit {
+		s.tickAfter = out[limit-1].ID
+	}
+	return out, nil
+}
+
+func tickBatch(ctx context.Context, q queryRunner, after string, limit int) ([]WorkItem, error) {
 	rows, err := q.Query(ctx, `
 		SELECT `+workItemCols+`
 		FROM work_items
-		WHERE state IN ('queued','running','awaiting_gate')
+		WHERE state IN ('queued','running','awaiting_gate') AND id > $2
 		  AND COALESCE((result->'pending'->>'next_look')::timestamptz <= NOW(), TRUE)
-		ORDER BY updated_at ASC, id ASC
+		ORDER BY id
 		LIMIT $1
-		FOR NO KEY UPDATE SKIP LOCKED`, limit)
+		FOR NO KEY UPDATE SKIP LOCKED`, limit, after)
 	if err != nil {
 		return nil, err
 	}

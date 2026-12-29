@@ -177,6 +177,28 @@ func TestPostgresWorkItemStoreIntegration(t *testing.T) {
 	if err != nil || len(cands) == 0 {
 		t.Fatalf("TickCandidates: err=%v len=%d", err, len(cands))
 	}
+	// Items that nothing changes must not keep the others out of every batch.
+	if _, err := tx.Exec(ctx, `INSERT INTO work_items SELECT (jsonb_populate_record(w, jsonb_build_object('id', left(w.id, -1) || (g + 1), 'idempotency_key', NULL))).*
+		FROM work_items w, generate_series(1, 7) g WHERE w.id = $1`, wi.ID); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	var active int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM work_items WHERE state IN ('queued','running','awaiting_gate')`).Scan(&active); err != nil {
+		t.Fatal(err)
+	}
+	for range active/3 + 1 {
+		batch, err := store.TickCandidates(txCtx, 3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range batch {
+			seen[c.ID] = true
+		}
+	}
+	if len(seen) != active {
+		t.Fatalf("%d of %d active items had a turn", len(seen), active)
+	}
 
 	// ---- subject stage run and branch claims (migration 0028) ----
 	if _, err := tx.Exec(ctx, "SAVEPOINT claims"); err != nil {
