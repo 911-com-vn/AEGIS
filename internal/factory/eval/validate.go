@@ -75,31 +75,32 @@ type JudgeSpec struct {
 
 // CompiledScorer is the F18 runtime view of scorers/<slug>/scorer.md.
 type CompiledScorer struct {
-	Slug           string
-	Name           string
-	Description    string
-	SHA256         string
-	TargetKind     string
-	Workers        []string
-	Stages         []string
-	ScopeMode      string
-	Output         string
-	Labels         []Label
-	LabelByValue   map[string]Label
-	PassingScore   float64
-	SamplingRate   float64
-	Model          string
-	Runner         string
-	Extends        bool
-	Evaluator      string // llm (default) | deterministic
-	Rules          []DeterministicRule
-	Rubric         string
-	Judge          *JudgeDecl
-	BudgetMaxUSD   *float64
-	Enabled        bool
-	JudgeResolved  bool
-	ResolvedJudge  JudgeSpec
-	JudgeError     string
+	Slug          string
+	Name          string
+	Description   string
+	SHA256        string
+	TargetKind    string
+	Workers       []string
+	Stages        []string
+	ScopeMode     string
+	Output        string
+	Labels        []Label
+	LabelByValue  map[string]Label
+	PassingScore  float64
+	SamplingRate  float64
+	Model         string
+	Runner        string
+	Extends       bool
+	Evaluator     string // llm (default) | deterministic | groundedness
+	Rules         []DeterministicRule
+	Groundedness  *GroundednessConfig
+	Rubric        string
+	Judge         *JudgeDecl
+	BudgetMaxUSD  *float64
+	Enabled       bool
+	JudgeResolved bool
+	ResolvedJudge JudgeSpec
+	JudgeError    string
 }
 
 // CompiledTask is the F18 runtime view of benchmarks/<suite>/tasks/<slug>.yaml.
@@ -111,6 +112,7 @@ type CompiledTask struct {
 	Tags             []string
 	StartingRepoRefs []any
 	HiddenTests      *definition.HiddenTests
+	Harness          *TaskEvalHarness
 	SHA256           string
 	Position         int
 }
@@ -132,21 +134,21 @@ type PracticeCloneSpec struct {
 
 // CompiledSuite is the F18 runtime view of benchmarks/<suite>/suite.yaml + tasks.
 type CompiledSuite struct {
-	ID                string
-	Slug              string
-	Name              string
-	Description       string
-	TargetKind        string
-	TargetRef         string
-	SHA256            string
-	Configurations    []BenchConfig
-	CorrectnessScorer *definition.CorrectnessScorer
-	Tasks             []CompiledTask
-	TaskBySlug        map[string]CompiledTask
-	MaxParallel       int
+	ID                 string
+	Slug               string
+	Name               string
+	Description        string
+	TargetKind         string
+	TargetRef          string
+	SHA256             string
+	Configurations     []BenchConfig
+	CorrectnessScorer  *definition.CorrectnessScorer
+	Tasks              []CompiledTask
+	TaskBySlug         map[string]CompiledTask
+	MaxParallel        int
 	BenchmarkBudgetUSD float64
-	PracticeClone     PracticeCloneSpec
-	Manifest          map[string]any
+	PracticeClone      PracticeCloneSpec
+	Manifest           map[string]any
 }
 
 // CompiledDefinition bundles all F18 artifacts compiled from an immutable F15 snapshot.
@@ -287,8 +289,23 @@ func checkEvaluatorShape(v any) string {
 		return "x-aegis.evaluator must be an object"
 	}
 	mode, _ := m["mode"].(string)
-	if mode != "llm" && mode != "deterministic" {
-		return "x-aegis.evaluator.mode must be 'llm' or 'deterministic'"
+	if mode != "llm" && mode != "deterministic" && mode != "groundedness" {
+		return "x-aegis.evaluator.mode must be 'llm', 'deterministic', or 'groundedness'"
+	}
+	if mode == "groundedness" {
+		if g, has := m["groundedness"]; has {
+			gm, ok := g.(map[string]any)
+			if !ok {
+				return "x-aegis.evaluator.groundedness must be an object"
+			}
+			if mc, has := gm["max_evidence_chars"]; has {
+				n, ok := floatVal(mc)
+				if !ok || n < 1 || math.Trunc(n) != n {
+					return "x-aegis.evaluator.groundedness.max_evidence_chars must be a positive integer"
+				}
+			}
+		}
+		return ""
 	}
 	if rules, has := m["rules"]; has {
 		arr, ok := rules.([]any)
@@ -457,6 +474,35 @@ func compileScorer(slug string, sc definition.Scorer, content string, def *Compi
 			if ev, ok := xa["evaluator"].(map[string]any); ok {
 				if mode, _ := ev["mode"].(string); mode == "deterministic" {
 					out.Evaluator = "deterministic"
+				} else if mode == "groundedness" {
+					out.Evaluator = "groundedness"
+					gc := &GroundednessConfig{RequireEvidence: true, MaxEvidenceChars: DefaultMaxEvidenceChars}
+					if gm, ok := ev["groundedness"].(map[string]any); ok {
+						if b, ok := gm["require_evidence"].(bool); ok {
+							gc.RequireEvidence = b
+						}
+						if n, ok := intVal(gm["max_evidence_chars"]); ok && n > 0 {
+							gc.MaxEvidenceChars = n
+						}
+						if ref := strVal(gm["reference"]); ref != "" {
+							gc.Reference = ref
+						}
+						if rawTerms, ok := gm["required_terms"].([]any); ok {
+							for _, item := range rawTerms {
+								if s := strVal(item); s != "" {
+									gc.RequiredTerms = append(gc.RequiredTerms, s)
+								}
+							}
+						}
+						if rawTools, ok := gm["include_tool_results"].([]any); ok {
+							for _, item := range rawTools {
+								if s := strVal(item); s != "" {
+									gc.IncludeToolResults = append(gc.IncludeToolResults, s)
+								}
+							}
+						}
+					}
+					out.Groundedness = gc
 				}
 				if arr, ok := ev["rules"].([]any); ok {
 					for _, raw := range arr {
@@ -517,7 +563,8 @@ func compileSuite(slug string, s definition.BenchmarkSuite, byPath map[string]st
 		}
 		ct := CompiledTask{
 			Slug: taskSlug, Title: t.Title, Prompt: t.Prompt, SuccessCriteria: t.SuccessCriteria,
-			Tags: t.Tags, StartingRepoRefs: t.StartingRepoRefs, HiddenTests: definition.ParseHiddenTests(t.XAegis), Position: pos,
+			Tags: t.Tags, StartingRepoRefs: t.StartingRepoRefs, HiddenTests: definition.ParseHiddenTests(t.XAegis),
+			Harness: ParseTaskEvalHarness(t.XAegis), Position: pos,
 			SHA256: sha256Hex(byPath[t.Path]),
 		}
 		out.Tasks = append(out.Tasks, ct)
@@ -749,7 +796,7 @@ func ResolveJudge(sc *CompiledScorer, def *CompiledDefinition, env []string) (Ju
 	spec := JudgeSpec{
 		JudgeDecl: decl, BaseURL: route.BaseURL, APIKeyEnv: route.APIKeyEnv,
 		Residency: route.Residency,
-		Timeout: timeout, MaxOutputTokens: route.MaxOutputTokens,
+		Timeout:   timeout, MaxOutputTokens: route.MaxOutputTokens,
 		InputUSDPerMTok: route.InputUSDPerMTok, OutputUSDPerMTok: route.OutputUSDPerMTok,
 	}
 	return spec, true, ""

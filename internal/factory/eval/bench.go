@@ -162,7 +162,7 @@ type TrialDispatcher interface {
 
 // TrialDispatchRequest carries the pinned configuration to the F16 dispatch path.
 type TrialDispatchRequest struct {
-	CreatedBy string
+	CreatedBy            string
 	WorkspaceID          string
 	FactoryID            string
 	DefinitionSnapshotID string
@@ -179,19 +179,19 @@ type TrialDispatchRequest struct {
 
 // TrialDispatchResult reports the dispatched run/work item and its terminal outcome.
 type TrialDispatchResult struct {
-	TrialID            string
-	RunID              string
-	WorkItemID         string
-	TaskBudgetTaskID   string
-	TerminalState      string // completed|failed|blocked|cancelled
-	CostTenths         int64
-	JudgeCostTenths    int64
-	DurationMs         int64
-	CorrectnessClass   string
-	CorrectnessPassed  *bool
-	CorrectnessScore   *float64
-	ErrorCode          string
-	OutputText         string // evidence for the judge
+	TrialID           string
+	RunID             string
+	WorkItemID        string
+	TaskBudgetTaskID  string
+	TerminalState     string // completed|failed|blocked|cancelled
+	CostTenths        int64
+	JudgeCostTenths   int64
+	DurationMs        int64
+	CorrectnessClass  string
+	CorrectnessPassed *bool
+	CorrectnessScore  *float64
+	ErrorCode         string
+	OutputText        string // evidence for the judge
 }
 
 // LaunchInput is the body of POST /api/v1/factories/{id}/benchmarks/{suite}/runs (§6.4).
@@ -306,13 +306,27 @@ func (s *Service) LaunchRun(ctx context.Context, in LaunchInput) (BenchmarkRun, 
 	}
 	now := s.cfg.Now().UTC()
 	scorers := append([]string{CorrectnessScorer}, in.Scorers...)
+	var faultProfile []string
+	for _, t := range suite.Tasks {
+		if t.Harness != nil {
+			for _, f := range t.Harness.InjectFaults {
+				faultProfile = append(faultProfile, t.Slug+":"+f.Kind+":"+f.Target)
+			}
+		}
+	}
+	envFingerprint := ComputeEnvFingerprint(EnvFingerprintInput{
+		SuiteSHA256:          suite.SHA256,
+		DefinitionSnapshotID: def.SnapshotID,
+		FaultProfile:         faultProfile,
+	})
 	params := map[string]any{
-		"configurations":                  configs,
-		"scorers":                         scorers,
-		"repetitions":                     reps,
-		"max_parallel":                    maxParallel,
+		"configurations":                   configs,
+		"scorers":                          scorers,
+		"repetitions":                      reps,
+		"max_parallel":                     maxParallel,
 		"candidate_definition_snapshot_id": nullIfEmpty(in.CandidateDefinitionSnapshotID),
-		"proposal_id":                     nullIfEmpty(in.ProposalID),
+		"proposal_id":                      nullIfEmpty(in.ProposalID),
+		"env_fingerprint":                  envFingerprint,
 	}
 	trials := make([]BenchmarkTrial, 0, len(configs)*len(taskRecs)*reps)
 	for _, cfgName := range configs {
@@ -584,7 +598,7 @@ func (s *Service) DispatchTrials(ctx context.Context, runID string, dispatcher T
 				"benchmark_run_id": runID, "trial_id": tr.ID,
 				"source": "benchmark", "work_item_id": res.WorkItemID,
 				"definition_snapshot_id": run.DefinitionSnapshotID,
-				"configuration": tr.ConfigurationName, "task_slug": ct.Slug,
+				"configuration":          tr.ConfigurationName, "task_slug": ct.Slug,
 				"starting_repo_refs": ct.StartingRepoRefs,
 			}
 			for k, v := range preparedCtx {
@@ -973,11 +987,11 @@ type PromoteInput struct {
 
 // PromoteOutput is the redacted golden-dataset task draft (never mutates active snapshot).
 type PromoteOutput struct {
-	TaskSlug              string   `json:"task_slug"`
-	YAML                  string   `json:"yaml"`
-	StartingRepoRefs      []any    `json:"starting_repo_refs"`
-	DraftSuccessCriteria  string   `json:"draft_success_criteria"`
-	Redactions            int      `json:"redactions"`
+	TaskSlug             string `json:"task_slug"`
+	YAML                 string `json:"yaml"`
+	StartingRepoRefs     []any  `json:"starting_repo_refs"`
+	DraftSuccessCriteria string `json:"draft_success_criteria"`
+	Redactions           int    `json:"redactions"`
 }
 
 // PromoteTask extracts a failed trace into a redacted golden-dataset task draft

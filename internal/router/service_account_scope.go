@@ -67,6 +67,9 @@ var serviceAccountTools = map[string]string{
 	"aegis_ws_table_list":       authz.ScopeDataRead,
 	"aegis_ws_record_query":     authz.ScopeDataRead,
 	"aegis_ws_record_upsert":    authz.ScopeDataWrite,
+	"aegis_docs_tree":           authz.ScopeDataRead,
+	"aegis_docs_search":         authz.ScopeDataRead,
+	"aegis_docs_read":           authz.ScopeDataRead,
 }
 
 // runOnlyTools reach nothing but the run that calls them, its work item and
@@ -75,6 +78,7 @@ var serviceAccountTools = map[string]string{
 var runOnlyTools = []string{
 	"aegis_read_result", "aegis_search_result", "aegis_search_history",
 	"aegis_playbook_read", "aegis_playbook_propose", "aegis_decision_search",
+	"aegis_docs_tree", "aegis_docs_search", "aegis_docs_read",
 }
 
 func runOnlyTool(p auth.Principal, tool string) bool {

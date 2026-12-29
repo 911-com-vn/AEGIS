@@ -89,6 +89,7 @@ type Config struct {
 	TrialPreparer      TrialPreparer        // F18-F2: runs worker.Service.Prepare + applySecurityFloor
 	PracticeClones     PracticeCloneManager // B8; default nil (off)
 	TraceSource        TraceSource          // B7 promotion trace/commit source
+	PageEvidence       PageEvidenceResolver // AG-19 revision-pinned workspace docpages resolver
 	CancelHook         func(ctx context.Context, runID string) error
 	Env                []string
 	Now                func() time.Time
@@ -428,11 +429,52 @@ func (s *Service) ClaimAndEvaluate(ctx context.Context, id string) (bool, error)
 	if sc.Evaluator == "deterministic" {
 		return s.finishDeterministic(ctx, *claimed, sc), nil
 	}
+	var prompt JudgePrompt
+	if sc.Evaluator == "groundedness" {
+		gcfg := GroundednessConfig{RequireEvidence: true, MaxEvidenceChars: DefaultMaxEvidenceChars}
+		if sc.Groundedness != nil {
+			gcfg = *sc.Groundedness
+		}
+		transcript := s.loadTranscript(ctx, claimed.ID, claimed.RunID)
+		var outJSON map[string]any
+		if s.cfg.Transcripts != nil && claimed.RunID != "" {
+			if _, oj, err := s.cfg.Transcripts.Transcript(ctx, claimed.RunID); err == nil && len(oj) > 0 {
+				outJSON = oj
+			}
+		}
+		if len(outJSON) == 0 && strings.HasPrefix(strings.TrimSpace(transcript), "{") {
+			var parsed map[string]any
+			if json.Unmarshal([]byte(transcript), &parsed) == nil {
+				outJSON = parsed
+			}
+		}
+		pre := PrecheckGroundedness(ctx, claimed.WorkspaceID, gcfg, transcript, outJSON, s.cfg.PageEvidence)
+		if !pre.Passed {
+			failLabel := bestLabel(sc, false)
+			passed := false
+			score := failLabel.Score
+			now := s.cfg.Now().UTC()
+			claimed.Status = ScorerSucceeded
+			claimed.Classification = failLabel.Value
+			claimed.Score = &score
+			claimed.Passed = &passed
+			claimed.Reasoning = "[groundedness] " + pre.Reason
+			claimed.InputTokens, claimed.OutputTokens, claimed.CostTenths = 0, 0, 0
+			claimed.JudgeProvider, claimed.JudgeModel, claimed.JudgeRoute = "groundedness-precheck", "", ""
+			claimed.ErrorCode, claimed.ErrorMessage, claimed.LeaseExpiresAt = "", "", nil
+			claimed.CompletedAt = &now
+			_ = s.cfg.Store.SaveScorerResult(ctx, *claimed)
+			s.audit(ctx, claimed.WorkspaceID, claimed.FactoryID, budgetID, "scorer.evaluated", failLabel.Value)
+			return true, nil
+		}
+		prompt = BuildGroundednessPrompt(sc, gcfg, transcript, pre)
+	} else {
+		prompt = BuildJudgePrompt(sc, s.loadTranscript(ctx, claimed.ID, claimed.RunID))
+	}
 	spec, ok, code := ResolveJudge(sc, def, s.cfg.Env)
 	if !ok {
 		return s.finishUnknown(ctx, *claimed, code, "judge route unavailable"), nil
 	}
-	prompt := BuildJudgePrompt(sc, s.loadTranscript(ctx, claimed.ID, claimed.RunID))
 	// F18-F5: reserve atomically BEFORE calling Judge.Call to prevent TOCTOU overspend.
 	// Track already-reserved amount per scorer_result_id so retries do not double-charge.
 	reserved := int64(0)
@@ -699,5 +741,5 @@ func mathCeil(f float64) float64 {
 	return f
 }
 
-func marshalJSON(v any) ([]byte, error)       { return json.Marshal(v) }
+func marshalJSON(v any) ([]byte, error)        { return json.Marshal(v) }
 func marshalUnmarshal(s string, dst any) error { return json.Unmarshal([]byte(s), dst) }

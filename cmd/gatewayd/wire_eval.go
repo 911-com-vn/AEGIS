@@ -10,6 +10,7 @@ import (
 
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/budget"
+	"github.com/aegis/aegis/internal/docpages"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/eval"
 	"github.com/aegis/aegis/internal/factory/worker"
@@ -40,6 +41,7 @@ func wireEval(pool *pgxpool.Pool, defStore *definition.PostgresStore, workerSvc 
 		Transcripts:        runCtx,
 		TrialPreparer:      trialPreparer,
 		PracticeClones:     newPracticeCloneManagerFromEnv(),
+		PageEvidence:       docpagesEvidenceResolver{store: docpages.New(pool)},
 		Env:                os.Environ(),
 	})
 	jobEnq.svc = evalSvc

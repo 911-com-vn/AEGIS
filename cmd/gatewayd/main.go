@@ -43,12 +43,12 @@ import (
 	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/aegis/aegis/internal/metrics"
+	"github.com/aegis/aegis/internal/pgpoolcfg"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/router"
 	tlspkg "github.com/aegis/aegis/internal/tls"
 	"github.com/gofiber/fiber/v3"
 	"github.com/hibiken/asynq"
-	"github.com/aegis/aegis/internal/pgpoolcfg"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/nats-io/nats.go"
 )
@@ -790,13 +790,13 @@ func main() {
 		prs = newPullRequests(pool, runStore)
 		prs.ledger = auditLedger
 		workItemSvc = workitem.NewService(accounts.bind(workitem.Config{
-			Store:          workitem.NewPostgresStore(pool),
-			Factory:        defStore,
-			Enqueuer:       spend.gate(wiEnq),
-			Budget:         taskBudget,
-			Approvals:      notifyGates(approvalStore, newFanOutNotifier(emailNotifier, webhookNotifier)),
-			Ledger:         auditLedger,
-			Resolver:       workerSvc,
+			Store:                workitem.NewPostgresStore(pool),
+			Factory:              defStore,
+			Enqueuer:             spend.gate(wiEnq),
+			Budget:               taskBudget,
+			Approvals:            notifyGates(approvalStore, newFanOutNotifier(emailNotifier, webhookNotifier)),
+			Ledger:               auditLedger,
+			Resolver:             workerSvc,
 			ReplySink:            nil, // replies are relayed from the event log (wire_replies.go)
 			CancelRun:            router.EmitRunCancel,
 			SpendCapExceeded:     newSpendCapChecker(pool),
@@ -1247,6 +1247,7 @@ func main() {
 		router.RegisterDecisionRoutes(app.API, factoryStore, prs.decided.PostgresStore)
 		router.RegisterDecisionMCPTool(app.MCPRegistry, prs.decided.PostgresStore, runStore)
 		registerPlaybooks(app, factoryStore, opsPool, runStore, auditLedger)
+		registerDocPages(app, opsPool, auditLedger)
 		router.RegisterEngineQuotaRoutes(app.API, factoryStore, workitem.PostgresQuota{Pool: prs.pool}, auditLedger)
 		prs.start(context.Background(), workItemSvc, cfg.NATSURL, newFanOutNotifier(emailNotifier, webhookNotifier))
 	}
