@@ -84,10 +84,6 @@ func (s *Service) svcFinish(ctx context.Context, wi *WorkItem, c *blueprint.Comp
 		wi.ActiveStageRunID = ""
 		return s.svcTransition(ctx, wi, "", StateBlocked, reason, wi.CurrentStage, decisionID, "system", actorID, nil)
 	}
-	workspace := svcWorkspace(*wi, tree, "")
-	if s.cfg.Publish == nil || workspace == nil {
-		return block(reasonPublishUnwired)
-	}
 	runs, err := s.cfg.Store.ListStageRuns(ctx, wi.ID)
 	if err != nil {
 		return err
@@ -120,6 +116,10 @@ func (s *Service) svcFinish(ctx context.Context, wi *WorkItem, c *blueprint.Comp
 	}
 	if n, ok := toInt(verify["files_changed"]); ok && n == 0 {
 		return s.svcComplete(ctx, wi, "no_changes", actorID, decisionID)
+	}
+	workspace := svcWorkspace(*wi, tree, "")
+	if s.cfg.Publish == nil || workspace == nil {
+		return block(reasonPublishUnwired)
 	}
 	repo, _ := workspace["repository"].(string)
 	pub := Publication{
