@@ -56,6 +56,7 @@ Bảo mật và quan sát (gateway, trừ khi ghi khác):
 | AEGIS_RUN_TOKEN_KEY | Khóa ký token của run, ít nhất 32 ký tự; mọi gateway dùng chung một khóa | Khóa ngẫu nhiên: gateway khởi động lại thì agent đang chạy mất công cụ |
 | AEGIS_GITHUB_TOKEN | Token để mở PR nháp cho factory có `x-aegis.publish` và trả lời issue. Hoặc GitHub App: `AEGIS_GITHUB_APP_ID`, `AEGIS_GITHUB_INSTALLATION_ID`, `AEGIS_GITHUB_APP_PRIVATE_KEY_PATH` | Không mở PR; việc xong dừng ở `publish_unavailable` |
 | AEGIS_VERIFY_IMAGE | daemon: image chạy lệnh kiểm chứng | Image worker (`AEGIS_WORKER_IMAGE`) |
+| AEGIS_AGENT_LANDLOCK | daemon: đặt `1` để chạy agent trong container dưới Landlock. Cần image worker build lại (có `aegis-runner`) và nhân Linux 5.13 trở lên; thiếu thì run thất bại | Agent đọc, ghi được toàn bộ thư mục phiên, gồm log, lease và file của run khác |
 | AEGIS_ARTIFACT_S3_BUCKET | Lưu artifact mới vào S3 thay vì `AEGIS_ARTIFACT_DIR`. Artifact cũ vẫn đọc từ `AEGIS_ARTIFACT_DIR`, nên giữ lại thư mục đó. Cần `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` (và `AWS_SESSION_TOKEN` nếu dùng khóa tạm). Tùy chọn: `AEGIS_ARTIFACT_S3_REGION` (mặc định `us-east-1`), `AEGIS_ARTIFACT_S3_ENDPOINT` (MinIO, R2), `AEGIS_ARTIFACT_S3_PREFIX`, `AEGIS_ARTIFACT_S3_PATH_STYLE=1` | Artifact lưu trên đĩa của gateway |
 | AEGIS_EMBED_URL / AEGIS_EMBED_MODEL / AEGIS_EMBED_API_KEY | API embedding kiểu OpenAI (`<URL>/embeddings`), tối đa 1536 chiều | Tắt tra cứu tri thức |
 

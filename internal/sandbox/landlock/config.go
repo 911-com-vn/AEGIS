@@ -14,6 +14,7 @@ type Config struct {
 	Cwd       string
 	JobDir    string
 	RWPaths   []string // extra RW dirs WITHOUT LANDLOCK_ACCESS_FS_REFER
+	Scratch   []string // dirs private to this job: RW with REFER, like Home
 	ROPaths   []string
 	ROFiles   []string // per-job token files (e.g. tunnel token 0600)
 	RWDevFile []string

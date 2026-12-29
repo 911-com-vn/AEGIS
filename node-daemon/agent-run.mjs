@@ -17,6 +17,7 @@ import { existsSync, statSync } from 'node:fs';
 import { buildCodingAgentCommand } from './executors/coding_agent.mjs';
 import { runSetupCommands } from './executors/setup_commands.mjs';
 import { consumePromptEnvelope } from './envelope_spillover.mjs';
+import { sandboxed, exitStatus } from './agent_sandbox.mjs';
 
 const engine = process.env.AEGIS_ENGINE || 'claude';
 const prompt = consumePromptEnvelope(process.env);
@@ -65,20 +66,23 @@ try {
 } catch {
   setup = [];
 }
-const setupError = runSetupCommands(setup, workdir);
+// Setup commands come from the repository, so they are confined like the agent.
+const wrap = (cmd, argv) => sandboxed(cmd, argv, workdir, process.env);
+const setupError = runSetupCommands(setup, workdir, { wrap });
 if (setupError) {
   console.error(`[agent-run] ${setupError}`);
   process.exit(1);
 }
 
-const child = spawn(command, args, {
+const cli = wrap(command, args);
+const child = spawn(cli.command, cli.args, {
   stdio: ['ignore', 'inherit', 'inherit'],
   env: process.env,
   cwd: workdir,
 });
 // An agent that was killed has no exit code. Report it as a shell does: 0 would
 // turn a run that ran out of memory into a success.
-child.on('exit', (code, signal) => process.exit(code ?? 128 + (constants.signals[signal] ?? 0)));
+child.on('exit', (code, signal) => process.exit(exitStatus(code ?? 128 + (constants.signals[signal] ?? 0), process.env)));
 child.on('error', (e) => {
   console.error('[agent-run] spawn error:', e.message);
   process.exit(1);

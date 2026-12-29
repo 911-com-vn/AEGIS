@@ -17,6 +17,7 @@
 //
 // CLI flags: --node-id, --gateway-url, --workspace-mount, --nats-url.
 
+import { SANDBOX_ENV } from './agent_sandbox.mjs';
 import { redactNatsUrl } from './nats_url.mjs';
 import minimist from 'minimist';
 import { createTunnel, takeNodeToken, tunnelTLSFromEnv } from './tunnel.mjs';
@@ -1436,6 +1437,7 @@ const initPromise = (async () => {
               ...(model ? { AEGIS_MODEL: model } : {}),
               ...(reasoningLevel ? { AEGIS_REASONING_LEVEL: reasoningLevel } : {}),
               ...(practiceDBURL ? { AEGIS_PRACTICE_DB_URL: practiceDBURL } : {}),
+              ...(process.env[SANDBOX_ENV] === '1' ? { [SANDBOX_ENV]: '1' } : {}),
               // The clone belongs to the node's user, not the container's.
               ...(checkout?.dir ? { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'safe.directory', GIT_CONFIG_VALUE_0: '*' } : {}),
               ...(setupCommands.length ? { AEGIS_SETUP_COMMANDS: JSON.stringify(setupCommands) } : {}),

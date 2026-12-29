@@ -350,6 +350,7 @@ jobs:
           node --test tests/integration/no_root_user_test.mjs
           node --test tests/integration/readonly_filesystem_test.mjs
           node --test tests/integration/verify_sandbox_test.mjs
+          node --test tests/integration/agent_landlock_test.mjs
 
       - name: Run T2 partial test
         run: node --test tests/integration/gateway_kill_test.mjs
