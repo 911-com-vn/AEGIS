@@ -87,7 +87,7 @@ func TestBenchmarkLaunchDispatchReportAndCancel(t *testing.T) {
 	svc := NewService(Config{
 		Store: store, Definitions: staticDefs{f18SnapID: definition.Snapshot{Files: files}},
 		Budget: tb, Env: validEnv(),
-		Judge:          &fakeJudge{out: JudgeOutput{RawContent: `{"classification":"clean","reasoning":"ok"}`, InputTokens: 1000, OutputTokens: 100}},
+		Judge: &fakeJudge{out: JudgeOutput{RawContent: `{"classification":"clean","reasoning":"ok"}`, InputTokens: 1000, OutputTokens: 100}},
 		PracticeClones: &fakePracticeClone{},
 	})
 	ctx := context.Background()
@@ -200,9 +200,9 @@ func TestPromoteTaskRedactsAndPinsSHA(t *testing.T) {
 	ctx := context.Background()
 	out, err := svc.PromoteTask(ctx, PromoteInput{
 		WorkspaceID: "ws_f18", FactoryID: "fac_1", TaskSlug: "fix-secret-leak",
-		Trace:          "failed with sk-abcdefghijklmnopqrstuvwxyz1234 and user@example.com",
-		CommitSHA:      "0123456789abcdef0123456789abcdef01234567",
-		Repos:          []any{"github.com:acme/widget@0123456789abcdef0123456789abcdef01234567"},
+		Trace: "failed with sk-abcdefghijklmnopqrstuvwxyz1234 and user@example.com",
+		CommitSHA: "0123456789abcdef0123456789abcdef01234567",
+		Repos: []any{"github.com:acme/widget@0123456789abcdef0123456789abcdef01234567"},
 		ScorerResultID: "scor_01ARZ3NDEKTSV4RRFFQ69G5FAV",
 	})
 	if err != nil {

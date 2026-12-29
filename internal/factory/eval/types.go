@@ -49,13 +49,13 @@ const (
 	CorrectnessScorer = "__correctness__"
 
 	// Default judge budget when no definition/env override is present (D4, L13).
-	DefaultScorerBudgetUSD    = 0.50
+	DefaultScorerBudgetUSD = 0.50
 	DefaultBenchmarkBudgetUSD = 10.0
-	DefaultMaxParallel        = 4
-	MaxAttempts               = 3
-	BudgetSafetyTenths        = 10
-	MaxTranscriptBytes        = 64 << 10
-	MaxInputTokens            = 60000
+	DefaultMaxParallel = 4
+	MaxAttempts = 3
+	BudgetSafetyTenths = 10
+	MaxTranscriptBytes = 64 << 10
+	MaxInputTokens = 60000
 )
 
 // Runtime error codes (lowercase, API surface — distinct from E05xx validator codes).
@@ -77,101 +77,101 @@ const (
 
 // Sentinel errors used by the service layer and mapped to HTTP codes by routes.
 var (
-	ErrNotFound                = errors.New("not_found")
-	ErrConflict                = errors.New("conflict")
-	ErrRunNotTerminal          = errors.New("run_not_terminal")
-	ErrJudgeUnresolved         = errors.New("judge_unresolved")
-	ErrBudgetRequired          = errors.New("budget_required")
-	ErrInvalidRequest          = errors.New("invalid_request")
+	ErrNotFound             = errors.New("not_found")
+	ErrConflict             = errors.New("conflict")
+	ErrRunNotTerminal       = errors.New("run_not_terminal")
+	ErrJudgeUnresolved      = errors.New("judge_unresolved")
+	ErrBudgetRequired       = errors.New("budget_required")
+	ErrInvalidRequest       = errors.New("invalid_request")
 	ErrBenchmarkNotCancellable = errors.New("benchmark_not_cancellable")
-	ErrEvalUnavailable         = errors.New("eval_unavailable")
+	ErrEvalUnavailable      = errors.New("eval_unavailable")
 )
 
 // ScorerResult is one row of scorer_results.
 type ScorerResult struct {
-	ID                   string     `json:"id"`
-	WorkspaceID          string     `json:"workspace_id"`
-	FactoryID            string     `json:"factory_id"`
-	DefinitionSnapshotID string     `json:"definition_snapshot_id"`
-	ScorerSlug           string     `json:"scorer_slug"`
-	ScorerName           string     `json:"scorer_name,omitempty"`
-	ScorerSHA256         string     `json:"scorer_sha256,omitempty"`
-	TargetKind           string     `json:"target_kind"`
-	WorkerSlug           string     `json:"worker_slug,omitempty"`
-	Stage                string     `json:"stage,omitempty"`
-	StageRunID           string     `json:"stage_run_id,omitempty"`
-	WorkItemID           string     `json:"work_item_id,omitempty"`
-	RunID                string     `json:"run_id,omitempty"`
-	TrialID              string     `json:"trial_id,omitempty"`
-	SubjectKind          string     `json:"subject_kind"`
-	SubjectID            string     `json:"subject_id"`
-	Status               string     `json:"status"`
-	Classification       string     `json:"classification,omitempty"`
-	Score                *float64   `json:"score"`
-	Passed               *bool      `json:"passed"`
-	Reasoning            string     `json:"reasoning,omitempty"`
-	JudgeProvider        string     `json:"judge_provider,omitempty"`
-	JudgeModel           string     `json:"judge_model,omitempty"`
-	JudgeRoute           string     `json:"judge_route,omitempty"`
-	InputTokens          int        `json:"input_tokens,omitempty"`
-	OutputTokens         int        `json:"output_tokens,omitempty"`
-	CostTenths           int64      `json:"cost_tenths"`
-	BudgetTaskID         string     `json:"-"` // 'scor:...' internal accounting key
-	BudgetError          string     `json:"budget_error,omitempty"`
-	Sampled              bool       `json:"sampled"`
-	Trigger              string     `json:"trigger"`
-	Attempt              int        `json:"attempt"`
-	ErrorCode            string     `json:"error_code,omitempty"`
-	ErrorMessage         string     `json:"error_message,omitempty"`
-	DedupeKey            string     `json:"-"`
-	IsCurrent            bool       `json:"is_current"`
-	SupersedesID         string     `json:"-"`
+	ID                   string    `json:"id"`
+	WorkspaceID          string    `json:"workspace_id"`
+	FactoryID            string    `json:"factory_id"`
+	DefinitionSnapshotID string    `json:"definition_snapshot_id"`
+	ScorerSlug           string    `json:"scorer_slug"`
+	ScorerName           string    `json:"scorer_name,omitempty"`
+	ScorerSHA256         string    `json:"scorer_sha256,omitempty"`
+	TargetKind           string    `json:"target_kind"`
+	WorkerSlug           string    `json:"worker_slug,omitempty"`
+	Stage                string    `json:"stage,omitempty"`
+	StageRunID           string    `json:"stage_run_id,omitempty"`
+	WorkItemID           string    `json:"work_item_id,omitempty"`
+	RunID                string    `json:"run_id,omitempty"`
+	TrialID              string    `json:"trial_id,omitempty"`
+	SubjectKind          string    `json:"subject_kind"`
+	SubjectID            string    `json:"subject_id"`
+	Status               string    `json:"status"`
+	Classification       string    `json:"classification,omitempty"`
+	Score                *float64  `json:"score"`
+	Passed               *bool     `json:"passed"`
+	Reasoning            string    `json:"reasoning,omitempty"`
+	JudgeProvider        string    `json:"judge_provider,omitempty"`
+	JudgeModel           string    `json:"judge_model,omitempty"`
+	JudgeRoute           string    `json:"judge_route,omitempty"`
+	InputTokens          int       `json:"input_tokens,omitempty"`
+	OutputTokens         int       `json:"output_tokens,omitempty"`
+	CostTenths           int64     `json:"cost_tenths"`
+	BudgetTaskID         string    `json:"-"` // 'scor:...' internal accounting key
+	BudgetError          string    `json:"budget_error,omitempty"`
+	Sampled              bool      `json:"sampled"`
+	Trigger              string    `json:"trigger"`
+	Attempt              int       `json:"attempt"`
+	ErrorCode            string    `json:"error_code,omitempty"`
+	ErrorMessage         string    `json:"error_message,omitempty"`
+	DedupeKey            string    `json:"-"`
+	IsCurrent            bool      `json:"is_current"`
+	SupersedesID         string    `json:"-"`
 	LeaseExpiresAt       *time.Time `json:"-"`
-	CreatedAt            time.Time  `json:"created_at"`
+	CreatedAt            time.Time `json:"created_at"`
 	CompletedAt          *time.Time `json:"completed_at,omitempty"`
 }
 
 // ScorerResultFilter narrows ListScorerResults.
 type ScorerResultFilter struct {
-	FactoryID  string
-	RunID      string
-	WorkItemID string
-	WorkerSlug string
-	Stage      string
-	TrialID    string
-	Status     string
-	Passed     *bool
-	Trigger    string
-	Current    *bool // default true
-	Since      *time.Time
-	Until      *time.Time
-	Limit      int
-	Cursor     string
+	FactoryID   string
+	RunID       string
+	WorkItemID  string
+	WorkerSlug  string
+	Stage       string
+	TrialID     string
+	Status      string
+	Passed      *bool
+	Trigger     string
+	Current     *bool // default true
+	Since       *time.Time
+	Until       *time.Time
+	Limit       int
+	Cursor      string
 }
 
 // ScorerStats is the 24h summary embedded in GET /factories/{id}/scorers.
 type ScorerStats struct {
-	Scored    int     `json:"scored"`
-	Succeeded int     `json:"succeeded"`
-	Unknown   int     `json:"unknown"`
-	Passed    int     `json:"passed"`
-	PassRate  float64 `json:"pass_rate"`
+	Scored   int     `json:"scored"`
+	Succeeded int    `json:"succeeded"`
+	Unknown  int     `json:"unknown"`
+	Passed   int     `json:"passed"`
+	PassRate float64 `json:"pass_rate"`
 }
 
 // BenchmarkSuiteRecord is one row of benchmark_suites.
 type BenchmarkSuiteRecord struct {
-	ID                   string         `json:"id"`
-	WorkspaceID          string         `json:"workspace_id"`
-	FactoryID            string         `json:"factory_id"`
-	DefinitionSnapshotID string         `json:"definition_snapshot_id"`
-	SuiteSlug            string         `json:"suite_slug"`
-	Name                 string         `json:"name"`
-	Description          string         `json:"description,omitempty"`
-	TargetKind           string         `json:"target_kind"`
-	TargetRef            string         `json:"target_ref,omitempty"`
-	SuiteSHA256          string         `json:"suite_sha256"`
-	Manifest             map[string]any `json:"manifest"`
-	CreatedAt            time.Time      `json:"created_at"`
+	ID                   string          `json:"id"`
+	WorkspaceID          string          `json:"workspace_id"`
+	FactoryID            string          `json:"factory_id"`
+	DefinitionSnapshotID string          `json:"definition_snapshot_id"`
+	SuiteSlug            string          `json:"suite_slug"`
+	Name                 string          `json:"name"`
+	Description          string          `json:"description,omitempty"`
+	TargetKind           string          `json:"target_kind"`
+	TargetRef            string          `json:"target_ref,omitempty"`
+	SuiteSHA256          string          `json:"suite_sha256"`
+	Manifest             map[string]any  `json:"manifest"`
+	CreatedAt            time.Time       `json:"created_at"`
 }
 
 // BenchmarkTaskRecord is one row of benchmark_tasks.
@@ -215,27 +215,27 @@ type BenchmarkRun struct {
 
 // BenchmarkTrial is one row of benchmark_trials.
 type BenchmarkTrial struct {
-	ID                string     `json:"id"`
-	BenchmarkRunID    string     `json:"benchmark_run_id"`
-	SuiteID           string     `json:"suite_id"`
-	TaskID            string     `json:"task_id"`
-	TaskSlug          string     `json:"task_slug,omitempty"`
-	ConfigurationName string     `json:"configuration_name"`
-	Repetition        int        `json:"repetition"`
-	Status            string     `json:"status"`
-	RunID             string     `json:"run_id,omitempty"`
-	WorkItemID        string     `json:"work_item_id,omitempty"`
-	TaskBudgetTaskID  string     `json:"task_budget_task_id,omitempty"`
-	CostTenths        int64      `json:"cost_tenths"`
-	JudgeCostTenths   int64      `json:"judge_cost_tenths"`
-	DurationMs        *int64     `json:"duration_ms,omitempty"`
-	CorrectnessClass  string     `json:"correctness_classification,omitempty"`
-	CorrectnessPassed *bool      `json:"correctness_passed,omitempty"`
-	CorrectnessScore  *float64   `json:"correctness_score,omitempty"`
-	ErrorCode         string     `json:"error_code,omitempty"`
-	StartedAt         *time.Time `json:"started_at,omitempty"`
-	CompletedAt       *time.Time `json:"completed_at,omitempty"`
-	CreatedAt         time.Time  `json:"created_at"`
+	ID                     string     `json:"id"`
+	BenchmarkRunID         string     `json:"benchmark_run_id"`
+	SuiteID                string     `json:"suite_id"`
+	TaskID                 string     `json:"task_id"`
+	TaskSlug               string     `json:"task_slug,omitempty"`
+	ConfigurationName      string     `json:"configuration_name"`
+	Repetition             int        `json:"repetition"`
+	Status                 string     `json:"status"`
+	RunID                  string     `json:"run_id,omitempty"`
+	WorkItemID             string     `json:"work_item_id,omitempty"`
+	TaskBudgetTaskID       string     `json:"task_budget_task_id,omitempty"`
+	CostTenths             int64      `json:"cost_tenths"`
+	JudgeCostTenths        int64      `json:"judge_cost_tenths"`
+	DurationMs             *int64     `json:"duration_ms,omitempty"`
+	CorrectnessClass       string     `json:"correctness_classification,omitempty"`
+	CorrectnessPassed      *bool      `json:"correctness_passed,omitempty"`
+	CorrectnessScore       *float64   `json:"correctness_score,omitempty"`
+	ErrorCode              string     `json:"error_code,omitempty"`
+	StartedAt              *time.Time `json:"started_at,omitempty"`
+	CompletedAt            *time.Time `json:"completed_at,omitempty"`
+	CreatedAt              time.Time  `json:"created_at"`
 }
 
 // Store is the persistence surface implemented by MemoryStore and PostgresStore.
@@ -286,10 +286,10 @@ type AuditAppender interface {
 
 // EnqueueJob describes an Asynq job handed to the caller's enqueuer.
 type EnqueueJob struct {
-	Type     string // "scorer:judge", "benchmark:launch", "eval:tick"
-	Queue    string // "eval"
-	TaskID   string // idempotent Asynq TaskID
-	Payload  []byte
+	Type    string // "scorer:judge", "benchmark:launch", "eval:tick"
+	Queue   string // "eval"
+	TaskID  string // idempotent Asynq TaskID
+	Payload []byte
 	MaxRetry int
 }
 

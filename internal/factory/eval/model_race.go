@@ -9,8 +9,8 @@ import (
 const MaxPrivateRaceJobs = 10
 
 var (
-	ErrRaceTooManyJobs    = errors.New("model_race.max_10_jobs")
-	ErrRaceNeedJobs       = errors.New("model_race.at_least_1_job_required")
+	ErrRaceTooManyJobs   = errors.New("model_race.max_10_jobs")
+	ErrRaceNeedJobs      = errors.New("model_race.at_least_1_job_required")
 	ErrRaceNeedCandidates = errors.New("model_race.at_least_2_candidates_required")
 )
 
