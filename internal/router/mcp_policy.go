@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -22,6 +23,7 @@ const (
 	MCPRiskDestructive = "destructive"
 
 	MCPActionAllow           = "allow"
+	MCPActionAudit           = "audit" // AG-25: non-blocking HITL audit record; ONLY valid for low-risk (read) tools
 	MCPActionRequireApproval = "require_approval"
 	MCPActionBlock           = "block"
 
@@ -29,6 +31,24 @@ const (
 	MCPStatusQuarantined = "quarantined"
 	MCPStatusDisabled    = "disabled"
 )
+
+// ErrAuditOnlyLowRisk is returned when a caller tries to assign policy_action="audit"
+// to a write or destructive MCP tool (AG-25).
+var ErrAuditOnlyLowRisk = errors.New("audit_action_only_allowed_for_low_risk_tools")
+
+// ValidateMCPToolPolicy enforces AG-25 safety invariants: high-risk tools
+// (write, destructive) MUST NOT select the non-blocking "audit" approval mode.
+func ValidateMCPToolPolicy(p MCPToolPolicy) error {
+	risk := strings.ToLower(strings.TrimSpace(p.RiskLevel))
+	if risk == "" {
+		risk = MCPRiskRead
+	}
+	action := strings.ToLower(strings.TrimSpace(p.PolicyAction))
+	if action == MCPActionAudit && risk != MCPRiskRead {
+		return ErrAuditOnlyLowRisk
+	}
+	return nil
+}
 
 type MCPToolPolicy struct {
 	ID              string    `json:"id"`
@@ -208,6 +228,9 @@ func (s *MCPGovernanceStore) Evaluate(workspaceID, principalID, serverName, tool
 			requireApproval = true
 			approvalRuleID = p.ID
 		}
+		if p.PolicyAction == MCPActionAudit && risk == MCPRiskRead && !requireApproval {
+			return MCPPolicyDecision{Decision: MCPActionAudit, ReasonCode: "policy_audit_only", RiskLevel: risk, RuleID: p.ID}
+		}
 	}
 
 	if requireApproval {
@@ -319,6 +342,9 @@ func RegisterMCPGovernanceRoutes(
 		}
 		if strings.TrimSpace(body.WorkspaceID) == "" || strings.TrimSpace(body.ServerName) == "" || strings.TrimSpace(body.ToolName) == "" {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "workspace_server_tool_required"})
+		}
+		if err := ValidateMCPToolPolicy(body); errors.Is(err, ErrAuditOnlyLowRisk) {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 		}
 		if p, ok := auth.PrincipalFrom(c); ok {
 			body.UpdatedBy = p.ID

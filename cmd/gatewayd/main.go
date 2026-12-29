@@ -1249,6 +1249,7 @@ func main() {
 		router.RegisterEngineQuotaRoutes(app.API, factoryStore, workitem.PostgresQuota{Pool: prs.pool}, auditLedger)
 		prs.start(context.Background(), workItemSvc, cfg.NATSURL, newFanOutNotifier(emailNotifier, webhookNotifier))
 	}
+	sessionSerializer, pendingPrompts := registerStage4Governance(app, factoryStore, runStore, auditLedger)
 
 	// Admin Console /api/v1/nodes, /api/v1/nodes/revocations & /api/v1/factories/snapshots/gc
 	// mounted on app.API so every request passes through audit.RecordMiddlewareFor (R1/R3).
@@ -1623,7 +1624,7 @@ func main() {
 				metrics.Default.RunsFinished.WithLabelValues("orphaned").Add(float64(len(orphaned)))
 				log.Printf("aegis-gateway: boot orphan sweep marked %d stale run(s) orphaned", len(orphaned))
 			}
-			handler := queue.NewDispatchHandler(disp, watch.publisher(withRunTokens(pub, runTokens, runStore, mcpURL()))).WithAffinity(newNodeAffinity(opsPool), blockUnroutable(workItemSvc)).WithGiveUp(failUnplaced(pub.PublishRaw, runStore)).WithPrincipalGuard(accounts.guard).WithCancelCheck(func(runID string) bool {
+			handler := queue.NewDispatchHandler(disp, watch.publisher(withRunTokens(pub, runTokens, runStore, mcpURL()))).WithAffinity(newNodeAffinity(opsPool), blockUnroutable(workItemSvc)).WithGiveUp(failUnplaced(pub.PublishRaw, runStore)).WithPrincipalGuard(accounts.guard).WithSessionSerializer(sessionSerializer).WithPendingPrompts(pendingPrompts).WithCancelCheck(func(runID string) bool {
 				status, ok := runStore.Get(runID)
 				return ok && status == cluster.RunCancelled
 			}).WithNodeAssignedHook(func(runID, nodeID, engine, model string) {

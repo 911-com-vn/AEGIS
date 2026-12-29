@@ -127,6 +127,8 @@ type DispatchHandler struct {
 	silent      map[string]time.Time // nodes that did not take a run, and when
 	giveUp      GiveUpFunc
 	started     time.Time
+	sessions    *SessionSerializer
+	prompts     *PendingPromptStore
 }
 
 // NewDispatchHandler constructs the handler.
@@ -179,6 +181,18 @@ func (h *DispatchHandler) WithCancelCheck(cancelled func(runID string) bool) *Di
 // so run_state records the selected node_id, engine, and model immediately.
 func (h *DispatchHandler) WithNodeAssignedHook(fn func(runID, nodeID, engine, model string)) *DispatchHandler {
 	h.onNodePicked = fn
+	return h
+}
+
+// WithSessionSerializer enables AG-16 per-session serialization on dispatch.
+func (h *DispatchHandler) WithSessionSerializer(ser *SessionSerializer) *DispatchHandler {
+	h.sessions = ser
+	return h
+}
+
+// WithPendingPrompts enables AG-16 atomic queued prompt edits before dispatch.
+func (h *DispatchHandler) WithPendingPrompts(store *PendingPromptStore) *DispatchHandler {
+	h.prompts = store
 	return h
 }
 
@@ -342,6 +356,17 @@ func (h *DispatchHandler) dispatch(ctx context.Context, task DispatchTask) error
 			return fmt.Errorf("%w: turn slot busy for lane %s", errWaiting, task.Lane)
 		}
 	}
+	// AG-16: serialize runs sharing the same session_id without burning attempts.
+	sessionClaimed := false
+	if h.sessions != nil && task.SessionID != "" {
+		if !h.sessions.TryAcquire(task.SessionID, task.RunID) {
+			return fmt.Errorf("%w: %w (%s)", errWaiting, ErrSessionBusy, task.SessionID)
+		}
+		sessionClaimed = true
+	}
+	if h.prompts != nil && task.RunID != "" {
+		task.Prompt = h.prompts.ClaimForDispatch(task.RunID, task.Prompt)
+	}
 	if h.activeLanes != nil && task.Lane != "" {
 		h.slotMu.Lock()
 		h.activeLanes[task.Lane]++
@@ -372,6 +397,9 @@ func (h *DispatchHandler) dispatch(ctx context.Context, task DispatchTask) error
 	}
 	nodeID, bind, err := h.place(ctx, task, labels)
 	if err != nil {
+		if sessionClaimed {
+			h.sessions.Release(task.SessionID, task.RunID)
+		}
 		return err
 	}
 	if h.onNodePicked != nil {
