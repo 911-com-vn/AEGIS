@@ -37,6 +37,36 @@ func NewPgProvider(ctx context.Context, dsn string, embed Embedder) (*PgProvider
 	return &PgProvider{pool: pool, embed: embed}, nil
 }
 
+// NewPgProviderFromPool reuses an existing pgxpool.Pool (DF-06: avoids opening
+// a duplicate connection pool inside gatewayd).
+func NewPgProviderFromPool(pool *pgxpool.Pool, embed Embedder) (*PgProvider, error) {
+	if pool == nil {
+		return nil, errors.New("knowledge: nil pool")
+	}
+	if embed == nil {
+		return nil, errors.New("knowledge: no embedder")
+	}
+	return &PgProvider{pool: pool, embed: embed}, nil
+}
+
+// NewFromPoolEnv creates a guarded PgProvider sharing pool when embedding env
+// vars (AEGIS_EMBED_URL, AEGIS_EMBED_MODEL, AEGIS_EMBED_API_KEY) are set.
+// Returns nil when embedder is not configured or knowledge kill-switch is on.
+func NewFromPoolEnv(pool *pgxpool.Pool) *PgProvider {
+	if pool == nil || knowledgeOff() {
+		return nil
+	}
+	embed, err := NewHTTPEmbedder(os.Getenv("AEGIS_EMBED_URL"), os.Getenv("AEGIS_EMBED_MODEL"), os.Getenv("AEGIS_EMBED_API_KEY"))
+	if err != nil {
+		return nil
+	}
+	p, err := NewPgProviderFromPool(pool, embed)
+	if err != nil {
+		return nil
+	}
+	return p
+}
+
 func (p *PgProvider) Close() {
 	if p != nil && p.pool != nil {
 		p.pool.Close()

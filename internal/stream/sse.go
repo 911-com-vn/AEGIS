@@ -10,9 +10,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/aegis/aegis/internal/redact"
 )
 
 // EventTypeCollapsed is the event type emitted to a subscriber whose buffer
@@ -402,6 +405,10 @@ type Handler struct {
 	// DrainTimeout ends a stream whose request cannot report a client
 	// disconnect (see ServeSSE) after this much silence.
 	DrainTimeout time.Duration
+	// ModeratorFactory enables optional lock-free consumer-owned streaming
+	// output moderation (DF-16 / R41). When nil and AEGIS_STREAM_MODERATION=1,
+	// NewStreamModerator(0, nil) is created per stream goroutine.
+	ModeratorFactory func() *redact.StreamModerator
 }
 
 // NewHandler creates an SSE handler with default tunables.
@@ -450,6 +457,13 @@ func (h *Handler) ServeSSE(w http.ResponseWriter, r *http.Request, runID, lastEv
 	sub, cancel := h.hub.Subscribe(runID, lastEventID, h.SubBuffer)
 	defer cancel()
 
+	var moderator *redact.StreamModerator
+	if h.ModeratorFactory != nil {
+		moderator = h.ModeratorFactory()
+	} else if os.Getenv("AEGIS_STREAM_MODERATION") == "1" {
+		moderator = redact.NewStreamModerator(0, nil)
+	}
+
 	done := r.Context().Done()
 
 	var drainC <-chan time.Time
@@ -485,6 +499,26 @@ func (h *Handler) ServeSSE(w http.ResponseWriter, r *http.Request, runID, lastEv
 		case ev, ok := <-sub:
 			if !ok {
 				return nil
+			}
+			if moderator != nil && (ev.Type == "run.output.delta" || ev.Type == "output") && len(ev.Data) > 0 {
+				var obj map[string]any
+				if json.Unmarshal(ev.Data, &obj) == nil {
+					if d, ok := obj["delta"].(string); ok && d != "" {
+						if approved, repl, mErr := moderator.Append(d); mErr == nil {
+							if repl != nil {
+								obj["delta"] = *repl
+								if patched, jErr := json.Marshal(obj); jErr == nil {
+									ev.Data = patched
+								}
+							} else if approved != "" {
+								obj["delta"] = approved
+								if patched, jErr := json.Marshal(obj); jErr == nil {
+									ev.Data = patched
+								}
+							}
+						}
+					}
+				}
 			}
 			if err := writeEvent(w, ev); err != nil {
 				return err

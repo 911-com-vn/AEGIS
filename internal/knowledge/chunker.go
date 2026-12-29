@@ -122,6 +122,36 @@ func SplitParentChild(content string, opts ChunkOptions) []Chunk {
 	return out
 }
 
+// SplitQA splits Q:/A: (or Question:/Answer:) formatted content into QA chunks (DF-07).
+func SplitQA(content string) []Chunk {
+	trimmed := strings.TrimSpace(content)
+	if trimmed == "" {
+		return nil
+	}
+	blocks := strings.Split(trimmed, "\n\n")
+	var out []Chunk
+	ord := 0
+	for _, raw := range blocks {
+		b := strings.TrimSpace(raw)
+		if b == "" {
+			continue
+		}
+		lower := strings.ToLower(b)
+		if !(strings.HasPrefix(lower, "q:") || strings.HasPrefix(lower, "question:")) {
+			continue
+		}
+		out = append(out, Chunk{
+			Ordinal:       ord,
+			ParentOrdinal: -1,
+			Kind:          ChunkKindQA,
+			Body:          b,
+			TokenCount:    tokenCount(b),
+		})
+		ord++
+	}
+	return out
+}
+
 // ExtractOutline scans Markdown headings into a structured outline tree.
 func ExtractOutline(content string) []OutlineNode {
 	lines := strings.Split(content, "\n")

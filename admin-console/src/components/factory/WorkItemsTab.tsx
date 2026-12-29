@@ -16,6 +16,7 @@ import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { DelayedLoadingStatus } from '~/components/DelayedLoadingStatus';
 import { EmptyState } from '~/components/EmptyState';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
+import { StageOutputInspector } from '~/components/StageOutputInspector';
 import { emitToast } from '~/components/ToastHost';
 import { WorkItemWatchdogPanel } from '~/components/factory/WorkItemWatchdogPanel';
 import { WorkItemGovernancePanel } from '~/components/factory/WorkItemGovernancePanel';
@@ -553,6 +554,12 @@ export function WorkItemsTab({ factory }: { factory: FactoryDetail }) {
                           {detail.active_stage_run.error_message}
                         </p>
                       ) : null}
+                      {detail.active_stage_run.output_text || detail.active_stage_run.output_json ? (
+                        <StageOutputInspector
+                          stageName={detail.active_stage_run.stage}
+                          output={detail.active_stage_run.output_json ?? detail.active_stage_run.output_text}
+                        />
+                      ) : null}
                     </div>
                   ) : null}
 
@@ -744,9 +751,7 @@ export function WorkItemsTab({ factory }: { factory: FactoryDetail }) {
                               </div>
 
                               {summarizePayload(ev.payload) ? (
-                                <pre className="rounded bg-muted/50 p-2 font-mono text-[11px] overflow-x-auto">
-                                  {summarizePayload(ev.payload)}
-                                </pre>
+                                <StageOutputInspector stageName={ev.type} output={ev.payload} />
                               ) : null}
 
                               {ev.decision ? (

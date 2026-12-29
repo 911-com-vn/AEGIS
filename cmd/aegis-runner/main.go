@@ -3,15 +3,19 @@
 package main
 
 import (
+	"bytes"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 
 	"github.com/aegis/aegis/internal/sandbox/hardening"
+	"github.com/aegis/aegis/internal/sandbox/jobmode"
 	"github.com/aegis/aegis/internal/sandbox/landlock"
+	"github.com/aegis/aegis/internal/sandbox/sanitize"
 )
 
 type multiFlag []string
@@ -20,15 +24,21 @@ func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 func main() {
-	var home, cwd string
+	var home, cwd, modeRaw string
 	var roFiles, passEnv multiFlag
 	var enableLandlock bool
 	flag.StringVar(&home, "home", os.Getenv("HOME"), "sandbox HOME directory")
 	flag.StringVar(&cwd, "cwd", ".", "job working directory")
+	flag.StringVar(&modeRaw, "mode", "pty", "execution mode: pty or stdio")
 	flag.Var(&roFiles, "ro-file", "read-only per-job file (e.g. tunnel token)")
 	flag.BoolVar(&enableLandlock, "landlock", false, "enforce Landlock path isolation (fail-closed exit 125)")
 	flag.Var(&passEnv, "env", "name of a variable to pass to the job, besides the basic ones")
 	flag.Parse()
+	mode, err := jobmode.Parse(modeRaw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "aegis-runner: %v\n", err)
+		os.Exit(2)
+	}
 
 	args := flag.Args()
 	if len(args) == 0 {
@@ -52,9 +62,17 @@ func main() {
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = cwd
 	cmd.Env = jobEnv(os.Environ(), home, cwd, passEnv)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
+	if mode.AcceptsInput() {
+		cmd.Stdin = os.Stdin
+		var outBuf bytes.Buffer
+		cmd.Stdout = &sanitizingWriter{dst: os.Stdout, buf: &outBuf}
+		cmd.Stderr = &sanitizingWriter{dst: os.Stderr, buf: &bytes.Buffer{}}
+	} else {
+		// stdio mode: /dev/null stdin and clean separated stdout/stderr pipes (DF-04).
+		cmd.Stdin = nil
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+	}
 	if err := cmd.Run(); err != nil {
 		if exitErr, ok := err.(*exec.ExitError); ok {
 			os.Exit(exitErr.ExitCode())
@@ -80,4 +98,18 @@ func jobEnv(environ []string, home, cwd string, pass []string) []string {
 	}
 	// Later entries win, so these override anything passed through.
 	return append(env, "HOME="+home, "TMPDIR="+cwd, "TMP="+cwd, "TEMP="+cwd)
+}
+
+type sanitizingWriter struct {
+	dst io.Writer
+	buf *bytes.Buffer
+}
+
+func (w *sanitizingWriter) Write(p []byte) (int, error) {
+	cleaned := sanitize.SanitizePTY(string(p))
+	_, err := io.WriteString(w.dst, cleaned)
+	if err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
