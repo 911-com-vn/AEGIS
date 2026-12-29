@@ -90,7 +90,7 @@ func (l *RedisRefreshLocker) Acquire(ctx context.Context, credentialType, worksp
 	for {
 		ok, err := l.Client.SetNX(ctx, key, token, ttl).Result()
 		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrRefreshLeaseUnavailable, err)
+			return nil, ErrRefreshLeaseUnavailable
 		}
 		if ok {
 			break

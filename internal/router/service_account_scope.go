@@ -74,6 +74,17 @@ var serviceAccountTools = map[string]string{
 	"aegis_files_read":          authz.ScopeDataRead,
 	"aegis_files_write":         authz.ScopeDataWrite,
 	"aegis_ops_query":           authz.ScopeDataRead,
+	"aegis_kb_list":             authz.ScopeDataRead,
+	"aegis_kb_search":           authz.ScopeDataRead,
+	"aegis_kb_grep":             authz.ScopeDataRead,
+	"aegis_kb_read_document":    authz.ScopeDataRead,
+	"aegis_kb_read_chunk":       authz.ScopeDataRead,
+	"aegis_kb_get_outline":      authz.ScopeDataRead,
+	"aegis_kb_list_files":       authz.ScopeDataRead,
+	"aegis_kb_get_metadata":     authz.ScopeDataRead,
+	"aegis_kb_recent":           authz.ScopeDataRead,
+	"aegis_kb_tidy_findings":    authz.ScopeDataRead,
+	"aegis_kb_health":           authz.ScopeDataRead,
 }
 
 // runOnlyTools reach nothing but the run that calls them, its work item and

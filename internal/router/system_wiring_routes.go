@@ -957,7 +957,11 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 				return ProxyOAuthToken{AccessToken: body.AccessToken, ExpiresAt: exp}, nil
 			})
 			if err != nil {
-				return c.Status(http.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+				code := "oauth_refresh_failed"
+				if errors.Is(err, ErrRefreshLeaseUnavailable) {
+					code = ErrRefreshLeaseUnavailable.Error()
+				}
+				return c.Status(http.StatusConflict).JSON(fiber.Map{"error": code})
 			}
 			return c.JSON(fiber.Map{"ok": true, "server": tok.Server, "account_id": tok.AccountID, "expires_at": tok.ExpiresAt})
 		})
