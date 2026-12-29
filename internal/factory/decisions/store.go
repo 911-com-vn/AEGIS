@@ -68,8 +68,6 @@ type Filter struct {
 	Text       string // every word must occur
 	Before     int64  // the page after the thread with this id
 	Limit      int
-	// NotWorkItemID leaves out the threads of one work item.
-	NotWorkItemID string
 }
 
 const columns = `id, workspace_id, factory_id, work_item_id, COALESCE(about, 0), decision, reasoning, context, outcome, made_by_kind, made_by, link, created_at`
@@ -83,11 +81,11 @@ func (s *PostgresStore) List(ctx context.Context, workspaceID string, f Filter) 
 	out, err := s.threads(ctx, workspaceID, `
 		SELECT DISTINCT COALESCE(about, id) AS first FROM decision_log
 		WHERE workspace_id = $1 AND ($2 = '' OR factory_id = $2) AND ($3 = '' OR work_item_id = $3) AND ($4 = '' OR made_by_kind = $4)
-			AND ($5 = 0 OR COALESCE(about, id) < $5) AND ($6 = '' OR work_item_id <> $6)
-			AND NOT EXISTS (SELECT 1 FROM unnest($7::text[]) w
+			AND ($5 = 0 OR COALESCE(about, id) < $5)
+			AND NOT EXISTS (SELECT 1 FROM unnest($6::text[]) w
 				WHERE strpos(lower(concat_ws(' ', decision, reasoning, context, outcome, made_by)), lower(w)) = 0)
-		ORDER BY first DESC LIMIT $8`,
-		f.FactoryID, f.WorkItemID, f.MadeByKind, f.Before, f.NotWorkItemID, strings.Fields(f.Text), f.Limit+1)
+		ORDER BY first DESC LIMIT $7`,
+		f.FactoryID, f.WorkItemID, f.MadeByKind, f.Before, strings.Fields(f.Text), f.Limit+1)
 	if err != nil {
 		return nil, false, err
 	}

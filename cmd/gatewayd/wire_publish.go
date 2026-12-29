@@ -32,11 +32,14 @@ type pullRequests struct {
 	runs    cluster.RunStore
 	github  *github.Client // nil without a token
 	learned *lessons.PostgresStore
+	decided decisionLog
 	intake  *intake.Intake
 }
 
 func newPullRequests(pool *pgxpool.Pool, runs cluster.RunStore) *pullRequests {
-	return &pullRequests{pool: pool, store: &publish.PostgresStore{Pool: pool}, runs: runs, github: githubFromEnv(), learned: &lessons.PostgresStore{Pool: pool}}
+	decided := newDecisionLog(pool)
+	return &pullRequests{pool: pool, store: &publish.PostgresStore{Pool: pool}, runs: runs, github: githubFromEnv(), decided: decided,
+		learned: &lessons.PostgresStore{Pool: pool, OnDecided: decided.onLesson}}
 }
 
 func (p *pullRequests) record(runID string) (cluster.RunRecord, bool) {
@@ -196,6 +199,7 @@ func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsU
 	ended := publisher.OnEnd
 	publisher.OnEnd = func(ctx context.Context, r publish.Row, by, why string) {
 		ended(ctx, r, by, why)
+		p.decided.onPullEnd(ctx, r, by, why)
 		if r.State == publish.StateClosed && why != "" {
 			p.learn(ctx, r, lessons.Rejected, "The change \""+r.Card.Why+"\" was refused: "+why, why)
 		}
@@ -209,6 +213,7 @@ func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsU
 	p.intake = &intake.Intake{Store: st, Items: items, GitHub: p.github, Hold: items.StartHold}
 	aftermath := &intake.Aftermath{Store: p.store, GitHub: p.github, OnEnd: func(ctx context.Context, r publish.Row, outcome, why string) {
 		log.Printf("gatewayd: %s#%d after the merge: %s %s", r.Repo, r.PRNumber, outcome, clipLine(why, 200))
+		p.decided.onAftermath(ctx, r, outcome, why)
 		if outcome == intake.Reverted {
 			p.learn(ctx, r, lessons.Reverted, "The change \""+r.Card.Why+"\" was merged and then reverted: "+why, why)
 		}

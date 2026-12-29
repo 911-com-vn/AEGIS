@@ -168,6 +168,11 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 		return nil, "dispatch_failed", err
 	}
 	spec.Prompt += earlier
+	if s.cfg.Decisions != nil && kind == KindStage && wi.Source != "benchmark" && spec.ContextMode != "blind_review" {
+		if d := s.cfg.Decisions(ctx, *wi); d != "" {
+			spec.Prompt += "\n\n" + d
+		}
+	}
 	mayAsk, err := s.svcMayAsk(ctx, *wi, kind, stageName)
 	if err != nil {
 		return nil, "dispatch_failed", err

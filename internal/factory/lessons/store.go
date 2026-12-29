@@ -3,6 +3,7 @@ package lessons
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -12,7 +13,12 @@ import (
 )
 
 // PostgresStore keeps lessons in factory_lessons.
-type PostgresStore struct{ Pool *pgxpool.Pool }
+type PostgresStore struct {
+	Pool *pgxpool.Pool
+	// OnDecided, when set, hears of each change of state or wording, with the
+	// lesson as it is now and its state before. It runs in the same transaction.
+	OnDecided func(ctx context.Context, l Lesson, before string)
+}
 
 type runner interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
@@ -100,11 +106,28 @@ func (s *PostgresStore) RecordUses(ctx context.Context, lessonIDs []string, stag
 
 // Decide activates or retires a lesson. The person may reword it.
 func (s *PostgresStore) Decide(ctx context.Context, factoryID, id, state, text, by string) error {
-	tag, err := s.Pool.Exec(ctx, `
-		UPDATE factory_lessons SET state = $3, lesson = COALESCE(NULLIF($4, ''), lesson), decided_by = $5, decided_at = NOW()
-		WHERE factory_id = $1 AND id = $2`, factoryID, id, state, text, by)
-	if err == nil && tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return err
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var before, was string
+		err := tx.QueryRow(ctx, `SELECT state, lesson FROM factory_lessons WHERE factory_id = $1 AND id = $2 FOR UPDATE`, factoryID, id).Scan(&before, &was)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE factory_lessons SET state = $3, lesson = COALESCE(NULLIF($4, ''), lesson), decided_by = $5, decided_at = NOW()
+			WHERE factory_id = $1 AND id = $2`, factoryID, id, state, text, by); err != nil {
+			return err
+		}
+		if s.OnDecided == nil || (before == state && (text == "" || text == was)) {
+			return nil
+		}
+		ctx := workitem.WithTx(ctx, tx)
+		all, err := s.list(ctx, ` AND l.id = $2`, factoryID, id)
+		if err != nil {
+			return err
+		}
+		s.OnDecided(ctx, all[0], before)
+		return nil
+	})
 }

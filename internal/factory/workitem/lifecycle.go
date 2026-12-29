@@ -157,6 +157,12 @@ func (s *Service) followup(ctx context.Context, id, body, replyToMessageID strin
 			return Message{}, WorkItem{}, err
 		}
 	}
+	question := ""
+	if kind == "answer" && actorType == "human" && s.cfg.OnDecision != nil {
+		if question, err = s.svcOpenQuestion(ctx, wi.ID, replyToMessageID); err != nil {
+			return Message{}, WorkItem{}, err
+		}
+	}
 	msg, err := s.cfg.Store.AppendMessage(ctx, Message{
 		WorkItemID: wi.ID, Role: "user", ActorType: actorType, ActorID: actorID,
 		MessageKind: kind, Body: body, RefID: replyToMessageID, CreatedAt: s.cfg.Now().UTC(),
@@ -168,6 +174,9 @@ func (s *Service) followup(ctx context.Context, id, body, replyToMessageID strin
 		"message_id": msg.ID, "role": "user", "message_kind": kind, "actor_type": actorType,
 	}); err != nil {
 		return Message{}, WorkItem{}, err
+	}
+	if question != "" {
+		s.svcDecided(ctx, wi, Decision{Key: fmt.Sprintf("answer:%d", msg.ID), Text: "Answered an agent: " + body, Context: "The question: " + question, By: actorID})
 	}
 	switch wi.State {
 	case StateAwaitingGate:
@@ -467,6 +476,14 @@ func (s *Service) svcApplyGateApproval(ctx context.Context, wi *WorkItem, gd Gat
 		return err
 	}
 	s.svcAudit(ctx, *wi, a.DecisionBy, "gate.decided", "", "ok", "gate="+gd.Gate+"; decision="+decision)
+	if decision != DecisionExpired {
+		verb := "Approved"
+		if decision != DecisionApproved {
+			verb = "Refused"
+		}
+		s.svcDecided(ctx, *wi, Decision{Key: "gate:" + gd.ID, Text: fmt.Sprintf("%s gate %q of stage %q: %s", verb, gd.Gate, gd.Stage, wi.Title),
+			Reasoning: a.DecisionReason, By: a.DecisionBy})
+	}
 	if decision == DecisionExpired {
 		// F16-D6: reissue a new approval, stay awaiting_gate.
 		compiled, _, err := s.svcCompile(ctx, *wi)

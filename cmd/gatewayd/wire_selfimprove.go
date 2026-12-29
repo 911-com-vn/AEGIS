@@ -48,6 +48,7 @@ func wireSelfImprove(pool *pgxpool.Pool, defStore *definition.PostgresStore, wiS
 		Members:   members,
 		Benchmark: benchRunner,
 		PRAdapter: newF20GitPRAdapter(githubFromEnv(), defStore),
+		OnDecided: newDecisionLog(pool).onProposal,
 	}
 	metricsSvc := metrics.NewService(metrics.NewPostgresSource(pool), metrics.NewPostgresSnapshotStore(pool))
 	// AEGIS_ARTIFACT_DIR or ./data/artifacts.

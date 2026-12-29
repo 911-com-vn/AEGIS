@@ -826,6 +826,8 @@ func main() {
 			Hold:           prs.hold,
 			Quota:          workitem.PostgresQuota{Pool: pool},
 			Lessons:        prs.lessonsFor,
+			Decisions:      prs.decided.forRun,
+			OnDecision:     prs.decided.onItem,
 			OnBlocked:      prs.onBlocked,
 			Publish:        prs.requestFunc(),
 			GateTTLSeconds: gateTTL,
@@ -1225,6 +1227,8 @@ func main() {
 	registerFactoryQualityRoutes(app.API, opsPool, auditLedger)
 	if prs != nil {
 		router.RegisterPublicationRoutes(app.API, factoryStore, prs.store, prs.learned, workItemSvc, auditLedger)
+		router.RegisterDecisionRoutes(app.API, factoryStore, prs.decided.PostgresStore)
+		router.RegisterDecisionMCPTool(app.MCPRegistry, prs.decided.PostgresStore, runStore)
 		router.RegisterEngineQuotaRoutes(app.API, factoryStore, workitem.PostgresQuota{Pool: prs.pool}, auditLedger)
 		prs.start(context.Background(), workItemSvc, cfg.NATSURL, newFanOutNotifier(emailNotifier, webhookNotifier))
 	}
