@@ -1316,7 +1316,8 @@ func main() {
 		go func() {
 			t := time.NewTicker(time.Minute)
 			defer t.Stop()
-			rid := func() string { return time.Now().Format("20060102150405.000000000") }
+			// Keep automation run IDs dot-free: '.' is a NATS subject token separator.
+			rid := func() string { return time.Now().UTC().Format("20060102150405000000000") }
 			for now := range t.C {
 				autoTickGuard.Run(func() {
 					if _, terr := automation.Tick(context.Background(), automationStore, accounts.enqueuer(autoQ), automationLocker, rid, now); terr != nil {
