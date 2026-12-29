@@ -118,6 +118,7 @@ type StageRun struct {
 	FailureFingerprint string         `json:"failure_fingerprint,omitempty"`
 	FailureTail        string         `json:"failure_tail,omitempty"`
 	BrakeReason        string         `json:"brake_reason,omitempty"`
+	ContextMode        string         `json:"context_mode,omitempty"` // "blind_review": the agent must not see earlier reasoning
 	CreatedAt          time.Time      `json:"created_at"`
 }
 

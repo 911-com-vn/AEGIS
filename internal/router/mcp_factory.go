@@ -31,6 +31,9 @@ func sanitizeMCPArgs(body []byte, p auth.Principal) (json.RawMessage, bool) {
 			return json.RawMessage(`{}`), true // let the tool respond to malformed args
 		}
 	}
+	if args == nil { // the body was null
+		args = map[string]any{}
+	}
 	delete(args, "principal_id")
 	if p.ID != "" {
 		args["principal_id"] = p.ID

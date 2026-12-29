@@ -151,6 +151,8 @@ var retentionColumn = map[string]string{
 	"node_machine_metrics":       "recorded_at",
 	"auth_event_journal":         "created_at",
 	"diagnostic_bundle_records":  "created_at",
+	"tool_results":               "created_at",
+	"run_events":                 "created_at",
 }
 
 // IsAllowedRetentionTable reports whether tableName is in the hardcoded retention allowlist.

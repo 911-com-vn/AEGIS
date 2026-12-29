@@ -209,7 +209,7 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 	sr := StageRun{
 		ID: srID, WorkItemID: wi.ID, Stage: stageName, Kind: kind, Purpose: purpose,
 		Worker: worker, SubjectStageRunID: subject, Branch: branchSlot, Attempt: attempt, RunID: runID, TaskID: wi.BudgetTaskID,
-		Lane: "slow", SessionKey: sessionKey,
+		Lane: "slow", SessionKey: sessionKey, ContextMode: spec.ContextMode,
 		PromptSHA256: prepared.PromptSHA256, CreatedAt: s.cfg.Now().UTC(),
 	}
 	taskCtx := map[string]any{

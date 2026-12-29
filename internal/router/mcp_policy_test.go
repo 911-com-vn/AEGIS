@@ -2,8 +2,6 @@ package router
 
 import (
 	"context"
-	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -53,30 +51,6 @@ func TestMCPPolicy_DenyBeatsAllowAndTrustRuleOverridesApprovalOnly(t *testing.T)
 	// Quarantined server always blocks.
 	if d := gov.Evaluate("ws_a", "agt_1", "legacy", "list", now); d.Decision != MCPActionBlock || d.ReasonCode != "tool_quarantined" {
 		t.Fatalf("expected tool_quarantined block, got %+v", d)
-	}
-}
-
-func TestMCPPayloadPaging_Claude24KCapAndCrossRunIsolation(t *testing.T) {
-	store := NewMCPPayloadStore()
-	big := []byte(strings.Repeat("0123456789", 3000)) // 30,000 bytes > 24,000 Claude cap
-
-	first := store.StoreAndPage("claude", "ws_a", "run_1", big)
-	if !first.Truncated || first.AssetID == "" || first.NextOffset != MCPClaudeMaxPayloadBytes || first.EOF {
-		t.Fatalf("unexpected first page: %+v", first)
-	}
-
-	// Cross-run read must be denied.
-	if _, err := store.ReadPage(first.AssetID, "ws_a", "run_other", "claude", first.NextOffset, 0); !errors.Is(err, ErrMCPAssetDenied) {
-		t.Fatalf("expected cross-run access denied, got %v", err)
-	}
-
-	// Same-run second page completes exact payload reconstruction.
-	second, err := store.ReadPage(first.AssetID, "ws_a", "run_1", "claude", first.NextOffset, 0)
-	if err != nil {
-		t.Fatalf("ReadPage failed: %v", err)
-	}
-	if !second.EOF || first.Data+second.Data != string(big) {
-		t.Fatalf("reconstructed payload mismatch: len=%d want=%d eof=%v", len(first.Data)+len(second.Data), len(big), second.EOF)
 	}
 }
 

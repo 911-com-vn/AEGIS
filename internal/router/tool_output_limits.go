@@ -1,14 +1,10 @@
 package router
 
-import (
-	"fmt"
-	"unicode/utf8"
-)
+import "unicode/utf8"
 
 // F17-Δ6 #52: Tool Output Limits & Surrogate-Safe Paging
 // (adapted from Orca `src/shared/tool-output-limits.ts`).
-// Truncation markers and paging hints are appended AFTER the capped body so
-// they always survive.
+// What becomes of a tool result over ToolOutputMaxChars: see tool_results.go.
 
 const (
 	ToolListPageSize     = 20
@@ -57,16 +53,4 @@ func PageOfText(text string, offset, size int) TextPage {
 		NextOffset: end,
 		HasMore:    end < total,
 	}
-}
-
-func CapToolOutput(text, hint string, maxRunes int) string {
-	if maxRunes <= 0 {
-		maxRunes = ToolOutputMaxChars
-	}
-	total := utf8.RuneCountInString(text)
-	if total <= maxRunes {
-		return text
-	}
-	clipped := sliceRunes(text, maxRunes)
-	return fmt.Sprintf("%s\n[AEGIS: truncated at %d of %d characters. %s]", clipped, maxRunes, total, hint)
 }
