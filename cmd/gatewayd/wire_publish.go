@@ -306,9 +306,26 @@ func (p *pullRequests) onBlocked(ctx context.Context, wi workitem.WorkItem, reas
 	}
 }
 
+// isFindingScanWorkItem reports whether wi came from a scan automation
+// (scheduled cron tick or manual Console/API fire) rather than from an
+// already-accepted proposal or a regular user/issue work item.
+func isFindingScanWorkItem(wi workitem.WorkItem) bool {
+	if wi.Source == "cron" {
+		return true
+	}
+	if wi.Source != "automation" || wi.SourceRef == nil {
+		return false
+	}
+	if _, fromProposal := wi.SourceRef["proposal"]; fromProposal {
+		return false
+	}
+	autoID, _ := wi.SourceRef["automation_id"].(string)
+	return strings.TrimSpace(autoID) != ""
+}
+
 // onFinished turns the findings of a scan into proposals, or work.
 func (p *pullRequests) onFinished(wi workitem.WorkItem, items *workitem.Service) {
-	if p.intake == nil || wi.State != workitem.StateDone || wi.Source != "cron" {
+	if p.intake == nil || wi.State != workitem.StateDone || !isFindingScanWorkItem(wi) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
