@@ -39,6 +39,10 @@ const DecisionsTab = lazy(() =>
   import('~/components/factory/DecisionsTab').then((m) => ({ default: m.DecisionsTab })),
 );
 
+const PlaybooksPanel = lazy(() =>
+  import('~/components/PlaybooksPanel').then((m) => ({ default: m.PlaybooksPanel })),
+);
+
 export type FactoryDetailTabKey =
   | 'work-items'
   | 'definition'
@@ -47,6 +51,7 @@ export type FactoryDetailTabKey =
   | 'automations'
   | 'autonomy'
   | 'decisions'
+  | 'playbooks'
   | 'operations';
 
 interface TabConfig {
@@ -62,6 +67,7 @@ export const FACTORY_DETAIL_TABS: readonly TabConfig[] = [
   { key: 'automations', label: 'Tự động hóa & Tích hợp' },
   { key: 'autonomy', label: 'Tự chủ & Bài học' },
   { key: 'decisions', label: 'Quyết định' },
+  { key: 'playbooks', label: 'Sổ tay' },
   { key: 'operations', label: 'Chỉ số, Cải tiến & Artifacts' },
 ] as const;
 
@@ -409,6 +415,7 @@ export default function FactoryDetail() {
                 {activeTab === 'decisions' && (
                   <DecisionsTab factoryId={factory.id} workspaceId={factory.workspace_id} />
                 )}
+                {activeTab === 'playbooks' && <PlaybooksPanel key={factory.id} space={{ factoryId: factory.id }} />}
                 {activeTab === 'operations' && <OperationsTab factory={factory} />}
               </Suspense>
             </div>

@@ -19,7 +19,7 @@ const (
 	KindFact     = "fact"
 	KindRule     = "rule"
 	KindLesson   = "lesson"
-	KindPlaybook = "playbook"
+	KindPlaybook = "playbook" // old entries only; new playbooks are pages (internal/playbook)
 	KindDecision = "decision"
 
 	ProviderPostgresBuiltin = "postgres_builtin"

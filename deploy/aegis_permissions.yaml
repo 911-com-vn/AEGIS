@@ -67,5 +67,12 @@ rules:
   - name: gate-ws-record-upsert
     tool: aegis_ws_record_upsert
     decision: ask
+  # Playbooks: a proposal changes nothing until a person approves it.
+  - name: allow-playbook-read
+    tool: aegis_playbook_read
+    decision: allow
+  - name: allow-playbook-propose
+    tool: aegis_playbook_propose
+    decision: allow
   # everything else (aegis_dispatch, aegis_cancel, ...)
   # falls through to ask -> pending approval via the F5 broker.

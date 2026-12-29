@@ -74,6 +74,7 @@ type ExecutionBudget struct {
 type ComposeInput struct {
 	Instructions string
 	StagePrompt  string
+	Playbooks    string           // guidance written by people; "" without any
 	Rules        []string         // standing rules after the stage prompt, never truncated
 	Budget       *ExecutionBudget // optional; nil keeps legacy output byte-identical
 	Catalog      []Skill          // all visible skills for block [3]

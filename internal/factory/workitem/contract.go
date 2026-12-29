@@ -119,6 +119,9 @@ type Config struct {
 	// OnDecision, when set, writes down what was decided about a work item. It
 	// may run in the transaction of the item, and more than once per decision.
 	OnDecision func(ctx context.Context, wi WorkItem, d Decision)
+	// Playbooks, when set, returns the guidance that people wrote for this
+	// factory. A benchmark goes without: it measures the definition alone.
+	Playbooks func(ctx context.Context, wi WorkItem) string
 	// OnBlocked, when set, is told about each item that stopped and needs a
 	// person. It runs in the transaction of the item.
 	OnBlocked func(ctx context.Context, wi WorkItem, reason string)

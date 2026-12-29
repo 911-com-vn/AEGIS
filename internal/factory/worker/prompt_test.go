@@ -800,3 +800,20 @@ func TestDiscoverSkillsSnapshotErrors(t *testing.T) {
 		t.Fatalf("expected error for empty snapshot")
 	}
 }
+
+func TestPlaybooksComeBeforeTheRulesAndGoLast(t *testing.T) {
+	in := ComposeInput{Instructions: "WORKER", StagePrompt: "STAGE", Playbooks: strings.Repeat("P", 300), Rules: []string{"RULE"},
+		Grounding: strings.Repeat("G", 300), MaxTokens: 1000}
+	all, _, err := ComposePrompt(in)
+	if err != nil || !strings.Contains(all, "STAGE\n\n"+in.Playbooks+"\n\nRULE") {
+		t.Fatalf("%v:\n%s", err, all)
+	}
+	in.MaxTokens = 120
+	if got, _, err := ComposePrompt(in); err != nil || !strings.Contains(got, in.Playbooks) || strings.Contains(got, "GGG") {
+		t.Errorf("%v: knowledge must go before the playbooks:\n%s", err, got)
+	}
+	in.MaxTokens = 20
+	if got, _, err := ComposePrompt(in); err != nil || got != "WORKER\n\nSTAGE\n\nRULE" {
+		t.Errorf("%v: %q", err, got)
+	}
+}

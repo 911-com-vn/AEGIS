@@ -95,6 +95,13 @@ func RegisterMemoryControlPlaneRoutes(api fiber.Router, store memory.Store, ledg
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_json"})
 		}
 
+		// Entries from before stay readable. New ones belong in the pages with
+		// versions, which are what agents get.
+		if strings.TrimSpace(dto.Kind) == memory.KindPlaybook {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "use_playbook_pages",
+				"message": "playbooks are pages now: PUT " + APIPrefix + "/workspaces/:ws/playbooks/page or /factories/:id/playbooks/page"})
+		}
+
 		isHuman := p.Kind == auth.KindHuman
 		scopeKind := strings.TrimSpace(dto.ScopeKind)
 		scopeID := strings.TrimSpace(dto.ScopeID)

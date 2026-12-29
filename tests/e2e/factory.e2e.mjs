@@ -667,6 +667,19 @@ test('an instruction planted in the work item is reported to the operators and c
   assert.equal(audited, '2');
 });
 
+test('a stage follows the playbook of its factory, and a second editor is told about the first', { timeout: 120_000 }, async () => {
+  const blueprint = spec + '      to: end\n';
+  const factory = await createFactory(blueprint);
+  const page = `/api/v1/factories/${factory}/playbooks/page`;
+  const write = (base_revision, content) => ({ path: 'always/house.md', base_revision, content });
+  await api('PUT', page, write(0, '# House\nHouse rule: draft'));
+  await api('PUT', page, write(1, '# House\nHouse rule: tests first'));
+  await assert.rejects(api('PUT', page, write(1, 'House rule: mine')), /409 .*"current_revision":2/);
+  await api('PUT', `/api/v1/factories/${await createFactory(blueprint)}/playbooks/page`, write(0, 'House rule: of another factory'));
+  const { events } = await runWorkItem(blueprint, { factory });
+  assert.deepEqual(completedSummaries(events), ['did: Write the specification. House rule: tests first']);
+});
+
 test('a work item runs in its own checkout of the repository', { timeout: 100_000 }, async () => {
   const source = join(work, 'workspace', 'acme', 'widgets');
   mkdirSync(source, { recursive: true });

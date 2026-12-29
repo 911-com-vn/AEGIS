@@ -333,8 +333,9 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 	if mayAsk, _ := req.Context["may_ask"].(bool); mayAsk {
 		rules = append(rules, blueprint.NeedsInputRule)
 	}
+	playbooks, _ := req.Context["playbooks"].(string)
 	prompt, tokens, err := ComposePrompt(ComposeInput{
-		Instructions: ws.Instructions, StagePrompt: stagePrompt, Rules: rules, Budget: execBudget,
+		Instructions: ws.Instructions, StagePrompt: stagePrompt, Playbooks: playbooks, Rules: rules, Budget: execBudget,
 		Catalog: visible, Skills: activated, Grounding: grounding, MaxTokens: s.maxPromptTokens(),
 	})
 	if err != nil {

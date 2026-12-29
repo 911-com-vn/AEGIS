@@ -149,6 +149,12 @@ Mọi thứ dưới đây nằm ở tab **Tự chủ & Bài học** của factor
   hoặc từ với việc, của factory này trước, rồi đến phần còn lại của workspace. Việc benchmark và bước review
   độc lập (`blind_review`) không nhận. Quyết định về bài học không được đưa vào đây, để phép so sánh bài học
   còn đúng. Agent tự tìm thêm bằng công cụ MCP `aegis_decision_search` (chỉ đọc, chỉ workspace của nó).
+- **Sổ tay** (tab "Sổ tay" của factory; của cả workspace thì ở màn Knowledge) là các trang Markdown do người
+  viết. Agent nhận toàn văn các trang trong `always/` (tối đa khoảng 1500 token) và mục lục các trang còn
+  lại; trang dài thì agent đọc bằng công cụ `aegis_playbook_read` (cần `AEGIS_MCP_URL`). Benchmark chạy
+  không có sổ tay. Agent chỉ đề xuất sửa được (`aegis_playbook_propose`); bạn duyệt trên cùng màn hình và
+  đề xuất chưa duyệt không vào prompt nào. Hai người cùng sửa thì người lưu sau thấy bản của người trước để
+  gộp. Xóa nhầm thì khôi phục từ Lịch sử; mỗi trang giữ 200 bản gần nhất.
 - **Sau khi merge**, AEGIS theo dõi 24 giờ. CI của `main` hỏng vì PR đó thì có một PR nháp hoàn tác
   (`aegis/revert-<số PR>`) và một việc sửa lỗi; bạn chọn một trong hai.
 - **PR nháp chờ duyệt:** đọc thẻ bằng chứng ở đầu PR. Muốn sửa thì dùng "Request changes"; AEGIS sửa
