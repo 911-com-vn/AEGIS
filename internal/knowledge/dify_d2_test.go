@@ -2,11 +2,13 @@ package knowledge
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -148,5 +150,29 @@ func TestSplitQAAndExtractQueryFilters(t *testing.T) {
 	clean, conds := ExtractQueryFilters("repo:aegis priority>=3 hybrid search", DefaultMetadataCatalog)
 	if clean != "hybrid search" || len(conds) != 2 || conds[1].Operator != "≥" {
 		t.Fatalf("unexpected extracted filters: clean=%q conds=%+v", clean, conds)
+	}
+}
+
+func TestHTTPRerankerFallbackClientBlocksRedirect(t *testing.T) {
+	var redirectHits atomic.Int32
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirectHits.Add(1)
+		_, _ = w.Write([]byte(`{"results":[{"index":0,"relevance_score":0.9}]}`))
+	}))
+	defer sink.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, sink.URL+"/steal", http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	// Construct HTTPReranker directly with nil Client to exercise fallback path.
+	rr := &HTTPReranker{Endpoint: redirector.URL, APIKey: "secret-rerank-key", Model: "m"}
+	docs := []ScoredSnippet{{Snippet: Snippet{Text: "hello"}, DocID: "d1"}}
+	if _, err := rr.Rerank(context.Background(), "q", docs, 1); err == nil {
+		t.Fatal("expected 302 redirect response to return error")
+	}
+	if redirectHits.Load() != 0 {
+		t.Fatalf("fallback HTTPReranker followed redirect (%d hits), leaking Authorization header", redirectHits.Load())
 	}
 }

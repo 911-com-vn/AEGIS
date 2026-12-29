@@ -161,7 +161,13 @@ func (r *HTTPReranker) Rerank(ctx context.Context, query string, docs []ScoredSn
 	}
 	client := r.Client
 	if client == nil {
-		client = &http.Client{Timeout: 2 * time.Second, Transport: redact.SafeTransport(nil)}
+		client = &http.Client{
+			Timeout:   2 * time.Second,
+			Transport: redact.SafeTransport(nil),
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 	}
 	resp, err := redact.DoSensitiveHTTP(client, req)
 	if err != nil {

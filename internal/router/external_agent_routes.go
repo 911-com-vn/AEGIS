@@ -44,6 +44,7 @@ func RegisterExternalAgentRoutes(api fiber.Router, svc *externalagent.Service) {
 	})
 
 	g.Get("/reconcile/pending", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		p, _ := auth.PrincipalFrom(c)
 		if !svc.Flags.AllowReconcile() {
 			return c.JSON(fiber.Map{"items": []externalagent.Invocation{}, "allow_reconcile": false})
 		}
@@ -51,7 +52,13 @@ func RegisterExternalAgentRoutes(api fiber.Router, svc *externalagent.Service) {
 		if err != nil {
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 		}
-		return c.JSON(fiber.Map{"items": items, "allow_reconcile": true})
+		visible := make([]externalagent.Invocation, 0, len(items))
+		for _, inv := range items {
+			if p.HasWorkspaceAccess(inv.WorkspaceID) {
+				visible = append(visible, inv)
+			}
+		}
+		return c.JSON(fiber.Map{"items": visible, "allow_reconcile": true})
 	})
 
 	g.Get("/:id", authz.RequireAdminFlag, func(c fiber.Ctx) error {
