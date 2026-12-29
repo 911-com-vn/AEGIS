@@ -130,9 +130,9 @@ hồi quyền ngay khi gỡ tài khoản.
 
 | Mục | Trạng thái | PR |
 |---|---|---|
-| Đợt 1: AG-18, Q1, AG-01, AG-04, AG-26 | ✅ code, 🟡 chưa thử model thật | #106 |
-| Đợt 2: AG-02, AG-03, AG-05, AG-10, AG-11, Q2 | ⬜ | |
-| Đợt 3: AG-08, AG-17, AG-06, AG-07, AG-19, AG-20, AG-12 | ⬜ | |
-| Đợt 4: AG-21, AG-22, AG-16, AG-24, AG-25 | ⬜ | |
-| Đợt 5: AG-09, AG-23 | ⬜ | |
-| Đợt 6: AG-13, AG-14, AG-15 | ⬜ | |
+| Đợt 1: AG-18, Q1, AG-01, AG-04, AG-26 | ✅ code (5/5), 🟡 chưa thử model thật | #106 |
+| Đợt 2: AG-02, AG-03, AG-05, AG-10, AG-11 *(còn Q2 chờ xác nhận điều khoản)* | ✅ 5/6 | #106 |
+| Đợt 3: AG-08, AG-17, AG-06, AG-07, AG-12, AG-19, AG-20 | ✅ 7/7 | #106, `local/agno-stage3-pages-eval` |
+| Đợt 4: AG-21 *(còn AG-22, AG-16, AG-24, AG-25)* | 🟡 1/5 | #106 |
+| Đợt 5: AG-09, AG-23 | ⬜ 0/2 | |
+| Đợt 6: AG-15 *(còn AG-13, AG-14)* | 🟡 1/3 | #106 |
