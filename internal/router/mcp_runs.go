@@ -471,8 +471,8 @@ func mcpRunStatus(s string) string {
 }
 
 // result builds the RunResult of an ended run. The agent's answer comes from
-// the events the gateway still holds; it is not stored, so after a gateway
-// restart summary_available is false.
+// the events that are still kept (internal/stream); it is not stored for good, so
+// some minutes after the end summary_available is false.
 func (t RunTools) result(rec cluster.RunRecord) fiber.Map {
 	out := fiber.Map{
 		"run_id": rec.RunID, "task_id": rec.TaskID, "status": mcpRunStatus(rec.Status),

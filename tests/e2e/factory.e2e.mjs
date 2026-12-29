@@ -358,6 +358,24 @@ test('a two-stage factory runs to done and records each stage result', { timeout
   // Both stages were placed on the node that holds the work item's clone.
   assert.equal(execFileSync('psql', [dbURL, '-Atc',
     `SELECT node_id FROM work_item_nodes WHERE work_item_id = '${item.id}'`]).toString().trim(), 'node_e2e');
+  // What a run reported can be read from the start, and from the middle.
+  const runID = execFileSync('psql', [dbURL, '-Atc',
+    `SELECT run_id FROM stage_runs WHERE work_item_id = '${item.id}' AND run_id IS NOT NULL LIMIT 1`]).toString().trim();
+  const watch = async (lastID) => {
+    const res = await fetch(`${GATEWAY}/api/v1/runs/${runID}/events`, {
+      headers: { Authorization: `Bearer ${token}`, ...(lastID ? { 'Last-Event-ID': String(lastID) } : {}) },
+      signal: AbortSignal.timeout(10_000),
+    });
+    let text = '';
+    for await (const chunk of res.body) {
+      text += Buffer.from(chunk).toString();
+      if (/event: (run\.)?(completed|finished)\ndata: .*\n\n/.test(text)) break;
+    }
+    return [...text.matchAll(/^id: (\d+)$/gm)].map((m) => Number(m[1]));
+  };
+  const ids = await watch();
+  assert.ok(ids.length > 1 && ids.every((id, i) => i === 0 || id > ids[i - 1]), `ids ${ids}`);
+  assert.deepEqual(await watch(ids[0]), ids.slice(1));
 });
 
 const spec = `blueprint:

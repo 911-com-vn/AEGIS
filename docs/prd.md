@@ -82,7 +82,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 |---|---|---|
 | Tạo run, chọn engine, model, session, nhãn node | ✅ | `POST /api/v1/runs` |
 | Danh sách, tìm kiếm, chi tiết run | ✅ | Giới hạn theo workspace |
-| Xem trực tiếp, nối lại khi mất mạng | ✅ | SSE, hỗ trợ `Last-Event-ID` |
+| Xem trực tiếp, nối lại khi mất mạng | ✅ | SSE, hỗ trợ `Last-Event-ID`; nối lại được qua gateway khác nhờ Redis Stream |
 | Phân làn nhanh / nghiệp vụ / chậm | ✅ | Phân loại bằng từ khóa, không dùng LLM |
 | Chia hàng đợi công bằng giữa phòng ban | ✅ | `AEGIS_FAIRSHARE_DEPTS`, `AEGIS_FAIRSHARE_WEIGHTS` |
 | Gửi chỉ dẫn khi run đang chạy | 🟡 | Chỉ engine ACP có hỗ trợ steering |
