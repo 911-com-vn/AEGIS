@@ -78,6 +78,13 @@ Mọi thứ dưới đây nằm ở tab **Tự chủ & Bài học** của factor
   cho phê duyệt, sự kiện `factory.daily_report`.
 - **Quét ban đêm** lúc 18:23 UTC (1:23 sáng Việt Nam): lỗi, code thừa và đầu vào không an toàn, luân phiên
   theo ngày. Mỗi lần quét tạo tối đa 3 việc nhỏ. Chỗ đã báo thì 7 ngày sau mới báo lại.
+  Mỗi phát hiện phải trích nguyên văn mã nguồn (`evidence`: đường dẫn, dòng, đoạn trích). Node đối chiếu
+  đoạn trích với đúng commit đã quét, trong repo riêng mà agent không với tới, rồi báo dòng thật và SHA-256
+  của file. Phát hiện không có đoạn trích nào khớp, hoặc nêu file không có ở commit đó, không thành việc.
+  Muốn biết một phát hiện thành việc nào hoặc vì sao bị bỏ, mở việc quét trên console và xem sự kiện
+  `work_item.findings` trong dòng thời gian.
+- **Nâng cấp từ bản cũ:** khởi động lại node và gateway, rồi cập nhật định nghĩa của factory theo mẫu
+  `aegis-self` mới. Thiếu một trong các bước đó thì mọi phát hiện đều bị bỏ, với lý do ghi ở sự kiện trên.
 - **Bài học** sinh ra khi PR bị đóng kèm lý do, bị yêu cầu sửa, bị hoàn tác, hoặc khi agent hết lượt mà
   chưa qua kiểm chứng. Agent chỉ nhận bài học bạn đã duyệt; bạn sửa lời văn được trước khi duyệt. Một
   phần năm số việc chạy không có bài học để so sánh.

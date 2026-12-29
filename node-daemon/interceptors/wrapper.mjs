@@ -60,6 +60,21 @@ export function parseTurnEvent(line) {
   }
 }
 
+/**
+ * The type under which an event of an engine is passed on. An engine may not say
+ * how its run ended: the daemon does, and vouches for what the last event holds.
+ * @param {object} ev
+ */
+export function engineEventType(ev) {
+  const type = typeof ev?.type === 'string' ? ev.type : '';
+  return type.startsWith('run.') && !/^run\.(completed|finished|failed|orphaned|cancelled)$/i.test(type) ? type : 'stdout';
+}
+
+/** An event for the gateway. What the daemon knows wins over what an engine wrote. */
+export function runEnvelope(own, payload) {
+  return { ...payload, ...own };
+}
+
 function summarizeToolInput(input) {
   if (!input || typeof input !== 'object') return '';
   const path = input.file_path || input.path || input.pattern || input.command || input.query || input.url;

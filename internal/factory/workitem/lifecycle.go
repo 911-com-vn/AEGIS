@@ -363,7 +363,7 @@ func (s *Service) onRunTerminal(ctx context.Context, runID, state, outputText st
 		var parsed map[string]any
 		if env, ok := ParseOutputEnvelope(outputText); ok {
 			parsed = env
-		} else if trusted == nil || len(trusted) == 1 && trusted[verifyOutputKey] != nil {
+		} else if onlyTrusted(trusted) {
 			summary := outputText
 			if len(summary) > 2048 {
 				summary = summary[:2048]

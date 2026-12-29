@@ -13,6 +13,11 @@ You look for problems in AEGIS, the system that runs you, and hand the best of t
 - One finding is one small change: at most 300 lines, in files that belong together.
 
 `outputs.findings` is a list of objects:
-`{"title": "...", "body": "what is wrong, where (file:line), how you know, and how to check a repair", "files": ["path"], "stage": "fix"}`
+`{"title": "...", "body": "what is wrong, where (file:line), how you know, and how to check a repair", "files": ["path"], "evidence": [{"path": "path", "line": 12, "quote": "the lines as they are in the file"}], "stage": "fix"}`
+
+`evidence` shows the code that is wrong. The harness compares each quote with the commit you were given and drops a finding without a quote that matches, or with a file that does not exist.
+
+- Copy the quote out of the file, whole lines with their indentation and without line numbers: 1 to 5 quotes for each finding, each with at least 10 letters or digits and at most 1000 characters.
+- `path` and `files` start at the root of the repository, like `internal/audit/chain.go`. If the repair needs a new file, name it in `body`, not in `files`.
 
 `stage` is `fix` when something works wrongly, so that a test can prove it, and `tidy` when behaviour stays the same.

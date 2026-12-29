@@ -80,7 +80,7 @@ import {
   interruptContainer,
   warmPoolSize,
 } from './container.mjs';
-import { streamWrapperEvents, watchChild, parseClaudeStreamLine } from './interceptors/wrapper.mjs';
+import { engineEventType, parseClaudeStreamLine, runEnvelope, streamWrapperEvents, watchChild } from './interceptors/wrapper.mjs';
 import { createRunCancelRegistry } from './run_cancel.mjs';
 import { createLoopGuard, killProcessGroup } from './executors/acp_flavors.mjs';
 import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './run_recovery.mjs';
@@ -90,6 +90,7 @@ import { formatAcpMcpServers, gatewayMcpServer, RUN_TOKEN_ENV } from './mcp_adap
 import { prepareWorkspace, temporaryHarness, workItemsDir } from './executors/workitem_workspace.mjs';
 import { changeSubject, createChangeExport } from './change_export.mjs';
 import { runHarnessVerify, wantsVerify } from './executors/verify_commands.mjs';
+import { checkFindings, createAnswer } from './executors/finding_evidence.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
 import { buildSafeChildEnv, pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
@@ -732,7 +733,8 @@ const initPromise = (async () => {
           }
           const evSubject = `aegis.v1.${workspace_id}.run.${nodeId}.${run_id}.${type}`;
           const lanePriority = timelineLanePriority(type);
-          const envelope = {
+          answer?.add(type, payload);
+          const envelope = runEnvelope({
             schema_version: '1.0',
             seq,
             lane_priority: lanePriority,
@@ -745,16 +747,22 @@ const initPromise = (async () => {
             engine,
             ...(model ? { model } : {}),
             type,
-            ...payload,
-            // Last: repeats are recognized by it, so an engine must not set it.
             event_id: 'evt_' + makeUlid(),
-          };
+          }, payload);
           eventBackpressure.push(JSON.stringify(envelope));
           for (const raw of eventBackpressure.drain()) outbox.send(evSubject, raw);
         };
 
         let runCwd = process.cwd();
         let verify = null;
+        let answer = null; // kept only where findings can be checked
+        let harnessRepo = '';
+        // What the daemon vouches for at the end of a run.
+        const harnessResults = async () => {
+          const verified = verify ? await verify() : null;
+          const evidence = answer ? await checkFindings({ repo: harnessRepo, answer: answer.text() }) : null;
+          return { ...(verified ? { harness_verify: verified } : {}), ...(evidence ? { harness_evidence: evidence } : {}) };
+        };
         let disposeHarness = async () => {};
         const recordRunStep = (kind, summary, detail) => {
           if (!d.session_id) return;
@@ -798,9 +806,7 @@ const initPromise = (async () => {
           const kind = e.kind === 'raw_stdout' ? 'stdout' : e.kind;
           if (kind === 'stdout' || kind === 'turn_event') {
             const ev = e.event ?? (e.line ? { line: e.line } : {});
-            const evType = typeof ev?.type === 'string' && ev.type.startsWith('run.')
-              ? ev.type
-              : 'stdout';
+            const evType = engineEventType(ev);
             if (ev?.kind === 'subagent_update') {
               const sid = sanitizeSubagentId(ev.session_id || ev.detail || 'child');
               if (ev.status === 'completed' || ev.status === 'failed') subagentTracker.finishBackground(sid);
@@ -847,14 +853,13 @@ const initPromise = (async () => {
               ...(e.usage ? { usage: e.usage } : {}),
               ...(rollup.inputTokens > 0 || rollup.outputTokens > 0 || Object.keys(rollup.bySubagent).length > 0 ? { subagent_rollup: rollup } : {}),
             };
-            if (eof.type === 'completed' && verify) {
+            if (eof.type === 'completed' && (verify || answer)) {
               // Run harness verify off the synchronous event-loop turn so NATS
               // heartbeats, cancel/steer, and sibling runs remain responsive.
               activeRunsCount += 1;
               void (async () => {
                 try {
-                  const harnessVerify = await verify();
-                  emitEnv(eof.type, { ...basePayload, harness_verify: harnessVerify });
+                  emitEnv(eof.type, { ...basePayload, ...await harnessResults() });
                   console.log(`aegis-node: run ${run_id} ${eof.type} (engine=${engine}, exit=${eof.exitCode}, seq=${seq})`);
                 } finally {
                   activeRunsCount = Math.max(0, activeRunsCount - 1);
@@ -1059,6 +1064,10 @@ const initPromise = (async () => {
           emitEnv('run.note', { kind: 'workspace', detail: `setupCommands skipped: engine ${engine} runs on the host` });
         }
         runCwd = checkout?.dir && !d.context?.cwd ? checkout.dir : requestedCwd;
+        if (checkout?.harness && runCwd === checkout.dir) {
+          answer = createAnswer();
+          harnessRepo = checkout.harness;
+        }
         // Set up before the agent starts: afterwards its checkout, and the
         // configuration in it, are its own.
         if (wantsVerify(d.context?.verify)) {
@@ -1469,12 +1478,12 @@ const initPromise = (async () => {
             onEvent: ({ type, ...rest }) => emitEnv(type, rest),
           });
           if (result.ok) {
-            const harnessVerify = verify ? await verify() : null;
+            const harness = await harnessResults();
             emitEnv('completed', {
               status: 'COMPLETED',
               exit_code: 0,
               attempts: result.attempts,
-              ...(harnessVerify ? { harness_verify: harnessVerify } : {}),
+              ...harness,
             });
             console.log(`aegis-node: run ${run_id} completed (engine=${engine}, seq=${seq}, attempts=${result.attempts})`);
           } else {

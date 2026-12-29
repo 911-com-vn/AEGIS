@@ -74,12 +74,14 @@ blueprint:
           - "internal/factory/selfimprove/**"
           - "internal/factory/templates/files/aegis-self/**"
           - "internal/factory/workitem/verify_gate.go"
+          - "internal/factory/workitem/evidence_gate.go"
           - "internal/factory/workitem/loop_brakes.go"
           - "internal/factory/workitem/publication.go"
           - "node-daemon/container.mjs"
           - "node-daemon/change_export.mjs"
           - "node-daemon/executors/verify_commands.mjs"
           - "node-daemon/executors/trusted_repo.mjs"
+          - "node-daemon/executors/finding_evidence.mjs"
       to:
         - stage: review
           when: The harness proved the change.
@@ -137,12 +139,14 @@ blueprint:
           - "internal/factory/selfimprove/**"
           - "internal/factory/templates/files/aegis-self/**"
           - "internal/factory/workitem/verify_gate.go"
+          - "internal/factory/workitem/evidence_gate.go"
           - "internal/factory/workitem/loop_brakes.go"
           - "internal/factory/workitem/publication.go"
           - "node-daemon/container.mjs"
           - "node-daemon/change_export.mjs"
           - "node-daemon/executors/verify_commands.mjs"
           - "node-daemon/executors/trusted_repo.mjs"
+          - "node-daemon/executors/finding_evidence.mjs"
       to:
         - stage: tidy_review
           when: The harness proved the change.
@@ -166,5 +170,5 @@ blueprint:
     # Looks for work at night (automations/) and changes nothing.
     scan:
       worker: scout
-      prompt: Look through this repository for what the work item asks. Change nothing. Report "findings" in outputs as a list of at most 3 objects with title, body, files and stage.
+      prompt: Look through this repository for what the work item asks. Change nothing. Report "findings" in outputs as a list of at most 3 objects with title, body, files, evidence and stage.
       to: end

@@ -54,11 +54,19 @@ if (/^# Self-improvement task/.test(prompt)) {
   if (/^Implement the guess\.$/m.test(prompt)) fs.writeFileSync(`${dir}/total.sh`, prompt.includes('Run the tests.') ? 'echo 4\n' : 'echo 7\n');
   // A stage asked for outputs.risk reports the body's "risk=<n>".
   const risk = prompt.includes('Always report outputs.risk (number).') && (prompt.match(/risk=(\d+)/) || [])[1];
-  // "Test the repository for problems." is a scan: it reports and changes nothing.
-  const findings = stage === 'Test the repository for problems.' ? { findings: [
-    { title: 'Total is wrong', body: 'total.sh prints 5.', files: ['total.sh'], stage: 'implement' },
-    { title: 'Nowhere to start', body: 'x', files: ['x'], stage: 'nope' },
-  ] } : {};
+  // "Test the repository for problems." is a scan. Two of its findings are made
+  // up, one with a file that is only in its own clone, and one starts nowhere.
+  let findings = {};
+  if (stage === 'Test the repository for problems.') {
+    const evidence = [{ path: 'total.sh', line: 1, quote: fs.readFileSync(`${dir}/total.sh`, 'utf8') }];
+    fs.writeFileSync(`${dir}/planted.sh`, 'echo this file was never committed\n');
+    findings = { findings: [
+      { title: 'Invented quote', body: 'x', files: ['total.sh'], stage: 'implement', evidence: [{ path: 'total.sh', line: 1, quote: 'rm -rf everything in here' }] },
+      { title: 'Planted file', body: 'x', files: ['planted.sh'], stage: 'implement', evidence: [{ path: 'planted.sh', line: 1, quote: 'echo this file was never committed' }] },
+      { title: 'Total is wrong', body: 'total.sh prints 5.', files: ['total.sh'], stage: 'implement', evidence },
+      { title: 'Nowhere to start', body: 'x', files: ['total.sh'], stage: 'nope', evidence },
+    ] };
+  }
   const taught = prompt.includes('approved by a person') ? ` taught: ${(prompt.match(/\[les_\w+\] ([^\n]*)/) || [])[1]}` : '';
   reply = fence('aegis-output', { summary: `did: ${stage}${taught}`, outputs: {
     ...findings,
