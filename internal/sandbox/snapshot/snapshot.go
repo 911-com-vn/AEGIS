@@ -25,7 +25,11 @@ var (
 )
 
 // AlwaysExcludedDir is unconditionally excluded and cannot be re-included by user rules.
-const AlwaysExcludedDir = ".aegis-state"
+const (
+	AlwaysExcludedDir      = ".aegis-state"
+	defaultMaxRestoreBytes = 256 << 20 // 256 MiB decompressed cap when caller passes maxBytes <= 0
+	maxSnapshotEntries     = 10000
+)
 
 type Manager struct {
 	busy atomic.Bool
@@ -104,17 +108,24 @@ func (m *Manager) Save(ctx context.Context, rootDir string, excludes []string, m
 	return cw.n, nil
 }
 
-// Restore extracts a tar+zstd stream into destDir while blocking path traversal
-// and skipping writes into AlwaysExcludedDir.
+// Restore extracts a tar+zstd stream into destDir while blocking path traversal,
+// symlinks/hardlinks, decompression bombs (capping BOTH compressed input and
+// decompressed extracted bytes), and skipping writes into AlwaysExcludedDir.
 func (m *Manager) Restore(ctx context.Context, destDir string, r io.Reader, maxBytes int64) error {
 	if !m.tryLock() {
 		return ErrSnapshotBusy
 	}
 	defer m.unlock()
 
+	var compCounter *limitCheckReader
 	var src io.Reader = r
 	if maxBytes > 0 {
-		src = io.LimitReader(r, maxBytes+1)
+		compCounter = &limitCheckReader{r: r, max: maxBytes}
+		src = compCounter
+	}
+	decompBudget := maxBytes
+	if decompBudget <= 0 {
+		decompBudget = defaultMaxRestoreBytes
 	}
 	zr, err := zstd.NewReader(src)
 	if err != nil {
@@ -123,16 +134,28 @@ func (m *Manager) Restore(ctx context.Context, destDir string, r io.Reader, maxB
 	defer zr.Close()
 	tr := tar.NewReader(zr)
 	cleanDest := filepath.Clean(destDir)
+	var totalExtracted int64
+	entries := 0
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
+			if compCounter != nil && compCounter.exceeded {
+				return ErrSnapshotLimit
+			}
 			return nil
 		}
 		if err != nil {
+			if compCounter != nil && compCounter.exceeded {
+				return ErrSnapshotLimit
+			}
 			return err
+		}
+		entries++
+		if entries > maxSnapshotEntries {
+			return ErrSnapshotLimit
 		}
 		cleanName := path.Clean("/" + strings.TrimPrefix(filepath.ToSlash(hdr.Name), "/"))
 		cleanName = strings.TrimPrefix(cleanName, "/")
@@ -144,21 +167,39 @@ func (m *Manager) Restore(ctx context.Context, destDir string, r io.Reader, maxB
 			return errors.New("snapshot: path traversal rejected")
 		}
 		switch hdr.Typeflag {
+		case tar.TypeSymlink, tar.TypeLink:
+			return errors.New("snapshot: symlink or hardlink entry rejected")
 		case tar.TypeDir:
+			if err := ensureNoSymlinkPrefix(cleanDest, target); err != nil {
+				return err
+			}
 			if err := os.MkdirAll(target, 0o700); err != nil {
 				return err
 			}
 		case tar.TypeReg:
+			if err := ensureNoSymlinkPrefix(cleanDest, target); err != nil {
+				return err
+			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 				return err
+			}
+			if hdr.Size < 0 || hdr.Size > decompBudget-totalExtracted {
+				return ErrSnapshotLimit
 			}
 			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(hdr.Mode)&0o700)
 			if err != nil {
 				return err
 			}
-			_, copyErr := io.Copy(f, tr)
+			remaining := decompBudget - totalExtracted
+			written, copyErr := io.Copy(f, io.LimitReader(tr, remaining+1))
 			closeErr := f.Close()
+			totalExtracted += written
+			if totalExtracted > decompBudget {
+				_ = os.Remove(target)
+				return ErrSnapshotLimit
+			}
 			if copyErr != nil {
+				_ = os.Remove(target)
 				return copyErr
 			}
 			if closeErr != nil {
@@ -166,6 +207,61 @@ func (m *Manager) Restore(ctx context.Context, destDir string, r io.Reader, maxB
 			}
 		}
 	}
+}
+
+// ensureNoSymlinkPrefix rejects extraction if target or any existing intermediate
+// path component under cleanDest is a symlink (prevents symlink-following writes).
+func ensureNoSymlinkPrefix(cleanDest, target string) error {
+	rel, err := filepath.Rel(cleanDest, target)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return errors.New("snapshot: path traversal rejected")
+	}
+	cur := cleanDest
+	for _, seg := range strings.Split(filepath.ToSlash(rel), "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		cur = filepath.Join(cur, seg)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("snapshot: symlink target rejected")
+		}
+	}
+	return nil
+}
+
+type limitCheckReader struct {
+	r        io.Reader
+	n        int64
+	max      int64
+	exceeded bool
+}
+
+func (l *limitCheckReader) Read(p []byte) (int, error) {
+	if l.max > 0 && l.n >= l.max {
+		var probe [1]byte
+		n, err := l.r.Read(probe[:])
+		if n > 0 {
+			l.exceeded = true
+			return 0, ErrSnapshotLimit
+		}
+		if err != nil {
+			return 0, err
+		}
+		return 0, io.EOF
+	}
+	if l.max > 0 && int64(len(p)) > l.max-l.n {
+		p = p[:l.max-l.n]
+	}
+	n, err := l.r.Read(p)
+	l.n += int64(n)
+	return n, err
 }
 
 func isAlwaysExcluded(slashRel string) bool {

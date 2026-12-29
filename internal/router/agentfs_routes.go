@@ -21,8 +21,9 @@ import (
 
 // AgentFSDeps backs AG-09 shared Postgres file store routes and MCP tools.
 type AgentFSDeps struct {
-	Store  agentfs.Store
-	Ledger audit.Ledger
+	Store          agentfs.Store
+	Ledger         audit.Ledger
+	WorkItemLookup func(ctx context.Context, workspaceID, workItemID string) (factoryID string, found bool, err error)
 }
 
 func agentFSError(err error) (int, fiber.Map) {
@@ -53,24 +54,71 @@ func RegisterAgentFSRoutes(api fiber.Router, d AgentFSDeps) {
 	if api == nil || d.Store.Pages.DB == nil {
 		return
 	}
-	resolve := func(c fiber.Ctx) (auth.Principal, agentfs.ResolvedSpace, bool, error) {
+	resolve := func(c fiber.Ctx) (auth.Principal, agentfs.ResolvedSpace, bool) {
 		p, ok := auth.PrincipalFrom(c)
 		if !ok {
-			return auth.Principal{}, agentfs.ResolvedSpace{}, false, c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+			_ = c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+			return auth.Principal{}, agentfs.ResolvedSpace{}, false
 		}
 		ws := strings.Clone(strings.TrimSpace(c.Params("ws")))
 		if ws == "" || !principalCanAccess(p, ws) {
-			return auth.Principal{}, agentfs.ResolvedSpace{}, false, c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "workspace_not_found"})
+			_ = c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "workspace_not_found"})
+			return auth.Principal{}, agentfs.ResolvedSpace{}, false
 		}
 		c.Locals("audit.workspace_id", ws)
 		scope := strings.TrimSpace(c.Query("scope", "user"))
 		tpl := "user/{user_id}"
 		wiID := ""
-		if scope == "shared" {
+		switch scope {
+		case "", "user":
+			tpl = "user/{user_id}"
+		case "shared":
 			tpl = "shared"
-		} else if scope == "workitem" {
+		case "workitem":
 			tpl = "workitem/{work_item_id}"
 			wiID = strings.TrimSpace(c.Query("work_item_id"))
+			if wiID == "" {
+				_ = c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "work_item_id_required"})
+				return auth.Principal{}, agentfs.ResolvedSpace{}, false
+			}
+			// Verify work_item_id belongs to ws (fail closed when no lookup is wired)
+			// and enforce AG-22 deny rules on the work item's owning factory.
+			var factoryID string
+			found := false
+			if d.WorkItemLookup != nil {
+				var lerr error
+				factoryID, found, lerr = d.WorkItemLookup(c.Context(), ws, wiID)
+				if lerr != nil {
+					_ = c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": "unavailable"})
+					return auth.Principal{}, agentfs.ResolvedSpace{}, false
+				}
+			} else if ResourceOwnerHook != nil {
+				owner, oerr := ResourceOwnerHook(c.Context(), "work-item", wiID)
+				if oerr != nil {
+					_ = c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": "unavailable"})
+					return auth.Principal{}, agentfs.ResolvedSpace{}, false
+				}
+				if owner.WorkspaceID == ws {
+					factoryID = owner.FactoryID
+					found = true
+				}
+			}
+			if !found {
+				_ = c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "work_item_not_found"})
+				return auth.Principal{}, agentfs.ResolvedSpace{}, false
+			}
+			action := "write"
+			if m := c.Method(); m == fiber.MethodGet || m == fiber.MethodHead {
+				action = "read"
+			}
+			if DefaultPolicyEngine != nil && factoryID != "" &&
+				!DefaultPolicyEngine.CheckResource(p, ws, "factory", factoryID, action).Allowed {
+				_ = c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "not_found"})
+				return auth.Principal{}, agentfs.ResolvedSpace{}, false
+			}
+		default:
+			_ = c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_scope"})
+			return auth.Principal{}, agentfs.ResolvedSpace{}, false
 		}
 		rs, err := agentfs.ResolveNamespace(tpl, agentfs.Identity{
 			Principal:  p,
@@ -79,16 +127,17 @@ func RegisterAgentFSRoutes(api fiber.Router, d AgentFSDeps) {
 		}, strings.TrimSpace(c.Query("owner")), agentfs.AccessOptions{})
 		if err != nil {
 			st, body := agentFSError(err)
-			return auth.Principal{}, agentfs.ResolvedSpace{}, false, c.Status(st).JSON(body)
+			_ = c.Status(st).JSON(body)
+			return auth.Principal{}, agentfs.ResolvedSpace{}, false
 		}
-		return p, rs, true, nil
+		return p, rs, true
 	}
 
 	const base = "/workspaces/:ws/agent-files"
 	api.Get(base, func(c fiber.Ctx) error {
-		_, rs, ok, err := resolve(c)
+		_, rs, ok := resolve(c)
 		if !ok {
-			return err
+			return nil
 		}
 		items, err := d.Store.List(c.Context(), rs)
 		if err != nil {
@@ -99,9 +148,9 @@ func RegisterAgentFSRoutes(api fiber.Router, d AgentFSDeps) {
 	})
 
 	api.Get(base+"/file", func(c fiber.Ctx) error {
-		_, rs, ok, err := resolve(c)
+		_, rs, ok := resolve(c)
 		if !ok {
-			return err
+			return nil
 		}
 		revNum, _ := strconv.Atoi(c.Query("revision", "0"))
 		rev, err := d.Store.Read(c.Context(), rs, c.Query("path"), revNum)
@@ -113,9 +162,9 @@ func RegisterAgentFSRoutes(api fiber.Router, d AgentFSDeps) {
 	})
 
 	api.Put(base+"/file", func(c fiber.Ctx) error {
-		p, rs, ok, err := resolve(c)
+		p, rs, ok := resolve(c)
 		if !ok {
-			return err
+			return nil
 		}
 		var body struct {
 			Path    string `json:"path"`
@@ -146,9 +195,9 @@ func RegisterAgentFSRoutes(api fiber.Router, d AgentFSDeps) {
 	})
 
 	api.Get(base+"/search", func(c fiber.Ctx) error {
-		_, rs, ok, err := resolve(c)
+		_, rs, ok := resolve(c)
 		if !ok {
-			return err
+			return nil
 		}
 		hits, err := d.Store.Search(c.Context(), rs, c.Query("q"))
 		if err != nil {

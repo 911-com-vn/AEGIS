@@ -8,10 +8,12 @@ package preview
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"time"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/redact"
 )
 
 const (
@@ -94,7 +96,38 @@ func (s *Service) doer() HTTPDoer {
 	if s.cfg.Doer != nil {
 		return s.cfg.Doer
 	}
-	return &http.Client{Timeout: 15 * time.Second}
+	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(addr)
+			if err != nil {
+				return nil, ErrSSRFBlocked
+			}
+			if ip := net.ParseIP(host); ip != nil {
+				if redact.IsBlockedIP(ip) {
+					return nil, ErrSSRFBlocked
+				}
+				return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			}
+			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+			if err != nil || len(ips) == 0 {
+				return nil, ErrSSRFBlocked
+			}
+			for _, ip := range ips {
+				if redact.IsBlockedIP(ip.IP) {
+					return nil, ErrSSRFBlocked
+				}
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+		},
+	}
+	return &http.Client{
+		Timeout:   15 * time.Second,
+		Transport: redact.SafeTransport(tr),
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 func isAdmin(p auth.Principal) bool {

@@ -52,6 +52,21 @@ func validAuthKind(k string) bool {
 	return k == "none" || k == "bearer"
 }
 
+// validSecretRef enforces secret-reference prefixes (vault:, env:, kms:) so
+// raw plaintext bearer tokens can never be persisted in the database.
+func validSecretRef(ref string) bool {
+	r := strings.TrimSpace(ref)
+	if r == "" {
+		return true
+	}
+	for _, prefix := range []string{"vault:", "env:", "kms:"} {
+		if strings.HasPrefix(r, prefix) && len(r) > len(prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func newRandomID(prefix string) string {
 	var b [8]byte
 	_, _ = rand.Read(b[:])
@@ -78,11 +93,19 @@ func (s *Service) CreateCtx(ctx context.Context, wsID, displayName, endpointURL,
 	if strings.TrimSpace(wsID) == "" || strings.TrimSpace(displayName) == "" || strings.TrimSpace(endpointURL) == "" {
 		return Head{}, Revision{}, fmt.Errorf("workspace_id, display_name, and endpoint_url required")
 	}
+	if !s.AllowPrivateForTest {
+		if err := redact.ValidatePublicHTTPURLSyntax(endpointURL); err != nil {
+			return Head{}, Revision{}, err
+		}
+	}
 	if !validAuthKind(authKind) {
 		return Head{}, Revision{}, fmt.Errorf("invalid auth_kind %q (expected none or bearer)", authKind)
 	}
 	if authKind == "bearer" && strings.TrimSpace(secretRef) == "" {
 		return Head{}, Revision{}, fmt.Errorf("secret_ref required for bearer auth")
+	}
+	if !validSecretRef(secretRef) {
+		return Head{}, Revision{}, fmt.Errorf("invalid secret_ref: must start with vault:, env:, or kms:")
 	}
 	now := time.Now().UTC()
 	h := Head{
@@ -185,6 +208,14 @@ func (s *Service) SaveConnection(agentID string, expectedRevisionNo int, endpoin
 func (s *Service) SaveConnectionCtx(ctx context.Context, agentID string, expectedRevisionNo int, endpointURL, authKind, secretRef, actor string) (Head, Revision, error) {
 	if !validAuthKind(authKind) {
 		return Head{}, Revision{}, fmt.Errorf("invalid auth_kind %q (expected none or bearer)", authKind)
+	}
+	if !s.AllowPrivateForTest {
+		if err := redact.ValidatePublicHTTPURLSyntax(endpointURL); err != nil {
+			return Head{}, Revision{}, err
+		}
+	}
+	if !validSecretRef(secretRef) {
+		return Head{}, Revision{}, fmt.Errorf("invalid secret_ref: must start with vault:, env:, or kms:")
 	}
 	if s.Store != nil {
 		cur, err := s.Store.GetHead(ctx, agentID)
