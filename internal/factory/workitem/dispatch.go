@@ -172,7 +172,7 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 	if err != nil {
 		return nil, "dispatch_failed", err
 	}
-	prepared, prepErr := s.svcPrepare(ctx, *wi, snap, stageName, spec, attempt, srID, runID, mayAsk)
+	prepared, prepErr := s.svcPrepare(ctx, *wi, snap, stageName, spec, kind, attempt, srID, runID, mayAsk)
 	if prepErr != nil {
 		return nil, "dispatch_failed", prepErr
 	}
@@ -299,7 +299,7 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 
 // svcPrepare uses the F17 WorkerResolver seam when present, otherwise falls
 // back to the worker body + x-aegis engine/model in the pinned snapshot.
-func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, attempt int, stageRunID, runID string, mayAsk bool) (PreparedInvocation, error) {
+func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, kind string, attempt int, stageRunID, runID string, mayAsk bool) (PreparedInvocation, error) {
 	// Added to the stage prompt so that both the resolver and the fallback send it.
 	harnessVerifyNoted := false
 	for _, e := range spec.To {
@@ -358,7 +358,7 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 			WorkItem: wi, Snapshot: snap, StageName: stageName, StageSpec: spec,
 			Attempt: attempt, TaskClass: spec.TaskClass,
 			Context:    stageCtx,
-			StageRunID: stageRunID, RunID: runID, ModelHint: svcBenchmarkModel(wi, spec.Worker),
+			StageRunID: stageRunID, RunID: runID, ModelHint: svcBenchmarkModel(wi, spec.Worker), Kind: kind,
 		})
 		if err != nil {
 			return PreparedInvocation{}, err // fail-closed: never enqueue on resolver error

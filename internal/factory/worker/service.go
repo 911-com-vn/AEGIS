@@ -291,7 +291,7 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 	}
 	stagePrompt := req.StageSpec.Prompt
 	if (strings.TrimSpace(req.WorkItem.Title) != "" || strings.TrimSpace(req.WorkItem.Body) != "") &&
-		(req.WorkItem.ID == "" || !strings.Contains(stagePrompt, req.WorkItem.ID)) {
+		req.Kind != workitem.KindForemanTurn {
 		var sb strings.Builder
 		sb.WriteString(stagePrompt)
 		sb.WriteString("\n\n## Work Item\n")
