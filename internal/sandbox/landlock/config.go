@@ -1,9 +1,6 @@
 package landlock
 
-import (
-	"errors"
-	"os"
-)
+import "errors"
 
 // ExitCodeLandlockFailed matches Dify dify-agent-runtime fail-closed exit code (DF-01).
 const ExitCodeLandlockFailed = 125
@@ -33,18 +30,4 @@ func DefaultConfig(home, cwd string, roFiles ...string) *Config {
 			"/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/tty",
 		},
 	}
-}
-
-// FilterExisting retains only paths currently present on disk.
-func FilterExisting(paths []string) []string {
-	out := make([]string, 0, len(paths))
-	for _, p := range paths {
-		if p == "" {
-			continue
-		}
-		if _, err := os.Stat(p); err == nil {
-			out = append(out, p)
-		}
-	}
-	return out
 }
