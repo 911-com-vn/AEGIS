@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/aegis/aegis/internal/factory/fence"
 	"github.com/aegis/aegis/internal/factory/workitem"
 )
 
@@ -417,9 +418,8 @@ func triggerIndex(spec map[string]any) int {
 }
 
 func automationPrompt(a AutomationRow, ev Event) string {
-	// Event data is untrusted input: keep it separated from the prompt body.
-	return fmt.Sprintf("Automation: %s\nEvent: %s\nDelivery: %s\n\nEvent context (untrusted data):\n%s",
-		a.Name, ev.EventKind, ev.DeliveryID, string(ev.Data))
+	return fmt.Sprintf("Automation: %s\nEvent: %s\nDelivery: %s\n\n%s",
+		a.Name, ev.EventKind, ev.DeliveryID, fence.Wrap("the event", string(ev.Data)))
 }
 
 func strPtr(s string) *string { return &s }

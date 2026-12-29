@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/aegis/aegis/internal/factory/fence"
 	"github.com/aegis/aegis/internal/factory/workitem"
 )
 
@@ -68,7 +69,7 @@ func (in *Intake) Findings(ctx context.Context, f Factory, scan workitem.WorkIte
 			FactoryID: f.ID, WorkspaceID: f.WorkspaceID, Source: "automation", CreatedBy: createdBy, ActorType: "system",
 			Title: cut(x.Title, 190), StartStage: x.Stage, IdempotencyKey: origin + ":" + scan.ID,
 			Body: "A scan of this repository found the following. Check that it is true before you change anything; if it is not, change nothing and say so.\n\n" +
-				data("the finding", cut(x.Body, 8000)+"\n\nFiles: "+strings.Join(x.Files, ", ")),
+				fence.Wrap("the finding", cut(x.Body, 8000)+"\n\nFiles: "+strings.Join(x.Files, ", ")),
 			SourceRef: map[string]any{"origin": origin, "repo": f.Repo, "scan": scan.ID},
 		})
 		if errs = append(errs, err); created {
