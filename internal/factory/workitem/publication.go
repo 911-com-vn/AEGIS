@@ -154,13 +154,13 @@ func (s *Service) svcFinish(ctx context.Context, wi *WorkItem, c *blueprint.Comp
 // decidedRuns leaves one run per Best-of-N stage: the tournament, which has the
 // winner's output, under the run ID of the winner, whose node has the change.
 func decidedRuns(runs []StageRun) []StageRun {
-	winners := tournamentWinners(runs)
+	kept := keptAttempts(runs)
 	out := make([]StageRun, 0, len(runs))
 	for _, r := range runs {
 		if r.Purpose == PurposeTournamentAttempt {
 			continue
 		}
-		if w := winners[r.ID]; w != nil {
+		if w := kept[r.ID]; w != nil {
 			r.RunID = w.RunID
 		}
 		out = append(out, r)

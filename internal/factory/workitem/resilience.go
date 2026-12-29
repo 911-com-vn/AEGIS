@@ -22,6 +22,7 @@ const (
 	errEnqueueFailed = "enqueue_failed"
 	errDispatchLost  = "dispatch_lost"
 	errRunCancelled  = "run_cancelled"
+	errStageTimeout  = "stage_timeout"
 	// ErrNodeIncapable marks a run the work item's node cannot take. Running it
 	// again would meet the same node.
 	ErrNodeIncapable = "node_incapable"

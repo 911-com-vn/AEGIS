@@ -125,7 +125,7 @@ func (s *Service) advance(ctx context.Context, id string) error {
 						return s.svcAdvanceTournament(ctx, &wi, sr, compiled, snap)
 					}
 					if sr.StartedAt != nil && s.cfg.Now().Sub(*sr.StartedAt) > s.cfg.StageTimeout {
-						return svcStageTimeoutBlock(ctx, s, &wi, sr, "stage_timeout", "system")
+						return svcStageTimeoutBlock(ctx, s, &wi, sr, errStageTimeout, "system")
 					}
 					return nil
 				}

@@ -180,7 +180,11 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 	if err != nil {
 		return nil, "dispatch_failed", err
 	}
-	winner, lastRun := svcWorkspaceBase(runs)
+	again := ""
+	if branchSlot != "" {
+		again = stageName
+	}
+	kept, lastRun := svcWorkspaceBase(runs, again)
 	// Attempts go on in their own checkouts until the main one has changed.
 	slotStart := stageName + ":" + lastRun
 	scopePath := strings.Join(wi.CurrentScopeNames(), "/")
@@ -223,8 +227,8 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 			workspace["branch_slot"] = branchSlot
 			workspace["slot_start"] = slotStart
 		}
-		if winner != nil {
-			promote := map[string]any{"slot": winner.Branch, "id": winner.ID}
+		if kept != nil {
+			promote := map[string]any{"slot": kept.Branch, "id": kept.ID}
 			if kind != KindStage {
 				// A foreman turn may be on a node without the checkouts.
 				promote["optional"] = true
