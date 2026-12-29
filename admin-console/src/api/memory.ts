@@ -10,10 +10,10 @@ export interface MemoryProvenance {
 export interface MemoryEntry {
   id: string;
   workspace_id: string;
-  scope_kind: 'workspace' | 'factory' | 'agent' | string;
+  scope_kind: 'workspace' | 'factory' | 'agent' | 'user' | string;
   scope_id: string;
   team_id?: string;
-  kind: 'fact' | 'rule' | 'lesson' | 'playbook' | 'decision' | string;
+  kind: 'fact' | 'rule' | 'lesson' | 'playbook' | 'decision' | 'profile' | string;
   title: string;
   content: string;
   locked: boolean;
@@ -23,6 +23,9 @@ export interface MemoryEntry {
   use_count: number;
   last_used_at: string;
   created_by?: string;
+  /** The admin who let a workspace or factory entry reach agents. */
+  approved_by?: string;
+  retire_proposed?: string;
   created_at: string;
   updated_at: string;
 }
@@ -83,7 +86,7 @@ export const createMemory = (
 export const patchMemory = (
   wsId: string,
   id: string,
-  patch: { title?: string; content?: string; locked?: boolean; archived?: boolean },
+  patch: { title?: string; content?: string; locked?: boolean; archived?: boolean; approved?: boolean },
 ) =>
   apiFetch<{ memory: MemoryEntry }>(
     api(`/workspaces/${encodeURIComponent(wsId)}/memories/${encodeURIComponent(id)}`),

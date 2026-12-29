@@ -45,10 +45,11 @@ export interface LessonItem {
   lesson: {
     id: string;
     state: 'candidate' | 'active' | 'retired';
-    kind: 'rejected' | 'corrected' | 'reverted' | 'stuck';
+    kind: 'rejected' | 'corrected' | 'reverted' | 'stuck' | 'solved';
     lesson: string;
     evidence: string;
     evidence_url: string;
+    retire_proposed?: '' | 'unused' | 'no_better';
     stats: {
       uses: number;
       passed: number;

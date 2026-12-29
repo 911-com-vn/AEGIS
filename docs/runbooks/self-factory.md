@@ -141,7 +141,10 @@ Mọi thứ dưới đây nằm ở tab **Tự chủ & Bài học** của factor
   `aegis-self` mới. Thiếu một trong các bước đó thì mọi phát hiện đều bị bỏ, với lý do ghi ở sự kiện trên.
 - **Bài học** sinh ra khi PR bị đóng kèm lý do, bị yêu cầu sửa, bị hoàn tác, hoặc khi agent hết lượt mà
   chưa qua kiểm chứng. Agent chỉ nhận bài học bạn đã duyệt; bạn sửa lời văn được trước khi duyệt. Một
-  phần năm số việc chạy không có bài học để so sánh.
+  phần năm số việc chạy không có bài học để so sánh. PR merge xong và ổn sau 24 giờ cũng cho bài học, nhưng
+  chỉ khi trước đó CI hoặc người duyệt đã trả về, hoặc PR trước trên cùng file bị hỏng. Bài học trùng được gộp;
+  ứng viên quá 90 ngày tự nghỉ. Bài học đã duyệt mà lâu không dùng hoặc không có tác dụng thì hiện đề xuất
+  loại: bấm **Loại** hoặc **Giữ lại**.
 - **Nhật ký quyết định** (tab **Quyết định**) ghi lại ai quyết định gì và vì sao: duyệt hoặc từ chối ở cổng,
   PR được merge, bị từ chối, bị hoàn tác hay làm hỏng nhánh chính, câu trả lời của người cho agent, đề xuất cải
   tiến và bài học. Bạn ghi thêm được. Mục đã ghi không sửa, không xóa; đổi ý hoặc có kết quả thì bấm **Thêm

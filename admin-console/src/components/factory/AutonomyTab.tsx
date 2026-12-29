@@ -37,6 +37,7 @@ const LESSON_KIND: Record<LessonItem['lesson']['kind'], string> = {
   corrected: 'Người duyệt yêu cầu sửa',
   reverted: 'Bị hoàn tác sau merge',
   stuck: 'Không qua kiểm chứng',
+  solved: 'Hỏng trước, sửa được sau',
 };
 const LESSON_STATE: Record<LessonItem['lesson']['state'], string> = {
   candidate: 'Chờ duyệt',
@@ -276,7 +277,10 @@ function LessonRow({ factoryId, item }: { factoryId: string; item: LessonItem })
             Qua kiểm chứng: {s.passed}/{s.uses} khi có bài học, {s.held_out_passed}/{s.held_out} khi không có
           </span>
         ) : null}
-        {advice === 'retire' ? <Badge variant="outline">Chưa thấy tác dụng, nên loại</Badge> : null}
+        {advice === 'retire' || lesson.retire_proposed === 'no_better' ? (
+          <Badge variant="outline">Chưa thấy tác dụng, nên loại</Badge>
+        ) : null}
+        {lesson.retire_proposed === 'unused' ? <Badge variant="outline">Lâu không dùng, nên loại</Badge> : null}
         {advice === 'promote' ? <Badge variant="outline">Đã dùng tốt, nên ghi vào tài liệu</Badge> : null}
       </div>
       {lesson.state === 'candidate' ? (
@@ -301,6 +305,11 @@ function LessonRow({ factoryId, item }: { factoryId: string; item: LessonItem })
             Ghi vào tài liệu
           </Button>
         )}
+        {lesson.retire_proposed ? (
+          <Button type="button" size="sm" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate('active')}>
+            Giữ lại
+          </Button>
+        ) : null}
         {lesson.state !== 'retired' ? (
           <Button type="button" size="sm" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate('retired')}>
             Loại
