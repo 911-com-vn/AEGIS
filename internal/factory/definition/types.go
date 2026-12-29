@@ -38,6 +38,9 @@ type Options struct {
 	MaxTreeBytes int
 	MaxYAMLDepth int
 	MaxAliases   int
+	// Stored is set for a definition that was accepted before. Rules that came
+	// later do not apply: work that uses it must go on.
+	Stored bool
 }
 
 func (o Options) withDefaults() Options {

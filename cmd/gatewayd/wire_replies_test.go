@@ -38,3 +38,41 @@ func TestSpendObserverCountsEachRunOnce(t *testing.T) {
 		t.Fatalf("recorded %v", got)
 	}
 }
+
+func TestAQuestionIsShownOnlyToTheFactorysOwnPeople(t *testing.T) {
+	user := func(login string) string { return `{"user":{"login":"` + login + `","type":"User"}}` }
+	sent := func(sender, rest string) string {
+		return `{"sender":{"login":"` + sender + `","type":"User"}` + rest + `}`
+	}
+	for name, tc := range map[string]struct {
+		source, delivery string
+		want             bool
+	}{
+		"own issue":                        {"github", sent("Owner", `,"issue":`+user("owner")), true},
+		"issue of a stranger":              {"github", sent("eve", `,"issue":`+user("eve")), false},
+		"stranger's issue, own label":      {"github", sent("owner", `,"issue":`+user("eve")), false},
+		"stranger's comment, own issue":    {"github", sent("eve", `,"issue":`+user("owner")+`,"comment":`+user("eve")), false},
+		"stranger's pull request reviewed": {"github", sent("owner", `,"pull_request":`+user("eve")+`,"review":`+user("owner")), false},
+		"unknown author":                   {"github", sent("owner", `,"issue":{}`), false},
+		"bot":                              {"github", `{"sender":{"login":"owner","type":"Bot"}}`, false},
+		"no payload":                       {"github", "", false},
+		"slack":                            {"slack", "{}", true},
+		"gitlab":                           {"gitlab", "{}", false},
+	} {
+		if got := mayShowQuestion(tc.source, []byte(tc.delivery), []string{"owner"}); got != tc.want {
+			t.Errorf("%s: %v", name, got)
+		}
+		if tc.source == "github" && mayShowQuestion(tc.source, []byte(tc.delivery), nil) {
+			t.Errorf("%s: shown although the factory has no assigners", name)
+		}
+	}
+
+	ev := replyEvent{workItemID: "wi_1", typ: "work_item.message", question: "Is KEY-123 right, @bob?"}
+	if kind, body := replyFor(ev); kind != "question" || strings.Contains(body, "KEY-123") || !strings.Contains(body, "wi_1") {
+		t.Errorf("kind=%s body=%q", kind, body)
+	}
+	ev.showQuestion = true
+	if _, body := replyFor(ev); body != "AEGIS needs an answer: Is KEY-123 right, bob?" {
+		t.Errorf("body=%q", body)
+	}
+}

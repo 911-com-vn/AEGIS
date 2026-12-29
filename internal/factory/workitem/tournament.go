@@ -129,6 +129,75 @@ func SelectTournamentWinner(children []StageRun) (*StageRun, []TournamentScore) 
 	return &win, scores
 }
 
+func tournamentAttempts(runs []StageRun, parentID string) []StageRun {
+	var out []StageRun
+	for _, r := range runs {
+		if r.SubjectStageRunID == parentID && r.Purpose == PurposeTournamentAttempt {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// keptAttempt is the attempt whose output and files a finished Best-of-N stage
+// has: the winner or, when none passed, the first that finished, as a single
+// run that failed its checks also leaves its work. Nil when none finished.
+func keptAttempt(children []StageRun) *StageRun {
+	if w, _ := SelectTournamentWinner(children); w != nil {
+		return w
+	}
+	var first *StageRun
+	for i, r := range children {
+		if r.State == "completed" && (first == nil || r.Branch < first.Branch) {
+			first = &children[i]
+		}
+	}
+	return first
+}
+
+// keptAttempts returns the kept attempt of each finished Best-of-N stage, by
+// the ID of its parent run.
+func keptAttempts(runs []StageRun) map[string]*StageRun {
+	out := map[string]*StageRun{}
+	for _, r := range runs {
+		if r.Purpose == PurposeTournament && r.State == "completed" {
+			if k := keptAttempt(tournamentAttempts(runs, r.ID)); k != nil {
+				out[r.ID] = k
+			}
+		}
+	}
+	return out
+}
+
+// svcWorkspaceBase tells which files the next run of a work item starts from:
+// the last kept attempt, which the node has to put in the main checkout first
+// (nil before there is one), and the last run that changed the main checkout.
+//
+// again names the Best-of-N stage that the next run is an attempt of. When its
+// last rounds all failed their checks, attempts go on in their own checkouts.
+func svcWorkspaceBase(runs []StageRun, again string) (kept *StageRun, last string) {
+	all := keptAttempts(runs)
+	var failed *StageRun
+	for _, r := range runs {
+		if r.Kind != KindStage {
+			continue
+		}
+		if k := all[r.ID]; k != nil {
+			if passed, _ := MergeTrustedOutputs(k.OutputText, k.OutputJSON)["verify.passed"].(bool); !passed && r.Stage == again {
+				failed = k
+				continue
+			}
+			kept, last, failed = k, k.ID, nil
+		} else if r.Purpose == "" {
+			if failed != nil {
+				kept, failed = failed, nil // this run was given it
+			}
+			last = r.ID
+		}
+	}
+	return kept, last
+}
+
 // svcStartTournament spawns a synthetic parent stage_run and N isolated child
 // attempt runs sharing the same work item and node.
 func (s *Service) svcStartTournament(ctx context.Context, wi *WorkItem, st blueprint.StageSpec, snap definition.Snapshot, decisionID, actorID string, attempt, n int) error {
@@ -181,6 +250,42 @@ func (s *Service) svcStartTournament(ctx context.Context, wi *WorkItem, st bluep
 	return nil
 }
 
+// undecided returns the attempt whose outcome a stage without a winner has as a
+// whole, handled as if it had been the only run. Nil means that the checks of a
+// finished attempt decide.
+func undecided(children []StageRun, quota bool) *StageRun {
+	pick := func(is func(StageRun) bool) *StageRun {
+		for i := range children {
+			if is(children[i]) {
+				return &children[i]
+			}
+		}
+		return nil
+	}
+	code := func(want string) func(StageRun) bool {
+		return func(r StageRun) bool { return r.ErrorCode == want }
+	}
+	// Out of quota or asking a person: nobody lost yet, so this comes first.
+	if r := pick(func(r StageRun) bool {
+		return quota && r.State == "failed" && r.ErrorCode == ErrProviderQuota || r.ErrorCode == errNeedsInput
+	}); r != nil {
+		return r
+	}
+	for _, c := range []string{errStageTimeout, errDispatchLost} {
+		if r := pick(code(c)); r != nil {
+			return r
+		}
+	}
+	if pick(func(r StageRun) bool { return r.State == "completed" }) != nil {
+		return nil
+	}
+	// A crash can be tried again, a cancelled run cannot.
+	if r := pick(func(r StageRun) bool { return r.ErrorCode != errRunCancelled }); r != nil {
+		return r
+	}
+	return &children[0]
+}
+
 // svcAdvanceTournament evaluates whether all children of a running tournament
 // parent have reached terminal state; once all finish, picks the mechanical
 // winner and advances the work item with ONLY that single winner.
@@ -189,22 +294,54 @@ func (s *Service) svcAdvanceTournament(ctx context.Context, wi *WorkItem, parent
 	if err != nil {
 		return err
 	}
-	var children []StageRun
-	for _, r := range allRuns {
-		if r.SubjectStageRunID == parent.ID && r.Purpose == PurposeTournamentAttempt {
-			children = append(children, r)
-		}
-	}
+	children := tournamentAttempts(allRuns, parent.ID)
 	if len(children) == 0 {
 		return nil
 	}
-	for _, r := range children {
-		if r.State == "queued" || r.State == "running" {
-			return nil // wait for remaining tournament branches
+	waiting := false
+	for i, r := range children {
+		if r.State == "queued" && s.cfg.Now().Sub(r.CreatedAt) > dispatchGrace {
+			// Never marked sent, as in advance.
+			claimed, err := s.cfg.Store.ClaimStageRunTerminal(ctx, r.ID, "failed", "", nil, errDispatchLost, errDispatchLost)
+			if err != nil {
+				return err
+			}
+			if claimed != nil {
+				s.svcCancelRun(ctx, wi.WorkspaceID, r.RunID)
+				children[i] = *claimed
+				continue
+			}
 		}
+		if r.State == "running" && r.StartedAt != nil && s.cfg.Now().Sub(*r.StartedAt) > s.cfg.StageTimeout {
+			claimed, err := s.cfg.Store.ClaimStageRunTerminal(ctx, r.ID, "failed", "", nil, errStageTimeout, errStageTimeout)
+			if err != nil {
+				return err
+			}
+			if claimed != nil {
+				s.svcCancelRun(ctx, wi.WorkspaceID, r.RunID)
+				children[i] = *claimed
+				continue
+			}
+		}
+		waiting = waiting || r.State == "queued" || r.State == "running"
+	}
+	if waiting {
+		return nil
 	}
 
 	winner, ranking := SelectTournamentWinner(children)
+	if winner == nil {
+		if r := undecided(children, s.cfg.Quota != nil); r != nil {
+			if r.ErrorCode == errStageTimeout {
+				return svcStageTimeoutBlock(ctx, s, wi, parent, errStageTimeout, "system")
+			}
+			claimed, err := s.cfg.Store.ClaimStageRunTerminal(ctx, parent.ID, r.State, r.OutputText, r.OutputJSON, r.ErrorCode, r.ErrorMessage)
+			if err != nil || claimed == nil {
+				return err
+			}
+			return s.svcHandleTerminalRun(ctx, wi, *claimed, c, snap)
+		}
+	}
 	rankingMaps := make([]map[string]any, 0, len(ranking))
 	var losers []string
 	for _, sc := range ranking {
@@ -234,14 +371,9 @@ func (s *Service) svcAdvanceTournament(ctx context.Context, wi *WorkItem, parent
 		}
 		wi.Result["winner_branch_slot"] = winner.Branch
 		wi.Result["loser_branch_slots"] = losers
-	} else {
-		parentJSON = map[string]any{
-			"summary": "all best-of-N tournament attempts failed verification",
-			"outputs": map[string]any{},
-			verifyOutputKey: map[string]any{
-				"passed": false, "exit_code": 1, "diff_ok": false, "forbidden_ok": true,
-			},
-		}
+	} else if kept := keptAttempt(children); kept != nil {
+		chosen["kept_branch"] = kept.Branch
+		parentText, parentJSON = kept.OutputText, kept.OutputJSON
 	}
 
 	ev, err := s.svcEvidence(ctx, wi, EvidenceTournamentSelect, MethodDeterministic, parent.Stage, nil, chosen, rationale, nil, "", parent.Worker, "")

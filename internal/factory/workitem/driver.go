@@ -91,9 +91,16 @@ func (s *Service) advance(ctx context.Context, id string) error {
 		case StateDone, StateCancelled, StateFailed, StateBlocked, StateAwaitingHuman:
 			return nil
 		}
+		pending := svcPending(wi)
+		if pending != nil && pending.NextLook != nil && pending.NextLook.After(s.cfg.Now()) {
+			return nil
+		}
 		compiled, snap, err := s.svcCompile(ctx, wi)
 		if err != nil {
 			return err
+		}
+		if pending != nil {
+			return s.svcResumePending(ctx, &wi, *pending, compiled, snap)
 		}
 		switch wi.State {
 		case StateQueued:
@@ -118,7 +125,7 @@ func (s *Service) advance(ctx context.Context, id string) error {
 						return s.svcAdvanceTournament(ctx, &wi, sr, compiled, snap)
 					}
 					if sr.StartedAt != nil && s.cfg.Now().Sub(*sr.StartedAt) > s.cfg.StageTimeout {
-						return svcStageTimeoutBlock(ctx, s, &wi, sr, "stage_timeout", "system")
+						return svcStageTimeoutBlock(ctx, s, &wi, sr, errStageTimeout, "system")
 					}
 					return nil
 				}
@@ -191,6 +198,9 @@ func (s *Service) svcRunStage(ctx context.Context, wi *WorkItem, st blueprint.St
 	// F15-Δ1 / F19-Δ5: defer new stage dispatches when the factory is paused,
 	// outside its shiftWindow, or over its daily limit. Running stages finish.
 	// The tick comes back to the item, so it is told only once.
+	if stopped, err := s.svcStopBlocked(ctx, wi, st.Name, decisionID, actorID); stopped || err != nil {
+		return err
+	}
 	hold := map[string]any(nil)
 	if s.cfg.Factory != nil {
 		if fac, ferr := s.cfg.Factory.GetFactory(ctx, wi.FactoryID); ferr == nil && fac.Paused {
@@ -205,22 +215,17 @@ func (s *Service) svcRunStage(ctx context.Context, wi *WorkItem, st blueprint.St
 			hold = map[string]any{"reason": "daily_limit", "detail": why}
 		}
 	}
-	if wi.Result == nil {
-		wi.Result = map[string]any{}
-	}
-	if hold != nil {
-		if wi.Result["deferred"] == hold["reason"] {
-			return nil
-		}
-		wi.Result["deferred"] = hold["reason"]
-		if err := s.cfg.Store.Save(ctx, *wi); err != nil {
+	later := pendingDispatch{Stage: st.Name, DecisionID: decisionID, Attempt: attempt}
+	if hold == nil {
+		var err error
+		if hold, err = s.svcEngineHold(ctx, *wi, snap, st, &later); err != nil {
 			return err
 		}
-		hold["stage"] = st.Name
-		_, _ = s.svcAppendEvent(ctx, wi.ID, "work_item.deferred", "system", actorID, "", "", decisionID, hold)
-		return nil
 	}
-	delete(wi.Result, "deferred")
+	if hold != nil {
+		return s.svcDefer(ctx, wi, later, hold, actorID)
+	}
+	svcClearPending(wi)
 	wi.CurrentStage = st.Name
 	if err := s.cfg.Store.Save(ctx, *wi); err != nil {
 		return err
@@ -299,8 +304,8 @@ func (s *Service) svcRecordGroupRun(ctx context.Context, wi *WorkItem, frame Sco
 		sr.Worker = "foreman"
 	}
 	for _, r := range runs {
-		if r.Kind != KindStage {
-			continue
+		if r.Kind != KindStage || r.Purpose == PurposeTournamentAttempt {
+			continue // the tournament itself has the output of its winner
 		}
 		if r.Stage == frame.Group && r.Purpose == purposeGroupReview {
 			sr.Attempt = r.Attempt + 1
@@ -322,12 +327,27 @@ func (s *Service) svcRecordGroupRun(ctx context.Context, wi *WorkItem, frame Sco
 }
 
 func (s *Service) svcHandleTerminalRun(ctx context.Context, wi *WorkItem, sr StageRun, c *blueprint.Compiled, snap definition.Snapshot) error {
+	if sr.State != "completed" {
+		// The queue drops a run whose account ended while it waited for a node.
+		active := wi.ActiveStageRunID
+		wi.ActiveStageRunID = ""
+		if stopped, err := s.svcStopBlocked(ctx, wi, sr.Stage, "", "system:foreman"); stopped || err != nil {
+			return err
+		}
+		wi.ActiveStageRunID = active
+	}
 	if sr.State != "completed" && sr.ErrorCode == errEnqueueFailed {
 		wi.ActiveStageRunID = ""
 		return s.svcTransition(ctx, wi, "", StateBlocked, "dispatch_failed", sr.Stage, "", "system", "system:foreman", map[string]any{"error": sr.ErrorMessage})
 	}
+	if sr.State != "completed" && sr.ErrorCode == ErrProviderQuota && s.cfg.Quota != nil {
+		return s.svcWaitForQuota(ctx, wi, sr, c, snap)
+	}
 	if sr.Kind == KindForemanTurn {
 		return s.svcHandleForemanTerminal(ctx, wi, sr, c, snap)
+	}
+	if sr.ErrorCode == errNeedsInput {
+		return s.svcHandleQuestion(ctx, wi, sr, c, snap)
 	}
 	if sr.State != "completed" {
 		wi.ActiveStageRunID = ""
@@ -643,6 +663,18 @@ func (s *Service) svcDispatchForeman(ctx context.Context, wi *WorkItem, snap def
 		Prompt: svcForemanPrompt(*wi, purpose, candidates, gateName),
 		To:     candidates,
 	}
+	if stopped, err := s.svcStopBlocked(ctx, wi, stageName, "", actorID); stopped || err != nil {
+		return err
+	}
+	later := pendingDispatch{Stage: stageName, Attempt: attempt, Foreman: foreman, Purpose: purpose, Gate: gateName, Subject: subject, Candidates: candidates}
+	hold, err := s.svcEngineHold(ctx, *wi, snap, spec, &later)
+	if err != nil {
+		return err
+	}
+	if hold != nil {
+		return s.svcDefer(ctx, wi, later, hold, actorID)
+	}
+	svcClearPending(wi)
 	_, reason, err := s.svcDispatch(ctx, wi, snap, stageName, spec, KindForemanTurn, storedPurpose, foreman, subject, actorID, attempt)
 	if err != nil {
 		if reason == "dispatch_failed" {
@@ -691,6 +723,24 @@ func svcForemanCandidates(sr StageRun, wi WorkItem, sc *blueprint.Compiled) (str
 	return sr.Stage, sc.Stages[sr.Stage].To
 }
 
+// svcTurnContext returns what a foreman turn decided about.
+func (s *Service) svcTurnContext(ctx context.Context, sr StageRun, wi WorkItem, sc *blueprint.Compiled) (stage string, candidates []blueprint.Edge, gateName string, err error) {
+	stage, candidates = svcForemanCandidates(sr, wi, sc)
+	// A foreman must not take an edge the stage outputs already ruled out.
+	if sr.Purpose == PurposeTransition && sr.SubjectStageRunID != "" {
+		subject, err := s.cfg.Store.GetStageRun(ctx, sr.SubjectStageRunID)
+		if err != nil {
+			return "", nil, "", fmt.Errorf("transition subject %q: %w", sr.SubjectStageRunID, err)
+		}
+		_, candidates = blueprint.RouteByData(candidates, MergeTrustedOutputs(subject.OutputText, subject.OutputJSON))
+	}
+	gateName, _ = strings.CutPrefix(sr.Purpose, PurposeGateWhen+":")
+	if gateName == sr.Purpose {
+		gateName = ""
+	}
+	return stage, candidates, gateName, nil
+}
+
 func (s *Service) svcHandleForemanTerminal(ctx context.Context, wi *WorkItem, sr StageRun, c *blueprint.Compiled, snap definition.Snapshot) error {
 	if sr.State != "completed" {
 		wi.ActiveStageRunID = ""
@@ -698,18 +748,9 @@ func (s *Service) svcHandleForemanTerminal(ctx context.Context, wi *WorkItem, sr
 	}
 	env, ok := ParseDecisionEnvelope(sr.OutputText)
 	sc := svcScope(c, *wi)
-	stage, candidates := svcForemanCandidates(sr, *wi, sc)
-	// A foreman must not take an edge the stage outputs already ruled out.
-	if sr.Purpose == PurposeTransition && sr.SubjectStageRunID != "" {
-		subject, err := s.cfg.Store.GetStageRun(ctx, sr.SubjectStageRunID)
-		if err != nil {
-			return fmt.Errorf("transition subject %q: %w", sr.SubjectStageRunID, err)
-		}
-		_, candidates = blueprint.RouteByData(candidates, MergeTrustedOutputs(subject.OutputText, subject.OutputJSON))
-	}
-	gateName := ""
-	if strings.HasPrefix(sr.Purpose, PurposeGateWhen+":") {
-		gateName = strings.TrimPrefix(sr.Purpose, PurposeGateWhen+":")
+	stage, candidates, gateName, err := s.svcTurnContext(ctx, sr, *wi, sc)
+	if err != nil {
+		return err
 	}
 	if !ok {
 		if sr.Attempt < 2 {

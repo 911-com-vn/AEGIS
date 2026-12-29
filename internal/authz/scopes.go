@@ -26,7 +26,16 @@ const (
 	ScopeWorkItemRead    = "work_item.read"
 	ScopeWorkItemWrite   = "work_item.write"
 	ScopeWorkItemApprove = "work_item.approve"
+	ScopeRunRead         = "run.read"
+	ScopeRunWrite        = "run.write"
+	ScopeDataRead        = "data.read"
+	ScopeDataWrite       = "data.write"
 )
+
+// ServiceAccountScopes are all the scopes a service account can have. Approving,
+// changing factory definitions and everything of an admin is left to people.
+var ServiceAccountScopes = []string{ScopeFactoryRead, ScopeWorkItemRead, ScopeWorkItemWrite,
+	ScopeRunRead, ScopeRunWrite, ScopeDataRead, ScopeDataWrite}
 
 // HasScope reports whether p carries the required capability scope flag.
 // Supports exact match, namespace wildcard ("factory.*"), and "*".

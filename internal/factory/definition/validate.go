@@ -50,6 +50,11 @@ func validateTree(tree *Tree, initialDiags []Diagnostic, opts Options) (*Result,
 
 		// L4: Semantic rules & blueprint graph checks
 		diags = append(diags, validateSemantic(tree)...)
+
+		// A skill that no worker could load (E0525).
+		if !opts.Stored {
+			diags = append(diags, validateSkills(tree)...)
+		}
 	}
 
 	sorted, truncated := sortAndCapDiagnostics(diags, opts.MaxErrors)
@@ -330,6 +335,9 @@ func validateSemantic(t *Tree) []Diagnostic {
 
 	// 11. Skill directory vs worker engine compatibility warnings (W0530_SKILL_ENGINE_MISMATCH).
 	diags = append(diags, scanSkillEngineCompatibility(t)...)
+
+	// 12. Optional SKILL.md fields that are ignored or malformed (W0531, W0532).
+	diags = append(diags, scanSkillFrontmatter(t)...)
 
 	return diags
 }

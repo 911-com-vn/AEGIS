@@ -244,7 +244,7 @@ type PreparedInvocation struct {
 1. **Catalog** block [3] luôn có cho mọi skill visible (tên + description).
 2. **Activated** (body đầy đủ) nếu: (a) `name` xuất hiện trong `StageSpec.Prompt`/inputs (word-boundary, case-insensitive); hoặc (b) token description (lowercase, ≥3 ký tự, bỏ stopword) trùng ≥2 token với stage prompt + work item title/body. Xếp hạng theo số token trùng; cắt tối đa 3 / 2.400 token.
 3. Không match → chỉ catalog (model có thể tự nhắc tên skill trong câu trả lời nhưng F17 chỉ nạp theo 2 điều kiện trên).
-**`allowed-tools`:** KHÔNG dùng để cấp quyền/preapprove — mọi tool invocation vẫn qua PolicyGate R13 + approval broker; bỏ qua field này (ghi log debug).
+**`allowed-tools`:** KHÔNG dùng để cấp quyền/preapprove — mọi tool invocation vẫn qua PolicyGate R13 + approval broker; bỏ qua field này. Khi kiểm tra định nghĩa, người viết nhận cảnh báo `W0531_SKILL_ALLOWED_TOOLS_IGNORED`.
 **Improve from failures (defer):** không có write path ở F17. `worker_snapshots.skills[].sha256` + `worker_invocations.skill_names` là neo để F20 (self-improvement) đối chiếu failure → đề xuất sửa skill qua definition PR/proposal (D5). F17 không tự sửa file.
 
 ## 7. Model router
@@ -383,6 +383,8 @@ Quy ước: `E05xx` = diagnostic của F15 (validate/apply, reject definition); 
 | `E0524_ROUTER_TARGET` | target `router:…`/`auto`/engine sai/thiếu model ở engine không hỗ trợ selector | reject |
 | `E0526_ROUTER_RULE_INVALID` | `rules` sai shape, `when` rỗng, khoá lạ | reject |
 | `E0525_SKILL_INVALID` | thiếu/sai frontmatter, name≠dir, file quá lớn | reject |
+| `W0531_SKILL_ALLOWED_TOOLS_IGNORED` | skill khai `allowed-tools` | cảnh báo; skill vẫn nạp |
+| `W0532_SKILL_FIELD_INVALID` | `compatibility` không phải chuỗi hoặc quá 500 ký tự; `license` không phải chuỗi; `metadata` không phải map chuỗi | cảnh báo; skill vẫn nạp |
 | `E0409_REF_ROUTER_MISSING` | `model: router:<slug>` không có file / shared alias chưa hỗ trợ | F15 reject |
 | `E0527_HARNESS_UNSUPPORTED` | `harness.type` không map được (oz/pi/gemini…) | reject — thêm `x-aegis.engine` |
 | `E0528_HOOKS_UNSUPPORTED` | worker/workerDefaults có `hooks` | reject (OFS unsupported capability) |
@@ -470,7 +472,7 @@ Nguồn tham chiếu: `openbot-hub/openbot` (`provider-temp.ts`, `openbot-mcp.md
 | 6 | **Permission-as-Question & Live Steering Bridge** | P1 | Nối event `run.question.asked` / `requestPermission` từ `acp.mjs` sang Approval UI và thêm API + ô nhập Follow-up/Steer (`_session/steering`) trên `/admin/runs/:id`. | `internal/router/`, `admin-console/src/screens/RunDetail.tsx` |
 | 7 | **Unified Attention Queue** | P1 | Gom approvals đang chờ, `run.question.asked`, run `FAILED` và kết quả chưa đọc thành 1 feed/badge duy nhất trên `AppShell`. | `admin-console/src/components/AppShell.tsx`, `internal/router/` |
 | 8 | **Quota-Aware Multi-Account Pool** | P1 | Chọn account/key theo `resetsAt` với buffer 15% (cửa sổ ≤24h) / 5% (dài hạn) và chế độ `spread` (`roomLeft / (activeRuns + 1)`), tích hợp trong Egress Broker (`W14`). | Egress Broker (`W14`), `internal/budget/` |
-| 9 | **Background Pre-Compaction & Cache-Expiry Compaction** | P2 | Nén nền khi context đạt 65% ngưỡng; với phiên ≥100k token & Prompt Cache TTL ≥60 phút, hẹn nén ở 90% TTL trước khi cache hết hạn. | `node-daemon/`, quản lý `session_id` dài hạn |
+| 9 | **Background Pre-Compaction & Cache-Expiry Compaction** | P2 | Nén nền khi context đạt 65% ngưỡng; với phiên ≥100k token & Prompt Cache TTL ≥60 phút, hẹn nén ở 90% TTL trước khi cache hết hạn. **Thay bằng AG-06 (2026-12-29):** hai bộ hẹn giờ này chỉ ghi log nên đã bỏ; CLI tự nén, node chỉ nén hội thoại của `deepseek`. | `node-daemon/`, quản lý `session_id` dài hạn |
 | 10 | **Cross-Engine Skill Sync & MCP Tool Discovery** | P2 | Cảnh báo skill nằm sai thư mục khi đổi engine (`claude`/`codex`/`opencode`/`agy`); bọc schema MCP sau 3 meta-tool (`tool_search` → `tool_describe` → `tool_call`). | `internal/factory/worker/`, `internal/router/mcp_tools.go` |
 
 ## 18. OpenBot Adoption Backlog — Wave 2 (20 hạng mục, `F17-Δ5`, `2026-12-24.2`)

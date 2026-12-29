@@ -178,3 +178,47 @@ test('an interrupt stops the agent, is confirmed, and is not reported as success
   assert.equal(events.at(-1).type, 'failed');
   assert.equal(events.at(-1).error, 'interrupted');
 });
+
+test('no event of a run carries a secret of the node', { timeout: 60_000 }, async (t) => {
+  const dir = tempDir(t);
+  let gateway, daemon;
+  t.after(async () => { daemon?.kill('SIGKILL'); await gateway?.close(); });
+  const address = await freeAddress();
+  gateway = await startNats(t, dir, address);
+  mkdirSync(join(dir, 'workspace'));
+  const secret = 'sk-e2e-0123456789abcdef';
+  let log = '';
+  daemon = spawn(process.execPath, [join(import.meta.dirname, '../../node-daemon/daemon.mjs'), '--node-id=node_1',
+    '--gateway-url=ws://127.0.0.1:1', `--workspace-mount=${join(dir, 'workspace')}:/app/workspaces`], {
+    env: {
+      PATH: process.env.PATH, HOME: dir, AEGIS_NATS_URL: address.url, AEGIS_AGENT_SESSIONS: join(dir, 'sessions'),
+      SOME_API_KEY: secret, ODD_PASSWORD: 'COMPLETED',
+      AEGIS_MOCK_SCRIPT: JSON.stringify([
+        { type: 'run.output.delta', text: `it is ${secret.slice(0, 9)}` },
+        { type: 'run.output.delta', text: `${secret.slice(9)}, and that is all` },
+        { type: 'run.output.chunk', content: { type: 'resource', text: secret } },
+        { type: 'run.tool.invoked', tool_name: 'bash', command: `curl -H ${secret}`, input: { [secret]: secret } },
+        { type: 'run.note', kind: 'plan', detail: secret, steps: [{ title: secret }] },
+        { type: 'run.question.asked', question: `Is ${secret} right?` },
+        { line: `KEY=${secret}` },
+        { type: 'run.output.delta', text: 'the end is s' },
+      ]),
+    },
+  });
+  for (const out of [daemon.stdout, daemon.stderr]) out.on('data', (d) => { log += d; });
+  t.after(() => { if (!t.passed) console.log(log); });
+  await until('the daemon connects', () => log.includes('NATS connected'), 20_000);
+
+  const events = [];
+  gateway.subscribe('aegis.v1.ws_1.run.node_1.run_1.*', { callback: (_err, m) => { if (!m.subject.endsWith('.dispatch')) events.push(m.json()); } });
+  // The tool, note and question events have more parts in their subject.
+  gateway.subscribe('aegis.v1.ws_1.run.node_1.run_1.*.>', { callback: (_err, m) => events.push(m.json()) });
+  gateway.publish('aegis.v1.ws_1.run.node_1.run_1.dispatch', JSON.stringify({ workspace_id: 'ws_1', run_id: 'run_1', task_id: 'tsk_1', engine: 'mock', prompt: 'hi' }));
+  await until('the end of the run', () => events.some((e) => e.type === 'completed'), 20_000);
+
+  assert.deepEqual(events.filter((e) => JSON.stringify(e).includes(secret)), []);
+  const said = events.filter((e) => e.type === 'run.output.delta').map((e) => e.text).join('');
+  assert.equal(said, 'it is [REDACTED:SOME_API_KEY], and that is allthe end is s');
+  assert.equal(events.at(-1).status, 'COMPLETED');
+  assert.deepEqual(events.map((e) => e.seq), events.map((_, i) => i + 1));
+});

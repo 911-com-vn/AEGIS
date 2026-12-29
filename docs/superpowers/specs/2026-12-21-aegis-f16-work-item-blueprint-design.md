@@ -99,6 +99,7 @@
 | `gate.opened` | `{gate_id, gate, stage, stage_run_id, approval_id, attempt}` |
 | `gate.decided` | `{gate_id, gate, stage, stage_run_id, approval_id, decision, decision_by?, reason?}` |
 | `work_item.message` | `{message_id, role, message_kind, actor_type}` |
+| `work_item.findings` | `{commit, findings: [{title, proposal_id?, work_item_id?, waiting?, dropped?}]}` (AG-01, AG-02; do gateway ghi sau khi một lần quét xong) |
 | `work_item.handoff` | `{direction: "to_factory"\|"to_human", branch?, pr_url?, note?}` |
 | `work_item.completed` | `{reason: "blueprint_end"\|"merge_notified"\|"confirm", pr_url?, merge_commit_sha?}` |
 | `work_item.cancelled` / `work_item.failed` | `{reason?, cancelled_by}` / `{code, message}` |
@@ -208,6 +209,8 @@ CREATE INDEX IF NOT EXISTS decision_evidence_wi_idx ON decision_evidence (work_i
 - **(g)** **Output capture**: tap buffer `stdout` của stage_run (bounded 256 KiB, tail) → terminal parse block `aegis-output` hợp lệ cuối; `output_text` = 64 KiB cuối; `output_json` = `{summary, outputs, pr_url?, branch?}`; thiếu/lỗi JSON → `{summary: text≤2KiB, outputs:{}, unstructured:true}` (ghi `output_parse_error`, vẫn tiếp tục); `pr_url`/`branch` merge `work_items.result`.
 
 **Envelope stage (cuối prompt, F17 giữ nguyên):** fenced block `aegis-output` chứa JSON `{"summary":"<≤500>","outputs":{...},"pr_url":"?","branch":"?"}`.
+
+**Hai trường tùy chọn (AG-04):** `ignored_instructions: [{where, what}]` (giữ tối đa 10 mục; foreman cũng báo được trong `aegis-decision`) → event và audit `stage.ignored_instructions`, bị bỏ khỏi `output_json`, không bao giờ làm bước lỗi. `needs_input: {question, done_so_far}` thay cho kết quả → stage_run `cancelled` với `error_code=needs_input` (bỏ `_verify`), event `stage.needs_input`, work item `awaiting_human`; câu trả lời chạy lại chính bước đó. Quá 2 câu hỏi mỗi bước → `ask_human` như foreman.
 
 **5.4 Gates (sau stage completed).** Duyệt `GateOrder[stage]`; tra `gate_decisions` mới nhất của `(stage_run_id, gate)`: `approved`/`changes_requested`/`not_opened` → gate kế; `pending` → chờ; `expired` → reissue; chưa có row: `when` vắng → mở (deterministic, `dev_`); `when` có → foreman turn `purpose=gate_when` (`gate_open`/`gate_skip` + `dev_` kind=`gate_when`); skip → `gate_decisions{decision:not_opened, evidence_id}`, gate kế. Mở gate: insert `gate_<ulid>` `attempt=1 decision=pending` + approval (§6) + `gate.opened`; work item `awaiting_gate`; **chỉ một gate mở tại một thời điểm** (ordered pause points). Sau khi người quyết định (`approved`/`changes_requested`): state `running`, `gate.decided` + `work_item.transition`; quay lại duyệt gate kế; hết gates → §5.5. Gate đã quyết không mở lại cùng stage_run (loop = stage_run mới → gate mới).
 

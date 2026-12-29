@@ -38,7 +38,7 @@ func wireIntegration(pool *pgxpool.Pool, defStore *definition.PostgresStore, wor
 			Artifacts:        mergeLookup,
 			WorkItems:        mergeLookup,
 			Notifier:         workItemSvc,
-			PostMergeWatcher: newPostMergeWatcherHook(pool),
+			PostMergeWatcher: newDecisionLog(pool).onWebhookMerge(newPostMergeWatcherHook(pool)),
 		},
 		Admission: admission,
 	}
@@ -93,7 +93,7 @@ func f20CronCreate(svc *workitem.Service) automation.CronCreateFunc {
 			WorkspaceID:          a.WorkspaceID,
 			DefinitionSnapshotID: a.DefinitionSnapshotID,
 			Source:               "cron",
-			SourceRef:            map[string]any{"provider": "cron", "automation_id": a.ID, "occurrence": occurrence},
+			SourceRef:            map[string]any{"provider": "cron", "automation_id": a.ID, "automation_name": a.Name, "occurrence": occurrence},
 			IdempotencyKey:       "cron:" + occurrence,
 			Title:                title,
 			Body:                 a.Prompt,

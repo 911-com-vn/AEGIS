@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -54,8 +55,24 @@ func RegisterMemoryControlPlaneRoutes(api fiber.Router, store memory.Store, ledg
 		})
 	}
 
+	// personOf is whose own memory the caller may see. A run gets the memory of
+	// the person who started it in its prompt, not from here.
+	personOf := func(p auth.Principal) string {
+		if p.Kind != auth.KindHuman {
+			return ""
+		}
+		return p.ID
+	}
+	// readable leaves out what no admin approved when an agent asks.
+	readable := func(p auth.Principal, entries []memory.MemoryEntry) []memory.MemoryEntry {
+		if p.Kind == auth.KindHuman {
+			return entries
+		}
+		return slices.DeleteFunc(entries, func(e memory.MemoryEntry) bool { return e.Shared() && e.ApprovedBy == "" })
+	}
+
 	api.Get("/workspaces/:ws/memories", func(c fiber.Ctx) error {
-		_, ws, ok := requireWs(c)
+		p, ws, ok := requireWs(c)
 		if !ok {
 			return nil
 		}
@@ -67,12 +84,13 @@ func RegisterMemoryControlPlaneRoutes(api fiber.Router, store memory.Store, ledg
 			Query:           strings.TrimSpace(c.Query("q")),
 			IncludeArchived: strings.EqualFold(c.Query("include_archived"), "true"),
 			Limit:           limit,
+			UserID:          personOf(p),
 		})
 		if err != nil {
 			log.Printf("memory: list failed ws=%s: %v", ws, err)
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "internal_error"})
 		}
-		return c.JSON(fiber.Map{"workspace_id": ws, "memories": items})
+		return c.JSON(fiber.Map{"workspace_id": ws, "memories": readable(p, items)})
 	})
 
 	api.Post("/workspaces/:ws/memories", func(c fiber.Ctx) error {
@@ -95,6 +113,13 @@ func RegisterMemoryControlPlaneRoutes(api fiber.Router, store memory.Store, ledg
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_json"})
 		}
 
+		// Entries from before stay readable. New ones belong in the pages with
+		// versions, which are what agents get.
+		if strings.TrimSpace(dto.Kind) == memory.KindPlaybook {
+			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "use_playbook_pages",
+				"message": "playbooks are pages now: PUT " + APIPrefix + "/workspaces/:ws/playbooks/page or /factories/:id/playbooks/page"})
+		}
+
 		isHuman := p.Kind == auth.KindHuman
 		scopeKind := strings.TrimSpace(dto.ScopeKind)
 		scopeID := strings.TrimSpace(dto.ScopeID)
@@ -103,6 +128,13 @@ func RegisterMemoryControlPlaneRoutes(api fiber.Router, store memory.Store, ledg
 			if scopeKind != memory.ScopeAgent || scopeID != p.ID {
 				return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_scope_denied"})
 			}
+		}
+
+		if scopeKind == memory.ScopeUser {
+			if scopeID != "" && scopeID != p.ID {
+				return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "not_your_memory"})
+			}
+			scopeID = p.ID
 		}
 
 		entry := memory.MemoryEntry{
@@ -118,6 +150,12 @@ func RegisterMemoryControlPlaneRoutes(api fiber.Router, store memory.Store, ledg
 			Archived:    false,
 			Provenance:  dto.Provenance,
 			CreatedBy:   p.ID,
+		}
+		if entry.ScopeKind == "" {
+			entry.ScopeKind = memory.ScopeWorkspace
+		}
+		if entry.Shared() && authz.HasAdminFlag(p) {
+			entry.ApprovedBy = p.ID
 		}
 		if entry.Provenance.ActorID == "" || !isHuman {
 			entry.Provenance.ActorID = p.ID
@@ -140,28 +178,46 @@ func RegisterMemoryControlPlaneRoutes(api fiber.Router, store memory.Store, ledg
 		if !ok {
 			return nil
 		}
-		var body memory.PatchEntryInput
+		var body struct {
+			memory.PatchEntryInput
+			Approved *bool `json:"approved"`
+		}
 		if err := c.Bind().Body(&body); err != nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_json"})
 		}
 		isHuman := p.Kind == auth.KindHuman
+		if !isHuman && body.Locked != nil {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_cannot_change_lock"})
+		}
+		existing, err := store.GetEntry(c.Context(), ws, c.Params("id"))
+		if errors.Is(err, memory.ErrNotFound) || (err == nil && existing.ScopeKind == memory.ScopeUser && existing.ScopeID != personOf(p)) {
+			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "memory_not_found"})
+		} else if err != nil {
+			log.Printf("memory: read failed ws=%s id=%s: %v", ws, c.Params("id"), err)
+			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "internal_error"})
+		}
 		if !isHuman {
-			if body.Locked != nil {
-				return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_cannot_change_lock"})
-			}
-			existing, err := store.GetEntry(c.Context(), ws, c.Params("id"))
-			if err != nil {
-				if errors.Is(err, memory.ErrNotFound) {
-					return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "memory_not_found"})
-				}
-				return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "internal_error"})
-			}
 			if existing.ScopeKind != memory.ScopeAgent || existing.ScopeID != p.ID {
 				return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_scope_denied"})
 			}
 		}
 
-		saved, err := store.PatchEntry(c.Context(), ws, c.Params("id"), body, isHuman)
+		// What an admin approved, only an admin changes.
+		if admin := isHuman && authz.HasAdminFlag(p); !admin && (body.Approved != nil || existing.ApprovedBy != "") {
+			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "admin_required"})
+		}
+		if body.Approved != nil {
+			if !existing.Shared() {
+				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "only_shared_memory_is_approved"})
+			}
+			by := ""
+			if *body.Approved {
+				by = p.ID
+			}
+			body.ApprovedBy = &by
+		}
+
+		saved, err := store.PatchEntry(c.Context(), ws, c.Params("id"), body.PatchEntryInput, isHuman)
 		if err != nil {
 			switch {
 			case errors.Is(err, memory.ErrNotFound):
@@ -175,12 +231,16 @@ func RegisterMemoryControlPlaneRoutes(api fiber.Router, store memory.Store, ledg
 				return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "internal_error"})
 			}
 		}
-		emitAudit(c, ws, p.ID, "memory.entry.patch", saved.ID)
+		action := "memory.entry.patch"
+		if body.Approved != nil && *body.Approved {
+			action = "memory.entry.approve"
+		}
+		emitAudit(c, ws, p.ID, action, saved.ID)
 		return c.JSON(fiber.Map{"memory": saved})
 	})
 
 	api.Post("/workspaces/:ws/memories/hydrate", func(c fiber.Ctx) error {
-		_, ws, ok := requireWs(c)
+		p, ws, ok := requireWs(c)
 		if !ok {
 			return nil
 		}
@@ -190,8 +250,8 @@ func RegisterMemoryControlPlaneRoutes(api fiber.Router, store memory.Store, ledg
 				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid_json"})
 			}
 		}
-		req.WorkspaceID = ws
-		entries, err := store.ListForHydration(c.Context(), ws, req.FactoryID, req.AgentID)
+		req.WorkspaceID, req.UserID = ws, personOf(p)
+		entries, err := store.ListForHydration(c.Context(), ws, req.FactoryID, req.AgentID, req.UserID)
 		if err != nil {
 			log.Printf("memory: hydrate query failed ws=%s: %v", ws, err)
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "internal_error"})
@@ -202,7 +262,7 @@ func RegisterMemoryControlPlaneRoutes(api fiber.Router, store memory.Store, ledg
 			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "internal_error"})
 		}
 		resolved := memory.ResolveBinding(bindings, ws, req.FactoryID, req.AgentID)
-		res := memory.BuildPreRunMemoryBlock(entries, resolved, req)
+		res := memory.BuildPreRunMemoryBlock(readable(p, entries), resolved, req)
 		touchIDs := make([]string, 0, len(res.IncludedEntries))
 		for _, e := range res.IncludedEntries {
 			touchIDs = append(touchIDs, e.ID)
@@ -233,6 +293,9 @@ func RegisterMemoryControlPlaneRoutes(api fiber.Router, store memory.Store, ledg
 			if scopeKind != memory.ScopeAgent || scopeID != p.ID {
 				return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "agent_curate_scope_denied"})
 			}
+		}
+		if scopeKind == memory.ScopeUser {
+			scopeID = p.ID
 		}
 		if body.MaxActive <= 0 {
 			body.MaxActive = 50

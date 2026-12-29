@@ -41,7 +41,7 @@ type spendGate struct {
 }
 
 func (g *spendGate) Enqueue(ctx context.Context, t queue.DispatchTask) (string, error) {
-	configured, err := g.spend.configured(ctx, t.WorkspaceID)
+	configured, err := g.spend.configured(ctx, t.WorkspaceID, t.PrincipalID)
 	if err != nil {
 		return "", err
 	}
@@ -54,10 +54,12 @@ func (g *spendGate) Enqueue(ctx context.Context, t queue.DispatchTask) (string, 
 }
 
 // configured matters because a missing policy reads as a limit of zero, which
-// would stop every workspace that does not use this feature.
-func (s *factorySpend) configured(ctx context.Context, workspaceID string) (bool, error) {
+// would stop every workspace that does not use this feature. A service account
+// can have a limit of its own in such a workspace.
+func (s *factorySpend) configured(ctx context.Context, workspaceID, principalID string) (bool, error) {
 	var ok bool
-	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM spend_pools WHERE workspace_id=$1)`, workspaceID).Scan(&ok)
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM spend_pools WHERE workspace_id=$1)
+		OR EXISTS(SELECT 1 FROM principal_spend_limits WHERE workspace_id=$1 AND principal_id=$2 AND principal_id LIKE 'svc\_%')`, workspaceID, principalID).Scan(&ok)
 	return ok, err
 }
 
@@ -98,13 +100,27 @@ func (o *spendObserver) Observe(ev budget.RunEvent) {
 	}
 }
 
-// record adds the cost of a factory run to its work item's creator.
+// record adds the cost of a run to who it ran for: the creator of its work item,
+// or the service account that started the first run of its tree.
 func (s *factorySpend) record(runID string, costUSD float64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	var workspaceID, principalID string
 	err := s.pool.QueryRow(ctx, `SELECT w.workspace_id, w.created_by FROM stage_runs s
 		JOIN work_items w ON w.id = s.work_item_id WHERE s.run_id = $1`, runID).Scan(&workspaceID, &principalID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = s.pool.QueryRow(ctx, `
+			WITH RECURSIVE line AS (
+				SELECT workspace_id, started_by, parent_run_id, 1 AS depth FROM run_state WHERE run_id = $1
+				UNION ALL
+				SELECT r.workspace_id, r.started_by, r.parent_run_id, line.depth + 1
+				  FROM run_state r JOIN line ON r.run_id = line.parent_run_id WHERE line.depth < 20
+			)
+			SELECT workspace_id, started_by FROM line WHERE started_by LIKE 'svc\_%'
+			UNION ALL
+			SELECT workspace_id, created_by FROM improvement_proposals WHERE run_id = $1 AND created_by LIKE 'svc\_%'
+			LIMIT 1`, runID).Scan(&workspaceID, &principalID)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return
 	}

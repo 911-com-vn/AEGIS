@@ -22,6 +22,7 @@ const (
 	errEnqueueFailed = "enqueue_failed"
 	errDispatchLost  = "dispatch_lost"
 	errRunCancelled  = "run_cancelled"
+	errStageTimeout  = "stage_timeout"
 	// ErrNodeIncapable marks a run the work item's node cannot take. Running it
 	// again would meet the same node.
 	ErrNodeIncapable = "node_incapable"
@@ -100,7 +101,7 @@ func (s *Service) svcMayRetry(ctx context.Context, sr StageRun) (bool, error) {
 		return false, err
 	}
 	failures := 0
-	for _, r := range runs {
+	for _, r := range svcAttempts(runs) {
 		if r.Kind != KindStage || r.Stage != sr.Stage {
 			continue
 		}
@@ -119,8 +120,9 @@ func (s *Service) svcStageEntries(ctx context.Context, wiID, stage string) (int,
 		return 0, err
 	}
 	n := 0
-	for _, r := range runs {
-		if r.Kind == KindStage && r.Stage == stage {
+	for _, r := range svcAttempts(runs) {
+		// A person let a stage that asked start again.
+		if r.Kind == KindStage && r.Stage == stage && r.ErrorCode != errNeedsInput {
 			n++
 		}
 	}

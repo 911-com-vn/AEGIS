@@ -45,6 +45,8 @@ vi.mock('~/api/approvals', async () => {
   };
 });
 
+vi.mock('~/components/ServiceAccountsPanel', () => ({ ServiceAccountsPanel: () => null }));
+
 vi.mock('~/api/mcp', () => ({
   listMCPServers: (...a: unknown[]) => mockListMcpServers(...a),
   listMCPAgentGrants: (...a: unknown[]) => mockListMcpGrants(...a),

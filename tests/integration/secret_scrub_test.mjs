@@ -15,6 +15,7 @@ import {
   MIN_SECRET_LENGTH,
   collectSecrets,
   createSecretScrubber,
+  createStreamScrubber,
   scrubDeep,
 } from '../../node-daemon/secret_scrub.mjs';
 
@@ -114,4 +115,38 @@ test('the end-to-end shape: collect from an env map, then scrub a line', () => {
   const out = scrub(line);
   assert.ok(!out.includes(SECRET), 'key must not survive');
   assert.ok(out.includes('https://api.example/anthropic'), 'a base URL is not a secret');
+});
+
+test('a secret is found in JSON text, where its quotes are escaped', () => {
+  const value = 'line one "quoted"\nline two';
+  const scrub = createSecretScrubber([{ name: 'ODD_KEY', value }]);
+  assert.equal(scrub(JSON.stringify({ a: value })), '{"a":"[REDACTED:ODD_KEY]"}');
+});
+
+test('scrubDeep reaches the names of fields, and leaves the ones to keep', () => {
+  const scrub = createSecretScrubber([{ name: 'K', value: 'container' }]);
+  assert.deepEqual(
+    scrubDeep({ container: 1, kind: 'container', nested: [{ detail: 'a container' }] }, scrub, new Set(['kind'])),
+    { '[REDACTED:K]': 1, kind: 'container', nested: [{ detail: 'a [REDACTED:K]' }] },
+  );
+});
+
+test('a secret split over the pieces of a stream is replaced, wherever it is cut', () => {
+  const secrets = [{ name: 'LONG_KEY', value: SECRET }, { name: 'SHORT_KEY', value: SECRET.slice(0, 12) }];
+  const text = `the key is ${SECRET}, use it. ${SECRET.slice(0, 20)} is only a part`;
+  const want = createSecretScrubber(secrets)(text);
+  for (let size = 1; size <= text.length; size += 1) {
+    const stream = createStreamScrubber(secrets);
+    let out = '';
+    for (let i = 0; i < text.length; i += size) out += stream.push(text.slice(i, i + size));
+    assert.equal(out + stream.flush(), want, `pieces of ${size}`);
+  }
+});
+
+test('a stream keeps back no more than what could start a secret', () => {
+  const stream = createStreamScrubber([{ name: 'K', value: SECRET }]);
+  assert.equal(stream.push('Reading the file.'), 'Reading the file.');
+  assert.equal(stream.push('two words'), 'two word');
+  assert.equal(stream.push('ky'), 'sky');
+  assert.equal(stream.flush(), '');
 });

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -527,8 +528,14 @@ func (s *Sink) Send(ctx context.Context, r workitem.Reply) error {
 	if ws, _ := r.Refs["workspace_id"].(string); ws != "" && dlv.WorkspaceID != "" && dlv.WorkspaceID != ws {
 		return nil
 	}
+	// One delivery can start work in several factories; its row names only the
+	// first, and lists every work item that it started.
+	factoryID := dlv.FactoryID
 	if fac, _ := r.Refs["factory_id"].(string); fac != "" && dlv.FactoryID != "" && dlv.FactoryID != fac {
-		return nil
+		if !slices.Contains(dlv.WorkItemIDs, r.WorkItemID) {
+			return nil
+		}
+		factoryID = fac
 	}
 	adapter, err := s.Fanout.Registry.Get(dlv.Source)
 	if err != nil {
@@ -540,7 +547,7 @@ func (s *Sink) Send(ctx context.Context, r workitem.Reply) error {
 	}
 	target := *ev.Thread
 	target.WorkspaceID = dlv.WorkspaceID
-	if s.RepoAllowed != nil && !s.RepoAllowed(ctx, dlv.WorkspaceID, dlv.FactoryID, target.Source, replyTargetScope(target)) {
+	if s.RepoAllowed != nil && !s.RepoAllowed(ctx, dlv.WorkspaceID, factoryID, target.Source, replyTargetScope(target)) {
 		return nil
 	}
 	refBytes, err := json.Marshal(target)

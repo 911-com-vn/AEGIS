@@ -46,6 +46,9 @@ type StageRequest struct {
 	RunID      string
 	ModelHint  string
 	Grounding  string
+	// Kind is KindForemanTurn when the prompt is the foreman's own: it holds the
+	// work item and asks for a decision. Anything else needs both added.
+	Kind string
 }
 
 type PreparedInvocation struct {
@@ -101,12 +104,35 @@ type Config struct {
 	Grounding func(ctx context.Context, workspaceID, query string) string
 	// Hold, when set, says why a factory may not start an agent now, or "".
 	Hold func(ctx context.Context, factoryID string) string
+	// RunsAs, when set, names the account that unattended work runs as, or "".
+	RunsAs func(ctx context.Context, factoryID, automationID string) (string, error)
+	// PrincipalBlocked, when set, says why no work may run for a principal, or "".
+	PrincipalBlocked func(ctx context.Context, principalID string) (string, error)
+	// Quota, when set, remembers which engines are out of quota, and work waits
+	// for them. Without it such a run fails like any other.
+	Quota EngineQuota
 	// Publish, when set, takes over the change of a finished item of a factory
 	// that publishes. It runs in the transaction of the item.
 	Publish func(ctx context.Context, p Publication) error
 	// Lessons, when set, returns what the factory learned that fits this run.
 	// counted is true when the harness checks the work of the run.
 	Lessons func(ctx context.Context, wi WorkItem, stageRunID string, counted bool) string
+	// Memory, when set, returns the approved notes of the workspace and factory.
+	// blind is true for an independent review.
+	Memory func(ctx context.Context, wi WorkItem, blind bool) string
+	// Decisions, when set, returns what was decided before that fits a work item,
+	// fenced for a prompt.
+	Decisions func(ctx context.Context, wi WorkItem) string
+	// SessionHistory, when set, returns what earlier runs of an agent session did,
+	// oldest first and fenced for a prompt. The node uses it only when the engine
+	// cannot open the session itself.
+	SessionHistory func(ctx context.Context, workspaceID string, earlier []StageRun) string
+	// OnDecision, when set, writes down what was decided about a work item. It
+	// may run in the transaction of the item, and more than once per decision.
+	OnDecision func(ctx context.Context, wi WorkItem, d Decision)
+	// Playbooks, when set, returns the guidance that people wrote for this
+	// factory. A benchmark goes without: it measures the definition alone.
+	Playbooks func(ctx context.Context, wi WorkItem) string
 	// OnBlocked, when set, is told about each item that stopped and needs a
 	// person. It runs in the transaction of the item.
 	OnBlocked func(ctx context.Context, wi WorkItem, reason string)

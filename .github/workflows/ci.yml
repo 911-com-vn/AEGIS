@@ -296,6 +296,11 @@ jobs:
             go install github.com/nats-io/nats-server/v2@v2.14.6
           fi
 
+      - name: Run events across two gateways
+        env:
+          AEGIS_REQUIRE_REDIS: '1' # fail instead of skipping
+        run: go test -race -count=1 ./internal/stream ./cmd/gateway -run 'Gateway|Redis|Resume|Kept|Slow|Reader'
+
       - name: Factory workflow reaches done
         env:
           E2E_PG_ADMIN_DSN: postgres://postgres:aegis@localhost:5432/postgres?sslmode=disable

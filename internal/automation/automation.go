@@ -9,6 +9,7 @@ package automation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"sync"
@@ -191,7 +192,9 @@ func Tick(ctx context.Context, store AutomationStore, enq queue.Enqueuer, locker
 		if !ok {
 			continue // another instance owns this occurrence
 		}
-		if err := fireAutomation(ctx, store, enq, a, occ, newRunID, now); err != nil {
+		if err := fireAutomation(ctx, store, enq, a, occ, newRunID, now); errors.Is(err, queue.ErrPrincipalSuspended) {
+			continue // its account may not run; the others may
+		} else if err != nil {
 			return fired, err
 		}
 		fired++

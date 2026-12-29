@@ -1,11 +1,18 @@
 {
   "case": "E0525_SKILL_INVALID",
   "target_code": "E0525_SKILL_INVALID",
-  "reason": "Reserved: skill shape validation is declared in errors.go but the validator does not emit it yet.",
+  "reason": "The name of a skill must equal its directory; a worker cannot load the skill otherwise.",
   "validate_mode": "validate",
   "options": {},
   "inject_files": [],
-  "expected_diagnostics": [],
-  "notes": "No fixture can trigger E0525_SKILL_INVALID: the code is declared in errors.go but never emitted. Kept so the gap is visible. Expected diagnostic list is empty because the validator never emits this code.",
-  "implemented": false
+  "expected_diagnostics": [
+    {
+      "code": "E0525_SKILL_INVALID",
+      "path": "skills/run-tests/SKILL.md",
+      "line": 2,
+      "column": 1,
+      "severity": "error",
+      "pointer": "/name"
+    }
+  ]
 }

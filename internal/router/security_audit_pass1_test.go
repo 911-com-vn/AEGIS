@@ -167,7 +167,7 @@ func TestMCPGovernanceRoutes_EnforcesWorkspaceIsolationOnReads(t *testing.T) {
 	gov := NewMCPGovernanceStore()
 	gov.UpsertPolicy(MCPToolPolicy{WorkspaceID: "ws_victim", ServerName: "gh", ToolName: "merge", PolicyAction: MCPActionBlock})
 	gov.GrantTrustRule(MCPTrustRule{WorkspaceID: "ws_victim", PrincipalID: "agt_1", ServerName: "gh", ToolName: "read", GrantedBy: "usr_v"})
-	RegisterMCPGovernanceRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), gov, nil, audit.NoopLedger{})
+	RegisterMCPGovernanceRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), gov, audit.NoopLedger{})
 
 	attTok, _ := idp.Issue(auth.Principal{ID: "usr_att", Kind: auth.KindHuman, Workspaces: []string{"ws_att"}})
 	if code, _ := secDo(t, app, http.MethodGet, "/api/v1/mcp/policies?workspace_id=ws_victim", attTok, ""); code != http.StatusNotFound {

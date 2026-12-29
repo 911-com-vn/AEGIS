@@ -34,7 +34,7 @@ import { preparePromptEnvelope } from './envelope_spillover.mjs';
 import { createSubagentTracker, shouldDeferDoneForSubagent } from './executors/subagent_tracker.mjs';
 import { scrubAgyEnvironment } from './agy_env_sanitizer.mjs';
 import { createRunTemp, defaultTempRoot, sweepProviderTemp } from './provider_temp.mjs';
-import { classifyProviderError } from './diagnostics.mjs';
+import { classifyProviderError, createQuotaWatch, diagnoseProviderOutput, lastErrorLines } from './diagnostics.mjs';
 import { startHeartbeatLoop } from './watchdog.mjs';
 import { createBreadcrumbRing } from './crash_breadcrumbs.mjs';
 import { createEventLoopDelayProbe } from './event_loop_probe.mjs';
@@ -62,8 +62,7 @@ import { checkCliUpdateAvailable } from './cli_update_check.mjs';
 import { createCoalescedPass } from './coalesced_passes.mjs';
 import { buildHandoffPacket } from './handoff.mjs';
 import { appendWorkStep } from './work_steps.mjs';
-import { shouldPrepareCompaction, createCacheExpiryCompactor } from './compaction.mjs';
-import { resolveCompactWindow } from './compaction_prefs.mjs';
+import { clipOutput, replayOf, runWithReplay, sessionIsHere, withReplay } from './session_replay.mjs';
 import { writeAtomicJson } from './atomic_json.mjs';
 import { isPathInsideWorkspace } from './workspace_sandbox_guard.mjs';
 import { runToolHookFailOpen } from './interceptors/tool_hook_gate.mjs';
@@ -80,7 +79,7 @@ import {
   interruptContainer,
   warmPoolSize,
 } from './container.mjs';
-import { streamWrapperEvents, watchChild, parseClaudeStreamLine } from './interceptors/wrapper.mjs';
+import { engineEventType, parseClaudeStreamLine, runEnvelope, streamWrapperEvents, watchChild } from './interceptors/wrapper.mjs';
 import { createRunCancelRegistry } from './run_cancel.mjs';
 import { createLoopGuard, killProcessGroup } from './executors/acp_flavors.mjs';
 import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './run_recovery.mjs';
@@ -90,6 +89,7 @@ import { formatAcpMcpServers, gatewayMcpServer, RUN_TOKEN_ENV } from './mcp_adap
 import { prepareWorkspace, temporaryHarness, workItemsDir } from './executors/workitem_workspace.mjs';
 import { changeSubject, createChangeExport } from './change_export.mjs';
 import { runHarnessVerify, wantsVerify } from './executors/verify_commands.mjs';
+import { checkFindings, createAnswer } from './executors/finding_evidence.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
 import { buildSafeChildEnv, pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
@@ -98,7 +98,7 @@ import { hasAuthProbe, loadAuthCredentialEnvelope, probeAuthStatus } from './aut
 import { buildSelfImprovePrompt } from './executors/self_improve.mjs';
 import { handleHookEventLine, startHookEventTail } from './hook_events.mjs';
 import { policyForProfile, resolveEnginePolicy } from './tool_policy.mjs';
-import { collectSecrets, createSecretScrubber, scrubDeep } from './secret_scrub.mjs';
+import { collectSecrets, createSecretScrubber, createStreamScrubber, scrubDeep } from './secret_scrub.mjs';
 import { parseStandbyPayload, shouldSpawn, standbySubject } from './standby_gate.mjs';
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -119,6 +119,17 @@ function rawDockerImagePresent(image) {
   } catch {
     return false;
   }
+}
+
+// In events that the daemon makes itself, these are its own words and hashes. A
+// password such as "container" must not change them.
+const DAEMON_FIELDS = new Set(['status', 'kind', 'engine', 'isolation', 'id', 'commit', 'sha256', 'base_sha', 'commit_sha', 'tree_sha']);
+
+/** The field of an event whose text arrives in pieces cut at any point, or ''. */
+function streamedField(type, ev) {
+  if (type === 'run.output.delta' && typeof ev?.text === 'string') return 'text';
+  if (type === 'run.note' && ev?.kind === 'thought' && typeof ev.detail === 'string') return 'detail';
+  return '';
 }
 
 const cachedDockerImagePresent = createCachedImageProbe(rawDockerImagePresent, { ttlMs: 60_000 });
@@ -448,13 +459,6 @@ const initPromise = (async () => {
       tunnel.updateIdentity(patch);
     }
   });
-  const cacheCompactor = createCacheExpiryCompactor({
-    usedTokens: () => 0,
-    onCompact: (sessionId) => {
-      daemonLog.write(`[${new Date().toISOString()}] cache_expiry_compaction session=${sessionId}`);
-    },
-  });
-  ownedResources.register('cache-compactor', () => cacheCompactor.dispose());
 
   tunnel = createTunnel({
     url: argv['gateway-url'],
@@ -690,22 +694,24 @@ const initPromise = (async () => {
           console.warn(`aegis-node: ${plan.note}`);
         }
         // Every event passes through here, so this is the one place that has to
-        // be right. Secrets are scrubbed from the OUTBOUND record: stdout is
-        // forwarded verbatim into NATS, SSE and the append-only audit ledger
-        // (never deleted, arch §15.2), so a credential printed by the agent
-        // would otherwise be written to permanent storage (arch §11.2.2).
+        // be right. Secrets are scrubbed from the OUTBOUND record: what an agent
+        // says and does is forwarded into NATS, SSE and the append-only audit
+        // ledger (never deleted, arch §15.2), so a credential printed by the
+        // agent would otherwise be written to permanent storage (arch §11.2.2).
         // The set is the union of what this run forwards and every
         // credential-looking variable the node itself holds.
-        const scrub = createSecretScrubber(
-          // Include the per-run workload token so it can never leak through
-          // stdout into NATS/audit (W14).
-          collectSecrets({ ...process.env, ...pickEngineEnv(engine), AEGIS_WORKLOAD_TOKEN: workloadToken, AEGIS_RUN_TOKEN: d.run_token || '' }),
-        );
+        // Include the per-run workload token so it can never leak through
+        // stdout into NATS/audit (W14).
+        const secrets = collectSecrets({ ...process.env, ...pickEngineEnv(engine), AEGIS_WORKLOAD_TOKEN: workloadToken, AEGIS_RUN_TOKEN: d.run_token || '' });
+        const scrub = createSecretScrubber(secrets);
+        const streamScrub = createStreamScrubber(secrets);
+        const replay = replayOf(d, scrub);
+        const sessionHere = !replay || sessionIsHere({ baseDir: sessionsRoot, sessionId: d.session_id, lastRunId: d.context?.session_last_run });
+        let streaming = null; // the last event of a text that arrives in pieces
         let seq = 0;
         const subagentTracker = createSubagentTracker(run_id);
-        let compactionNotified = false;
         let ended = false;
-        const emitEnv = (rawType, extra = {}) => {
+        const emitEnv = (rawType, extra = {}, { fromEngine = false } = {}) => {
           let type = rawType;
           if (type === 'completed' || type === 'failed' || type === 'cancelled') {
             // Engines report a stopped process as an exit or an error. This is
@@ -725,14 +731,35 @@ const initPromise = (async () => {
             runCancel.end();
             void disposeHarness();
           }
+          const field = fromEngine ? streamedField(type, extra) : '';
+          if (streaming?.type !== type || streaming.field !== field) flushStream();
+          if (field) {
+            streaming = { type, field, extra };
+            const text = streamScrub.push(extra[field]);
+            if (!text && extra[field]) return;
+            extra = { ...extra, [field]: text };
+          }
+          send(type, extra, fromEngine);
+        };
+        const flushStream = () => {
+          if (!streaming) return;
+          const { type, field, extra } = streaming;
+          streaming = null;
+          const rest = streamScrub.flush();
+          if (rest) send(type, { ...extra, [field]: rest }, true);
+        };
+        const send = (type, extra, fromEngine) => {
           seq += 1;
-          let payload = type === 'stdout' ? scrubDeep(extra, scrub) : extra;
+          let payload = scrubDeep(extra, scrub, fromEngine ? undefined : DAEMON_FIELDS);
+          // Scrubbed first: half a secret would not be recognised.
+          if ((type === 'run.tool.result' || payload?.kind === 'tool_status') && typeof payload.output === 'string') payload = { ...payload, output: clipOutput(payload.output) };
           if (type === 'failed' && payload?.error && !payload.diagnostic) {
             payload = { ...payload, diagnostic: classifyProviderError(payload.error) };
           }
           const evSubject = `aegis.v1.${workspace_id}.run.${nodeId}.${run_id}.${type}`;
           const lanePriority = timelineLanePriority(type);
-          const envelope = {
+          answer?.add(type, payload);
+          const envelope = runEnvelope({
             schema_version: '1.0',
             seq,
             lane_priority: lanePriority,
@@ -745,16 +772,23 @@ const initPromise = (async () => {
             engine,
             ...(model ? { model } : {}),
             type,
-            ...payload,
-            // Last: repeats are recognized by it, so an engine must not set it.
             event_id: 'evt_' + makeUlid(),
-          };
+          }, payload);
           eventBackpressure.push(JSON.stringify(envelope));
           for (const raw of eventBackpressure.drain()) outbox.send(evSubject, raw);
         };
 
         let runCwd = process.cwd();
         let verify = null;
+        let answer = null; // kept only where findings can be checked
+        let harnessRepo = '';
+        // What the daemon vouches for at the end of a run.
+        const harnessResults = async () => {
+          flushStream();
+          const verified = verify ? await verify() : null;
+          const evidence = answer ? await checkFindings({ repo: harnessRepo, answer: answer.text() }) : null;
+          return { ...(verified ? { harness_verify: verified } : {}), ...(evidence ? { harness_evidence: evidence } : {}) };
+        };
         let disposeHarness = async () => {};
         const recordRunStep = (kind, summary, detail) => {
           if (!d.session_id) return;
@@ -771,23 +805,11 @@ const initPromise = (async () => {
           } catch { /* best effort */ }
         };
 
-        const checkCompactionThreshold = (usage) => {
-          if (!usage || typeof usage !== 'object') return;
-          const usedTokens = Number(usage.inputTokens ?? usage.input_tokens ?? usage.total_tokens ?? 0);
-          if (!Number.isFinite(usedTokens) || usedTokens <= 0) return;
-          const compactAtTokens = resolveCompactWindow(engine, d.context?.compaction_windows);
-          if (!compactionNotified && shouldPrepareCompaction({ usedTokens, compactAtTokens })) {
-            compactionNotified = true;
-            emitEnv('run.note', {
-              kind: 'compaction_recommended',
-              detail: `context usage ${usedTokens}/${compactAtTokens} tokens (>=65%); pre-compaction recommended`,
-              used_tokens: usedTokens,
-              compact_at_tokens: compactAtTokens,
-            });
-          }
-          if (d.session_id && Number(d.context?.cache_ttl_ms) > 0) {
-            cacheCompactor.idle(d.session_id, Number(d.context.cache_ttl_ms));
-          }
+        let replayed = false;
+        const noteReplay = (why) => {
+          if (replayed) return;
+          replayed = true;
+          emitEnv('run.note', { kind: 'session_replay', detail: `${why}; the agent got a replay of the recorded history (${replay.length} characters)` });
         };
 
         // agy + engines not in the Linux image (MacOS binary) -> host CLI;
@@ -798,9 +820,7 @@ const initPromise = (async () => {
           const kind = e.kind === 'raw_stdout' ? 'stdout' : e.kind;
           if (kind === 'stdout' || kind === 'turn_event') {
             const ev = e.event ?? (e.line ? { line: e.line } : {});
-            const evType = typeof ev?.type === 'string' && ev.type.startsWith('run.')
-              ? ev.type
-              : 'stdout';
+            const evType = engineEventType(ev);
             if (ev?.kind === 'subagent_update') {
               const sid = sanitizeSubagentId(ev.session_id || ev.detail || 'child');
               if (ev.status === 'completed' || ev.status === 'failed') subagentTracker.finishBackground(sid);
@@ -808,16 +828,14 @@ const initPromise = (async () => {
             }
             if (ev?.usage) {
               subagentTracker.recordUsage(ev.session_id || 'main', ev.usage);
-              checkCompactionThreshold(ev.usage);
             }
             if (evType === 'run.tool.invoked') {
               recordRunStep('tool_use', ev.tool_name || ev.tool || 'tool', ev.command || ev.args_digest);
             }
-            emitEnv(evType, ev);
+            emitEnv(evType, ev, { fromEngine: true });
           } else if (kind === 'eof') {
             if (e.usage) {
               subagentTracker.recordUsage('main', e.usage);
-              checkCompactionThreshold(e.usage);
             }
             const defer = shouldDeferDoneForSubagent({
               engine,
@@ -838,23 +856,27 @@ const initPromise = (async () => {
             });
             recordRunStep(eof.type, `exit=${eof.exitCode}`, JSON.stringify(rollup));
             if (eof.recordSuccess) runtimeBreaker.recordSuccess();
-            if (eof.recordFailure) runtimeBreaker.recordFailure();
+            const said = eof.type === 'failed' ? lastErrorLines(e.stderrTail) : '';
+            const provider = said ? diagnoseProviderOutput(said) : null;
+            const outOfQuota = provider?.category === 'quota';
+            // A used-up limit says nothing about this node.
+            if (eof.recordFailure && !outOfQuota) runtimeBreaker.recordFailure();
             lastRunEndedAt = Date.now();
             const basePayload = {
               status: eof.status,
               exit_code: eof.exitCode,
-              ...(eof.error ? { error: eof.error } : {}),
+              ...(eof.error ? { error: outOfQuota ? `${eof.error}: ${scrub(said)}` : eof.error } : {}),
+              ...(outOfQuota ? { diagnostic: provider } : {}),
               ...(e.usage ? { usage: e.usage } : {}),
               ...(rollup.inputTokens > 0 || rollup.outputTokens > 0 || Object.keys(rollup.bySubagent).length > 0 ? { subagent_rollup: rollup } : {}),
             };
-            if (eof.type === 'completed' && verify) {
+            if (eof.type === 'completed' && (verify || answer)) {
               // Run harness verify off the synchronous event-loop turn so NATS
               // heartbeats, cancel/steer, and sibling runs remain responsive.
               activeRunsCount += 1;
               void (async () => {
                 try {
-                  const harnessVerify = await verify();
-                  emitEnv(eof.type, { ...basePayload, harness_verify: harnessVerify });
+                  emitEnv(eof.type, { ...basePayload, ...await harnessResults() });
                   console.log(`aegis-node: run ${run_id} ${eof.type} (engine=${engine}, exit=${eof.exitCode}, seq=${seq})`);
                 } finally {
                   activeRunsCount = Math.max(0, activeRunsCount - 1);
@@ -866,9 +888,11 @@ const initPromise = (async () => {
             }
           } else if (kind === 'failed' || kind === 'error') {
             recordRunStep('failed', e.error || 'failed');
-            if (kind === 'error' && !runCancel.cancelled) runtimeBreaker.recordFailure();
+            // Only the API and ACP engines get here with an error of the provider.
+            const provider = e.error ? diagnoseProviderOutput(e.error) : null;
+            if (kind === 'error' && !runCancel.cancelled && provider?.category !== 'quota') runtimeBreaker.recordFailure();
             lastRunEndedAt = Date.now();
-            emitEnv('failed', { status: 'FAILED', error: e.error || '' });
+            emitEnv('failed', { status: 'FAILED', error: e.error || '', ...(provider ? { diagnostic: provider } : {}) });
           }
         };
         // Container runs decide their terminal event AFTER the process exits,
@@ -885,9 +909,11 @@ const initPromise = (async () => {
         const containerLoopGuard = createLoopGuard({ maxToolFailures: 5, maxRepeatedSteps: 8, cycleLen: 3 });
         let containerToolCalls = 0;
         let loopGuardTripped = false;
+        let quotaWatch = createQuotaWatch(engine);
         const onAgentStreamEvent = (e) => {
+          if (e.kind === 'raw_stdout' && typeof e.line === 'string') quotaWatch.line(e.line);
           if (e.kind === 'raw_stdout' && engine === 'claude' && typeof e.line === 'string') {
-            const parsed = parseClaudeStreamLine(e.line);
+            const parsed = parseClaudeStreamLine(e.line, scrub);
             if (parsed !== null) {
               for (const item of parsed) {
                 if (item.kind === 'tool_use') {
@@ -907,6 +933,8 @@ const initPromise = (async () => {
                       runCancels.cancel(run_id);
                     }
                   }
+                } else if (item.kind === 'tool_result') {
+                  emitEnv('run.tool.result', { engine, output: item.output, is_error: item.is_error });
                 } else if (item.kind === 'delta') {
                   sawDelta = true;
                   emitEnv('run.output.delta', { engine, text: item.text });
@@ -933,7 +961,7 @@ const initPromise = (async () => {
           const kind = e.kind === 'raw_stdout' ? 'stdout' : e.kind;
           if (kind === 'stdout' || kind === 'turn_event') {
             if (e.kind === 'turn_event') sawStopTurn = true;
-            emitEnv('stdout', e.event ?? (e.line ? { line: e.line } : {}));
+            emitEnv('stdout', e.event ?? (e.line ? { line: e.line } : {}), { fromEngine: true });
           } else if (kind === 'error') {
             console.warn(`aegis-node: run ${run_id} stream error: ${e.error}`);
           }
@@ -1059,6 +1087,10 @@ const initPromise = (async () => {
           emitEnv('run.note', { kind: 'workspace', detail: `setupCommands skipped: engine ${engine} runs on the host` });
         }
         runCwd = checkout?.dir && !d.context?.cwd ? checkout.dir : requestedCwd;
+        if (checkout?.harness && runCwd === checkout.dir) {
+          answer = createAnswer();
+          harnessRepo = checkout.harness;
+        }
         // Set up before the agent starts: afterwards its checkout, and the
         // configuration in it, are its own.
         if (wantsVerify(d.context?.verify)) {
@@ -1099,7 +1131,8 @@ const initPromise = (async () => {
         // explicitly asks for engine=mock.
         if (engine === 'mock') {
           console.log(`aegis-node: run ${run_id} engine=mock (keyless test path)`);
-          runMockEngine(prompt, onAgentEvent, { sessionId: d.session_id });
+          if (!sessionHere) noteReplay('the session is not on this node');
+          runMockEngine(sessionHere ? prompt : withReplay(replay, prompt), onAgentEvent, { sessionId: d.session_id });
           return;
         }
         // F-learnings Task 11 production: ACP wire engine - one JSON-RPC
@@ -1135,6 +1168,7 @@ const initPromise = (async () => {
             nodeId,
             principalId: d.principal_id || '',
             log: (m) => console.warn(m),
+            scrub: (v) => scrubDeep(v, scrub),
           });
           const acpMcpServers = [
             ...formatAcpMcpServers(gatewayMcpServer(gatewayTools, { inline: true })),
@@ -1162,6 +1196,9 @@ const initPromise = (async () => {
           }, {
             cwd: runCwd,
             sessionId: d.session_id || undefined,
+            replay,
+            sessionStale: !sessionHere,
+            onReplay: noteReplay,
             preset: acpPreset || undefined,
             flavor: acpFlavor || undefined,
             model: acpModel || undefined,
@@ -1195,6 +1232,7 @@ const initPromise = (async () => {
           activeRunsCount += 1;
           const interrupt = new AbortController();
           runCancel.onInterrupt(() => { interrupt.abort(); return true; });
+          const spent = { usd: 0 };
           void runTransientWithRetry({
             fn: () => new Promise((resolve, reject) => {
               if (runCancel.cancelled || runCancel.interrupted) {
@@ -1228,7 +1266,13 @@ const initPromise = (async () => {
                     resolve();
                   }
                 }
-              }, { sessionId: d.session_id, model, signal: AbortSignal.any([runCancel.signal, interrupt.signal]) });
+              }, {
+                sessionId: d.session_id, model, signal: AbortSignal.any([runCancel.signal, interrupt.signal]),
+                replay, sessionStale: !sessionHere, onReplay: noteReplay,
+                compactionWindows: d.context?.compaction_windows, spent,
+                onSpent: (usd) => emitEnv('run.note', { detail: 'model cost of the summary', cost_usd: usd }),
+                onCompact: (c) => emitEnv('run.note', { kind: 'compaction', detail: `the conversation was shortened from about ${c.before_tokens} to ${c.after_tokens} tokens (${c.why})`, ...c }),
+              });
             }),
             onRetryUpdate: (u) => {
               emitEnv('run.note', { kind: 'retry', detail: `${u.tag} attempt ${u.attempt}/${u.max_attempts}`, ...u });
@@ -1245,31 +1289,41 @@ const initPromise = (async () => {
           if (!runTmp) return;
           activeRunsCount += 1;
           console.log(`aegis-node: run ${run_id} engine=${engine} (host CLI)`);
-          let hostChild = null;
-          hostChild = runCodingAgent(engine, prompt, (e) => {
-            onAgentEvent(e);
-            if (e.kind === 'eof' || e.kind === 'failed' || e.kind === 'error') {
-              activeRunsCount = Math.max(0, activeRunsCount - 1);
-              if (hostChild?.pid) {
-                trackedChildPids.delete(hostChild.pid);
-                exitTracker.markExited(hostChild.pid, e.code ?? (e.kind === 'eof' ? 0 : 1));
+          const start = (text, onEvent, session) => {
+            let child = null;
+            child = runCodingAgent(engine, text, (e) => {
+              if (child?.pid && (e.kind === 'eof' || e.kind === 'error')) {
+                trackedChildPids.delete(child.pid);
+                exitTracker.markExited(child.pid, e.code ?? (e.kind === 'eof' ? 0 : 1));
               }
-              runTmp.cleanup();
-            }
-          }, {
-            cwd: runCwd,
-            sessionId: d.session_id,
-            toolArgs: toolPlan.args,
-            model, reasoningLevel,
-            env: {
-              ...buildSafeChildEnv(engine, process.env),
-              ...(caBundle && !process.env.NODE_EXTRA_CA_CERTS ? { NODE_EXTRA_CA_CERTS: caBundle } : {}),
-              ...runTmp.env,
+              onEvent(e);
+            }, {
+              cwd: runCwd,
+              ...session,
+              toolArgs: toolPlan.args,
+              model, reasoningLevel,
+              env: {
+                ...buildSafeChildEnv(engine, process.env),
+                ...(caBundle && !process.env.NODE_EXTRA_CA_CERTS ? { NODE_EXTRA_CA_CERTS: caBundle } : {}),
+                ...runTmp.env,
+              },
+            });
+            if (child?.pid) trackedChildPids.add(child.pid);
+            return child;
+          };
+          const host = runWithReplay({
+            start, prompt, sessionId: d.session_id, replay, here: sessionHere, onReplay: noteReplay,
+            stopped: () => runCancel.cancelled || runCancel.interrupted,
+            onEvent: (e) => {
+              onAgentEvent(e);
+              if (e.kind === 'eof' || e.kind === 'failed' || e.kind === 'error') {
+                activeRunsCount = Math.max(0, activeRunsCount - 1);
+                runTmp.cleanup();
+              }
             },
           });
-          if (hostChild?.pid) trackedChildPids.add(hostChild.pid);
-          runCancel.onStop(() => hostChild?.stop?.());
-          runCancel.onInterrupt(() => hostChild?.interrupt?.() ?? false);
+          runCancel.onStop(() => host.child?.stop?.());
+          runCancel.onInterrupt(() => host.child?.interrupt?.() ?? false);
         } else {
           // W14: resolve the container credential env BEFORE staging/spawning.
           // With egressBroker=true this returns ONLY AEGIS_BROKER_URL +
@@ -1346,7 +1400,11 @@ const initPromise = (async () => {
           // (arch §15.3). Container names carry the attempt number so a
           // still-terminating container cannot collide with its replacement.
           const policy = retryPolicyFromEnv();
+          // The CLI keeps its sessions in the home directory of its container, so
+          // none outlives the run that made it.
+          if (replay) noteReplay('the session was kept in a container that is gone');
           const runAttempt = async ({ attempt }) => {
+            quotaWatch = createQuotaWatch(engine);
             // For Claude inside the worker container, enable stream-json so
             // intermediate tool calls (Read/Grep/Glob) and assistant text
             // stream live into NATS/SSE instead of staying silent until Stop.
@@ -1363,7 +1421,7 @@ const initPromise = (async () => {
                 ? ''
                 : (d.session_id || '');
             const sessionsRoot = process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions';
-            const promptEnvelope = preparePromptEnvelope(prompt, {
+            const promptEnvelope = preparePromptEnvelope(withReplay(replay, prompt), {
               hostDir: join(sessionsRoot, 'envelopes'),
               containerDir: '/home/agent/.sessions/envelopes',
               runId: run_id,
@@ -1469,18 +1527,21 @@ const initPromise = (async () => {
             onEvent: ({ type, ...rest }) => emitEnv(type, rest),
           });
           if (result.ok) {
-            const harnessVerify = verify ? await verify() : null;
+            const harness = await harnessResults();
             emitEnv('completed', {
               status: 'COMPLETED',
               exit_code: 0,
               attempts: result.attempts,
-              ...(harnessVerify ? { harness_verify: harnessVerify } : {}),
+              ...harness,
             });
             console.log(`aegis-node: run ${run_id} completed (engine=${engine}, seq=${seq}, attempts=${result.attempts})`);
           } else {
+            const quota = result.last?.dockerError ? null : quotaWatch.verdict(result.last?.stderrTail);
             emitEnv('failed', {
               status: 'FAILED',
-              error: result.last?.dockerError ? `container_start_failed: ${result.last.dockerError}` : result.reason,
+              error: result.last?.dockerError ? `container_start_failed: ${result.last.dockerError}`
+                : quota ? `${result.reason}: ${scrub(quota.text).slice(0, 500)}` : result.reason,
+              ...(quota ? { diagnostic: quota.diagnostic } : {}),
               exit_code: result.last?.code ?? null,
               attempts: result.attempts,
             });

@@ -32,11 +32,15 @@ type pullRequests struct {
 	runs    cluster.RunStore
 	github  *github.Client // nil without a token
 	learned *lessons.PostgresStore
+	decided decisionLog
 	intake  *intake.Intake
+	ledger  workitem.AuditAppender
 }
 
 func newPullRequests(pool *pgxpool.Pool, runs cluster.RunStore) *pullRequests {
-	return &pullRequests{pool: pool, store: &publish.PostgresStore{Pool: pool}, runs: runs, github: githubFromEnv(), learned: &lessons.PostgresStore{Pool: pool}}
+	decided := newDecisionLog(pool)
+	return &pullRequests{pool: pool, store: &publish.PostgresStore{Pool: pool}, runs: runs, github: githubFromEnv(), decided: decided,
+		learned: &lessons.PostgresStore{Pool: pool, OnDecided: decided.onLesson}}
 }
 
 func (p *pullRequests) record(runID string) (cluster.RunRecord, bool) {
@@ -196,6 +200,7 @@ func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsU
 	ended := publisher.OnEnd
 	publisher.OnEnd = func(ctx context.Context, r publish.Row, by, why string) {
 		ended(ctx, r, by, why)
+		p.decided.onPullEnd(ctx, r, by, why)
 		if r.State == publish.StateClosed && why != "" {
 			p.learn(ctx, r, lessons.Rejected, "The change \""+r.Card.Why+"\" was refused: "+why, why)
 		}
@@ -206,17 +211,26 @@ func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsU
 		poll = 10 * publisher.Poll
 	}
 	st := intake.PostgresStore{PostgresStore: p.store}
-	p.intake = &intake.Intake{Store: st, Items: items, GitHub: p.github}
-	aftermath := &intake.Aftermath{Store: p.store, GitHub: p.github, OnEnd: func(ctx context.Context, r publish.Row, outcome, why string) {
-		log.Printf("gatewayd: %s#%d after the merge: %s %s", r.Repo, r.PRNumber, outcome, clipLine(why, 200))
-		if outcome == intake.Reverted {
-			p.learn(ctx, r, lessons.Reverted, "The change \""+r.Card.Why+"\" was merged and then reverted: "+why, why)
-		}
-	}}
+	p.intake = &intake.Intake{Store: st, Items: items, GitHub: p.github, Hold: items.StartHold, Ledger: p.ledger}
+	aftermath := &intake.Aftermath{Store: p.store, GitHub: p.github, OnEnd: p.onAftermath}
 	go p.intake.Run(ctx, poll)
 	go every(ctx, poll, func(ctx context.Context) error { return aftermath.Tick(ctx) })
+	go every(ctx, min(poll, time.Hour), st.ExpireProposals)
 	go every(ctx, min(poll, time.Hour), func(ctx context.Context) error { return p.sendReports(ctx, st, notifier) })
 	log.Printf("gatewayd: finished work of factories with x-aegis.publish becomes draft pull requests")
+}
+
+func (p *pullRequests) onAftermath(ctx context.Context, r publish.Row, outcome, why string) {
+	log.Printf("gatewayd: %s#%d after the merge: %s %s", r.Repo, r.PRNumber, outcome, clipLine(why, 200))
+	p.decided.onAftermath(ctx, r, outcome, why)
+	switch outcome {
+	case intake.Reverted:
+		p.learn(ctx, r, lessons.Reverted, "The change \""+r.Card.Why+"\" was merged and then reverted: "+why, why)
+	case intake.Clean:
+		if err := p.learnFromSuccess(ctx, r); err != nil {
+			log.Printf("gatewayd: lesson from %s: %v", r.WorkItemID, err)
+		}
+	}
 }
 
 func (p *pullRequests) saveCard(ctx context.Context, r publish.Row) {
@@ -292,7 +306,7 @@ func (p *pullRequests) onBlocked(ctx context.Context, wi workitem.WorkItem, reas
 	}
 }
 
-// onFinished turns the findings of a scan into work.
+// onFinished turns the findings of a scan into proposals, or work.
 func (p *pullRequests) onFinished(wi workitem.WorkItem, items *workitem.Service) {
 	if p.intake == nil || wi.State != workitem.StateDone || wi.Source != "cron" {
 		return
@@ -300,10 +314,11 @@ func (p *pullRequests) onFinished(wi workitem.WorkItem, items *workitem.Service)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	runs, err := items.Store().ListStageRuns(ctx, wi.ID)
-	if err != nil || len(runs) == 0 {
+	run := workitem.FinalRun(runs)
+	if err != nil || run == nil {
 		return
 	}
-	outputs, _ := runs[len(runs)-1].OutputJSON["outputs"].(map[string]any)
+	outputs, _ := run.OutputJSON["outputs"].(map[string]any)
 	if outputs["findings"] == nil {
 		return
 	}
@@ -313,7 +328,18 @@ func (p *pullRequests) onFinished(wi workitem.WorkItem, items *workitem.Service)
 		return
 	}
 	f, stages := intake.OfSnapshot(snap)
-	if err := p.intake.Findings(ctx, f, wi, outputs, stages); err != nil {
+	outcomes, err := p.intake.Findings(ctx, f, wi, run.OutputJSON, stages)
+	if err != nil {
+		log.Printf("gatewayd: findings of %s: %v", wi.ID, err)
+	}
+	if len(outcomes) == 0 {
+		return
+	}
+	payload := map[string]any{"findings": outcomes}
+	if ev := workitem.EvidenceOf(run.OutputJSON); ev != nil && ev.Commit != "" {
+		payload["commit"] = ev.Commit
+	}
+	if err := items.RecordFindings(ctx, wi.ID, run.ID, payload); err != nil {
 		log.Printf("gatewayd: findings of %s: %v", wi.ID, err)
 	}
 }

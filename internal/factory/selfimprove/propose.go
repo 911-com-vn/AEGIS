@@ -398,6 +398,9 @@ func (e *Engine) decide(ctx context.Context, proposalID, status, decidedBy, reas
 	if err := e.Store.UpdateProposal(ctx, p); err != nil { // rejected releases failures, accepted keeps claim
 		return Proposal{}, err
 	}
+	if e.OnDecided != nil {
+		e.OnDecided(ctx, p)
+	}
 	if status == StatusAccepted && SkillDraftHook != nil {
 		SkillDraftHook(ctx, p)
 	}

@@ -25,8 +25,9 @@ type Report struct {
 	FactoryID   string       `json:"factory_id"`
 	Name        string       `json:"name"`
 	Since       time.Time    `json:"since"`
-	Waiting     []ReportItem `json:"waiting"` // pull requests to review
-	Stuck       []ReportItem `json:"stuck"`   // need a person
+	Proposed    []ReportItem `json:"proposed"` // found by the factory, for a person to accept
+	Waiting     []ReportItem `json:"waiting"`  // pull requests to review
+	Stuck       []ReportItem `json:"stuck"`    // need a person
 	Merged      []ReportItem `json:"merged"`
 	Refused     []ReportItem `json:"refused"`
 	Trouble     []ReportItem `json:"trouble"` // merged, then reverted or main broke
@@ -38,7 +39,7 @@ type Report struct {
 
 // Report collects what happened in a factory since a time.
 func (s PostgresStore) Report(ctx context.Context, factoryID string, since time.Time) (Report, error) {
-	r := Report{FactoryID: factoryID, Since: since, Waiting: []ReportItem{}, Stuck: []ReportItem{}, Merged: []ReportItem{}, Refused: []ReportItem{}, Trouble: []ReportItem{}}
+	r := Report{FactoryID: factoryID, Since: since, Proposed: []ReportItem{}, Waiting: []ReportItem{}, Stuck: []ReportItem{}, Merged: []ReportItem{}, Refused: []ReportItem{}, Trouble: []ReportItem{}}
 	settings, err := s.Settings(ctx, factoryID)
 	if err != nil {
 		return r, err
@@ -47,11 +48,18 @@ func (s PostgresStore) Report(ctx context.Context, factoryID string, since time.
 	if err := s.Pool.QueryRow(ctx, `
 		SELECT f.name,
 			(SELECT count(*) FROM work_items w WHERE w.factory_id = f.id AND w.state IN ('queued', 'running')),
-			(SELECT count(*) FROM factory_lessons l WHERE l.factory_id = f.id AND l.state = 'candidate'),
+			(SELECT count(*) FROM factory_lessons l WHERE l.factory_id = f.id AND (l.state = 'candidate' OR l.retire_proposed <> '')),
 			(SELECT COALESCE(SUM(rs.cost_usd), 0) FROM stage_runs sr JOIN work_items w ON w.id = sr.work_item_id JOIN run_state rs ON rs.run_id = sr.run_id
 				WHERE w.factory_id = f.id AND sr.created_at >= $2)
 		FROM factories f WHERE f.id = $1`, factoryID, since).Scan(&r.Name, &r.Running, &r.NewLessons, &r.SpentUSD); err != nil {
 		return r, err
+	}
+	proposed, err := s.Proposals(ctx, factoryID, true)
+	if err != nil {
+		return r, err
+	}
+	for _, p := range proposed {
+		r.Proposed = append(r.Proposed, ReportItem{ID: p.ID, Title: p.Title, State: p.State})
 	}
 	rows, err := s.Pool.Query(ctx, `
 		SELECT w.id, w.title, w.state, COALESCE(p.pr_url, ''), COALESCE(p.state, ''), COALESCE(p.closed_reason, ''), COALESCE(p.aftermath, ''),
@@ -109,12 +117,13 @@ func (r Report) Markdown() string {
 		}
 		b.WriteString("\n")
 	}
+	part("Đề xuất chờ quyết định", r.Proposed)
 	part("Pull request chờ duyệt", r.Waiting)
 	part("Cần người xử lý", r.Stuck)
 	part("Hỏng sau khi merge", r.Trouble)
 	part("Đã merge", r.Merged)
 	part("Bị từ chối", r.Refused)
-	fmt.Fprintf(&b, "Đang chạy: %d. Bài học chờ duyệt: %d. Chi phí 24 giờ qua: %.2f USD", r.Running, r.NewLessons, r.SpentUSD)
+	fmt.Fprintf(&b, "Đang chạy: %d. Bài học chờ bạn quyết định: %d. Chi phí 24 giờ qua: %.2f USD", r.Running, r.NewLessons, r.SpentUSD)
 	if r.LimitPerDay > 0 {
 		fmt.Fprintf(&b, " (trần %.2f mỗi ngày)", r.LimitPerDay)
 	}

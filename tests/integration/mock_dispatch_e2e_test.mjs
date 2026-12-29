@@ -54,9 +54,8 @@ test('default mock script walks the full pipeline with monotonic seq', () => {
   assert.equal(last.type, 'completed');
   assert.equal(last.status, 'COMPLETED');
   assert.equal(last.exit_code, 0);
-  // Documented daemon quirk: emitEnv spreads the event AFTER the envelope
-  // type, so a scripted event carrying its own type field overrides the
-  // envelope type on stdout events (the NATS subject still says stdout).
+  // The daemon passes a run.* event on under its own type (engineEventType),
+  // except for the ones that end a run.
   assert.equal(pipe.published[0].type, 'run.output.delta');
   assert.equal(pipe.published[1].type, 'run.tool.invoked');
   assert.equal(pipe.published[2].type, 'run.approval.requested');

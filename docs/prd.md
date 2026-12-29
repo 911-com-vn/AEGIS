@@ -82,7 +82,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 |---|---|---|
 | Tạo run, chọn engine, model, session, nhãn node | ✅ | `POST /api/v1/runs` |
 | Danh sách, tìm kiếm, chi tiết run | ✅ | Giới hạn theo workspace |
-| Xem trực tiếp, nối lại khi mất mạng | ✅ | SSE, hỗ trợ `Last-Event-ID` |
+| Xem trực tiếp, nối lại khi mất mạng | ✅ | SSE, hỗ trợ `Last-Event-ID`; nối lại được qua gateway khác nhờ Redis Stream |
 | Phân làn nhanh / nghiệp vụ / chậm | ✅ | Phân loại bằng từ khóa, không dùng LLM |
 | Chia hàng đợi công bằng giữa phòng ban | ✅ | `AEGIS_FAIRSHARE_DEPTS`, `AEGIS_FAIRSHARE_WEIGHTS` |
 | Gửi chỉ dẫn khi run đang chạy | 🟡 | Chỉ engine ACP có hỗ trợ steering |
@@ -111,7 +111,8 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | Leo thang 1h → 4h → 24h rồi tự từ chối | ✅ | Từ chối sẽ dừng run liên quan |
 | Tự động duyệt việc rủi ro thấp | ✅ | Chỉ dưới mức `write.shared`; agent không đặt được chính sách |
 | Hệ thống ngoài quyết định qua webhook ký HMAC | ✅ | Mặc định đóng và chỉ được từ chối; chỉ loại approval được khai. Cổng factory gửi thông báo; mới thử với hệ thống giả |
-| Chính sách quyền cho công cụ MCP | ✅ | Mặc định chỉ công cụ đọc chạy ngay, còn lại phải duyệt; đổi bằng `AEGIS_PERMISSIONS_PATH` |
+| Chính sách quyền cho công cụ MCP | ✅ | Mặc định chỉ công cụ đọc và `aegis_playbook_propose` (chỉ lưu đề xuất) chạy ngay, còn lại phải duyệt; đổi bằng `AEGIS_PERMISSIONS_PATH` |
+| Đọc lại kết quả dài và sự kiện gốc | ✅ | Kết quả công cụ MCP trên 20.000 ký tự được giữ trọn trong Postgres (8 MB mỗi kết quả, 200 MB mỗi run, 7 ngày); `aegis_read_result`, `aegis_search_result`, `aegis_search_history` chỉ đọc việc của chính run đó, review mù không dùng được cái cuối |
 | Báo qua email | 🟡 | Cần `AEGIS_SMTP_URL`; người nhận đang cố định là `approver@aegis.local` |
 | Báo qua webhook | 🟡 | Chỉ bật khi có `aegis_routing.yaml` |
 | Nhận quyết định duyệt qua webhook | 🔌 | Bị lớp đăng nhập chặn (401) và chưa gắn bộ xử lý |
@@ -133,25 +134,31 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 |---|---|---|
 | Tra tri thức trước khi giao việc | 🟡 | Có gọi với hạn 150–400 ms, lỗi thì bỏ qua; dùng embedding dạng băm, không hiểu ngữ nghĩa |
 | Nạp tri thức | 🔌 | Không nơi nào gọi, nên kho trống trừ khi nạp thẳng vào cơ sở dữ liệu |
-| Tự tích lũy và giảm độ tin cậy theo thời gian | 🔌 | Chỉ là hàm thư viện |
+| Sổ tay Markdown có phiên bản, của workspace và factory | ✅ | Vào prompt của mọi bước, trừ benchmark. Người sửa, agent chỉ đề xuất. Kho bộ nhớ không nhận mục `playbook` mới; mục cũ vẫn đọc được |
+| Ghi nhớ riêng của từng người | ✅ | Chỉ vào prompt của run do chính họ khởi động; admin cũng không đọc được. Không vào run của factory hay run có `session_id` |
+| Ghi nhớ chung của workspace và factory | ✅ | Admin duyệt rồi agent mới nhận. Xem [sáu kho học](superpowers/specs/2026-12-29-aegis-learning-stores.md) |
+| Dọn trí nhớ | ✅ | Chạy cùng lịch dọn dữ liệu: gộp mục trùng, cho nghỉ mục cũ. Mục người đã duyệt thì chỉ đề xuất. `knowledge_records` chưa được dọn |
 
 ### 4.6. Software Factory (F15–F20)
 
 | Yêu cầu | Trạng thái | Ghi chú |
 |---|---|---|
 | F15: Định nghĩa factory có phiên bản, bất biến | ✅ | `imports` / `extends` chưa hỗ trợ |
-| F16: Work item đi qua các bước và cổng duyệt | 🟡 | Rẽ nhánh, cổng có `when`, nhóm lồng nhau và từ chối duyệt đã sửa, đã chạy trọn vòng với agent giả. Bước lỗi được chạy lại tối đa 2 lần, quá giờ thì agent bị dừng. Mỗi work item làm trên bản clone riêng của repo đã có trên node; `networkPolicy` chưa được áp dụng. Cổng khai trên một nhóm bước được mở khi nhóm xong; chưa thử với agent thật; xem [kế hoạch sửa](superpowers/plans/2026-12-25-aegis-factory-remediation.md). Rẽ nhánh được theo `outputs` của bước mà không gọi foreman. Các bước của một work item chạy trên cùng một node |
-| Tạo factory từ ba mẫu và chạy thử không tốn tiền | 🟡 | Có API; console chưa có. Mẫu mới chạy với agent giả |
+| F16: Work item đi qua các bước và cổng duyệt | 🟡 | Rẽ nhánh, cổng có `when`, nhóm lồng nhau và từ chối duyệt đã sửa, đã chạy trọn vòng với agent giả. Bước lỗi được chạy lại tối đa 2 lần, quá giờ thì agent bị dừng. Mỗi work item làm trên bản clone riêng của repo đã có trên node; `networkPolicy` chưa được áp dụng. Cổng khai trên một nhóm bước được mở khi nhóm xong; chưa thử với agent thật; xem [kế hoạch sửa](superpowers/plans/2026-12-25-aegis-factory-remediation.md). Rẽ nhánh được theo `outputs` của bước mà không gọi foreman. Các bước của một work item chạy trên cùng một node. Worker hỏi được người (`needs_input`, tối đa 2 lần mỗi bước) và báo chỉ dẫn lạ gặp trong dữ liệu (`ignored_instructions`), mới thử với agent giả |
+| Tạo factory từ bảy mẫu và chạy thử không tốn tiền | 🟡 | Có API; console chưa có. Mẫu mới chạy với agent giả |
 | F17: Worker theo vai trò, chọn model theo bậc | 🟡 | Run mặc định đã tới được node; bậc `gvisor`/`microvm` cần node khai báo nhãn tương ứng. Chưa kiểm chứng việc chọn model theo bậc |
 | F18: Chấm điểm tự động và thủ công, LLM judge | ✅ | Run kết thúc thì tự chấm. Cần cấu hình `AEGIS_EVAL_JUDGE_ROUTES`; chưa thử judge thật |
 | F18: Benchmark | 🟡 | Mỗi lần thử là một work item, checkout đúng `startingRepoRefs`, chấm bằng test ẩn (`x-aegis.hiddenTests`) hoặc judge. Chỉ đổi được model giữa các cấu hình |
 | F19: Nhận việc từ GitHub, Linear, Slack | ✅ | Có kiểm tra chữ ký |
 | F19: Chạy theo lịch cron | ✅ | Khóa Redis chống chạy trùng |
 | F19: Trả lời ngược về nơi gửi | 🟡 | Trả lời khi nhận việc, xong bước, cần duyệt, cần hỏi và kết thúc. Cần token của GitHub/Linear/Slack; mới thử với GitHub giả |
-| F20: Hạn mức chi tiêu theo thành viên | 🟡 | Chặn run của factory khi chạm trần. Chỉ tính run có báo chi phí; việc từ webhook/cron tính chung cho người dùng hệ thống |
+| F20: Hạn mức chi tiêu theo thành viên | 🟡 | Chặn run của factory khi chạm trần. Chỉ tính run có báo chi phí; việc từ webhook, lịch và quét tính cho tài khoản dịch vụ mà automation hoặc factory chỉ định, chưa chỉ định thì tính chung cho người dùng hệ thống. Run mà tài khoản dịch vụ tự gọi cũng được tính và chặn |
 | F20: Số liệu factory | ✅ | |
 | F20: Lưu artifact | 🟡 | Chỉ lưu trên đĩa gateway, chưa có S3 |
+| Việc factory tự tìm ra khi quét | ✅ | Là đề xuất, chờ người nhận hoặc được nhận theo chính sách có giới hạn (nguồn, vùng file, rủi ro, số việc, hạn dùng). Factory mới mặc định chờ người; merge luôn là của người |
 | F20: Tự cải tiến | 🟡 | Đề xuất được đo trên benchmark với test ẩn trước khi tới người duyệt; tự chạy khi `auto: true`; mở PR nháp nếu định nghĩa nằm trong Git. Cần egress broker; mới thử với agent giả |
+| F20: Nhật ký quyết định | ✅ | Ghi tự động khi duyệt, merge, từ chối hoặc hoàn tác PR, trả lời agent, quyết đề xuất và bài học; không sửa, xóa được. Xem và ghi thêm ở tab Quyết định; agent nhận tối đa 5 mục liên quan |
+| F17: Phát lại phiên và nén hội thoại | ✅ | Không nối lại được phiên của engine thì agent nhận bản phát lại có trần của các run trước cùng phiên (trừ blind review). Riêng deepseek: hội thoại quá dài được tóm tắt, tràn ngữ cảnh thì nén và thử lại một lần |
 
 ### 4.7. Ứng dụng workspace (F21)
 

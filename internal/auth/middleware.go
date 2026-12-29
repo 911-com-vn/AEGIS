@@ -10,6 +10,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync/atomic"
 
@@ -58,14 +59,20 @@ func RequireBearerHandler(idp IdentityProvider) fiber.Handler {
 		var raw string
 		if strings.HasPrefix(authz, "Bearer ") {
 			raw = strings.TrimPrefix(authz, "Bearer ")
-		} else if qp := c.Query("access_token"); qp != "" {
+		} else if qp := c.Query("access_token"); qp != "" && !strings.HasPrefix(qp, ServiceTokenPrefix) {
+			// Tokens of service accounts live too long to end up in access logs.
 			raw = qp
 		}
 		if raw == "" {
 			emitAuthEvent(c.Context(), "auth.missing_token", "", "denied", c.Method()+" "+c.Path())
 			return c.Status(fiber.StatusUnauthorized).SendString(`{"error":"missing bearer token"}`)
 		}
-		p, err := idp.Verify(c.Context(), raw)
+		p, err := idp.Verify(context.WithValue(c.Context(), clientIPKey{}, c.IP()), raw)
+		if errors.Is(err, ErrTooManyAttempts) {
+			emitAuthEvent(c.Context(), "auth.rate_limited", "", "denied", c.Method()+" "+c.Path())
+			c.Set("Retry-After", "60")
+			return c.Status(fiber.StatusTooManyRequests).SendString(`{"error":"too many failed attempts"}`)
+		}
 		if err != nil {
 			emitAuthEvent(c.Context(), "auth.invalid_token", "", "denied", c.Method()+" "+c.Path())
 			return c.Status(fiber.StatusUnauthorized).SendString(`{"error":"invalid token"}`)

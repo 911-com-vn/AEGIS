@@ -4,28 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"regexp"
 	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
-	"gopkg.in/yaml.v3"
-
 	"github.com/aegis/aegis/internal/factory/definition"
 )
-
-// Skill format limits (F17 §6, Agent Skills SKILL.md).
-const (
-	// MaxSkillFileBytes is the maximum accepted size of one SKILL.md file.
-	MaxSkillFileBytes = 64 * 1024
-	// MaxSkillNameBytes is the Agent Skills limit for frontmatter name.
-	MaxSkillNameBytes = 64
-	// MaxSkillDescriptionRunes is the Agent Skills limit for description.
-	MaxSkillDescriptionRunes = 1024
-)
-
-var skillNameRe = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // skillStopwords are ignored when matching description tokens against the
 // stage prompt and work item text.
@@ -57,80 +42,19 @@ func skillErrorf(dir, format string, args ...any) *RuntimeError {
 	return runtimeErrorf(ErrSkillInvalid, "skill %q: %s", dir, fmt.Sprintf(format, args...))
 }
 
-// splitSkillFrontmatter separates leading YAML frontmatter from the Markdown
-// body. Content is LF-normalized by the F15 parser. The body is everything
-// after the closing fence line, byte for byte.
-func splitSkillFrontmatter(content string) (fm, body string, ok bool) {
-	if !strings.HasPrefix(content, "---\n") {
-		return "", "", false
-	}
-	rest := content[4:]
-	lines := strings.Split(rest, "\n")
-	closeIdx := -1
-	for i, line := range lines {
-		if line == "---" {
-			closeIdx = i
-			break
-		}
-	}
-	if closeIdx < 0 {
-		return "", "", false
-	}
-	fm = strings.Join(lines[:closeIdx], "\n")
-	body = strings.Join(lines[closeIdx+1:], "\n")
-	return fm, body, true
-}
-
-// parseSkillFile validates one SKILL.md against §6: <= 64 KiB, frontmatter
-// with name (matching directory, Agent Skills pattern, <= 64 chars) and
-// description (1..1024 characters). allowed-tools is intentionally ignored:
-// it never grants tool permissions.
+// parseSkillFile reads one SKILL.md. The factory validator makes the same check.
 func parseSkillFile(content, dir, scope string) (Skill, error) {
-	if len(content) > MaxSkillFileBytes {
-		return Skill{}, skillErrorf(dir, "file is %d bytes, above the %d byte limit", len(content), MaxSkillFileBytes)
+	doc, _, err := definition.ParseSkill(content, dir)
+	if err != nil {
+		return Skill{}, skillErrorf(dir, "%v", err)
 	}
-	fm, body, ok := splitSkillFrontmatter(content)
-	if !ok {
-		return Skill{}, skillErrorf(dir, "missing or unclosed YAML frontmatter fence '---'")
-	}
-	var meta struct {
-		Name          string `yaml:"name"`
-		Description   string `yaml:"description"`
-		License       any    `yaml:"license"`
-		Compatibility any    `yaml:"compatibility"`
-		Metadata      any    `yaml:"metadata"`
-		AllowedTools  any    `yaml:"allowed-tools"`
-	}
-	if err := yaml.Unmarshal([]byte(fm), &meta); err != nil {
-		return Skill{}, skillErrorf(dir, "invalid frontmatter YAML: %v", err)
-	}
-	name := meta.Name
-	if name == "" {
-		return Skill{}, skillErrorf(dir, "frontmatter name is required")
-	}
-	if len(name) > MaxSkillNameBytes {
-		return Skill{}, skillErrorf(dir, "name %q exceeds %d characters", name, MaxSkillNameBytes)
-	}
-	if !skillNameRe.MatchString(name) {
-		return Skill{}, skillErrorf(dir, "name %q must match %s", name, skillNameRe.String())
-	}
-	if name != dir {
-		return Skill{}, skillErrorf(dir, "name %q must equal its directory name %q", name, dir)
-	}
-	desc := strings.TrimSpace(meta.Description)
-	if desc == "" {
-		return Skill{}, skillErrorf(dir, "frontmatter description is required")
-	}
-	if utf8.RuneCountInString(meta.Description) > MaxSkillDescriptionRunes {
-		return Skill{}, skillErrorf(dir, "description exceeds %d characters", MaxSkillDescriptionRunes)
-	}
-	sum := sha256.Sum256([]byte(body))
+	sum := sha256.Sum256([]byte(doc.Body))
 	return Skill{
-		Name:        name,
+		Name:        doc.Name,
 		Scope:       scope,
 		SHA256:      hex.EncodeToString(sum[:]),
-		Description: desc,
-		Body:        body,
+		Description: doc.Description,
+		Body:        doc.Body,
 	}, nil
 }
 

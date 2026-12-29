@@ -11,6 +11,7 @@ import (
 
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/serviceaccount"
 )
 
 const (
@@ -28,6 +29,9 @@ var errRunToken = errors.New("invalid run token")
 type RunTokens struct {
 	key  []byte
 	runs cluster.RunStore
+	// Accounts looks up a service account and why it is blocked. Without it a run
+	// that a service account started gets no token.
+	Accounts func(ctx context.Context, id string) (who auth.Principal, blocked string, err error)
 }
 
 // NewRunTokens builds the issuer. Gateways that share a run store must share key.
@@ -72,8 +76,22 @@ func (t *RunTokens) principal(runID string) (auth.Principal, error) {
 	if IsPrincipalSuspended(id) || IsPrincipalSuspended(root.StartedBy) {
 		return auth.Principal{}, errRunToken
 	}
-	return auth.Principal{ID: id, Kind: auth.KindAgent, Workspaces: []string{rec.WorkspaceID},
-		RunID: rec.RunID, InitiatedBy: root.StartedBy}, nil
+	p := auth.Principal{ID: id, Kind: auth.KindAgent, Workspaces: []string{rec.WorkspaceID},
+		RunID: rec.RunID, InitiatedBy: root.StartedBy}
+	if serviceaccount.IsID(root.StartedBy) {
+		// The agent has the rights of the account, and loses them with it.
+		if t.Accounts == nil {
+			return auth.Principal{}, errRunToken
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		acc, blocked, err := t.Accounts(ctx, root.StartedBy)
+		if err != nil || blocked != "" || !acc.HasWorkspaceAccess(rec.WorkspaceID) {
+			return auth.Principal{}, errRunToken
+		}
+		p.Flags, p.ServiceAccountID, p.FactoryID = acc.Flags, acc.ServiceAccountID, acc.FactoryID
+	}
+	return p, nil
 }
 
 // Provider accepts run tokens besides next's own. Use it only on the MCP

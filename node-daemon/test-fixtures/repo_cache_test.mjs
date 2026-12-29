@@ -67,7 +67,7 @@ test('ensureRepoMirror + prepareWorkspace branch_slot + promoteBranchSlot isolat
       workItemId: 'wi_01ARZ3NDEKTSV4RRFFQ69G5FAV',
       repoName: 'app',
       winnerSlot: 'attempt-3',
-      loserSlots: ['attempt-1', 'attempt-2'],
+      id: 'stgr_3',
     });
     assert.equal(readFileSync(join(promoted.dir, 'winner.txt'), 'utf8'), 'from-attempt-3');
     assert.equal(existsSync(slot1.dir), false);

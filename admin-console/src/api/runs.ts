@@ -74,7 +74,7 @@ export interface AttentionSummary {
     summary: string;
     target_href: string;
   }>;
-  counts: { approvals: number; failed_runs: number; total: number };
+  counts: { approvals: number; failed_runs: number; alerts?: number; total: number };
 }
 
 export const getAttention = () => apiFetch<AttentionSummary>(api('/attention'));

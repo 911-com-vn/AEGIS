@@ -35,6 +35,7 @@ import (
 	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/router"
+	"github.com/aegis/aegis/internal/serviceaccount"
 	"github.com/aegis/aegis/internal/stream"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/recover"
@@ -106,6 +107,12 @@ type Config struct {
 	// RunTokens lets agents inside runs call the MCP tools as their run. nil
 	// accepts only the identity provider's tokens.
 	RunTokens *router.RunTokens
+
+	// ServiceAccounts lets service accounts use /api/v1 and the MCP tools. nil
+	// accepts none of their tokens.
+	ServiceAccounts *serviceaccount.Store
+	// GuardEnqueuer wraps the queue of runs and automations; nil leaves it.
+	GuardEnqueuer func(queue.Enqueuer) queue.Enqueuer
 
 	// AutomationStore (F13 v1) enables the interval-automation surface:
 	// POST/GET/PATCH/fire on /api/v1/automations. nil = not mounted. The
@@ -182,7 +189,7 @@ func NewApp(cfg Config) *App {
 
 	gatewayApp := &App{App: app, cfg: cfgAny}
 	if !cfgAny.HealthOnly {
-		hub := stream.NewHub()
+		hub := newRunHub(cfg.RedisAddr)
 		gatewayApp.Hub = hub
 		// The deployment decides which store is live: cmd/gatewayd builds the
 		// Postgres one when AEGIS_PG_DSN is set. Falling back to an in-process
@@ -260,12 +267,15 @@ func NewApp(cfg Config) *App {
 		// The single /api/v1 group (R1): created once here and handed to every
 		// Register*Routes call below, so auth + audit run exactly once per
 		// request instead of once per feature group.
-		api := router.NewAPIGroup(app, idp, ledger)
+		api := router.NewAPIGroup(app, cfg.ServiceAccounts.Provider(idp), ledger)
 		gatewayApp.API = api
 
 		var enq queue.Enqueuer
 		if sched != nil {
 			enq = sched
+			if cfg.GuardEnqueuer != nil {
+				enq = cfg.GuardEnqueuer(sched)
+			}
 		}
 		prov := knowledge.NewFromEnv()
 
@@ -285,8 +295,8 @@ func NewApp(cfg Config) *App {
 		router.RegisterRoutes(app, api, hub, enq, idem, idp, ledger, nil, prov, approvalDeps, cfg.TaskBudget, runStore)
 
 		// Wire MCP WebSocket surface (Task 11).
-		mcpIDP := cfg.RunTokens.Provider(idp)
-		router.RegisterMCPRoutes(app, hub, mcpIDP, nil)
+		router.RegisterMCPRoutes(app, hub, cfg.RunTokens.Provider(idp), nil)
+		mcpIDP := cfg.ServiceAccounts.Provider(cfg.RunTokens.Provider(idp))
 		// F13 v1: automation routes (only when a store is wired).
 		if cfg.AutomationStore != nil {
 			router.RegisterAutomationRoutes(api, ledger, cfg.AutomationStore, enq, cfg.AutomationLocker)
@@ -402,6 +412,9 @@ func (a *App) Listen(addr string, cfg ...fiber.ListenConfig) error {
 func (a *App) Shutdown() error {
 	if a.natsConsumer != nil {
 		a.natsConsumer.Close()
+	}
+	if a.Hub != nil {
+		defer a.Hub.Shutdown()
 	}
 	if a.cfg.ShutdownTimeout <= 0 {
 		return a.App.Shutdown()

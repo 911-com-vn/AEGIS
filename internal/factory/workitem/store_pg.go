@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -77,6 +78,9 @@ type queryRunner interface {
 // PostgresStore implements workitem.Store backed by PostgreSQL (pgx/v5).
 type PostgresStore struct {
 	pool *pgxpool.Pool
+
+	tickMu    sync.Mutex
+	tickAfter string // the last work item of the previous batch
 }
 
 var _ Store = (*PostgresStore)(nil)
@@ -468,7 +472,7 @@ const stageRunCols = `id, work_item_id, stage, kind, COALESCE(purpose, ''), work
 	run_id, task_id, lane, COALESCE(session_key, ''), state, COALESCE(prompt_sha256, ''),
 	started_at, ended_at, output_json, COALESCE(output_text, ''), COALESCE(error_code, ''),
 	COALESCE(error_message, ''), COALESCE(failure_fingerprint, ''), COALESCE(failure_tail, ''),
-	COALESCE(brake_reason, ''), created_at`
+	COALESCE(brake_reason, ''), COALESCE(context_mode, ''), created_at`
 
 // CreateStageRun inserts a new stage_runs row.
 func (s *PostgresStore) CreateStageRun(ctx context.Context, sr StageRun) error {
@@ -521,12 +525,12 @@ func (s *PostgresStore) CreateStageRun(ctx context.Context, sr StageRun) error {
 			id, work_item_id, stage, kind, purpose, worker, attempt,
 			run_id, task_id, lane, session_key, state, prompt_sha256,
 			started_at, ended_at, output_json, output_text, error_code, error_message,
-			subject_stage_run_id, branch, failure_fingerprint, failure_tail, brake_reason
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+			subject_stage_run_id, branch, failure_fingerprint, failure_tail, brake_reason, context_mode
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
 		sr.ID, sr.WorkItemID, sr.Stage, sr.Kind, nullableStr(sr.Purpose), sr.Worker, sr.Attempt,
 		sr.RunID, sr.TaskID, sr.Lane, nullableStr(sr.SessionKey), sr.State, nullableStr(sr.PromptSHA256),
 		sr.StartedAt, sr.EndedAt, outJSON, nullableStr(sr.OutputText), nullableStr(sr.ErrorCode), nullableStr(sr.ErrorMessage),
-		nullableStr(sr.SubjectStageRunID), sr.Branch, sr.FailureFingerprint, sr.FailureTail, sr.BrakeReason,
+		nullableStr(sr.SubjectStageRunID), sr.Branch, sr.FailureFingerprint, sr.FailureTail, sr.BrakeReason, sr.ContextMode,
 	)
 	return err
 }
@@ -674,14 +678,15 @@ func (s *PostgresStore) ClaimStageRunTerminal(ctx context.Context, id, state, ou
 	return &sr, nil
 }
 
-// StageRunCount returns the total number of stage_runs recorded for wiID.
+// StageRunCount returns the number of stage_runs recorded for wiID, without
+// those that found the engine out of quota.
 func (s *PostgresStore) StageRunCount(ctx context.Context, wiID string) (int, error) {
 	q, err := s.runner(ctx)
 	if err != nil {
 		return 0, err
 	}
 	var count int
-	err = q.QueryRow(ctx, `SELECT COUNT(*) FROM stage_runs WHERE work_item_id = $1`, wiID).Scan(&count)
+	err = q.QueryRow(ctx, `SELECT COUNT(*) FROM stage_runs WHERE work_item_id = $1 AND error_code IS DISTINCT FROM $2`, wiID, ErrProviderQuota).Scan(&count)
 	return count, err
 }
 
@@ -1098,7 +1103,12 @@ func (s *PostgresStore) GetEvidence(ctx context.Context, id string) (Evidence, e
 
 // TickCandidates selects active work items (queued/running/awaiting_gate)
 // using FOR NO KEY UPDATE SKIP LOCKED in batches (default 50).
-// Blocked/awaiting_human items wait for external human input and need no tick.
+// Blocked/awaiting_human items wait for external human input and need no tick,
+// nor do items that wait for an engine until their next look: they would take the
+// places in the batch of those that can go on.
+//
+// Each call goes on after the previous batch and starts over at the end. The
+// items that wait longest, such as those at a gate, would else fill every batch.
 func (s *PostgresStore) TickCandidates(ctx context.Context, limit int) ([]WorkItem, error) {
 	q, err := s.runner(ctx)
 	if err != nil {
@@ -1107,13 +1117,38 @@ func (s *PostgresStore) TickCandidates(ctx context.Context, limit int) ([]WorkIt
 	if limit <= 0 {
 		limit = defaultTickBatch
 	}
+	s.tickMu.Lock()
+	defer s.tickMu.Unlock()
+	after := s.tickAfter
+	out, err := tickBatch(ctx, q, after, limit)
+	if err == nil && len(out) < limit && after != "" {
+		var more []WorkItem
+		more, err = tickBatch(ctx, q, "", limit-len(out))
+		for _, wi := range more {
+			if wi.ID <= after {
+				out = append(out, wi)
+			}
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.tickAfter = ""
+	if len(out) == limit {
+		s.tickAfter = out[limit-1].ID
+	}
+	return out, nil
+}
+
+func tickBatch(ctx context.Context, q queryRunner, after string, limit int) ([]WorkItem, error) {
 	rows, err := q.Query(ctx, `
 		SELECT `+workItemCols+`
 		FROM work_items
-		WHERE state IN ('queued','running','awaiting_gate')
-		ORDER BY updated_at ASC, id ASC
+		WHERE state IN ('queued','running','awaiting_gate') AND id > $2
+		  AND COALESCE((result->'pending'->>'next_look')::timestamptz <= NOW(), TRUE)
+		ORDER BY id
 		LIMIT $1
-		FOR NO KEY UPDATE SKIP LOCKED`, limit)
+		FOR NO KEY UPDATE SKIP LOCKED`, limit, after)
 	if err != nil {
 		return nil, err
 	}
@@ -1183,7 +1218,7 @@ func scanStageRun(row rowScanner) (StageRun, error) {
 		&sr.ID, &sr.WorkItemID, &sr.Stage, &sr.Kind, &sr.Purpose, &sr.Worker, &sr.SubjectStageRunID, &sr.Branch, &sr.Attempt,
 		&sr.RunID, &sr.TaskID, &sr.Lane, &sr.SessionKey, &sr.State, &sr.PromptSHA256,
 		&sr.StartedAt, &sr.EndedAt, &outRaw, &sr.OutputText, &sr.ErrorCode, &sr.ErrorMessage,
-		&sr.FailureFingerprint, &sr.FailureTail, &sr.BrakeReason,
+		&sr.FailureFingerprint, &sr.FailureTail, &sr.BrakeReason, &sr.ContextMode,
 		&sr.CreatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {

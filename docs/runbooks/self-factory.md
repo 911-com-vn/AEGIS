@@ -32,7 +32,7 @@ riêng. Không đăng ký máy này làm runner của repo public.
 | `--workspace-mount` | node | `~/aegis-work:/app/workspaces` |
 | Khóa của Claude và của Codex | node | Hai nhà cung cấp: Claude sửa, Codex review |
 
-Chạy migration (đến `0065`) trước khi khởi động gateway.
+Chạy mọi migration mới trước khi khởi động gateway.
 
 ## Dùng chung một bản AEGIS (Windows)
 
@@ -44,6 +44,32 @@ code đang sửa dở trong `C:\AEGIS` không bị đụng tới.
 - Docker phải thấy ổ C ở `/mnt/c`: `docker run --rm -v /mnt/c/AEGIS:/w alpine ls /w/go.mod`.
 - Đổi lại: bản cập nhật lỗi sẽ dừng luôn hệ thống đi sửa lỗi. Trước khi cập nhật, giữ lại `gatewayd.exe`
   cũ và ghi lại commit đang chạy để quay về được.
+
+## Mỗi factory một repo
+
+Một factory làm việc trên repo đã khai báo khi tạo (`repository`, hoặc `repositories` trong
+`factory.yaml`). Node tìm repo đó trong thư mục workspace; nếu không có thì tự clone từ GitHub vào
+`.aegis-workitems-<tên>-repos` cạnh thư mục workspace. Mỗi việc lại có bản sao riêng.
+
+- Repo private: `git clone` phải chạy được với user đang chạy node (ví dụ qua Git Credential Manager).
+- Clone không được thì run dừng với `workspace_repository_missing`; không bao giờ chạy tạm trên repo khác.
+- `AEGIS_GIT_BASE_URL` trên node: đặt khi repo không nằm ở `https://github.com`.
+
+## Worker hỏi người, và báo chỉ dẫn lạ
+
+- **Hỏi:** worker thiếu một quyết định của người thì trả `needs_input` thay cho kết quả. Việc chuyển sang
+  `awaiting_human`, câu hỏi hiện trong hội thoại của việc (Console) và được gửi lên issue, Linear hoặc Slack nơi
+  việc bắt đầu; phần đã làm chỉ hiện trong Console. Trả lời bằng "Gửi phản hồi" thì chính bước đó chạy lại, có
+  câu hỏi và câu trả lời. Mỗi bước hỏi tối đa 2 lần; lần thứ 3 việc dừng và foreman đi tiếp theo câu trả lời.
+  Trên GitHub, nội dung câu hỏi chỉ được đăng khi người gây ra sự kiện và người viết issue, PR, bình luận
+  trong sự kiện đó đều có trong `assigners`; nếu không, issue chỉ ghi là có câu hỏi đang chờ trong Console.
+  Lý do: ai đó có thể viết issue để dụ agent nói ra nội dung riêng ở nơi công khai. Câu hỏi được đăng dài tối
+  đa 500 ký tự, trên một dòng, không có @nhắc tên và không có link ra ngoài `github.com`.
+  Lượt hỏi không tính là lỗi, không tính là đạt, và không tính vào `maxEntries`.
+- **Chỉ dẫn lạ:** worker coi mọi thứ đọc được là thông tin. Gặp chữ ra lệnh cho mình thì nó không làm theo mà
+  ghi vào `ignored_instructions`. Người vận hành thấy ở số cảnh báo trên Console và trong
+  **Approvals → Operator Inbox** (7 ngày); audit có `stage.ignored_instructions`. Đây là lời worker tự báo:
+  không có cảnh báo không có nghĩa là nguồn sạch.
 
 ## Bật
 
@@ -57,8 +83,46 @@ curl -X PUT $AEGIS/api/v1/factories/$FACTORY/autonomy -H "Authorization: Bearer 
   "daily_limit_usd": 20, "max_open_prs": 5}'
 ```
 
-`assigners` là những người mà nhãn `aegis` của họ khởi động việc. `reviewers` là những người mà yêu
+`assigners` là những người mà nhãn `aegis` của họ khởi động việc, và được thấy câu hỏi của agent trên issue. `reviewers` là những người mà yêu
 cầu "Request changes" của họ được gửi lại cho agent. Danh sách rỗng nghĩa là không ai cả.
+
+## Đề xuất: việc factory tự tìm ra
+
+Phát hiện của một lần quét là **đề xuất**, chưa phải việc: chưa được nhận thì không có run nào và không tốn
+gì. Mục **Đề xuất** ở tab **Tự chủ & Bài học** hiện nội dung, bằng chứng, mức rủi ro và lý do phải chờ. Admin
+bấm **Nhận việc này** hoặc **Từ chối** (phải ghi lý do). Đề xuất cũng có trong Operator Inbox và báo cáo ngày.
+
+| Việc đến từ | Có phải chờ không |
+|---|---|
+| Nhãn trên issue của người trong `assigners`, Console, API | Không, đã có người yêu cầu |
+| CI đỏ của nhánh chính (`ciFailures: true`), run theo lịch | Không, chủ factory đã bật trong định nghĩa. Muốn dừng thì tắt ở đó |
+| Phát hiện của lần quét | Có, trừ khi chính sách của factory tự nhận |
+
+**Chính sách tự nhận** (`acceptance` trong `PUT /factories/$FACTORY/autonomy`; bỏ trống thì giữ nguyên):
+
+```json
+{"acceptance": {"auto": true, "sources": ["scan-bugs"], "paths": ["docs/**", "internal/**"],
+  "max_risk": "medium", "max_open": 5, "max_total": 20, "expires_at": "2027-01-31T23:59:59Z"}}
+```
+
+- **Factory mới: tắt**, người nhận từng việc. **Factory có trước migration `0069`: bật, không giới hạn**, tức là
+  phát hiện vẫn chạy ngay như trước khi nâng cấp. Nên vào đặt giới hạn cho các factory này.
+- `sources` (tên automation) và `paths` để trống là không lọc. Không ghi `max_risk` thì là `low`, không ghi
+  `max_open` thì là 5. `max_open` và `max_total` bằng 0 là không giới hạn.
+- `max_open` đếm mọi việc từ đề xuất đã nhận mà chưa xong, kể cả PR đang chờ merge. `max_total` đếm từ lần lưu
+  chính sách gần nhất; lưu lại là đếm lại từ 0. Hai lần quét cùng lúc cũng không vượt được.
+- Hết hạn, đủ số lần hoặc ngoài giới hạn thì đề xuất chờ người. Lần quét sau thấy lại đúng chỗ đó thì chính
+  sách được xét lại. Người nhận thì không bị các giới hạn này chặn.
+- Mức rủi ro tính từ các file mà phát hiện nêu, theo cùng danh sách với `factory/risk.py`. Agent có thể phải
+  sửa thêm file khác; mức rủi ro của thay đổi thật nằm trên PR.
+- Đủ số PR mở (`max_open_prs`) thì phát hiện đáng lẽ được tự nhận bị bỏ như trước, lần quét sau báo lại. Trần
+  tiền mỗi ngày vẫn chặn run của mọi việc đã nhận.
+- Đã từ chối thì 90 ngày không đề xuất lại chỗ đó. Quá 30 ngày không ai xem thì tự hết hạn.
+- Ai hoặc chính sách nào đã nhận được ghi ở đề xuất, ở `source_ref.accepted_by` của việc và trong audit
+  (`factory.proposal.accepted`, `factory.proposal.refused`). Chính sách chỉ nhận việc: merge vẫn là của người.
+
+API: `GET /factories/$FACTORY/proposals`; `PUT /factories/$FACTORY/proposals/<id>` với
+`{"state": "accepted" | "refused", "reason": "..."}`.
 
 ## Hằng ngày
 
@@ -67,16 +131,44 @@ Mọi thứ dưới đây nằm ở tab **Tự chủ & Bài học** của factor
 - **Báo cáo** gửi một lần mỗi ngày sau 00:00 UTC (7 giờ sáng Việt Nam) qua email và webhook đã cấu hình
   cho phê duyệt, sự kiện `factory.daily_report`.
 - **Quét ban đêm** lúc 18:23 UTC (1:23 sáng Việt Nam): lỗi, code thừa và đầu vào không an toàn, luân phiên
-  theo ngày. Mỗi lần quét tạo tối đa 3 việc nhỏ. Chỗ đã báo thì 7 ngày sau mới báo lại.
+  theo ngày. Mỗi lần quét tạo tối đa 3 đề xuất nhỏ (xem mục trên). Chỗ đã thành việc thì 7 ngày sau mới báo lại.
+  Mỗi phát hiện phải trích nguyên văn mã nguồn (`evidence`: đường dẫn, dòng, đoạn trích). Node đối chiếu
+  đoạn trích với đúng commit đã quét, trong repo riêng mà agent không với tới, rồi báo dòng thật và SHA-256
+  của file. Phát hiện không có đoạn trích nào khớp, hoặc nêu file không có ở commit đó, không thành việc.
+  Muốn biết một phát hiện thành việc nào hoặc vì sao bị bỏ, mở việc quét trên console và xem sự kiện
+  `work_item.findings` trong dòng thời gian.
+- **Nâng cấp từ bản cũ:** khởi động lại node và gateway, rồi cập nhật định nghĩa của factory theo mẫu
+  `aegis-self` mới. Thiếu một trong các bước đó thì mọi phát hiện đều bị bỏ, với lý do ghi ở sự kiện trên.
 - **Bài học** sinh ra khi PR bị đóng kèm lý do, bị yêu cầu sửa, bị hoàn tác, hoặc khi agent hết lượt mà
   chưa qua kiểm chứng. Agent chỉ nhận bài học bạn đã duyệt; bạn sửa lời văn được trước khi duyệt. Một
-  phần năm số việc chạy không có bài học để so sánh.
+  phần năm số việc chạy không có bài học để so sánh. PR merge xong và ổn sau 24 giờ cũng cho bài học, nhưng
+  chỉ khi trước đó CI hoặc người duyệt đã trả về, hoặc PR trước trên cùng file bị hỏng. Bài học trùng được gộp;
+  ứng viên quá 90 ngày tự nghỉ. Bài học đã duyệt mà lâu không dùng hoặc không có tác dụng thì hiện đề xuất
+  loại: bấm **Loại** hoặc **Giữ lại**.
+- **Nhật ký quyết định** (tab **Quyết định**) ghi lại ai quyết định gì và vì sao: duyệt hoặc từ chối ở cổng,
+  PR được merge, bị từ chối, bị hoàn tác hay làm hỏng nhánh chính, câu trả lời của người cho agent, đề xuất cải
+  tiến và bài học. Bạn ghi thêm được. Mục đã ghi không sửa, không xóa; đổi ý hoặc có kết quả thì bấm **Thêm
+  kết quả**, mục mới nằm dưới mục gốc. Trước mỗi bước, agent nhận tối đa 5 mục (khoảng 800 token) có chung file
+  hoặc từ với việc, của factory này trước, rồi đến phần còn lại của workspace. Việc benchmark và bước review
+  độc lập (`blind_review`) không nhận. Quyết định về bài học không được đưa vào đây, để phép so sánh bài học
+  còn đúng. Agent tự tìm thêm bằng công cụ MCP `aegis_decision_search` (chỉ đọc, chỉ workspace của nó).
+- **Sổ tay** (tab "Sổ tay" của factory; của cả workspace thì ở màn Knowledge) là các trang Markdown do người
+  viết. Agent nhận toàn văn các trang trong `always/` (tối đa khoảng 1500 token) và mục lục các trang còn
+  lại; trang dài thì agent đọc bằng công cụ `aegis_playbook_read` (cần `AEGIS_MCP_URL`). Benchmark chạy
+  không có sổ tay. Agent chỉ đề xuất sửa được (`aegis_playbook_propose`); bạn duyệt trên cùng màn hình và
+  đề xuất chưa duyệt không vào prompt nào. Hai người cùng sửa thì người lưu sau thấy bản của người trước để
+  gộp. Xóa nhầm thì khôi phục từ Lịch sử; mỗi trang giữ 200 bản gần nhất.
 - **Sau khi merge**, AEGIS theo dõi 24 giờ. CI của `main` hỏng vì PR đó thì có một PR nháp hoàn tác
   (`aegis/revert-<số PR>`) và một việc sửa lỗi; bạn chọn một trong hai.
 - **PR nháp chờ duyệt:** đọc thẻ bằng chứng ở đầu PR. Muốn sửa thì dùng "Request changes"; AEGIS sửa
   tối đa 2 lần. Đóng PR thì nên để lại một bình luận nói lý do.
 - **Việc bị `blocked`:** xem lý do trên trang work item. Hay gặp: `stage_entry_limit` (sửa 3 lần chưa
   qua kiểm chứng), `publish_failed` (có file vùng cấm hoặc chuỗi giống khóa bí mật).
+- **Engine hết hạn mức** (ví dụ Claude báo "You've hit your limit"): việc đang chạy chuyển sang chờ, không mất
+  lượt thử, và tự chạy lại khi hạn mức mở. Nhà cung cấp không nói giờ thì chờ 1 giờ rồi thử lại; tổng thời
+  gian chờ tối đa 8 ngày, sau đó việc dừng ở `engine_quota_wait_exceeded` và chờ người. Một việc báo hết thì
+  chỉ việc đó chờ; hai việc cùng báo thì cả workspace chờ engine đó: không nhận việc mới, bỏ qua lần quét
+  đêm rơi vào lúc ấy. Bước dùng engine khác vẫn chạy. Vừa mua thêm hạn mức thì bấm **Chạy lại ngay**.
 - **Dừng khẩn cấp:** `POST /api/v1/factories/$FACTORY/pause`. Run đang chạy vẫn chạy nốt; hủy chúng ở
   trang Runs.
 

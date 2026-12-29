@@ -30,6 +30,7 @@ var all = []Template{
 	{ID: "spec-implement-review", Name: "Spec, implement, review", Description: "A specification a human signs off, then implementation and blind review until the review passes."},
 	{ID: "bug-fix", Name: "Bug fix", Description: "Reproduce with a failing test, fix within an insertions budget, and verify with a blind reviewer."},
 	{ID: "issue-triage", Name: "Issue triage", Description: "Classify an issue and propose the next step without changing code."},
+	{ID: "plan-and-work", Name: "Plan and work", Description: "A planner splits the work item into at most 5 tasks, a worker does them one at a time until none is left, and a blind reviewer checks the whole."},
 	{ID: "night-shift-queue", Name: "Night-shift queue", Description: "Overnight autonomous factory with harness verification, insertions diff cap, forbidden paths, and blind fresh-eyes review."},
 	{ID: "aegis-self", Name: "AEGIS maintains AEGIS", Description: "Repairs a red main branch and issues labelled \"aegis\" in the AEGIS repository, proves the fix in a sandbox and opens a draft pull request. Needs the aegis-worker-dev image."},
 	{ID: "weekly-gardening", Name: "Weekly gardening", Description: "Scheduled read-only scan against docs/architecture.md and docs/style.md that proposes up to 5 small cleanup tickets without editing code."},

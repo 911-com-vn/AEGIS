@@ -92,6 +92,9 @@ func (s *Service) create(ctx context.Context, in CreateInput) (WorkItem, bool, e
 	if in.StartStage != "" {
 		in.SourceRef["start_stage"] = in.StartStage
 	}
+	if err := s.svcRunsAs(ctx, &in); err != nil {
+		return WorkItem{}, false, err
+	}
 	b, err := json.Marshal(in.SourceRef)
 	if err != nil || len(b) > 8<<10 {
 		return WorkItem{}, false, ErrInvalidRequest

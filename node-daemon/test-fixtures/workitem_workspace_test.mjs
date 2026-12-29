@@ -65,12 +65,25 @@ test('two runs preparing at once share one clone', async (t) => {
   assert.ok(existsSync(join(a.dir, 'a.txt')));
 });
 
-test('the shared mount is used when there is nothing to clone', async (t) => {
-  const { mount } = fixture(t);
+test('a repository that is not on the node is fetched, and never replaced by the shared directory', async (t) => {
+  const { tmp, mount, first } = fixture(t);
   assert.equal(await prepareWorkspace({ mount, spec: undefined }), null);
-  const unknown = await prepareWorkspace({ mount, spec: { work_item_id: 'wi_1', repository: 'acme/other' } });
-  assert.match(unknown.note, /not checked out/);
-  assert.match((await prepareWorkspace({ mount: `${mount}:ro`, spec: spec('wi_1') })).note, /read only/);
+  const hub = join(tmp, 'hub');
+  mkdirSync(join(hub, 'acme'), { recursive: true });
+  execFileSync('git', ['clone', '-q', '--bare', join(tmp, 'workspaces/acme/demo'), join(hub, 'acme/other.git')], { stdio: 'ignore' });
+  process.env.AEGIS_GIT_BASE_URL = `file://${hub}`;
+  t.after(() => { delete process.env.AEGIS_GIT_BASE_URL; });
+  const other = (id) => prepareWorkspace({ mount, spec: { work_item_id: id, repository: 'acme/other', ref: first } });
+  const [a, b] = await Promise.all([other('wi_1'), other('wi_2')]);
+  assert.equal(a.error ?? b.error, undefined);
+  assert.notEqual(a.dir, b.dir);
+  assert.equal(readFileSync(join(a.dir, 'a.txt'), 'utf8'), 'one\n');
+  assert.ok(!existsSync(join(tmp, 'workspaces/acme/other')), 'the directory of the person is left alone');
+
+  const gone = await prepareWorkspace({ mount, spec: { work_item_id: 'wi_3', repository: 'acme/gone' } });
+  assert.match(gone.error, /^workspace_repository_missing: .*acme\/gone/);
+  assert.equal(gone.mount, undefined);
+  assert.match((await prepareWorkspace({ mount: `${mount}:ro`, spec: spec('wi_1') })).error, /^workspace_read_only/);
   for (const bad of [spec('../x'), { work_item_id: 'wi_1', repository: '../..' }, { work_item_id: 'wi_1', repository: 'a/b/c' }]) {
     assert.match((await prepareWorkspace({ mount, spec: bad })).error, /^workspace_invalid/);
   }
@@ -105,4 +118,20 @@ test('line endings stay as they are where git converts them, as on Windows', asy
   const ws = await prepareWorkspace({ mount, spec: spec('wi_1') });
   assert.equal(readFileSync(join(ws.dir, 'a.txt'), 'utf8'), 'two\n');
   assert.deepEqual((await snapshot({ repo: ws.harness, dir: ws.dir })).files, [], 'nothing changed yet');
+});
+
+test('a directory with the same name but of another owner is not used', async (t) => {
+  const { tmp, mount } = fixture(t);
+  const hub = join(tmp, 'hub');
+  mkdirSync(join(hub, 'acme'), { recursive: true });
+  execFileSync('git', ['clone', '-q', '--bare', join(tmp, 'workspaces/acme/demo'), join(hub, 'acme/app.git')], { stdio: 'ignore' });
+  const other = join(tmp, 'workspaces/app');
+  mkdirSync(other);
+  execFileSync('git', ['init', '-q', other]);
+  execFileSync('git', ['-C', other, 'remote', 'add', 'origin', 'https://example.invalid/someone/app.git']);
+  process.env.AEGIS_GIT_BASE_URL = `file://${hub}`;
+  t.after(() => { delete process.env.AEGIS_GIT_BASE_URL; });
+  const ws = await prepareWorkspace({ mount, spec: { work_item_id: 'wi_1', repository: 'acme/app' } });
+  assert.equal(ws.error, undefined);
+  assert.equal(readFileSync(join(ws.dir, 'a.txt'), 'utf8'), 'two\n');
 });

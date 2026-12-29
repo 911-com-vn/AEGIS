@@ -19,6 +19,8 @@ type MergeInput struct {
 	HeadRef        string
 	Body           string
 	MergeCommitSHA string
+	Title          string
+	MergedBy       string
 }
 
 // ArtifactLookup resolves an F20 artifact kind='pr_link' (priority 1, §7.3).
@@ -166,5 +168,7 @@ func ParseMergeInput(ev Event) MergeInput {
 		HeadRef:        jsonString(head, "ref"),
 		Body:           jsonString(pr, "body"),
 		MergeCommitSHA: jsonString(obj, "merge_commit_sha"),
+		Title:          jsonString(pr, "title"),
+		MergedBy:       jsonString(jsonMap(pr["merged_by"]), "login"),
 	}
 }

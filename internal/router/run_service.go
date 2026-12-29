@@ -2,6 +2,9 @@ package router
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"log"
 	"strings"
 	"time"
@@ -79,6 +82,9 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 		if !principalCanAccessAll(p, recs) {
 			return fiber.StatusNotFound, fiber.Map{"error": "unknown task " + body.TaskID}
 		}
+	}
+	if p.ServiceAccountID != "" {
+		body.PrincipalID = p.ServiceAccountID // checked again, and charged, at dispatch
 	}
 	// F17-Δ4 #2 + Δ7 #38: reject suspended callers and revoked sessions at intake.
 	if IsPrincipalSuspended(p.ID) {
@@ -224,6 +230,17 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 		s.Runs.SetRecord(cluster.RunRecord{RunID: runID, TaskID: taskID, WorkspaceID: body.WorkspaceID, Status: cluster.RunCancelled})
 		return fiber.StatusConflict, fiber.Map{"error": "delegation_rejected", "reason": "parent_cancelled", "task_id": taskID}
 	}
+	prompt := body.Prompt
+	if DispatchMemoryHook != nil {
+		// Others may go on with a session that is named here, and read it.
+		person := ""
+		if p.Kind == auth.KindHuman && body.SessionID == "" {
+			person = p.ID
+		}
+		if m := DispatchMemoryHook(ctx, body.WorkspaceID, person); m != "" {
+			prompt += "\n\n" + m
+		}
+	}
 	task := queue.DispatchTask{
 		WorkspaceID: body.WorkspaceID,
 		PrincipalID: body.PrincipalID,
@@ -232,11 +249,11 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 		TenantID:       "tnt_default",
 		RunID:          runID,
 		Lane:           string(lane),
-		Prompt:         body.Prompt,
+		Prompt:         prompt,
 		Engine:         body.Engine,
 		Model:          body.Model,
 		ReasoningLevel: body.ReasoningLevel,
-		SessionID:      body.SessionID,
+		SessionID:      callerSession(body.WorkspaceID, p.ID, body.SessionID),
 		// F17 §8.1: profile used to be parsed then silently dropped.
 		Profile:      body.Profile,
 		RunnerLabels: cluster.SanitizeLabels(body.RunnerLabels),
@@ -294,6 +311,9 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 	}
 	if _, err := s.Queue.Enqueue(ctx, task); err != nil {
 		failRun()
+		if errors.Is(err, queue.ErrPrincipalSuspended) {
+			return fiber.StatusForbidden, fiber.Map{"error": "principal_blocked", "detail": err.Error()}
+		}
 		return fiber.StatusInternalServerError, fiber.Map{"error": "enqueue failed"}
 	}
 	accepted = true
@@ -355,4 +375,15 @@ func (s *RunService) Cancel(ctx context.Context, p auth.Principal, runID string)
 		return fiber.StatusServiceUnavailable, out
 	}
 	return fiber.StatusOK, out
+}
+
+// callerSession names a session of one caller. Nodes keep the history of a
+// session in a file with this name, so what a caller sends must not choose the
+// file, nor reach the session of someone else or of a factory.
+func callerSession(workspaceID, principalID, id string) string {
+	if id == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(workspaceID + "\x00" + principalID + "\x00" + id))
+	return "call_" + hex.EncodeToString(sum[:])[:32]
 }

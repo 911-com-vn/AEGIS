@@ -18,7 +18,7 @@ test('F17-Δ9 node suite (#7, #8, #18, #19, #30, #37, #39, #40, #43, #49, #58)',
   assert.equal(classifyVersionFormat('2026.10.21'), 'calendar');
   assert.equal(classifyVersionFormat('2.0.13'), 'semver');
   assert.equal(compareFlexibleVersions('2.0.14', '2.0.13'), 1);
-  assert.equal(resolveCompactWindow('claude', { claude: 100000 }), 100000);
+  assert.equal(resolveCompactWindow('deepseek', { deepseek: 90000 }), 90000);
   assert.equal(planLegacyWslAuthDrain({ legacyPaths: ['/home/u/.codex/auth.json'], managedHomeExists: false }).safe, false);
   assert.equal(planLegacyWslAuthDrain({ legacyPaths: ['/home/u/.codex/auth.json'], managedHomeExists: true }).remove.length, 1);
   assert.equal(nextConnectBackoffMs(1, { baseMs: 500, maxMs: 5000 }), 1000);

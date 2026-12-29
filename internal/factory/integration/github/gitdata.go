@@ -105,6 +105,7 @@ type PullRequest struct {
 	Draft          bool   `json:"draft"`
 	Merged         bool   `json:"merged"`
 	MergeCommitSHA string `json:"merge_commit_sha"`
+	MergedBy       Actor  `json:"merged_by"`
 	Head           struct {
 		SHA string `json:"sha"`
 		Ref string `json:"ref"`

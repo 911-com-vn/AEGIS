@@ -2,8 +2,10 @@ package worker
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -95,7 +97,7 @@ func ComputeContextCategories(in ComposeInput) ContextCategories {
 	return ContextCategories{
 		System:   EstimateTokens(in.Instructions),
 		Tools:    EstimateTokens(formatSkillCatalog(in.Catalog)),
-		Memory:   skillTok + EstimateTokens(in.Grounding),
+		Memory:   skillTok + EstimateTokens(in.Grounding) + EstimateTokens(in.Playbooks),
 		Messages: EstimateTokens(in.StagePrompt),
 	}
 }
@@ -247,7 +249,7 @@ func formatExecutionBudget(b ExecutionBudget) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	lines = append(lines, "- If blocked >20 min or missing a product decision, document what you tried and the exact question in NOTES.md and stop.")
+	lines = append(lines, "- If blocked >20 min, document what you tried in NOTES.md and stop.")
 	return "## Execution Budget & Boundaries\n" + strings.Join(lines, "\n")
 }
 
@@ -255,15 +257,15 @@ func formatExecutionBudget(b ExecutionBudget) string {
 // order from §5:
 //
 //	[1] worker instructions (never truncated)
-//	[2] stage prompt (never truncated)
+//	[2] stage prompt and the standing rules (never truncated), playbooks between them
 //	[3] skill catalog
 //	[4] activated skill bodies
 //	[5] grounding wrapped in <aegis-context trust="knowledge">, last
 //
 // When the total exceeds MaxTokens, the lowest-ranked activated skill (last
 // element of Skills, highest rank first) is dropped one at a time; after all
-// activated skills are gone, grounding is withdrawn; if the prompt still
-// exceeds the cap, E_PROMPT_TOO_LARGE is returned.
+// activated skills are gone, grounding is withdrawn, then the playbooks; if the
+// prompt still exceeds the cap, E_PROMPT_TOO_LARGE is returned.
 func composePrompt(in ComposeInput) (string, int, error) {
 	maxTokens := in.MaxTokens
 	if maxTokens <= 0 {
@@ -285,6 +287,12 @@ func composePrompt(in ComposeInput) (string, int, error) {
 	if in.StagePrompt != "" {
 		fixed = append(fixed, in.StagePrompt)
 	}
+	// Before the rules and limits, which have the last word.
+	playbooksAt := len(fixed)
+	if in.Playbooks != "" {
+		fixed = append(fixed, in.Playbooks)
+	}
+	fixed = append(fixed, in.Rules...)
 	if in.Budget != nil {
 		if b := formatExecutionBudget(*in.Budget); b != "" {
 			fixed = append(fixed, b)
@@ -322,6 +330,11 @@ func composePrompt(in ComposeInput) (string, int, error) {
 	}
 	if EstimateTokens(prompt) > maxTokens && grounding != "" {
 		grounding = ""
+		prompt = build()
+	}
+	if EstimateTokens(prompt) > maxTokens && in.Playbooks != "" {
+		log.Printf("worker: the playbooks do not fit in the prompt and were left out")
+		fixed = slices.Delete(fixed, playbooksAt, playbooksAt+1)
 		prompt = build()
 	}
 	tokens := EstimateTokens(prompt)

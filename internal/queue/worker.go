@@ -20,6 +20,10 @@ import (
 // suspended before the task started executing (F17-Δ4 #2).
 var ErrPrincipalSuspended = errors.New("principal suspended")
 
+// ErrPrincipalUnchecked is returned by a PrincipalGuard that could not find out.
+// The run stays queued.
+var ErrPrincipalUnchecked = errors.New("principal could not be checked")
+
 // PrincipalGuard re-validates a principal right before a queued run starts
 // executing on a node (F17-Δ4 #2, adapted from OpenBot openbot-mcp.md).
 type PrincipalGuard func(ctx context.Context, principalID string) error
@@ -113,6 +117,7 @@ type DispatchHandler struct {
 	onNodePicked func(runID, nodeID, engine, model string)
 	affinity     NodeAffinity
 	unroutable  UnroutableFunc
+	attemptMu   sync.Mutex
 	hostLimits  *HostLimits
 	prioritySem *PrioritySemaphore
 	turnSlots   *TurnSlots
@@ -307,7 +312,9 @@ func (h *DispatchHandler) dispatch(ctx context.Context, task DispatchTask) error
 	// F17-Δ4 #2: re-check principal suspension right before dispatch so a
 	// revoked/suspended caller cannot run already-queued work.
 	if h.guard != nil && task.PrincipalID != "" {
-		if err := h.guard(ctx, task.PrincipalID); err != nil {
+		if err := h.guard(ctx, task.PrincipalID); errors.Is(err, ErrPrincipalUnchecked) {
+			return fmt.Errorf("%w: %w", errWaiting, err)
+		} else if err != nil {
 			return fmt.Errorf("principal check: %w: %w", asynq.SkipRetry, err)
 		}
 	}
@@ -350,6 +357,18 @@ func (h *DispatchHandler) dispatch(ctx context.Context, task DispatchTask) error
 	labels, err := runnerLabelsFor(task)
 	if err != nil {
 		return fmt.Errorf("pick node: %w", err)
+	}
+	if slot, _ := task.Context["branch_slot"].(string); slot != "" && h.affinity != nil {
+		// Attempts are queued together, and all have to be on the node that the
+		// first of them binds. One at a time here, so that waiting for another
+		// gateway never takes more than one database connection.
+		h.attemptMu.Lock()
+		defer h.attemptMu.Unlock()
+		unlock, err := h.affinity.Lock(ctx, affinityKey(task))
+		if err != nil {
+			return fmt.Errorf("node affinity: %w", err)
+		}
+		defer unlock()
 	}
 	nodeID, bind, err := h.place(ctx, task, labels)
 	if err != nil {

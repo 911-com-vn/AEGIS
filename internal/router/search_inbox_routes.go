@@ -2,11 +2,14 @@ package router
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/aegis/aegis/internal/auth"
+	"github.com/aegis/aegis/internal/factory/intake"
 	"github.com/gofiber/fiber/v3"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -20,7 +23,7 @@ type SearchHit struct {
 }
 
 type OperatorInboxItem struct {
-	Kind        string `json:"kind"` // approval | work_item_human | work_item_gate | work_item_blocked
+	Kind        string `json:"kind"` // approval | work_item_human | work_item_gate | work_item_blocked | factory_proposal | ignored_instructions
 	ID          string `json:"id"`
 	WorkspaceID string `json:"workspace_id"`
 	Title       string `json:"title"`
@@ -120,7 +123,7 @@ func (p *PGSearchInboxProvider) Inbox(ctx context.Context, limit int) ([]Operato
 					action = "Review gate"
 				} else if st == "awaiting_human" {
 					urgency = "high"
-					action = "Reply to Foreman"
+					action = "Answer question"
 				}
 				out = append(out, OperatorInboxItem{
 					Kind: kind, ID: id, WorkspaceID: ws, Title: title,
@@ -129,6 +132,55 @@ func (p *PGSearchInboxProvider) Inbox(ctx context.Context, limit int) ([]Operato
 			}
 		}
 		rows.Close()
+	}
+
+	if rows, err := p.pool.Query(ctx, `
+		SELECT id, factory_id, workspace_id, title FROM factory_proposals
+		WHERE state = 'waiting' AND created_at > NOW() - $2::interval ORDER BY created_at DESC LIMIT $1`, limit, intake.ProposalTTL); err == nil {
+		for rows.Next() {
+			var id, fid, ws, title string
+			if rows.Scan(&id, &fid, &ws, &title) == nil {
+				out = append(out, OperatorInboxItem{
+					Kind: "factory_proposal", ID: id, WorkspaceID: ws, Title: title,
+					Urgency: "normal", ActionLabel: "Accept or refuse", Href: "/admin/factories/" + fid,
+				})
+			}
+		}
+		rows.Close()
+	}
+
+	if alerts, err := p.InstructionAlerts(ctx, limit); err == nil {
+		for _, a := range alerts {
+			title := a.headline()
+			if a.First != "" {
+				title += " — " + a.First
+			}
+			out = append(out, OperatorInboxItem{
+				Kind: "ignored_instructions", ID: a.WorkItemID + "#" + a.ID, WorkspaceID: a.WorkspaceID, Title: title,
+				Urgency: "high", ActionLabel: "Inspect", Href: "/admin/factories/" + a.FactoryID,
+			})
+		}
+	}
+
+	rowsP, err := p.pool.Query(ctx, `
+		SELECT q.id, s.workspace_id, s.owner_id, q.path
+		FROM playbook_proposals q JOIN page_spaces s ON s.id = q.space_id
+		WHERE q.state = 'pending' ORDER BY q.created_at DESC LIMIT $1`, limit)
+	if err == nil {
+		for rowsP.Next() {
+			var id, ws, factory, path string
+			if rowsP.Scan(&id, &ws, &factory, &path) == nil {
+				href := "/admin/knowledge"
+				if factory != "" {
+					href = "/admin/factories/" + factory + "?tab=playbooks"
+				}
+				out = append(out, OperatorInboxItem{
+					Kind: "playbook_proposal", ID: id, WorkspaceID: ws, Title: "An agent proposes a change to the playbook " + path,
+					Urgency: "normal", ActionLabel: "Review change", Href: href,
+				})
+			}
+		}
+		rowsP.Close()
 	}
 
 	// Wave Org-3: Surface pending workspace join requests in Operator Inbox.
@@ -156,6 +208,33 @@ func (p *PGSearchInboxProvider) Inbox(ctx context.Context, limit int) ([]Operato
 		rowsJ.Close()
 	}
 	return out, nil
+}
+
+// headline says what happened in our words, without the stranger's text.
+func (a InstructionAlert) headline() string {
+	return fmt.Sprintf("Worker %s ignored %d instruction(s) found in what it read: %s", a.Worker, a.Count, a.Title)
+}
+
+// InstructionAlerts implements InstructionAlertLister over the work item
+// timeline. An alert is shown for a week.
+func (p *PGSearchInboxProvider) InstructionAlerts(ctx context.Context, limit int) ([]InstructionAlert, error) {
+	if p == nil || p.pool == nil {
+		return nil, nil
+	}
+	rows, err := p.pool.Query(ctx, `
+		SELECT e.id::text, w.workspace_id, w.factory_id, w.id, w.title, e.actor_id, COALESCE((e.payload->>'count')::int, 0),
+			concat_ws(': ', NULLIF(e.payload->'instructions'->0->>'where', ''), NULLIF(e.payload->'instructions'->0->>'what', '')), e.occurred_at
+		FROM work_item_events e JOIN work_items w ON w.id = e.work_item_id
+		WHERE e.type = 'stage.ignored_instructions' AND e.occurred_at > NOW() - INTERVAL '7 days'
+		ORDER BY e.occurred_at DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (InstructionAlert, error) {
+		var a InstructionAlert
+		err := row.Scan(&a.ID, &a.WorkspaceID, &a.FactoryID, &a.WorkItemID, &a.Title, &a.Worker, &a.Count, &a.First, &a.OccurredAt)
+		return a, err
+	})
 }
 
 // RegisterSearchAndInboxRoutes mounts GET /api/v1/search (#14) and

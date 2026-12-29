@@ -26,6 +26,7 @@ export function buildCodingAgentCommand(engine, prompt, sessionId, extra = {}) {
   const { command, args } = engineCommand(engine, prompt, sessionId, {
     model: extra.model,
     reasoningLevel: extra.reasoningLevel,
+    newSession: extra.newSession,
   });
   // Tool-restriction argv (AO AllowedTools/DisallowedTools) appended AFTER the
   // engine's own flags, so a restricted profile's policy is what reaches the
@@ -68,6 +69,7 @@ export function runCodingAgent(engine, prompt, onEvent, opts = {}) {
       args: opts.toolArgs,
       model: opts.model,
       reasoningLevel: opts.reasoningLevel,
+      newSession: opts.newSession,
     });
   } catch (e) {
     onEvent({ kind: 'error', error: e.message });

@@ -34,7 +34,8 @@ func ParseOutputEnvelope(text string) (map[string]any, bool) {
 			return m, true
 		}
 	}
-	return nil, false
+	// The expression misses a block that is indented; the edges read it.
+	return blueprint.LastBlock(text, blueprint.OutputBlockFence)
 }
 
 // ParseDecisionEnvelope extracts the LAST valid aegis-decision fenced JSON block.
@@ -167,14 +168,39 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 		return nil, "dispatch_failed", err
 	}
 	spec.Prompt += earlier
-	prepared, prepErr := s.svcPrepare(ctx, *wi, snap, stageName, spec, attempt, srID, runID)
+	if s.cfg.Decisions != nil && kind == KindStage && wi.Source != "benchmark" && spec.ContextMode != "blind_review" {
+		if d := s.cfg.Decisions(ctx, *wi); d != "" {
+			spec.Prompt += "\n\n" + d
+		}
+	}
+	mayAsk, err := s.svcMayAsk(ctx, *wi, kind, stageName)
+	if err != nil {
+		return nil, "dispatch_failed", err
+	}
+	prepared, prepErr := s.svcPrepare(ctx, *wi, snap, stageName, spec, kind, attempt, srID, runID, mayAsk)
 	if prepErr != nil {
 		return nil, "dispatch_failed", prepErr
 	}
+	runs, err := s.cfg.Store.ListStageRuns(ctx, wi.ID)
+	if err != nil {
+		return nil, "dispatch_failed", err
+	}
+	again := ""
+	if branchSlot != "" {
+		again = stageName
+	}
+	kept, lastRun := svcWorkspaceBase(runs, again)
+	// Attempts go on in their own checkouts until the main one has changed.
+	slotStart := stageName + ":" + lastRun
 	scopePath := strings.Join(wi.CurrentScopeNames(), "/")
 	sessionKey := fmt.Sprintf("%s|%s|%s", wi.ID, scopePath, worker)
 	if branchSlot != "" {
-		sessionKey = fmt.Sprintf("%s|%s|%s|%s", wi.ID, scopePath, worker, branchSlot)
+		sessionKey = fmt.Sprintf("%s|%s|%s|%s|%s", wi.ID, scopePath, worker, branchSlot, slotStart)
+		if prepared.SessionID != "" {
+			// The resolver knows the worker only, and attempts must not share a session.
+			sum := sha256.Sum256([]byte(prepared.SessionID + "|" + branchSlot + "|" + slotStart))
+			prepared.SessionID = "sess_" + hex.EncodeToString(sum[:])[:24]
+		}
 	}
 	if spec.ContextMode == "blind_review" {
 		// F16-Δ12: blind review always runs in a fresh session per attempt.
@@ -183,7 +209,7 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 	sr := StageRun{
 		ID: srID, WorkItemID: wi.ID, Stage: stageName, Kind: kind, Purpose: purpose,
 		Worker: worker, SubjectStageRunID: subject, Branch: branchSlot, Attempt: attempt, RunID: runID, TaskID: wi.BudgetTaskID,
-		Lane: "slow", SessionKey: sessionKey,
+		Lane: "slow", SessionKey: sessionKey, ContextMode: spec.ContextMode,
 		PromptSHA256: prepared.PromptSHA256, CreatedAt: s.cfg.Now().UTC(),
 	}
 	taskCtx := map[string]any{
@@ -204,6 +230,15 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 	if workspace := svcWorkspace(*wi, tree, worker); workspace != nil {
 		if branchSlot != "" {
 			workspace["branch_slot"] = branchSlot
+			workspace["slot_start"] = slotStart
+		}
+		if kept != nil {
+			promote := map[string]any{"slot": kept.Branch, "id": kept.ID}
+			if kind != KindStage {
+				// A foreman turn may be on a node without the checkouts.
+				promote["optional"] = true
+			}
+			workspace["promote"] = promote
 		}
 		taskCtx["workspace"] = workspace
 	}
@@ -288,13 +323,30 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 		auditDetail += ",mcp=" + strings.Join(mcpNames, "|")
 	}
 	s.svcAudit(ctx, *wi, actorID, "stage.started", runID, "ok", auditDetail)
-	afterCommit(ctx, func(ctx context.Context) { s.svcSend(ctx, sr, task) })
+	var sameSession []StageRun
+	if s.cfg.SessionHistory != nil && task.SessionID != "" && spec.ContextMode != "blind_review" {
+		for _, r := range runs {
+			if r.SessionKey == sessionKey {
+				sameSession = append(sameSession, r)
+			}
+		}
+	}
+	workspaceID := wi.WorkspaceID
+	afterCommit(ctx, func(ctx context.Context) {
+		if n := len(sameSession); n > 0 {
+			taskCtx["session_last_run"] = sameSession[n-1].RunID
+			if history := s.cfg.SessionHistory(ctx, workspaceID, sameSession); history != "" {
+				taskCtx["session_replay"] = history
+			}
+		}
+		s.svcSend(ctx, sr, task)
+	})
 	return &sr, "", nil
 }
 
 // svcPrepare uses the F17 WorkerResolver seam when present, otherwise falls
 // back to the worker body + x-aegis engine/model in the pinned snapshot.
-func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, attempt int, stageRunID, runID string) (PreparedInvocation, error) {
+func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, kind string, attempt int, stageRunID, runID string, mayAsk bool) (PreparedInvocation, error) {
 	// Added to the stage prompt so that both the resolver and the fallback send it.
 	harnessVerifyNoted := false
 	for _, e := range spec.To {
@@ -319,6 +371,7 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 		"run_id":       runID,
 		"scope_path":   strings.Join(wi.CurrentScopeNames(), "/"),
 		"context_mode": spec.ContextMode,
+		"may_ask":      mayAsk,
 	}
 	if s.cfg.StageTimeout > 0 {
 		stageCtx["stage_timeout_minutes"] = int(s.cfg.StageTimeout.Minutes())
@@ -335,6 +388,11 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 			known = append(known, l)
 		}
 	}
+	if s.cfg.Memory != nil && wi.Source != "benchmark" {
+		if m := strings.TrimSpace(s.cfg.Memory(ctx, wi, spec.ContextMode == "blind_review")); m != "" {
+			known = append(known, m)
+		}
+	}
 	if s.cfg.Grounding != nil {
 		q := strings.TrimSpace(wi.Title + "\n" + spec.Prompt)
 		if len(q) > 2000 {
@@ -347,12 +405,17 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 	if len(known) > 0 {
 		stageCtx["grounding"] = strings.Join(known, "\n---\n")
 	}
+	playbooks := ""
+	if s.cfg.Playbooks != nil && wi.Source != "benchmark" {
+		playbooks = s.cfg.Playbooks(ctx, wi)
+		stageCtx["playbooks"] = playbooks
+	}
 	if s.cfg.Resolver != nil {
 		prep, err := s.cfg.Resolver.Prepare(ctx, StageRequest{
 			WorkItem: wi, Snapshot: snap, StageName: stageName, StageSpec: spec,
 			Attempt: attempt, TaskClass: spec.TaskClass,
 			Context:    stageCtx,
-			StageRunID: stageRunID, RunID: runID, ModelHint: svcBenchmarkModel(wi, spec.Worker),
+			StageRunID: stageRunID, RunID: runID, ModelHint: svcBenchmarkModel(wi, spec.Worker), Kind: kind,
 		})
 		if err != nil {
 			return PreparedInvocation{}, err // fail-closed: never enqueue on resolver error
@@ -389,6 +452,13 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 	if len(spec.Outputs) > 0 {
 		b.WriteString("\nExpected outputs: ")
 		b.WriteString(strings.Join(spec.Outputs, ", "))
+	}
+	if playbooks != "" {
+		b.WriteString("\n\n" + playbooks)
+	}
+	b.WriteString("\n\n" + blueprint.UntrustedInputRule)
+	if mayAsk {
+		b.WriteString("\n\n" + blueprint.NeedsInputRule)
 	}
 	b.WriteString("\n\nRespond with a fenced ```aegis-output JSON block: {\"summary\":\"...\",\"outputs\":{},\"pr_url\":\"?\",\"branch\":\"?\"}")
 	prompt := b.String()

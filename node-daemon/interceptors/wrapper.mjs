@@ -7,6 +7,7 @@
 // Only interceptor shipped in F1. Proxy: `proxy.mjs`. Hook: `hook.mjs`. Factory: `select.mjs`.
 
 import { randomBytes } from 'node:crypto';
+import { scrubDeep } from '../secret_scrub.mjs';
 
 // Crockford-base32 ULID alphabet (excludes I, L, O, U)
 const ULID_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -60,6 +61,28 @@ export function parseTurnEvent(line) {
   }
 }
 
+/**
+ * The type under which an event of an engine is passed on. An engine may not say
+ * how its run ended: the daemon does, and vouches for what the last event holds.
+ * @param {object} ev
+ */
+export function engineEventType(ev) {
+  const type = typeof ev?.type === 'string' ? ev.type : '';
+  return type.startsWith('run.') && !/^run\.(completed|finished|failed|orphaned|cancelled)$/i.test(type) ? type : 'stdout';
+}
+
+/** An event for the gateway. What the daemon knows wins over what an engine wrote. */
+export function runEnvelope(own, payload) {
+  return { ...payload, ...own };
+}
+
+function resultText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return JSON.stringify(content ?? '');
+  // An image is of no use as text, and it is large.
+  return content.map((c) => (typeof c?.text === 'string' ? c.text : `[${c?.type ?? 'content'}]`)).join('\n');
+}
+
 function summarizeToolInput(input) {
   if (!input || typeof input !== 'object') return '';
   const path = input.file_path || input.path || input.pattern || input.command || input.query || input.url;
@@ -92,7 +115,7 @@ function promptTokens(usage) {
  * @param {string} line
  * @returns {Array<object> | null}
  */
-export function parseClaudeStreamLine(line) {
+export function parseClaudeStreamLine(line, scrub = (text) => text) {
   let obj;
   try {
     obj = JSON.parse(line);
@@ -118,7 +141,7 @@ export function parseClaudeStreamLine(line) {
         out.push({
           kind: 'tool_use',
           tool: block.name,
-          input: summarizeToolInput(block.input),
+          input: summarizeToolInput(scrubDeep(block.input, scrub)),
         });
       } else if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
         out.push({
@@ -133,13 +156,15 @@ export function parseClaudeStreamLine(line) {
   if (obj.type === 'user' && Array.isArray(obj.message?.content)) {
     const out = [];
     for (const block of obj.message.content) {
-      if (block?.type === 'tool_result' && block.is_error) {
-        const msg = typeof block.content === 'string' ? block.content : JSON.stringify(block.content ?? '');
+      if (block?.type !== 'tool_result') continue;
+      const msg = scrub(resultText(block.content));
+      if (block.is_error) {
         out.push({
           kind: 'note',
           detail: `tool_result error: ${msg.slice(0, 240)}`,
         });
       }
+      if (msg) out.push({ kind: 'tool_result', output: msg, is_error: block.is_error === true });
     }
     return out;
   }
@@ -251,15 +276,16 @@ export function watchChild(child) {
     child.stdout?.on("data", () => { sawOutput = true; });
     let sawStdout = false;
     let stderr = "";
+    let stderrTail = "";
     child.stdout?.on("data", () => { sawStdout = true; });
-    child.stderr?.on("data", (d) => { sawOutput = true; if (stderr.length < 4096) stderr += d; });
+    child.stderr?.on("data", (d) => { sawOutput = true; if (stderr.length < 4096) stderr += d; stderrTail = (stderrTail + d).slice(-4096); });
     child.on("error", (err) => done({ code: null, signal: null, spawnError: err?.message ?? String(err), sawOutput }));
     child.on("close", (code, signal) => {
       if (code === 125 && !sawStdout && /^docker: /m.test(stderr)) {
         done({ code, signal: null, spawnError: null, sawOutput: false, dockerError: stderr.replace(/\n\s*Run 'docker run --help'[^]*$/, "").trim().slice(0, 1000) });
         return;
       }
-      done({ code: code ?? null, signal: signal ?? null, spawnError: null, sawOutput });
+      done({ code: code ?? null, signal: signal ?? null, spawnError: null, sawOutput, stderrTail });
     });
   });
 }

@@ -79,7 +79,7 @@ export function classifyProviderError(message) {
   }
 
   // Quota / billing exhausted (OpenAI Codex, OpenCode Free, Anthropic credits, Google timed quota)
-  if (/quota exceeded|free usage limit reached|usage limit reached|insufficient_quota|credit balance is too low|billing/i.test(text)) {
+  if (/quota exceeded|exceeded your current quota|quota will reset|usage limit reached|insufficient_quota|insufficient balance|credit balance is too low|\b(?:hit|reached|exceeded) your (?:[\w-]+ ){0,3}limit\b|\bout of (?:extra )?(?:usage|credits)\b|\bbilling(?:_|[ -])(?:error|details|issue|limit|hard|not active)/i.test(text)) {
     return { category: 'quota', retryable: false, summary: 'provider quota or billing limit exhausted' };
   }
 
@@ -107,4 +107,138 @@ export function classifyProviderError(message) {
   }
 
   return withNetHint({ category: 'unknown', retryable: false, summary: text.slice(0, 140) });
+}
+
+/** A reset further away than this is a misreading, not a limit. */
+export const MAX_RESET_AHEAD_MS = 8 * 24 * 3600_000;
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const UNIT_MS = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
+
+function zoneParts(ms, timeZone) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric',
+  }).formatToParts(ms);
+  return Object.fromEntries(parts.filter((p) => p.type !== 'literal').map((p) => [p.type, Number(p.value)]));
+}
+
+/** The moment a clock in timeZone shows this. */
+function fromZone(timeZone, year, month, day, hour, minute) {
+  const wall = Date.UTC(year, month, day, hour, minute);
+  const offset = (at) => {
+    const p = zoneParts(at, timeZone);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(at / 1000) * 1000;
+  };
+  // The second pass is for a daylight saving change in between.
+  return wall - offset(wall - offset(wall));
+}
+
+/**
+ * When a limit resets, as an ISO time, or undefined when the text does not say
+ * it or says something impossible.
+ *
+ * @param {string} message
+ * @param {{now?: number, timeZone?: string}} [opts] timeZone is that of the CLI,
+ *   for a clock time that names none.
+ */
+export function parseResetTime(message, { now = Date.now(), timeZone } = {}) {
+  const text = String(message ?? '').slice(0, 4096);
+  const valid = (ms) => (Number.isFinite(ms) && ms > now && ms <= now + MAX_RESET_AHEAD_MS ? new Date(ms).toISOString() : undefined);
+
+  const epoch = /limit reached\|(\d{10})(\d{3})?\b/i.exec(text) ?? /\bresets?_?at["']?\s*[:=]\s*"?(\d{10})(\d{3})?\b/i.exec(text);
+  if (epoch) return valid(Number(epoch[1]) * 1000);
+
+  const after = /\bretry[-_ ]after(?:[-_ ]seconds)?["']?\s*[:=]?\s*"?(\d+(?:\.\d+)?)\b(?!\s*(?:d|h|m)\w*\b)/i.exec(text);
+  if (after) return valid(now + Number(after[1]) * 1000);
+  const afterDate = /\bretry-after["']?\s*[:=]\s*"?(\w{3}, \d{1,2} \w{3} \d{4} [\d:]{8} GMT)/i.exec(text);
+  if (afterDate) return valid(Date.parse(afterDate[1]));
+
+  const lead = /\b(?:resets?|try again|retry|available again)\b(?:\s+(?:at|on|after|in))?\s*[:=]?\s*/gi;
+  for (let m = lead.exec(text); m; m = lead.exec(text)) {
+    const rest = text.slice(lead.lastIndex, lead.lastIndex + 80);
+    const iso = /^"?(\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d))/i.exec(rest);
+    if (iso) return valid(Date.parse(iso[1].replace(' ', 'T')));
+
+    const span = /^(?:\d+(?:\.\d+)?\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])[\s,]*(?:and\s+)?)+/i.exec(rest.replace(/(\d)([dhms])(?=\d)/gi, '$1$2 '));
+    if (span) {
+      let ms = 0;
+      for (const [, n, unit] of span[0].matchAll(/(\d+(?:\.\d+)?)\s*([dhms])/gi)) ms += Number(n) * UNIT_MS[unit.toLowerCase()];
+      return valid(now + ms);
+    }
+
+    const clock = /^(?:(?:on\s+)?([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?(?:,?\s+(\d{4}))?(?:,|\s+at)?\s+)?(\d{1,2})(?::(\d\d))?(?::\d\d)?\s*(am|pm)?\b\s*(?:\(([\w+/-]+)\)|(UTC|GMT)\b)?/i.exec(rest);
+    if (!clock || (!clock[5] && !clock[6])) continue;
+    const month = clock[1] ? MONTHS.indexOf(clock[1].toLowerCase()) : -1;
+    let hour = Number(clock[4]);
+    if ((clock[1] && month < 0) || hour > (clock[6] ? 12 : 23)) continue;
+    if (clock[6]) hour = (hour % 12) + (clock[6].toLowerCase() === 'pm' ? 12 : 0);
+    const minute = Number(clock[5] ?? 0);
+    try {
+      const zone = clock[7] ?? clock[8] ?? timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const today = zoneParts(now, zone);
+      if (month >= 0) {
+        const at = fromZone(zone, Number(clock[3] ?? today.year), month, Number(clock[2]), hour, minute);
+        // "Jan 2" said in December is next year's.
+        return valid(at > now || clock[3] ? at : fromZone(zone, today.year + 1, month, Number(clock[2]), hour, minute));
+      }
+      const at = fromZone(zone, today.year, today.month - 1, today.day, hour, minute);
+      // Just past is the limit that is ending now, not tomorrow's.
+      if (at <= now && now - at < 600_000) return undefined;
+      return valid(at > now ? at : fromZone(zone, today.year, today.month - 1, today.day + 1, hour, minute));
+    } catch {
+      return undefined; // unknown time zone
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Diagnose an error that the provider or the engine's CLI reported itself. The
+ * gateway acts on a quota only when it comes from here (source "provider").
+ */
+export function diagnoseProviderOutput(message, opts = {}) {
+  const diagnostic = { ...classifyProviderError(message), source: 'provider' };
+  const resetsAt = diagnostic.category === 'quota' ? opts.resetsAt ?? parseResetTime(message, opts) : undefined;
+  return resetsAt ? { ...diagnostic, resets_at: resetsAt } : diagnostic;
+}
+
+/** What a CLI says last on stderr is why it stopped; the rest may quote tools. */
+export function lastErrorLines(stderr, lines = 3) {
+  return String(stderr ?? '').split('\n').map((l) => l.trim()).filter(Boolean).slice(-lines).join('\n').slice(-1000);
+}
+
+/**
+ * Watch the output of one container attempt for the engine saying that its
+ * limit is used up. Claude reports in stream-json, where what a tool printed
+ * is a string inside a record and never a record itself.
+ */
+export function createQuotaWatch(engine, { now = Date.now } = {}) {
+  let rejected = null;
+  let result = null;
+  return {
+    line(raw) {
+      if (engine !== 'claude' || !/"(?:rate_limit_event|result)"/.test(raw)) return;
+      let ev;
+      try { ev = JSON.parse(raw); } catch { return; }
+      if (ev?.type === 'rate_limit_event') {
+        const info = ev.rate_limit_info ?? {};
+        rejected = info.status === 'rejected' && info.isUsingOverage !== true ? { resetsAt: Number(info.resetsAt) } : null;
+      } else if (ev?.type === 'result') {
+        result = { error: ev.is_error === true, text: typeof ev.result === 'string' ? ev.result : (ev.errors ?? []).join('\n') };
+      }
+    },
+    /** @returns {{text: string, diagnostic: object}|null} for a failed attempt */
+    verdict(stderr) {
+      if (engine === 'claude' && result && !result.error) return null;
+      const text = (engine === 'claude' && result?.text) || lastErrorLines(stderr);
+      const at = rejected ? parseResetTime(`resets_at: ${rejected.resetsAt}`, { now: now() }) : undefined;
+      const diagnostic = diagnoseProviderOutput(text, { now: now(), timeZone: 'UTC', resetsAt: at });
+      if (diagnostic.category === 'quota') return { text, diagnostic };
+      if (!rejected) return null;
+      return {
+        text: text || 'usage limit reached',
+        diagnostic: { ...classifyProviderError('usage limit reached'), source: 'provider', ...(at ? { resets_at: at } : {}) },
+      };
+    },
+  };
 }

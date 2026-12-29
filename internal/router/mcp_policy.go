@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -29,15 +28,6 @@ const (
 	MCPStatusActive      = "active"
 	MCPStatusQuarantined = "quarantined"
 	MCPStatusDisabled    = "disabled"
-
-	// Payload paging caps (Paperclip MCP-ACCESS-GOVERNANCE).
-	MCPClaudeMaxPayloadBytes  = 24_000
-	MCPDefaultMaxPayloadBytes = 500_000
-)
-
-var (
-	ErrMCPAssetNotFound = errors.New("mcp_asset_not_found")
-	ErrMCPAssetDenied   = errors.New("mcp_asset_denied")
 )
 
 type MCPToolPolicy struct {
@@ -238,128 +228,6 @@ func (s *MCPGovernanceStore) Evaluate(workspaceID, principalID, serverName, tool
 	return MCPPolicyDecision{Decision: MCPActionAllow, ReasonCode: "policy_allow", RiskLevel: risk}
 }
 
-// MCPPayloadAsset stores an oversized MCP tool response for byte-offset paging
-// via `read_tool_result` without re-invoking the upstream MCP server.
-type MCPPayloadAsset struct {
-	AssetID     string
-	WorkspaceID string
-	RunID       string
-	Data        []byte
-	CreatedAt   time.Time
-}
-
-type MCPPayloadPage struct {
-	AssetID    string `json:"asset_id,omitempty"`
-	Truncated  bool   `json:"truncated"`
-	Data       string `json:"data"`
-	Offset     int    `json:"offset"`
-	NextOffset int    `json:"next_offset"`
-	TotalBytes int    `json:"total_bytes"`
-	EOF        bool   `json:"eof"`
-	Hint       string `json:"hint,omitempty"`
-}
-
-type MCPPayloadStore struct {
-	mu     sync.RWMutex
-	assets map[string]MCPPayloadAsset
-}
-
-func NewMCPPayloadStore() *MCPPayloadStore {
-	return &MCPPayloadStore{assets: map[string]MCPPayloadAsset{}}
-}
-
-func MaxMCPPayloadBytesForEngine(engine string) int {
-	if strings.EqualFold(strings.TrimSpace(engine), "claude") {
-		return MCPClaudeMaxPayloadBytes
-	}
-	return MCPDefaultMaxPayloadBytes
-}
-
-// StoreAndPage returns the full payload inline when <= cap; otherwise stores
-// the complete UTF-8 bytes under an asset ID scoped to (workspaceID, runID) and
-// returns the first page + next_offset cursor.
-func (s *MCPPayloadStore) StoreAndPage(engine, workspaceID, runID string, payload []byte) MCPPayloadPage {
-	capBytes := MaxMCPPayloadBytesForEngine(engine)
-	if len(payload) <= capBytes {
-		return MCPPayloadPage{
-			Truncated:  false,
-			Data:       string(payload),
-			Offset:     0,
-			NextOffset: len(payload),
-			TotalBytes: len(payload),
-			EOF:        true,
-		}
-	}
-	id := newMCPGovID("mcpasset")
-	cp := append([]byte(nil), payload...)
-	s.mu.Lock()
-	s.assets[id] = MCPPayloadAsset{
-		AssetID:     id,
-		WorkspaceID: workspaceID,
-		RunID:       runID,
-		Data:        cp,
-		CreatedAt:   time.Now().UTC(),
-	}
-	s.mu.Unlock()
-	return MCPPayloadPage{
-		AssetID:    id,
-		Truncated:  true,
-		Data:       string(cp[:capBytes]),
-		Offset:     0,
-		NextOffset: capBytes,
-		TotalBytes: len(cp),
-		EOF:        false,
-		Hint:       "Call read_tool_result with asset_id and next_offset to read subsequent pages.",
-	}
-}
-
-// ReadPage retrieves a bounded byte slice of a previously saved MCP payload.
-// Strictly verifies matching workspaceID and runID so runs cannot read each
-// other's saved tool outputs.
-func (s *MCPPayloadStore) ReadPage(assetID, workspaceID, runID, engine string, offset, limit int) (MCPPayloadPage, error) {
-	s.mu.RLock()
-	asset, ok := s.assets[assetID]
-	s.mu.RUnlock()
-	if !ok {
-		return MCPPayloadPage{}, ErrMCPAssetNotFound
-	}
-	if asset.WorkspaceID != workspaceID || (asset.RunID != "" && asset.RunID != runID) {
-		return MCPPayloadPage{}, ErrMCPAssetDenied
-	}
-	maxCap := MaxMCPPayloadBytesForEngine(engine)
-	if limit <= 0 || limit > maxCap {
-		limit = maxCap
-	}
-	if offset < 0 {
-		offset = 0
-	}
-	total := len(asset.Data)
-	if offset >= total {
-		return MCPPayloadPage{
-			AssetID:    assetID,
-			Truncated:  false,
-			Data:       "",
-			Offset:     total,
-			NextOffset: total,
-			TotalBytes: total,
-			EOF:        true,
-		}, nil
-	}
-	end := offset + limit
-	if end > total {
-		end = total
-	}
-	return MCPPayloadPage{
-		AssetID:    assetID,
-		Truncated:  end < total,
-		Data:       string(asset.Data[offset:end]),
-		Offset:     offset,
-		NextOffset: end,
-		TotalBytes: total,
-		EOF:        end >= total,
-	}, nil
-}
-
 // MCPSmokeCheck is one check result from POST /api/v1/mcp/smoke.
 type MCPSmokeCheck struct {
 	Name       string `json:"name"`
@@ -414,19 +282,15 @@ func RunMCPSmokeFixture(ctx context.Context, workspaceID, actorID string, ledger
 	return allOK, checks
 }
 
-// RegisterMCPGovernanceRoutes mounts MCP policy, trust rule, payload paging,
+// RegisterMCPGovernanceRoutes mounts MCP policy, trust rule
 // and smoke-check endpoints on /api/v1/mcp/* (Paperclip Wave 3).
 func RegisterMCPGovernanceRoutes(
 	api fiber.Router,
 	gov *MCPGovernanceStore,
-	payloads *MCPPayloadStore,
 	ledger audit.Ledger,
 ) {
 	if api == nil || gov == nil {
 		return
-	}
-	if payloads == nil {
-		payloads = NewMCPPayloadStore()
 	}
 
 	api.Get("/mcp/policies", authz.RequireScope(authz.ScopeFactoryRead), func(c fiber.Ctx) error {
@@ -513,38 +377,6 @@ func RegisterMCPGovernanceRoutes(
 			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "trust_rule_not_found"})
 		}
 		return c.JSON(fiber.Map{"ok": true, "revoked": true})
-	})
-
-	api.Post("/mcp/read-tool-result", func(c fiber.Ctx) error {
-		p, ok := auth.PrincipalFrom(c)
-		if !ok {
-			return c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
-		}
-		var body struct {
-			AssetID     string `json:"asset_id"`
-			WorkspaceID string `json:"workspace_id"`
-			RunID       string `json:"run_id"`
-			Engine      string `json:"engine"`
-			Offset      int    `json:"offset"`
-			Limit       int    `json:"limit"`
-		}
-		if err := c.Bind().Body(&body); err != nil || strings.TrimSpace(body.AssetID) == "" {
-			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "asset_id_required"})
-		}
-		if !p.HasWorkspaceAccess(body.WorkspaceID) {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "workspace_denied"})
-		}
-		page, err := payloads.ReadPage(body.AssetID, body.WorkspaceID, body.RunID, body.Engine, body.Offset, body.Limit)
-		if errors.Is(err, ErrMCPAssetNotFound) {
-			return c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "asset_not_found"})
-		}
-		if errors.Is(err, ErrMCPAssetDenied) {
-			return c.Status(http.StatusForbidden).JSON(fiber.Map{"error": "asset_access_denied"})
-		}
-		if err != nil {
-			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
-		}
-		return c.JSON(page)
 	})
 
 	api.Post("/mcp/smoke", authz.RequireAdminFlag, func(c fiber.Ctx) error {

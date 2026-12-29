@@ -5,7 +5,7 @@
 // is given out, from the harness repository, which the agent cannot reach.
 
 import { createHash } from 'node:crypto';
-import { stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { getBase, trustedGit } from './executors/trusted_repo.mjs';
@@ -17,10 +17,24 @@ const ID = { work_item_id: /^wi_[A-Za-z0-9]{1,64}$/, repository: /^[A-Za-z0-9._-
 
 export const changeSubject = (nodeId) => `aegis.v1.node.${nodeId}.change`;
 
+const verifiedIn = async (repo) => (await trustedGit(repo, ['rev-parse', '--verify', 'refs/aegis/verified'])).trim();
+
+/**
+ * The harness repository of a work item in which this commit passed. When a
+ * bestOf stage was the last one, that is still the one of the winning attempt.
+ */
+async function holding(dir, name, commit) {
+  const slots = (await readdir(dir).catch(() => [])).filter((n) => /^attempt-[1-9]$/.test(n)).sort();
+  const repos = [];
+  for (const repo of ['', ...slots].map((slot) => join(dir, slot, name))) if (await stat(repo).catch(() => null)) repos.push(repo);
+  if (!repos.length) throw new Error('this node does not hold the work item');
+  for (const repo of repos) if (await verifiedIn(repo).catch(() => '') === commit) return repo;
+  return repos[0];
+}
+
 /** Read a verified commit as a list of files. */
 export async function readChange(repo, commit) {
-  const verified = (await trustedGit(repo, ['rev-parse', '--verify', 'refs/aegis/verified'])).trim();
-  if (verified !== commit) throw new Error('this commit is not the one that passed verification');
+  if (await verifiedIn(repo) !== commit) throw new Error('this commit is not the one that passed verification');
   const base = await getBase(repo);
   const raw = (await trustedGit(repo, ['diff-tree', '-r', '-z', '--raw', '--no-abbrev', base, commit])).split('\0').filter(Boolean);
   const files = [];
@@ -52,8 +66,7 @@ export function createChangeExport({ baseDir, ttlMs = 5 * 60_000 }) {
       const { work_item_id: id, repository, commit } = request;
       let entry = packed.get(commit);
       if (!entry) {
-        const repo = join(baseDir(), id, `${repository.split('/')[1]}.harness.git`);
-        if (!(await stat(repo).catch(() => null))) throw new Error('this node does not hold the work item');
+        const repo = await holding(join(baseDir(), id), `${repository.split('/')[1]}.harness.git`, commit);
         const data = gzipSync(JSON.stringify(await readChange(repo, commit)));
         entry = { data, sha256: createHash('sha256').update(data).digest('hex') };
         packed.set(commit, entry);

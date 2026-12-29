@@ -29,6 +29,8 @@ func (m memAffinity) Bind(_ context.Context, key, node string) error {
 	return nil
 }
 
+func (m memAffinity) Lock(context.Context, string) (func(), error) { return func() {}, nil }
+
 func stageTask(kind, engine string) *asynq.Task {
 	b, _ := json.Marshal(DispatchTask{
 		WorkspaceID: "ws_default", PrincipalID: "usr_a", RunID: "run_1", Prompt: "p", Engine: engine,
@@ -93,5 +95,42 @@ func TestPinnedNodeThatCannotRunAStageIsReported(t *testing.T) {
 	err := h.ProcessTask(context.Background(), stageTask("stage", "codex"))
 	if !errors.Is(err, asynq.SkipRetry) || reported == "" || len(spy.nodes) != 0 {
 		t.Fatalf("err=%v reported=%q nodes=%v", err, reported, spy.nodes)
+	}
+}
+
+type slowSpy struct {
+	reg   *cluster.Registry
+	began chan string
+}
+
+func (s slowSpy) PublishDispatch(_ context.Context, node string, _ DispatchTask) error {
+	setLoad(s.reg, node, 5)
+	s.began <- node
+	time.Sleep(50 * time.Millisecond)
+	return nil
+}
+
+// The winner of a bestOf stage is promoted on the work item's node, so every
+// attempt has to run there.
+func TestAttemptsQueuedTogetherLandOnOneNode(t *testing.T) {
+	reg := twoNodes()
+	spy := slowSpy{reg, make(chan string, 2)}
+	h := NewDispatchHandler(cluster.NewDispatcher(reg), spy).WithAffinity(memAffinity{}, nil)
+	attempt := func(slot string) DispatchTask {
+		return DispatchTask{PrincipalID: "usr_a", RunID: "run_" + slot, Engine: "claude",
+			Context: map[string]any{"work_item_id": "wi_1", "kind": "stage", "branch_slot": slot}}
+	}
+	done := make(chan error, 2)
+	go func() { done <- h.dispatch(context.Background(), attempt("attempt-1")) }()
+	first := <-spy.began
+	go func() { done <- h.dispatch(context.Background(), attempt("attempt-2")) }()
+	second := <-spy.began
+	for i := 0; i < 2; i++ {
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if first != second {
+		t.Fatalf("attempts ran on %s and %s", first, second)
 	}
 }

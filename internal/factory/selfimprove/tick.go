@@ -36,6 +36,8 @@ type Engine struct {
 	Prepare   ImprovementPreparer
 	IDFactory func() string
 	Now       func() time.Time
+	// OnDecided, when set, hears of each proposal that was accepted or rejected.
+	OnDecided func(ctx context.Context, p Proposal)
 
 	// F20-F4 cost-abuse guards. Zero values fall back to the normative
 	// defaults (cooldown >= 6h, 10 proposals/24h/factory, USD 20/24h/factory,

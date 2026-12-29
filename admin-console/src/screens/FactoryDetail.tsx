@@ -15,7 +15,6 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { emitToast } from '~/components/ToastHost';
 import { exportFactoryZip } from '~/api/paperclip_waves';
-import { slidingTabOffset } from '~/lib/wave_f_primitives';
 
 const DefinitionTab = lazy(() =>
   import('~/components/factory/DefinitionTab').then((m) => ({ default: m.DefinitionTab })),
@@ -35,6 +34,13 @@ const OperationsTab = lazy(() =>
 const AutonomyTab = lazy(() =>
   import('~/components/factory/AutonomyTab').then((m) => ({ default: m.AutonomyTab })),
 );
+const DecisionsTab = lazy(() =>
+  import('~/components/factory/DecisionsTab').then((m) => ({ default: m.DecisionsTab })),
+);
+
+const PlaybooksPanel = lazy(() =>
+  import('~/components/PlaybooksPanel').then((m) => ({ default: m.PlaybooksPanel })),
+);
 
 export type FactoryDetailTabKey =
   | 'work-items'
@@ -43,6 +49,8 @@ export type FactoryDetailTabKey =
   | 'eval'
   | 'automations'
   | 'autonomy'
+  | 'decisions'
+  | 'playbooks'
   | 'operations';
 
 interface TabConfig {
@@ -57,6 +65,8 @@ export const FACTORY_DETAIL_TABS: readonly TabConfig[] = [
   { key: 'eval', label: 'Chấm điểm & Benchmark' },
   { key: 'automations', label: 'Tự động hóa & Tích hợp' },
   { key: 'autonomy', label: 'Tự chủ & Bài học' },
+  { key: 'decisions', label: 'Quyết định' },
+  { key: 'playbooks', label: 'Sổ tay' },
   { key: 'operations', label: 'Chỉ số, Cải tiến & Artifacts' },
 ] as const;
 
@@ -168,14 +178,6 @@ export default function FactoryDetail() {
     tabRefs.current[nextIndex]?.focus();
   }
 
-  const tabIndex = Math.max(
-    0,
-    FACTORY_DETAIL_TABS.findIndex((t) => t.key === activeTab),
-  );
-  const tabSlider = slidingTabOffset(
-    tabIndex,
-    FACTORY_DETAIL_TABS.map((t) => t.label.length * 8 + 24),
-  );
 
   const factory = factoryQuery.data;
   const activeDefId = getActiveDefinitionId(factory);
@@ -374,12 +376,6 @@ export default function FactoryDetail() {
                   );
                 })}
               </div>
-              <div
-                aria-hidden="true"
-                data-slot="sliding-tab-indicator"
-                className="mt-2 h-0.5 bg-primary transition-all"
-                style={{ marginLeft: `${tabSlider.left}px`, width: `${tabSlider.width}px` }}
-              />
             </div>
 
             <div
@@ -401,6 +397,10 @@ export default function FactoryDetail() {
                 {activeTab === 'eval' && <EvalTab factory={factory} />}
                 {activeTab === 'automations' && <AutomationsTab factory={factory} />}
                 {activeTab === 'autonomy' && <AutonomyTab factoryId={factory.id} />}
+                {activeTab === 'decisions' && (
+                  <DecisionsTab factoryId={factory.id} workspaceId={factory.workspace_id} />
+                )}
+                {activeTab === 'playbooks' && <PlaybooksPanel key={factory.id} space={{ factoryId: factory.id }} />}
                 {activeTab === 'operations' && <OperationsTab factory={factory} />}
               </Suspense>
             </div>

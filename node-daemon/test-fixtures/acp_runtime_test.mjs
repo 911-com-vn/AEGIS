@@ -182,6 +182,38 @@ test('runACPAgent completes full handshake with split NDJSON chunks, session/loa
   assert.ok(events.some((e) => e.event?.type === 'run.output.delta' && e.event.text === 'ACP_OK'));
 });
 
+test('runACPAgent replays the history only when the agent could not load the session', async () => {
+  // Echoes the prompt; knows the session 'known'.
+  const script = `
+    const out = (o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\\n');
+    require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+      const m = JSON.parse(line);
+      if (m.method === 'initialize') out({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true } } });
+      else if (m.method === 'session/load' && m.params.sessionId !== 'known') out({ id: m.id, error: { code: -32602, message: 'Invalid params: session not found: ' + m.params.sessionId, data: { sessionId: m.params.sessionId } } });
+      else if (m.method === 'session/load') out({ id: m.id, result: {} });
+      else if (m.method === 'session/new') out({ id: m.id, result: { sessionId: 'new' } });
+      else if (m.method === 'session/prompt') {
+        out({ method: 'session/update', params: { update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'GOT ' + JSON.stringify(m.params.prompt) } } } });
+        out({ id: m.id, result: { stopReason: 'end_turn' } });
+      }
+    });
+  `;
+  const [command, args] = mockAgentArgs(script);
+  for (const [sessionId, sessionStale, replayed] of [['known', false, false], ['gone', false, true], ['known', true, true]]) {
+    const events = [];
+    const why = [];
+    runACPAgent('stage two', (e) => events.push(e), {
+      command, args, flavor: 'opencode', sessionId, sessionStale, replay: 'STAGE ONE DID THIS', onReplay: (w) => why.push(w),
+      timeouts: { firstUpdateMs: 2000, turnStallMs: 2000, openToolStallMs: 2000, compactionStallMs: 2000 },
+    });
+    assert.equal((await waitForTerminal(events)).kind, 'eof');
+    const got = events.filter((e) => e.event?.type === 'run.output.delta').map((e) => e.event.text).join('');
+    assert.equal(got.includes('STAGE ONE DID THIS'), replayed, `${sessionId}: ${got}`);
+    assert.ok(got.includes('stage two'));
+    assert.equal(why.length, replayed ? 1 : 0);
+  }
+});
+
 test('runACPAgent fails closed on leaked raw JSON tool call text and empty answer', async () => {
   const rawToolScript = `
     const rl = require('readline').createInterface({ input: process.stdin });
@@ -394,6 +426,16 @@ test('createNatsPermissionRequester maps approve/deny and fails closed on timeou
   });
   assert.deepEqual(await timeoutReq(params, null), { outcome: { outcome: 'cancelled' } });
   assert.equal(subs.size, 0, 'subscription cleaned up after timeout');
+
+  // What the agent wrote is scrubbed before it leaves the node.
+  let asked = '';
+  await createNatsPermissionRequester({
+    nats: { ...fakeNatsTimeout, publish: async (_subj, raw) => { asked = raw; } },
+    workspaceId: 'ws_1', runId: 'run_1', timeoutMs: 25,
+    scrub: (v) => JSON.parse(JSON.stringify(v).replaceAll('s3cret-value', '[REDACTED]')),
+  })({ ...params, toolCall: { title: 'curl s3cret-value' } }, { question: 's3cret-value?' });
+  assert.doesNotMatch(asked, /s3cret-value/);
+  assert.match(asked, /curl \[REDACTED\]/);
 
   // 3. Invalid JSON reply -> fail closed
   const fakeNatsBadJson = {

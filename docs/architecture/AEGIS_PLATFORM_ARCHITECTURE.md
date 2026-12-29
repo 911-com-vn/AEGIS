@@ -730,7 +730,7 @@ Cách rẻ nhất để mọi Coding Agent hiện có dùng được AEGIS mà *
 > - **5 công cụ điều phối lõi** (`aegis_dispatch`, `aegis_await`, `aegis_cancel`, `aegis_get_run`, `aegis_list_runs`) chạy thật, dùng chung `router.RunService` với REST (✅). Run con vào chung task với run cha: tối đa 20 run, sâu tối đa 3 cấp (`delegation_rejected`, `reason: depth`), chặn khi đã tiêu hết ngân sách, và chặn prompt lặp lần thứ 3 (đếm trong bộ nhớ gateway). Agent chạy trong một run nhận **token gắn với run đó** (`internal/router/run_tokens.go`), nên gateway tự biết run cha; khai `parent_run_id` khác thì bị 403. Token chỉ dùng được ở `/mcp` và `/mcp/tools`, hết hiệu lực khi run kết thúc, và chỉ hủy được run con cháu. Người gọi ở ngoài mọi run vẫn tự khai `parent_run_id`, bỏ trống thì mở task mới. Engine `claude`, `codex`, `acp` gọi qua `POST /mcp` (giao thức MCP) khi đặt `AEGIS_MCP_URL`; engine khác, profile `readonly` và run dùng egress broker thì không có. `RunResult` chưa có `artifacts`, `files_touched`, `tokens`, `tail`; `summary` đọc từ event còn giữ trong bộ nhớ gateway.
 > - `aegis_approve`, `aegis_delegate`, `aegis_suspend` đã gỡ khỏi registry: gọi theo tên cũng bị từ chối.
 > - Các tool còn lại trong bảng trên (`aegis_list_nodes`, `aegis_lease`, `aegis_request_approval`...) chưa có.
-> - **Công cụ MCP của Software Factory & F21** (`aegis_factory_list`, `aegis_factory_validate`, `aegis_work_item_*`, `aegis_factory_metrics`, `aegis_improvement_list`, bảng dữ liệu động) đã nối thật với Postgres (✅).
+> - **Công cụ MCP của Software Factory & F21** (`aegis_factory_list`, `aegis_factory_validate`, `aegis_work_item_*`, `aegis_factory_metrics`, `aegis_improvement_list`, `aegis_decision_search`, `aegis_read_result`, `aegis_search_result`, `aegis_search_history`, bảng dữ liệu động) đã nối thật với Postgres (✅).
 > - **Kế thừa MCP & Skill thống nhất (`F17-Δ27`, `e6210a4`):** `MCPAccessStore` lưu quyền trong Postgres (`mcp_agent_grants`), `router.DispatchMCPServersForAgentHook` hợp nhất theo thứ tự ưu tiên `worker.md > workerDefaults > factory.yaml > Gateway SSOT`, node nhận cấu hình qua `node-daemon/mcp_adapter.mjs` (staging cho Claude/Codex và ACP `mcpServers[]`), và cảnh báo `W0530_SKILL_ENGINE_MISMATCH` / `DetectLostSkills` cùng giao diện `McpServersPanel` trong màn hình `System`.
 
 ### 10.2. Ngữ nghĩa Blocking
@@ -1600,6 +1600,8 @@ Nội dung bơm vào được bọc `<aegis-context trust="knowledge">…</aegis
 
 ### 18.1. Tự đúc kết sau task
 
+> **Cập nhật 2026-12-29:** `Decay`, `ShouldAutoCompound` và cổng friction đã bị gỡ. Xem [sáu kho học](../superpowers/specs/2026-12-29-aegis-learning-stores.md).
+
 Khi run kết thúc, một job **P2** (nền, không ai chờ) phân tích log thực thi + git diff và đúc kết thành bài học chuẩn: **Vấn đề → Nguyên nhân → Cách giải quyết → Cạm bẫy**. Đẩy vào `Skill` hoặc `LLM-Wiki`.
 
 **Ba điều kiện để một bài học được ghi** (nếu không sẽ tích luỹ nhiễu):
@@ -1675,6 +1677,8 @@ Mọi record tri thức bắt buộc có:
 ```
 
 ### 19.3. Supersede & Decay
+
+> **Cập nhật 2026-12-29:** `Decay`, `ShouldAutoCompound` và cổng friction đã bị gỡ. Xem [sáu kho học](../superpowers/specs/2026-12-29-aegis-learning-stores.md).
 
 | Cơ chế | Quy tắc |
 |---|---|
