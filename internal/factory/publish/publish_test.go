@@ -360,3 +360,34 @@ func TestOnlyListedPeopleAreHeard(t *testing.T) {
 		}
 	}
 }
+
+func TestWhoFinishedAMergedChange(t *testing.T) {
+	for _, tc := range []struct {
+		message string
+		want    bool
+	}{{"", false}, {"Merge branch 'main' into x", false}, {"Fix the total", true}} {
+		answers := githubWith()
+		head := shaCommit
+		if tc.message != "" {
+			head = strings.Repeat("e", 40)
+			answers["GET /compare/"+shaCommit+"..."+head] = map[string]any{"commits": []any{map[string]any{"sha": head, "commit": map[string]any{"message": tc.message}}}}
+		}
+		answers["GET /pulls/7"] = map[string]any{"state": "closed", "merged": true, "head": map[string]any{"sha": head}}
+		p, st, _, _ := newPublisher(openRow(), Change{}, answers)
+		if err := p.Tick(t.Context()); err != nil || st.rows[0].State != StateMerged || st.rows[0].ChangedByPerson != tc.want {
+			t.Fatalf("%q: err = %v, row = %+v", tc.message, err, st.rows[0])
+		}
+	}
+	// What the agent is told can be read back.
+	p, _, it, _ := newPublisher(openRow(), Change{}, githubWith(check("failure")))
+	if err := p.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	from, said := Complaint(strings.TrimPrefix(it.calls[0], "revise "))
+	if from != "CI" || !strings.Contains(said, "--- FAIL: TestX") || strings.Contains(said, "untrusted") {
+		t.Fatalf("%q %q", from, said)
+	}
+	if from, _ := Complaint("Up."); from != "" {
+		t.Fatal(from)
+	}
+}

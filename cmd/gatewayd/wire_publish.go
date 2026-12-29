@@ -212,18 +212,25 @@ func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsU
 	}
 	st := intake.PostgresStore{PostgresStore: p.store}
 	p.intake = &intake.Intake{Store: st, Items: items, GitHub: p.github, Hold: items.StartHold, Ledger: p.ledger}
-	aftermath := &intake.Aftermath{Store: p.store, GitHub: p.github, OnEnd: func(ctx context.Context, r publish.Row, outcome, why string) {
-		log.Printf("gatewayd: %s#%d after the merge: %s %s", r.Repo, r.PRNumber, outcome, clipLine(why, 200))
-		p.decided.onAftermath(ctx, r, outcome, why)
-		if outcome == intake.Reverted {
-			p.learn(ctx, r, lessons.Reverted, "The change \""+r.Card.Why+"\" was merged and then reverted: "+why, why)
-		}
-	}}
+	aftermath := &intake.Aftermath{Store: p.store, GitHub: p.github, OnEnd: p.onAftermath}
 	go p.intake.Run(ctx, poll)
 	go every(ctx, poll, func(ctx context.Context) error { return aftermath.Tick(ctx) })
 	go every(ctx, min(poll, time.Hour), st.ExpireProposals)
 	go every(ctx, min(poll, time.Hour), func(ctx context.Context) error { return p.sendReports(ctx, st, notifier) })
 	log.Printf("gatewayd: finished work of factories with x-aegis.publish becomes draft pull requests")
+}
+
+func (p *pullRequests) onAftermath(ctx context.Context, r publish.Row, outcome, why string) {
+	log.Printf("gatewayd: %s#%d after the merge: %s %s", r.Repo, r.PRNumber, outcome, clipLine(why, 200))
+	p.decided.onAftermath(ctx, r, outcome, why)
+	switch outcome {
+	case intake.Reverted:
+		p.learn(ctx, r, lessons.Reverted, "The change \""+r.Card.Why+"\" was merged and then reverted: "+why, why)
+	case intake.Clean:
+		if err := p.learnFromSuccess(ctx, r); err != nil {
+			log.Printf("gatewayd: lesson from %s: %v", r.WorkItemID, err)
+		}
+	}
 }
 
 func (p *pullRequests) saveCard(ctx context.Context, r publish.Row) {

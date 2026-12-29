@@ -827,6 +827,7 @@ func main() {
 			Hold:           prs.hold,
 			Quota:          workitem.PostgresQuota{Pool: pool},
 			Lessons:        prs.lessonsFor,
+			Memory:         memoryForItem(pool),
 			Decisions:      prs.decided.forRun,
 			OnDecision:     prs.decided.onItem,
 			OnBlocked:      prs.onBlocked,
@@ -1544,6 +1545,7 @@ func main() {
 					if del, rerr := opsDB.RunRetentionPrune(retCtx, time.Now().UTC()); rerr == nil {
 						log.Printf("aegis-gateway: initial retention prune complete: %v", del)
 					}
+					curate(retCtx, opsPool, time.Now().UTC())
 					for {
 						select {
 						case <-retCtx.Done():
@@ -1552,6 +1554,7 @@ func main() {
 							if del, rerr := opsDB.RunRetentionPrune(retCtx, now); rerr == nil {
 								log.Printf("aegis-gateway: scheduled retention prune complete: %v", del)
 							}
+							curate(retCtx, opsPool, now)
 						}
 					}
 				}()

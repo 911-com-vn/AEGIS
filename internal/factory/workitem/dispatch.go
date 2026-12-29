@@ -371,6 +371,11 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 			known = append(known, l)
 		}
 	}
+	if s.cfg.Memory != nil && wi.Source != "benchmark" {
+		if m := strings.TrimSpace(s.cfg.Memory(ctx, wi, spec.ContextMode == "blind_review")); m != "" {
+			known = append(known, m)
+		}
+	}
 	if s.cfg.Grounding != nil {
 		q := strings.TrimSpace(wi.Title + "\n" + spec.Prompt)
 		if len(q) > 2000 {

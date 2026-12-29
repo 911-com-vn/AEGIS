@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// PostgresStore persists memory_entries & memory_bindings against migrations 0056 & 0058.
+// PostgresStore persists memory_entries & memory_bindings against migrations 0056, 0058 & 0072.
 type PostgresStore struct {
 	pool *pgxpool.Pool
 }
@@ -28,11 +28,15 @@ func escapeLike(s string) string {
 	return s
 }
 
+const entryColumns = `id, workspace_id, scope_kind, scope_id, team_id, kind, title, content, locked, user_saved, archived, provenance,
+	use_count, last_used_at, created_by, created_at, updated_at, approved_by, retire_proposed, merged_into`
+
 func scanMemoryEntry(row pgx.Row) (MemoryEntry, error) {
 	var e MemoryEntry
 	var rawProv []byte
 	err := row.Scan(&e.ID, &e.WorkspaceID, &e.ScopeKind, &e.ScopeID, &e.TeamID, &e.Kind, &e.Title, &e.Content,
-		&e.Locked, &e.UserSaved, &e.Archived, &rawProv, &e.UseCount, &e.LastUsedAt, &e.CreatedBy, &e.CreatedAt, &e.UpdatedAt)
+		&e.Locked, &e.UserSaved, &e.Archived, &rawProv, &e.UseCount, &e.LastUsedAt, &e.CreatedBy, &e.CreatedAt, &e.UpdatedAt,
+		&e.ApprovedBy, &e.RetireProposed, &e.MergedInto)
 	if err != nil {
 		return MemoryEntry{}, err
 	}
@@ -43,8 +47,8 @@ func scanMemoryEntry(row pgx.Row) (MemoryEntry, error) {
 }
 
 func (s *PostgresStore) ListEntries(ctx context.Context, f ListFilter) ([]MemoryEntry, error) {
-	conds := []string{"workspace_id = $1"}
-	args := []any{f.WorkspaceID}
+	conds := []string{"workspace_id = $1", "(scope_kind <> 'user' OR ($2 <> '' AND scope_id = $2))"}
+	args := []any{f.WorkspaceID, strings.TrimSpace(f.UserID)}
 	if !f.IncludeArchived {
 		conds = append(conds, "archived = FALSE")
 	}
@@ -66,8 +70,7 @@ func (s *PostgresStore) ListEntries(ctx context.Context, f ListFilter) ([]Memory
 	}
 	args = append(args, limit)
 	sqlQ := fmt.Sprintf(`
-		SELECT id, workspace_id, scope_kind, scope_id, team_id, kind, title, content,
-		       locked, user_saved, archived, provenance, use_count, last_used_at, created_by, created_at, updated_at
+		SELECT `+entryColumns+`
 		FROM memory_entries
 		WHERE %s
 		ORDER BY locked DESC, user_saved DESC, last_used_at DESC
@@ -90,19 +93,19 @@ func (s *PostgresStore) ListEntries(ctx context.Context, f ListFilter) ([]Memory
 	return out, rows.Err()
 }
 
-func (s *PostgresStore) ListForHydration(ctx context.Context, workspaceID, factoryID, agentID string) ([]MemoryEntry, error) {
+func (s *PostgresStore) ListForHydration(ctx context.Context, workspaceID, factoryID, agentID, userID string) ([]MemoryEntry, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, workspace_id, scope_kind, scope_id, team_id, kind, title, content,
-		       locked, user_saved, archived, provenance, use_count, last_used_at, created_by, created_at, updated_at
+		SELECT `+entryColumns+`
 		FROM memory_entries
 		WHERE workspace_id = $1 AND archived = FALSE AND (
 			(scope_kind = 'workspace' AND scope_id = $1)
 			OR ($2 <> '' AND scope_kind = 'factory' AND scope_id = $2)
 			OR ($3 <> '' AND scope_kind = 'agent' AND scope_id = $3)
+			OR ($4 <> '' AND scope_kind = 'user' AND scope_id = $4)
 		)
 		ORDER BY locked DESC, user_saved DESC, last_used_at DESC
 		LIMIT 500
-	`, workspaceID, strings.TrimSpace(factoryID), strings.TrimSpace(agentID))
+	`, workspaceID, strings.TrimSpace(factoryID), strings.TrimSpace(agentID), strings.TrimSpace(userID))
 	if err != nil {
 		return nil, err
 	}
@@ -125,13 +128,15 @@ func (s *PostgresStore) ListEvictionCandidates(ctx context.Context, workspaceID,
 		args = append(args, strings.TrimSpace(scopeKind))
 		conds = append(conds, fmt.Sprintf("scope_kind = $%d", len(args)))
 	}
+	if strings.TrimSpace(scopeKind) != ScopeUser {
+		conds = append(conds, "scope_kind <> 'user'")
+	}
 	if strings.TrimSpace(scopeID) != "" {
 		args = append(args, strings.TrimSpace(scopeID))
 		conds = append(conds, fmt.Sprintf("scope_id = $%d", len(args)))
 	}
 	sqlQ := fmt.Sprintf(`
-		SELECT id, workspace_id, scope_kind, scope_id, team_id, kind, title, content,
-		       locked, user_saved, archived, provenance, use_count, last_used_at, created_by, created_at, updated_at
+		SELECT `+entryColumns+`
 		FROM memory_entries
 		WHERE %s
 		ORDER BY last_used_at ASC
@@ -155,8 +160,7 @@ func (s *PostgresStore) ListEvictionCandidates(ctx context.Context, workspaceID,
 
 func (s *PostgresStore) GetEntry(ctx context.Context, workspaceID, id string) (MemoryEntry, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT id, workspace_id, scope_kind, scope_id, team_id, kind, title, content,
-		       locked, user_saved, archived, provenance, use_count, last_used_at, created_by, created_at, updated_at
+		SELECT `+entryColumns+`
 		FROM memory_entries
 		WHERE workspace_id = $1 AND id = $2
 	`, workspaceID, id)
@@ -182,7 +186,7 @@ func (s *PostgresStore) CreateEntry(ctx context.Context, e MemoryEntry) (MemoryE
 	if e.ScopeID == "" {
 		e.ScopeID = e.WorkspaceID
 	}
-	if e.WorkspaceID == "" || e.Content == "" || !ValidScopeKind(e.ScopeKind) || !ValidEntryKind(e.Kind) {
+	if !validEntry(e) {
 		return MemoryEntry{}, fmt.Errorf("%w: invalid memory entry", ErrInvalidInput)
 	}
 	// P0-1: Always generate ID server-side.
@@ -192,11 +196,11 @@ func (s *PostgresStore) CreateEntry(ctx context.Context, e MemoryEntry) (MemoryE
 	}
 	provBytes, _ := json.Marshal(e.Provenance)
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO memory_entries (id, workspace_id, scope_kind, scope_id, team_id, kind, title, content, locked, user_saved, archived, provenance, last_used_at, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-		RETURNING id, workspace_id, scope_kind, scope_id, team_id, kind, title, content, locked, user_saved, archived, provenance, use_count, last_used_at, created_by, created_at, updated_at
+		INSERT INTO memory_entries (id, workspace_id, scope_kind, scope_id, team_id, kind, title, content, locked, user_saved, archived, provenance, last_used_at, created_by, approved_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+		RETURNING `+entryColumns+`
 	`, e.ID, e.WorkspaceID, e.ScopeKind, e.ScopeID, e.TeamID, e.Kind, e.Title, e.Content,
-		e.Locked, e.UserSaved, e.Archived, provBytes, e.LastUsedAt, e.CreatedBy)
+		e.Locked, e.UserSaved, e.Archived, provBytes, e.LastUsedAt, e.CreatedBy, e.ApprovedBy)
 	return scanMemoryEntry(row)
 }
 
@@ -220,10 +224,15 @@ func (s *PostgresStore) PatchEntry(ctx context.Context, workspaceID, id string, 
 		    content = COALESCE($4, content),
 		    locked = COALESCE($5, locked),
 		    archived = COALESCE($6, archived),
+		    approved_by = COALESCE($8, approved_by),
+		    -- A person who says archived true or false has answered the curator.
+		    retire_proposed = CASE WHEN $6::boolean IS NULL THEN retire_proposed ELSE '' END,
+		    merged_into = CASE WHEN $6::boolean IS NULL THEN merged_into ELSE '' END,
+		    last_used_at = CASE WHEN $6::boolean IS FALSE THEN NOW() ELSE last_used_at END,
 		    updated_at = NOW()
 		WHERE workspace_id = $1 AND id = $2 AND ($7 OR locked = FALSE)
-		RETURNING id, workspace_id, scope_kind, scope_id, team_id, kind, title, content, locked, user_saved, archived, provenance, use_count, last_used_at, created_by, created_at, updated_at
-	`, workspaceID, id, norm.Title, norm.Content, norm.Locked, norm.Archived, actorIsHuman)
+		RETURNING `+entryColumns+`
+	`, workspaceID, id, norm.Title, norm.Content, norm.Locked, norm.Archived, actorIsHuman, norm.ApprovedBy)
 	saved, err := scanMemoryEntry(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		if !actorIsHuman {
@@ -300,7 +309,7 @@ func (s *PostgresStore) UpsertBinding(ctx context.Context, b MemoryBinding) (Mem
 		b.ProviderKey = ProviderPostgresBuiltin
 	}
 	b.Config = cloneAnyMap(b.Config)
-	if b.WorkspaceID == "" || !ValidScopeKind(b.TargetKind) || !ValidProviderKey(b.ProviderKey) {
+	if b.WorkspaceID == "" || !validTarget(b.TargetKind) || !ValidProviderKey(b.ProviderKey) {
 		return MemoryBinding{}, fmt.Errorf("%w: invalid memory binding", ErrInvalidInput)
 	}
 	b.ID = newID("mbind")

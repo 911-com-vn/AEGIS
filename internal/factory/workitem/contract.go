@@ -113,6 +113,9 @@ type Config struct {
 	// Lessons, when set, returns what the factory learned that fits this run.
 	// counted is true when the harness checks the work of the run.
 	Lessons func(ctx context.Context, wi WorkItem, stageRunID string, counted bool) string
+	// Memory, when set, returns the approved notes of the workspace and factory.
+	// blind is true for an independent review.
+	Memory func(ctx context.Context, wi WorkItem, blind bool) string
 	// Decisions, when set, returns what was decided before that fits a work item,
 	// fenced for a prompt.
 	Decisions func(ctx context.Context, wi WorkItem) string
