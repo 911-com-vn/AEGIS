@@ -79,8 +79,9 @@ func (f *factoryScoring) scoreRun(runID string) {
 		Stage: rc.Stage, WorkerSlug: rc.WorkerSlug, State: rc.State,
 		OutputText: rc.OutputText, OutputJSON: rc.OutputJSON,
 	}
-	// A foreman turn only routes; it is not the stage's work.
-	if rc.Kind == workitem.KindForemanTurn {
+	// A foreman turn only routes and a question is not a result; neither is the
+	// stage's work.
+	if rc.Kind == workitem.KindForemanTurn || rc.OutputJSON[blueprint.NeedsInputKey] != nil {
 		ev.Stage, ev.WorkerSlug = "", ""
 	}
 	if err := f.eval.OnRunTerminal(ctx, ev); err != nil {

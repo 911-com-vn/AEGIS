@@ -38,11 +38,30 @@ type AttentionApprovalLister interface {
 	List(ctx context.Context, state capability.ApprovalState, workspace string) ([]capability.Approval, error)
 }
 
+// InstructionAlert is one report of a factory worker that something it read
+// tried to give it instructions.
+type InstructionAlert struct {
+	ID          string
+	WorkspaceID string
+	FactoryID   string
+	WorkItemID  string
+	Title       string // of the work item
+	Worker      string
+	Count       int
+	First       string // the first reported instruction; written by a stranger
+	OccurredAt  time.Time
+}
+
+// InstructionAlertLister lists the recent alerts, newest first.
+type InstructionAlertLister interface {
+	InstructionAlerts(ctx context.Context, limit int) ([]InstructionAlert, error)
+}
+
 // AttentionItem unifies approvals, failed runs, and operator follow-ups into
 // one feed (F17-Δ4 #7, adapted from OpenBot `attention-queue.ts`).
 type AttentionItem struct {
 	ID          string    `json:"id"`
-	Kind        string    `json:"kind"` // approval | failed_run
+	Kind        string    `json:"kind"` // approval | failed_run | background_wait | ignored_instructions
 	Title       string    `json:"title"`
 	Summary     string    `json:"summary"`
 	WorkspaceID string    `json:"workspace_id,omitempty"`
@@ -52,7 +71,7 @@ type AttentionItem struct {
 
 // RegisterAttentionRoutes mounts GET /api/v1/attention: the items of the
 // workspaces the caller can access.
-func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister, runs cluster.RunStore) {
+func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister, runs cluster.RunStore, alerts InstructionAlertLister) {
 	if api == nil {
 		return
 	}
@@ -61,6 +80,7 @@ func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister
 		var items []AttentionItem
 		approvalCount := 0
 		failedCount := 0
+		alertCount := 0
 
 		if approvals != nil {
 			if list, err := approvals.List(c.Context(), capability.ApprovalPending, ""); err == nil {
@@ -103,6 +123,26 @@ func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister
 			}
 		}
 
+		if alerts != nil {
+			if list, err := alerts.InstructionAlerts(c.Context(), maxAttentionItems); err == nil {
+				for _, a := range list {
+					if !canAccessWorkspace(c, a.WorkspaceID) {
+						continue
+					}
+					alertCount++
+					items = append(items, AttentionItem{
+						ID:          "instructions:" + a.ID,
+						Kind:        "ignored_instructions",
+						Title:       a.headline(),
+						Summary:     a.First,
+						WorkspaceID: a.WorkspaceID,
+						TargetHref:  "/admin/factories/" + a.FactoryID,
+						OccurredAt:  a.OccurredAt,
+					})
+				}
+			}
+		}
+
 		bgWaitMu.RLock()
 		for _, bw := range bgWaits {
 			if !canAccessRun(c, runs, bw.RunID) {
@@ -133,7 +173,8 @@ func RegisterAttentionRoutes(api fiber.Router, approvals AttentionApprovalLister
 			"counts": fiber.Map{
 				"approvals":   approvalCount,
 				"failed_runs": failedCount,
-				"total":       approvalCount + failedCount,
+				"alerts":      alertCount,
+				"total":       approvalCount + failedCount + alertCount,
 			},
 		})
 	})

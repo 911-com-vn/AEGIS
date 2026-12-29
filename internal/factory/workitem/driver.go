@@ -329,6 +329,9 @@ func (s *Service) svcHandleTerminalRun(ctx context.Context, wi *WorkItem, sr Sta
 	if sr.Kind == KindForemanTurn {
 		return s.svcHandleForemanTerminal(ctx, wi, sr, c, snap)
 	}
+	if sr.ErrorCode == errNeedsInput {
+		return s.svcHandleQuestion(ctx, wi, sr, c, snap)
+	}
 	if sr.State != "completed" {
 		wi.ActiveStageRunID = ""
 		if !s.svcHasStageEvent(ctx, wi.ID, sr.ID, "stage.failed") {

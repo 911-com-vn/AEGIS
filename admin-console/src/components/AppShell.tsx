@@ -312,6 +312,7 @@ function AuthenticatedShell({ token }: { token: string }) {
   const totalAttention = attention?.counts?.total ?? 0;
   const failedRunsCount = attention?.counts?.failed_runs ?? 0;
   const pendingApprovalsCount = attention?.counts?.approvals ?? 0;
+  const alertsCount = attention?.counts?.alerts ?? 0;
 
   const { data: nodesData } = useQuery({
     queryKey: ['nodes'],
@@ -324,7 +325,7 @@ function AuthenticatedShell({ token }: { token: string }) {
 
   const attentionIconState = resolveAttentionIconState({
     errors: failedRunsCount,
-    approvals: pendingApprovalsCount,
+    approvals: pendingApprovalsCount + alertsCount,
     activeRuns,
   });
 

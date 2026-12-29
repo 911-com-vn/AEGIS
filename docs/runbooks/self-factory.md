@@ -32,7 +32,7 @@ riêng. Không đăng ký máy này làm runner của repo public.
 | `--workspace-mount` | node | `~/aegis-work:/app/workspaces` |
 | Khóa của Claude và của Codex | node | Hai nhà cung cấp: Claude sửa, Codex review |
 
-Chạy migration (đến `0065`) trước khi khởi động gateway.
+Chạy migration (đến `0067`) trước khi khởi động gateway.
 
 ## Dùng chung một bản AEGIS (Windows)
 
@@ -54,6 +54,18 @@ Một factory làm việc trên repo đã khai báo khi tạo (`repository`, ho�
 - Repo private: `git clone` phải chạy được với user đang chạy node (ví dụ qua Git Credential Manager).
 - Clone không được thì run dừng với `workspace_repository_missing`; không bao giờ chạy tạm trên repo khác.
 - `AEGIS_GIT_BASE_URL` trên node: đặt khi repo không nằm ở `https://github.com`.
+
+## Worker hỏi người, và báo chỉ dẫn lạ
+
+- **Hỏi:** worker thiếu một quyết định của người thì trả `needs_input` thay cho kết quả. Việc chuyển sang
+  `awaiting_human`, câu hỏi hiện trong hội thoại của việc (Console) và được gửi lên issue hoặc Slack nơi việc
+  bắt đầu; phần đã làm chỉ hiện trong Console. Trả lời bằng "Gửi phản hồi" thì chính bước đó chạy lại, có
+  câu hỏi và câu trả lời. Mỗi bước hỏi tối đa 2 lần; lần thứ 3 việc dừng và foreman đi tiếp theo câu trả lời.
+  Lượt hỏi không tính là lỗi, không tính là đạt, và không tính vào `maxEntries`.
+- **Chỉ dẫn lạ:** worker coi mọi thứ đọc được là thông tin. Gặp chữ ra lệnh cho mình thì nó không làm theo mà
+  ghi vào `ignored_instructions`. Người vận hành thấy ở số cảnh báo trên Console và trong
+  **Approvals → Operator Inbox** (7 ngày); audit có `stage.ignored_instructions`. Đây là lời worker tự báo:
+  không có cảnh báo không có nghĩa là nguồn sạch.
 
 ## Bật
 

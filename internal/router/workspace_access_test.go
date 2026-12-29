@@ -51,7 +51,10 @@ func newWSAccessFixture(t *testing.T) *wsAccessFixture {
 	RegisterAttentionRoutes(api, fakeApprovalLister{items: []capability.Approval{
 		{ID: "apr_a", Action: "own-a", WorkspaceID: "ws_a"},
 		{ID: "apr_b", Action: "secret-b", WorkspaceID: "ws_b"},
-	}}, f.runs)
+	}}, f.runs, fakeAlertLister{
+		{ID: "1", WorkspaceID: "ws_a", Title: "own-a", Worker: "impl", Count: 1},
+		{ID: "2", WorkspaceID: "ws_b", Title: "secret-b", Worker: "impl", Count: 1},
+	})
 
 	issue := func(p auth.Principal) string {
 		p.Kind, p.ExpiresAt = auth.KindHuman, time.Now().Add(time.Hour)

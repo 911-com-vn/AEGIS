@@ -64,22 +64,25 @@ func svcEdgeMaps(edges []blueprint.Edge) []map[string]any {
 }
 
 func (s *Service) svcAskHuman(ctx context.Context, wi *WorkItem, question, stage, actorID string) error {
-	msg, err := s.cfg.Store.AppendMessage(ctx, Message{
-		WorkItemID: wi.ID, Role: "foreman", ActorType: "foreman", ActorID: "system:foreman",
-		MessageKind: "question", Body: question, CreatedAt: s.cfg.Now().UTC(),
-	})
+	return s.svcAsk(ctx, wi, Message{Role: "foreman", ActorType: "foreman", ActorID: "system:foreman", Body: question}, stage, actorID)
+}
+
+// svcAsk posts a question and leaves the item waiting for a person.
+func (s *Service) svcAsk(ctx context.Context, wi *WorkItem, q Message, stage, actorID string) error {
+	q.WorkItemID, q.MessageKind, q.CreatedAt = wi.ID, "question", s.cfg.Now().UTC()
+	msg, err := s.cfg.Store.AppendMessage(ctx, q)
 	if err != nil {
 		return err
 	}
-	if _, err := s.svcAppendEvent(ctx, wi.ID, "work_item.message", "foreman", "system:foreman", "", "", "", map[string]any{
-		"message_id": msg.ID, "role": "foreman", "message_kind": "question", "actor_type": "foreman",
+	if _, err := s.svcAppendEvent(ctx, wi.ID, "work_item.message", q.ActorType, q.ActorID, "", "", "", map[string]any{
+		"message_id": msg.ID, "role": q.Role, "message_kind": "question", "actor_type": q.ActorType,
 	}); err != nil {
 		return err
 	}
-	if err := s.svcTransition(ctx, wi, "", StateAwaitingHuman, "ask_human", stage, "", "foreman", actorID, nil); err != nil {
+	if err := s.svcTransition(ctx, wi, "", StateAwaitingHuman, "ask_human", stage, "", q.ActorType, actorID, nil); err != nil {
 		return err
 	}
-	s.svcReply(ctx, *wi, "question", question, map[string]any{"message_id": msg.ID})
+	s.svcReply(ctx, *wi, "question", q.Body, map[string]any{"message_id": msg.ID})
 	return nil
 }
 
@@ -180,6 +183,18 @@ func (s *Service) followup(ctx context.Context, id, body, replyToMessageID strin
 		compiled, snap, err := s.svcCompile(ctx, wi)
 		if err != nil {
 			return Message{}, WorkItem{}, err
+		}
+		if from == StateAwaitingHuman && wi.ActiveStageRunID != "" {
+			sr, err := s.cfg.Store.GetStageRun(ctx, wi.ActiveStageRunID)
+			if err != nil {
+				return Message{}, WorkItem{}, err
+			}
+			if sr.ErrorCode == errNeedsInput {
+				if err := s.svcHandleQuestion(ctx, &wi, sr, compiled, snap); err != nil {
+					return Message{}, WorkItem{}, err
+				}
+				return msg, wi, nil
+			}
 		}
 		stageName := wi.CurrentStage
 		var candidates []blueprint.Edge
@@ -374,6 +389,19 @@ func (s *Service) onRunTerminal(ctx context.Context, runID, state, outputText st
 		}
 		outputJSON = AttachTrustedVerify(parsed, trusted)
 	}
+	ignored, ignoredTotal := svcIgnoredInstructions(sr.Kind, outputText)
+	if terminal == "completed" {
+		// Kept in the event only, so that no later prompt picks it up from here.
+		delete(outputJSON, blueprint.IgnoredInstructionsKey)
+		if sr.Kind == KindStage {
+			if ask := blueprint.ReadNeedsInput(outputJSON); ask != nil {
+				// Neither passed nor failed. The verification of unfinished work is
+				// left out, or it would count for the stage.
+				terminal, errCode, errMsg = "cancelled", errNeedsInput, ""
+				outputJSON = map[string]any{blueprint.NeedsInputKey: map[string]any{"question": ask.Question, "done_so_far": ask.DoneSoFar}}
+			}
+		}
+	}
 	if len(outputText) > 65536 {
 		outputText = outputText[len(outputText)-65536:]
 	}
@@ -384,6 +412,9 @@ func (s *Service) onRunTerminal(ctx context.Context, runID, state, outputText st
 	claimed, err := s.cfg.Store.ClaimStageRunTerminal(ctx, sr.ID, terminal, outputText, outputJSON, errCode, errMsg)
 	if err != nil || claimed == nil {
 		return err
+	}
+	if len(ignored) > 0 {
+		s.svcReportIgnored(ctx, sr, ignored, ignoredTotal)
 	}
 	return s.advance(ctx, sr.WorkItemID)
 }

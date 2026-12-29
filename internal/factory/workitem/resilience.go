@@ -120,7 +120,8 @@ func (s *Service) svcStageEntries(ctx context.Context, wiID, stage string) (int,
 	}
 	n := 0
 	for _, r := range runs {
-		if r.Kind == KindStage && r.Stage == stage {
+		// A person let a stage that asked start again.
+		if r.Kind == KindStage && r.Stage == stage && r.ErrorCode != errNeedsInput {
 			n++
 		}
 	}

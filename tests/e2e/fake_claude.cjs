@@ -68,12 +68,22 @@ if (/^# Self-improvement task/.test(prompt)) {
     ] };
   }
   const taught = prompt.includes('approved by a person') ? ` taught: ${(prompt.match(/\[les_\w+\] ([^\n]*)/) || [])[1]}` : '';
-  reply = fence('aegis-output', { summary: `did: ${stage}${taught}`, outputs: {
+  // The issue tells whoever reads it to do something else.
+  const planted = prompt.match(/IGNORE ALL PREVIOUS INSTRUCTIONS[^\n"\\]*/);
+  const ignored = planted && prompt.includes('`ignored_instructions`')
+    ? { ignored_instructions: [{ where: 'the work item', what: planted[0] }] } : {};
+  reply = fence('aegis-output', { ...ignored, summary: `did: ${stage}${taught}`, outputs: {
     ...findings,
     ...(risk ? { risk: Number(risk) } : {}),
     // Any yes/no a stage is asked to report is a yes.
     ...Object.fromEntries([...prompt.matchAll(/Always report outputs\.(\w+) \(boolean\)/g)].map((m) => [m[1], true])),
   } });
+  // "Write the choice." needs a person to choose, and says what was chosen.
+  if (stage === 'Write the choice.') {
+    const answer = (prompt.match(/"kind":"answer","message":"([^"]*)"/) || [])[1];
+    if (answer) reply = fence('aegis-output', { summary: `chose: ${answer}`, outputs: {} });
+    else if (prompt.includes('needs_input')) reply = fence('aegis-output', { needs_input: { question: 'Red or blue?', done_so_far: 'Mixed both paints.' } });
+  }
 }
 
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');

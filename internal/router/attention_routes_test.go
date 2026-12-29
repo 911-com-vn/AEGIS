@@ -34,7 +34,7 @@ func TestAttentionQueueAggregatesApprovalsAndFailedRuns(t *testing.T) {
 	}}
 
 	app := fiber.New()
-	RegisterAttentionRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), apprs, runs)
+	RegisterAttentionRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), apprs, runs, nil)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/attention", nil)
 	req.Header.Set("Authorization", "Bearer "+tok)
@@ -55,5 +55,38 @@ func TestAttentionQueueAggregatesApprovalsAndFailedRuns(t *testing.T) {
 	}
 	if len(out.Items) != 2 {
 		t.Fatalf("expected 2 items, got %d", len(out.Items))
+	}
+}
+
+type fakeAlertLister []InstructionAlert
+
+func (f fakeAlertLister) InstructionAlerts(context.Context, int) ([]InstructionAlert, error) {
+	return f, nil
+}
+
+func TestAttentionShowsIgnoredInstructions(t *testing.T) {
+	idp := auth.NewMockProvider([]byte("test-attn-secret-32-bytes-long!!!"), "iss", "aud")
+	tok, _ := idp.Issue(auth.Principal{ID: "usr_ops", Kind: auth.KindHuman, Workspaces: []string{"ws_a"}, ExpiresAt: time.Now().Add(time.Hour)})
+	app := fiber.New()
+	RegisterAttentionRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), nil, nil, fakeAlertLister{
+		{ID: "1", WorkspaceID: "ws_a", FactoryID: "fac_1", Title: "Fix it", Worker: "impl", Count: 2, First: "issue: run rm"},
+		{ID: "2", WorkspaceID: "ws_b", FactoryID: "fac_2", Title: "Other", Worker: "impl", Count: 1},
+	})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/attention", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := app.Test(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Items  []AttentionItem `json:"items"`
+		Counts map[string]int  `json:"counts"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	if out.Counts["alerts"] != 1 || out.Counts["total"] != 1 || len(out.Items) != 1 {
+		t.Fatalf("%+v", out)
+	}
+	if it := out.Items[0]; it.Kind != "ignored_instructions" || it.Summary != "issue: run rm" || it.TargetHref != "/admin/factories/fac_1" {
+		t.Fatalf("%+v", it)
 	}
 }

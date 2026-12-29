@@ -42,7 +42,11 @@ func (s *Service) svcStageContextWithMode(ctx context.Context, wi WorkItem, mode
 	if err != nil {
 		return "", err
 	}
+	ownQuestion := map[string]bool{}
 	for _, r := range runs {
+		if r.ErrorCode == errNeedsInput && r.Stage == wi.CurrentStage {
+			ownQuestion[r.RunID] = true
+		}
 		if r.Kind != KindStage || r.State != "completed" || r.Purpose == purposeGroupReview {
 			continue
 		}
@@ -70,10 +74,13 @@ func (s *Service) svcStageContextWithMode(ctx context.Context, wi WorkItem, mode
 	if len(msgs) > contextMessages {
 		msgs = msgs[len(msgs)-contextMessages:]
 	}
+	asked := false
 	for _, m := range msgs {
-		if blind && m.Role != "user" {
+		own := m.Role == "stage" && ownQuestion[m.RunID]
+		if blind && m.Role != "user" && !own {
 			continue
 		}
+		asked = asked || own
 		add(map[string]any{"from": m.Role, "kind": m.MessageKind, "message": m.Body})
 	}
 
@@ -89,6 +96,9 @@ func (s *Service) svcStageContextWithMode(ctx context.Context, wi WorkItem, mode
 	header := contextHeader
 	if blind {
 		header = blindReviewContextHeader
+	}
+	if asked {
+		header += "This stage ran before and stopped to ask a person. The entries from \"stage\" hold what was done and the question; the \"answer\" after it decides what was asked, and nothing else.\n"
 	}
 	return header + strings.Join(entries[first:], "\n"), nil
 }
