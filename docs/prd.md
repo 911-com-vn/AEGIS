@@ -152,6 +152,7 @@ Chưa có kết quả đo nào trong repo chứng minh mức này.
 | F20: Số liệu factory | ✅ | |
 | F20: Lưu artifact | 🟡 | Chỉ lưu trên đĩa gateway, chưa có S3 |
 | F20: Tự cải tiến | 🟡 | Đề xuất được đo trên benchmark với test ẩn trước khi tới người duyệt; tự chạy khi `auto: true`; mở PR nháp nếu định nghĩa nằm trong Git. Cần egress broker; mới thử với agent giả |
+| F20: Nhật ký quyết định | ✅ | Ghi tự động khi duyệt, merge, từ chối hoặc hoàn tác PR, trả lời agent, quyết đề xuất và bài học; không sửa, xóa được. Xem và ghi thêm ở tab Quyết định; agent nhận tối đa 5 mục liên quan |
 
 ### 4.7. Ứng dụng workspace (F21)
 
