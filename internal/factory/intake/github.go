@@ -83,7 +83,9 @@ type Intake struct {
 	Store  Store
 	Items  Creator
 	GitHub *github.Client
-	Now    func() time.Time
+	// Hold, when set, says why new work of a factory could not start now, or "".
+	Hold func(ctx context.Context, factoryID, startStage string) string
+	Now  func() time.Time
 }
 
 func (in *Intake) now() time.Time {
@@ -139,6 +141,12 @@ func (in *Intake) look(ctx context.Context, f Factory) error {
 	}
 	if active >= maxActive || open >= settings.MaxOpenPRs {
 		return nil
+	}
+	if in.Hold != nil {
+		if why := in.Hold(ctx, f.ID, ""); why != "" {
+			log.Printf("intake: %s takes no new work: %s", f.ID, why)
+			return nil
+		}
 	}
 	var errs []error
 	if f.Sources.CIFailures {

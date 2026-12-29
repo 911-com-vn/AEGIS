@@ -451,6 +451,35 @@ test('a stage whose agent crashes is run again', { timeout: 120_000 }, async () 
   assert.equal(events.filter((e) => e.type === 'stage.failed').length, 1);
 });
 
+test('a stage whose engine is out of quota waits, and loses no attempt', { timeout: 170_000 }, async () => {
+  const blueprint = spec + `      to: implement
+    implement:
+      worker: impl
+      prompt: Implement the metered part.
+      to: end
+`;
+  const factory = await createFactory(blueprint);
+  const quota = `/api/v1/factories/${factory}/engine-quota`;
+  const outage = () => waitFor('the engine to be out', async () => (await api('GET', quota)).items.find((o) => o.engine === 'claude'), 60_000);
+  const check = ({ item, events }) => {
+    assert.equal(item.state, 'done', JSON.stringify(events.slice(-6)));
+    assert.equal(events.filter((e) => e.type === 'stage.failed' && e.payload.error_code === 'provider_quota').length, 1);
+    assert.equal(events.filter((e) => e.type === 'work_item.deferred' && e.payload.reason === 'engine_quota').length, 1);
+    assert.equal(events.filter((e) => e.type === 'stage.retry').length, 0);
+  };
+  // It starts again by itself after the reset.
+  const [first, seen] = await Promise.all([runWorkItem(blueprint, { factory, body: 'resets=15' }), outage()]);
+  check(first);
+  assert.deepEqual([seen.confirmed, seen.reset_known, seen.waiting], [false, true, 1]);
+  // Or as soon as an operator says that the engine is back.
+  const [second] = await Promise.all([
+    runWorkItem(blueprint, { factory, body: 'resets=7200' }),
+    outage().then(() => api('DELETE', `${quota}/claude`)),
+  ]);
+  check(second);
+  assert.deepEqual((await api('GET', quota)).items, []);
+});
+
 const evalFiles = () => [
   { path: 'scorers/quality/scorer.md', content: `---
 name: Code Quality

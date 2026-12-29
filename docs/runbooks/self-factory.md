@@ -106,6 +106,11 @@ Mọi thứ dưới đây nằm ở tab **Tự chủ & Bài học** của factor
   tối đa 2 lần. Đóng PR thì nên để lại một bình luận nói lý do.
 - **Việc bị `blocked`:** xem lý do trên trang work item. Hay gặp: `stage_entry_limit` (sửa 3 lần chưa
   qua kiểm chứng), `publish_failed` (có file vùng cấm hoặc chuỗi giống khóa bí mật).
+- **Engine hết hạn mức** (ví dụ Claude báo "You've hit your limit"): việc đang chạy chuyển sang chờ, không mất
+  lượt thử, và tự chạy lại khi hạn mức mở. Nhà cung cấp không nói giờ thì chờ 1 giờ rồi thử lại; tổng thời
+  gian chờ tối đa 8 ngày, sau đó việc dừng ở `engine_quota_wait_exceeded` và chờ người. Một việc báo hết thì
+  chỉ việc đó chờ; hai việc cùng báo thì cả workspace chờ engine đó: không nhận việc mới, bỏ qua lần quét
+  đêm rơi vào lúc ấy. Bước dùng engine khác vẫn chạy. Vừa mua thêm hạn mức thì bấm **Chạy lại ngay**.
 - **Dừng khẩn cấp:** `POST /api/v1/factories/$FACTORY/pause`. Run đang chạy vẫn chạy nốt; hủy chúng ở
   trang Runs.
 

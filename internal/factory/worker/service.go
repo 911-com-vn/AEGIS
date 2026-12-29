@@ -134,29 +134,40 @@ func chatOnly(engine string) bool { return engine == EngineDeepSeek }
 const noToolsNotice = "You have no tools in this session: you cannot read, run or change any file. " +
 	"Do not say that you did; state what you would need instead."
 
-// Prepare implements workitem.WorkerResolver (F16 seam, F17 §5/§7/§10).
-func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (workitem.PreparedInvocation, error) {
+// routed is the worker of a stage with its final engine and model.
+type routed struct {
+	workerName string
+	snap       definition.Snapshot
+	ws         WorkerSnapshot
+	eff        EffectiveConfig
+	decision   *RouterDecision
+}
+
+// EngineFor implements workitem.EngineResolver.
+func (s *Service) EngineFor(ctx context.Context, req workitem.StageRequest) (string, error) {
+	r, err := s.route(ctx, req)
+	return r.eff.Engine, err
+}
+
+func (s *Service) route(ctx context.Context, req workitem.StageRequest) (routed, error) {
 	workerName := req.StageSpec.Worker
 	if workerName == "" {
 		workerName = "foreman"
 	}
-	if strings.TrimSpace(req.StageSpec.Prompt) == "" {
-		return workitem.PreparedInvocation{}, &RuntimeError{Code: ErrStagePromptMissing, Message: "empty stage prompt"}
-	}
 	snap := req.Snapshot
 	if snap.ID == "" || len(snap.Files) == 0 {
 		if s.Definitions == nil {
-			return workitem.PreparedInvocation{}, &RuntimeError{Code: ErrSnapshotMissing, Message: "definition snapshot unavailable"}
+			return routed{}, &RuntimeError{Code: ErrSnapshotMissing, Message: "definition snapshot unavailable"}
 		}
 		var err error
 		snap, err = s.Definitions.Snapshot(ctx, req.WorkItem.DefinitionSnapshotID)
 		if err != nil {
-			return workitem.PreparedInvocation{}, &RuntimeError{Code: ErrSnapshotMissing, Message: err.Error()}
+			return routed{}, &RuntimeError{Code: ErrSnapshotMissing, Message: err.Error()}
 		}
 	}
 	ws, err := s.loadOrBuildSnapshot(ctx, req.WorkItem, snap, workerName)
 	if err != nil {
-		return workitem.PreparedInvocation{}, err
+		return routed{}, err
 	}
 	eff := ws.Effective
 	eff.TaskClass = req.TaskClass
@@ -166,7 +177,7 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 
 	tiers, err := EffectiveModelTiers(s.ModelTiers)
 	if err != nil {
-		return workitem.PreparedInvocation{}, err
+		return routed{}, err
 	}
 	sovereign := strings.EqualFold(strings.TrimSpace(s.WorkspaceMode), "sovereign")
 
@@ -189,7 +200,7 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 			Sovereign: sovereign, Tiers: tiers,
 		})
 		if err != nil {
-			return workitem.PreparedInvocation{}, err
+			return routed{}, err
 		}
 		if v, _ := rd.Resolved["engine"].(string); v != "" && ValidEngine(v) {
 			eff.Engine = v
@@ -211,7 +222,7 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 		// sovereign registry check still applies to the concrete model.
 		tres, terr := resolveTierExpression(eff.Model, "", eff.Engine, tiers, sovereign)
 		if terr != nil {
-			return workitem.PreparedInvocation{}, terr
+			return routed{}, terr
 		}
 		requestedModel := eff.Model
 		eff.Engine, eff.Model = tres.Engine, tres.Model
@@ -223,8 +234,21 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 		}
 	}
 	if !ValidEngine(eff.Engine) {
-		return workitem.PreparedInvocation{}, &RuntimeError{Code: "E0520_ENGINE_OR_PROFILE_UNKNOWN", Message: "engine " + eff.Engine}
+		return routed{}, &RuntimeError{Code: "E0520_ENGINE_OR_PROFILE_UNKNOWN", Message: "engine " + eff.Engine}
 	}
+	return routed{workerName: workerName, snap: snap, ws: ws, eff: eff, decision: rd}, nil
+}
+
+// Prepare implements workitem.WorkerResolver (F16 seam, F17 §5/§7/§10).
+func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (workitem.PreparedInvocation, error) {
+	if strings.TrimSpace(req.StageSpec.Prompt) == "" {
+		return workitem.PreparedInvocation{}, &RuntimeError{Code: ErrStagePromptMissing, Message: "empty stage prompt"}
+	}
+	r, err := s.route(ctx, req)
+	if err != nil {
+		return workitem.PreparedInvocation{}, err
+	}
+	workerName, snap, ws, eff, rd := r.workerName, r.snap, r.ws, r.eff, r.decision
 	// W15: server-side local registry overrides any tier declared by the
 	// definition; a sovereign workspace never routes outside it.
 	if strings.EqualFold(strings.TrimSpace(s.WorkspaceMode), "sovereign") &&
@@ -393,7 +417,8 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 }
 
 func (s *Service) loadOrBuildSnapshot(ctx context.Context, wi workitem.WorkItem, snap definition.Snapshot, workerName string) (WorkerSnapshot, error) {
-	if s.Store != nil {
+	stored := s.Store != nil && wi.ID != "" // no item yet: only asking
+	if stored {
 		if ws, err := s.Store.GetSnapshot(ctx, wi.ID, workerName); err == nil {
 			// Re-verify definition isolation/egressBroker floor on cached snapshots
 			// without pre-empting W15 sovereign cloud-tier checks in Prepare.
@@ -414,7 +439,7 @@ func (s *Service) loadOrBuildSnapshot(ctx context.Context, wi workitem.WorkItem,
 	if err := applySecurityFloor(&ws, snap, s.WorkspaceMode); err != nil {
 		return WorkerSnapshot{}, err
 	}
-	if s.Store != nil {
+	if stored {
 		created, err := s.Store.UpsertSnapshot(ctx, ws)
 		if err == nil {
 			return created, nil

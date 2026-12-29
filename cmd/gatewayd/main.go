@@ -824,6 +824,7 @@ func main() {
 			},
 			Grounding:      workItemGrounding,
 			Hold:           prs.hold,
+			Quota:          workitem.PostgresQuota{Pool: pool},
 			Lessons:        prs.lessonsFor,
 			OnBlocked:      prs.onBlocked,
 			Publish:        prs.requestFunc(),
@@ -909,7 +910,8 @@ func main() {
 			}
 			hctx, hcancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer hcancel()
-			if err := workItemSvc.OnRunTerminal(hctx, ev.RunID, ev.State, ev.OutputText, workitem.HarnessVerifyPayloadFromJSON(ev.Data), ev.ErrCode, ev.ErrMsg); err != nil && !errors.Is(err, workitem.ErrNotFound) {
+			output, code := stageResult(ev)
+			if err := workItemSvc.OnRunTerminal(hctx, ev.RunID, ev.State, ev.OutputText, output, code, ev.ErrMsg); err != nil && !errors.Is(err, workitem.ErrNotFound) {
 				log.Printf("gatewayd: F16 run terminal hook %s: %v", ev.RunID, err)
 			}
 		})
@@ -1223,6 +1225,7 @@ func main() {
 	registerFactoryQualityRoutes(app.API, opsPool, auditLedger)
 	if prs != nil {
 		router.RegisterPublicationRoutes(app.API, factoryStore, prs.store, prs.learned, workItemSvc, auditLedger)
+		router.RegisterEngineQuotaRoutes(app.API, factoryStore, workitem.PostgresQuota{Pool: prs.pool}, auditLedger)
 		prs.start(context.Background(), workItemSvc, cfg.NATSURL, newFanOutNotifier(emailNotifier, webhookNotifier))
 	}
 
@@ -1285,7 +1288,7 @@ func main() {
 						log.Printf("gatewayd: automation tick: %v", terr)
 					}
 					if cronStore != nil && workItemSvc != nil {
-						if _, terr := automation.CronTick(context.Background(), cronStore, f20CronCreate(workItemSvc), automationLocker, now, automation.WithCronSpread(15*time.Second), factoryPauseCronOption(factoryStore)); terr != nil {
+						if _, terr := automation.CronTick(context.Background(), cronStore, f20CronCreate(workItemSvc), automationLocker, now, automation.WithCronSpread(15*time.Second), factoryPauseCronOption(factoryStore), quotaCronOption(workItemSvc)); terr != nil {
 							log.Printf("gatewayd: F19 cron tick: %v", terr)
 						}
 					}

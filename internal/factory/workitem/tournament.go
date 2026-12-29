@@ -207,9 +207,11 @@ func (s *Service) svcAdvanceTournament(ctx context.Context, wi *WorkItem, parent
 	winner, ranking := SelectTournamentWinner(children)
 	if winner == nil {
 		for _, r := range children {
-			if r.ErrorCode == errNeedsInput {
-				// Nothing to choose from until a person answers.
-				claimed, err := s.cfg.Store.ClaimStageRunTerminal(ctx, parent.ID, r.State, r.OutputText, r.OutputJSON, r.ErrorCode, "")
+			// Nobody lost: a branch could not finish, or nothing can be chosen
+			// until a person answers. The stage waits as a whole.
+			quota := r.State == "failed" && r.ErrorCode == ErrProviderQuota && s.cfg.Quota != nil
+			if quota || r.ErrorCode == errNeedsInput {
+				claimed, err := s.cfg.Store.ClaimStageRunTerminal(ctx, parent.ID, r.State, r.OutputText, r.OutputJSON, r.ErrorCode, r.ErrorMessage)
 				if err != nil || claimed == nil {
 					return err
 				}

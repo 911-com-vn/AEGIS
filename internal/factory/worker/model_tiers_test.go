@@ -206,6 +206,19 @@ func TestPrepareResolvesWorkerCoreModelTier(t *testing.T) {
 		t.Fatalf("invocation router_decision missing: %#v", store.invocations[0].RouterDecision)
 	}
 
+	// Asking for the engine alone gives the same answer and leaves no trace.
+	store3 := newTierMemoryStore()
+	asking := *svc
+	asking.Store = store3
+	ask := tierPrepareInput(snap, "coder")
+	ask.WorkItem.ID, ask.StageSpec.Prompt = "", ""
+	if engine, err := asking.EngineFor(context.Background(), ask); err != nil || engine != prep.Engine {
+		t.Fatalf("EngineFor = %q, %v", engine, err)
+	}
+	if len(store3.invocations) != 0 || len(store3.snapshots) != 0 {
+		t.Fatalf("EngineFor stored %v %v", store3.invocations, store3.snapshots)
+	}
+
 	// Env authority: retarget the same slug, definition unchanged.
 	t.Setenv(ModelTierEnv, `{"pro":{"model":"claude-opus-4-6","tierKind":"cloud"}}`)
 	svc.ModelTiers = nil // load from env

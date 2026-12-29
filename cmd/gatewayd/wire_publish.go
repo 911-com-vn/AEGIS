@@ -206,7 +206,7 @@ func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsU
 		poll = 10 * publisher.Poll
 	}
 	st := intake.PostgresStore{PostgresStore: p.store}
-	p.intake = &intake.Intake{Store: st, Items: items, GitHub: p.github}
+	p.intake = &intake.Intake{Store: st, Items: items, GitHub: p.github, Hold: items.StartHold}
 	aftermath := &intake.Aftermath{Store: p.store, GitHub: p.github, OnEnd: func(ctx context.Context, r publish.Row, outcome, why string) {
 		log.Printf("gatewayd: %s#%d after the merge: %s %s", r.Repo, r.PRNumber, outcome, clipLine(why, 200))
 		if outcome == intake.Reverted {

@@ -266,15 +266,16 @@ export function watchChild(child) {
     child.stdout?.on("data", () => { sawOutput = true; });
     let sawStdout = false;
     let stderr = "";
+    let stderrTail = "";
     child.stdout?.on("data", () => { sawStdout = true; });
-    child.stderr?.on("data", (d) => { sawOutput = true; if (stderr.length < 4096) stderr += d; });
+    child.stderr?.on("data", (d) => { sawOutput = true; if (stderr.length < 4096) stderr += d; stderrTail = (stderrTail + d).slice(-4096); });
     child.on("error", (err) => done({ code: null, signal: null, spawnError: err?.message ?? String(err), sawOutput }));
     child.on("close", (code, signal) => {
       if (code === 125 && !sawStdout && /^docker: /m.test(stderr)) {
         done({ code, signal: null, spawnError: null, sawOutput: false, dockerError: stderr.replace(/\n\s*Run 'docker run --help'[^]*$/, "").trim().slice(0, 1000) });
         return;
       }
-      done({ code: code ?? null, signal: signal ?? null, spawnError: null, sawOutput });
+      done({ code: code ?? null, signal: signal ?? null, spawnError: null, sawOutput, stderrTail });
     });
   });
 }

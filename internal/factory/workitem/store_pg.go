@@ -674,14 +674,15 @@ func (s *PostgresStore) ClaimStageRunTerminal(ctx context.Context, id, state, ou
 	return &sr, nil
 }
 
-// StageRunCount returns the total number of stage_runs recorded for wiID.
+// StageRunCount returns the number of stage_runs recorded for wiID, without
+// those that found the engine out of quota.
 func (s *PostgresStore) StageRunCount(ctx context.Context, wiID string) (int, error) {
 	q, err := s.runner(ctx)
 	if err != nil {
 		return 0, err
 	}
 	var count int
-	err = q.QueryRow(ctx, `SELECT COUNT(*) FROM stage_runs WHERE work_item_id = $1`, wiID).Scan(&count)
+	err = q.QueryRow(ctx, `SELECT COUNT(*) FROM stage_runs WHERE work_item_id = $1 AND error_code IS DISTINCT FROM $2`, wiID, ErrProviderQuota).Scan(&count)
 	return count, err
 }
 
@@ -1098,7 +1099,9 @@ func (s *PostgresStore) GetEvidence(ctx context.Context, id string) (Evidence, e
 
 // TickCandidates selects active work items (queued/running/awaiting_gate)
 // using FOR NO KEY UPDATE SKIP LOCKED in batches (default 50).
-// Blocked/awaiting_human items wait for external human input and need no tick.
+// Blocked/awaiting_human items wait for external human input and need no tick,
+// nor do items that wait for an engine until their next look: they would take the
+// places in the batch of those that can go on.
 func (s *PostgresStore) TickCandidates(ctx context.Context, limit int) ([]WorkItem, error) {
 	q, err := s.runner(ctx)
 	if err != nil {
@@ -1111,6 +1114,7 @@ func (s *PostgresStore) TickCandidates(ctx context.Context, limit int) ([]WorkIt
 		SELECT `+workItemCols+`
 		FROM work_items
 		WHERE state IN ('queued','running','awaiting_gate')
+		  AND COALESCE((result->'pending'->>'next_look')::timestamptz <= NOW(), TRUE)
 		ORDER BY updated_at ASC, id ASC
 		LIMIT $1
 		FOR NO KEY UPDATE SKIP LOCKED`, limit)

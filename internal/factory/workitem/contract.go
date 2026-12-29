@@ -101,6 +101,9 @@ type Config struct {
 	Grounding func(ctx context.Context, workspaceID, query string) string
 	// Hold, when set, says why a factory may not start an agent now, or "".
 	Hold func(ctx context.Context, factoryID string) string
+	// Quota, when set, remembers which engines are out of quota, and work waits
+	// for them. Without it such a run fails like any other.
+	Quota EngineQuota
 	// Publish, when set, takes over the change of a finished item of a factory
 	// that publishes. It runs in the transaction of the item.
 	Publish func(ctx context.Context, p Publication) error
