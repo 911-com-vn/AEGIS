@@ -42,19 +42,19 @@ func (s *Service) svcStageContextWithMode(ctx context.Context, wi WorkItem, mode
 	if err != nil {
 		return "", err
 	}
-	winners := tournamentWinners(runs)
+	kept := keptAttempts(runs)
 	ownQuestion := map[string]bool{}
 	for _, r := range runs {
 		if r.ErrorCode == errNeedsInput && r.Stage == wi.CurrentStage {
 			ownQuestion[r.RunID] = true
 		}
-		if r.Kind != KindStage || r.State != "completed" || r.Purpose == purposeGroupReview || winners[r.ID] != nil {
+		if r.Kind != KindStage || r.State != "completed" || r.Purpose == purposeGroupReview || kept[r.ID] != nil {
 			continue
 		}
 		entry := map[string]any{"stage": r.Stage, "attempt": r.Attempt}
 		if r.Purpose == PurposeTournamentAttempt {
 			// Several answers to one task; the files of one of them were kept.
-			w := winners[r.SubjectStageRunID]
+			w := kept[r.SubjectStageRunID]
 			entry["branch"], entry["files_kept"] = r.Branch, w != nil && w.ID == r.ID
 		}
 		if blind {

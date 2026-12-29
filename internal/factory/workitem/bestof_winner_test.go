@@ -352,3 +352,99 @@ func TestFinalRunOfABestOfStageIsTheWinner(t *testing.T) {
 		t.Fatal("no runs, no final run")
 	}
 }
+
+func TestAttemptThatTimesOutLoses(t *testing.T) {
+	ctx := context.Background()
+	for _, passes := range []bool{true, false} {
+		h, _ := bestOfHarness(t, bestOfFactory)
+		cancelled := []string{}
+		h.svc.cfg.CancelRun = func(_ context.Context, _, runID string) error { cancelled = append(cancelled, runID); return nil }
+		tasks := h.enqueuer.recorded()
+		for _, task := range tasks[:2] {
+			if err := h.svc.OnRunTerminal(ctx, task.RunID, "completed", "done",
+				HarnessVerifyPayload(map[string]any{"harness_verify": map[string]any{"passed": passes, "exit_code": 0}}), "", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		now := h.svc.cfg.Now().Add(h.svc.cfg.StageTimeout + time.Minute)
+		h.svc.cfg.Now = func() time.Time { return now }
+		if err := h.svc.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(cancelled) == 0 || cancelled[0] != tasks[2].RunID {
+			t.Fatalf("cancelled %v", cancelled)
+		}
+		wi, _ := h.store.Get(ctx, h.wi.ID)
+		if n := len(h.enqueuer.recorded()); passes && (n != 4 || wi.State != StateRunning) || !passes && (n != 3 || wi.State != StateBlocked || wi.ActiveStageRunID != "") {
+			t.Fatalf("a winner: %v, %d runs, state %s", passes, n, wi.State)
+		}
+		events, _, _ := h.store.ListEvents(ctx, h.wi.ID, 0, 100, "work_item.transition")
+		if !passes && (len(events) == 0 || events[len(events)-1].Payload["reason"] != "stage_timeout") {
+			t.Fatalf("blocked for something else: %v", events)
+		}
+	}
+}
+
+func TestBestOfWhereEveryAttemptCrashedIsAFailedRun(t *testing.T) {
+	ctx := context.Background()
+	h, _ := bestOfHarness(t, bestOfFactory)
+	crash := func(round int) {
+		tasks := h.enqueuer.recorded()
+		for i, task := range tasks[len(tasks)-3:] {
+			if err := h.svc.OnRunTerminal(ctx, task.RunID, "failed", "", nil, "run_failed", fmt.Sprintf("the agent crashed in round %d at %d", round, i)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for round := 1; round <= 3; round++ {
+		if n := len(h.enqueuer.recorded()); n != 3*round {
+			t.Fatalf("%d runs in round %d", n, round)
+		}
+		crash(round)
+	}
+	if wi, _ := h.store.Get(ctx, h.wi.ID); wi.State != StateBlocked || len(h.enqueuer.recorded()) != 9 {
+		t.Fatalf("state %s after %d runs", wi.State, len(h.enqueuer.recorded()))
+	}
+
+	// The same crash twice stops earlier, as for a single run.
+	h, _ = bestOfHarness(t, bestOfFactory)
+	crash(1)
+	crash(1)
+	if wi, _ := h.store.Get(ctx, h.wi.ID); wi.State != StateAwaitingHuman || len(h.enqueuer.recorded()) != 6 {
+		t.Fatalf("state %s after %d runs", wi.State, len(h.enqueuer.recorded()))
+	}
+}
+
+// What a single run that failed its checks passes on, a bestOf stage does too.
+func TestBestOfWhereEveryCheckFailedMatchesASingleRun(t *testing.T) {
+	ctx := context.Background()
+	routed := strings.Replace(bestOfFactory, "      to: review\n", `      to:
+        - stage: end
+          when: Fine.
+          x-aegis: {if: {output: "verify.passed", equals: true}}
+        - stage: review
+          when: Risky.
+          x-aegis: {if: {output: risk, gte: 5}}
+`, 1)
+	for name, yaml := range map[string]string{"bestOf": routed, "single": strings.Replace(routed, "        bestOf: 3\n", "", 1)} {
+		h, _ := bestOfHarness(t, yaml)
+		tasks := h.enqueuer.recorded()
+		for i, task := range tasks {
+			if err := h.svc.OnRunTerminal(ctx, task.RunID, "completed",
+				fmt.Sprintf("```aegis-output\n{\"summary\":\"try %d\",\"outputs\":{\"risk\":%d}}\n```", i+1, 7-3*i),
+				HarnessVerifyPayload(map[string]any{"harness_verify": map[string]any{"passed": false, "exit_code": 1, "forbidden_touched": []any{"x"}, "output_tail": "why"}}), "", ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		all := h.enqueuer.recorded()
+		if len(all) != len(tasks)+1 || all[len(all)-1].Context["stage"] != "review" {
+			t.Fatalf("%s: %d runs", name, len(all))
+		}
+		if events, _, _ := h.store.ListEvents(ctx, h.wi.ID, 0, 100, "stage.policy_violation"); len(events) != 1 {
+			t.Fatalf("%s: %d policy violations", name, len(events))
+		}
+		if promote, _ := newestWorkspace(t, h)["promote"].(map[string]any); name == "bestOf" && promote["slot"] != "attempt-1" {
+			t.Fatalf("the next stage sees the failed work of a single run too: %v", promote)
+		}
+	}
+}

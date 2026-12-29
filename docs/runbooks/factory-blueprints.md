@@ -124,7 +124,8 @@ blueprint:
       to: end
 ```
 
-`forbiddenPaths: ["**"]` để một lần thử có sửa file bị loại; thiếu mọi kiểm chứng thì không bản nào thắng.
+`forbiddenPaths: ["**"]` để một lần thử có sửa file bị loại; thiếu mọi kiểm chứng thì không bản nào
+thắng và bản đầu tiên chạy xong được giữ.
 Kiểm chứng tính mọi thay đổi của work item, nên đừng dùng `forbiddenPaths: ["**"]` ở bước đứng sau bước sửa code.
 
 Engine **chưa hỗ trợ** giao một đề cho nhiều worker khác nhau cùng lúc. Muốn nhiều vai thì xếp các bước nối
@@ -138,8 +139,10 @@ AEGIS chọn bản thắng bằng kết quả kiểm chứng: đạt, ít dòng 
 - Mỗi lần thử bắt đầu từ một bản sao của bản làm việc chính, tức là có sẵn thay đổi của các bước trước.
 - Bước sau, lần sửa lại và lần chạy lại đều bắt đầu từ file của bản thắng. Node thay bản làm việc chính bằng
   bản thắng và xóa các bản thua khi bước kế tiếp bắt đầu. Với `x-aegis.publish`, pull request cũng lấy bản thắng.
-- Không bản nào đạt thì bản làm việc chính giữ nguyên. Nếu blueprint quay lại đúng bước đó, mỗi lần thử làm
-  tiếp trong bản sao của mình.
+- Không bản nào đạt thì xử lý như một lần chạy thường không đạt kiểm chứng: kết quả và file của bản đầu tiên
+  chạy xong được giữ cho bước sau. Nếu blueprint quay lại đúng bước đó, mỗi lần thử làm tiếp trong bản sao của mình.
+- Mọi bản đều lỗi giữa chừng thì cả bước được chạy lại như một lần chạy lỗi. Bản quá giờ bị dừng và bị loại;
+  nếu không bản nào thắng, work item dừng ở `stage_timeout`.
 - Cả vòng `bestOf` tính là một lần chạy trong `maxEntries` và trong trần 10 lần, nên tốn gấp mấy lần một bước
   thường. `budget.maxRunsPerTask` vẫn đếm từng lần thử.
 - Bước dừng với lỗi `workspace_promote_failed` khi node không còn giữ bản thắng (ví dụ thư mục đã bị xóa).
