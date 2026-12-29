@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aegis/aegis/internal/factory/blueprint"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/workitem"
 )
@@ -304,8 +305,12 @@ func (s *Service) Prepare(ctx context.Context, req workitem.StageRequest) (worki
 			HasHarnessVerify:    hasVerify,
 		}
 	}
+	rules := []string{blueprint.UntrustedInputRule}
+	if mayAsk, _ := req.Context["may_ask"].(bool); mayAsk {
+		rules = append(rules, blueprint.NeedsInputRule)
+	}
 	prompt, tokens, err := ComposePrompt(ComposeInput{
-		Instructions: ws.Instructions, StagePrompt: stagePrompt, Budget: execBudget,
+		Instructions: ws.Instructions, StagePrompt: stagePrompt, Rules: rules, Budget: execBudget,
 		Catalog: visible, Skills: activated, Grounding: grounding, MaxTokens: s.maxPromptTokens(),
 	})
 	if err != nil {

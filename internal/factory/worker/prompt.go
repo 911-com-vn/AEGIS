@@ -247,7 +247,7 @@ func formatExecutionBudget(b ExecutionBudget) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	lines = append(lines, "- If blocked >20 min or missing a product decision, document what you tried and the exact question in NOTES.md and stop.")
+	lines = append(lines, "- If blocked >20 min, document what you tried in NOTES.md and stop.")
 	return "## Execution Budget & Boundaries\n" + strings.Join(lines, "\n")
 }
 
@@ -255,7 +255,7 @@ func formatExecutionBudget(b ExecutionBudget) string {
 // order from §5:
 //
 //	[1] worker instructions (never truncated)
-//	[2] stage prompt (never truncated)
+//	[2] stage prompt and the standing rules (never truncated)
 //	[3] skill catalog
 //	[4] activated skill bodies
 //	[5] grounding wrapped in <aegis-context trust="knowledge">, last
@@ -285,6 +285,7 @@ func composePrompt(in ComposeInput) (string, int, error) {
 	if in.StagePrompt != "" {
 		fixed = append(fixed, in.StagePrompt)
 	}
+	fixed = append(fixed, in.Rules...)
 	if in.Budget != nil {
 		if b := formatExecutionBudget(*in.Budget); b != "" {
 			fixed = append(fixed, b)

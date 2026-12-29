@@ -422,7 +422,7 @@ export default function Approvals() {
         <div className="space-y-3" data-testid="operator-inbox-panel">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground">
-              Tổng hợp các Work Item đang chờ người vận hành, chờ duyệt cổng hoặc bị chặn ({inboxItems.length}).
+              Tổng hợp các Work Item đang chờ người vận hành, chờ duyệt cổng hoặc bị chặn, và chỉ dẫn lạ mà worker đã gặp và bỏ qua ({inboxItems.length}).
             </p>
             <Button size="sm" variant="outline" onClick={() => void inboxQuery.refetch()}>
               Làm mới Inbox

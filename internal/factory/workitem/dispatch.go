@@ -34,7 +34,8 @@ func ParseOutputEnvelope(text string) (map[string]any, bool) {
 			return m, true
 		}
 	}
-	return nil, false
+	// The expression misses a block that is indented; the edges read it.
+	return blueprint.LastBlock(text, blueprint.OutputBlockFence)
 }
 
 // ParseDecisionEnvelope extracts the LAST valid aegis-decision fenced JSON block.
@@ -167,7 +168,11 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 		return nil, "dispatch_failed", err
 	}
 	spec.Prompt += earlier
-	prepared, prepErr := s.svcPrepare(ctx, *wi, snap, stageName, spec, attempt, srID, runID)
+	mayAsk, err := s.svcMayAsk(ctx, *wi, kind, stageName)
+	if err != nil {
+		return nil, "dispatch_failed", err
+	}
+	prepared, prepErr := s.svcPrepare(ctx, *wi, snap, stageName, spec, attempt, srID, runID, mayAsk)
 	if prepErr != nil {
 		return nil, "dispatch_failed", prepErr
 	}
@@ -294,7 +299,7 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 
 // svcPrepare uses the F17 WorkerResolver seam when present, otherwise falls
 // back to the worker body + x-aegis engine/model in the pinned snapshot.
-func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, attempt int, stageRunID, runID string) (PreparedInvocation, error) {
+func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.Snapshot, stageName string, spec blueprint.StageSpec, attempt int, stageRunID, runID string, mayAsk bool) (PreparedInvocation, error) {
 	// Added to the stage prompt so that both the resolver and the fallback send it.
 	harnessVerifyNoted := false
 	for _, e := range spec.To {
@@ -319,6 +324,7 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 		"run_id":       runID,
 		"scope_path":   strings.Join(wi.CurrentScopeNames(), "/"),
 		"context_mode": spec.ContextMode,
+		"may_ask":      mayAsk,
 	}
 	if s.cfg.StageTimeout > 0 {
 		stageCtx["stage_timeout_minutes"] = int(s.cfg.StageTimeout.Minutes())
@@ -389,6 +395,10 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 	if len(spec.Outputs) > 0 {
 		b.WriteString("\nExpected outputs: ")
 		b.WriteString(strings.Join(spec.Outputs, ", "))
+	}
+	b.WriteString("\n\n" + blueprint.UntrustedInputRule)
+	if mayAsk {
+		b.WriteString("\n\n" + blueprint.NeedsInputRule)
 	}
 	b.WriteString("\n\nRespond with a fenced ```aegis-output JSON block: {\"summary\":\"...\",\"outputs\":{},\"pr_url\":\"?\",\"branch\":\"?\"}")
 	prompt := b.String()

@@ -205,6 +205,18 @@ func (s *Service) svcAdvanceTournament(ctx context.Context, wi *WorkItem, parent
 	}
 
 	winner, ranking := SelectTournamentWinner(children)
+	if winner == nil {
+		for _, r := range children {
+			if r.ErrorCode == errNeedsInput {
+				// Nothing to choose from until a person answers.
+				claimed, err := s.cfg.Store.ClaimStageRunTerminal(ctx, parent.ID, r.State, r.OutputText, r.OutputJSON, r.ErrorCode, "")
+				if err != nil || claimed == nil {
+					return err
+				}
+				return s.svcHandleTerminalRun(ctx, wi, *claimed, c, snap)
+			}
+		}
+	}
 	rankingMaps := make([]map[string]any, 0, len(ranking))
 	var losers []string
 	for _, sc := range ranking {

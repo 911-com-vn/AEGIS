@@ -155,6 +155,18 @@ func ValidateDecision(env DecisionEnvelope, candidates []Edge) error {
 	}
 }
 
+// LastBlock returns the last fenced block of that name that holds a JSON object.
+func LastBlock(text, fence string) (map[string]any, bool) {
+	blocks := fencedBlocks(text, fence)
+	for i := len(blocks) - 1; i >= 0; i-- {
+		var m map[string]any
+		if json.Unmarshal([]byte(blocks[i]), &m) == nil && m != nil {
+			return m, true
+		}
+	}
+	return nil, false
+}
+
 // fencedBlocks returns the bodies of every fenced block with the given fence
 // name, in document order. Unterminated blocks are ignored.
 func fencedBlocks(text, fence string) []string {
