@@ -32,7 +32,7 @@ function trustedEnv(extra = {}) {
 
 // safe.directory: files that the agent's user created do not belong to us.
 const OPTS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'gc.auto=0',
-  '-c', 'core.autocrlf=false', '-c', 'diff.renames=false', '-c', 'safe.directory=*'];
+  '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', '-c', 'core.longpaths=true', '-c', 'diff.renames=false', '-c', 'safe.directory=*'];
 
 /** Run git in a repository of the harness. */
 export function trustedGit(repo, args, { env, timeout = 300_000, encoding = 'utf8' } = {}) {

@@ -25,7 +25,9 @@ const WORK_ITEM = /^wi_[A-Za-z0-9]{1,64}$/;
 const BRANCH_SLOT = /^attempt-[1-9]$/;
 const NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 const COMMIT = /^[0-9a-f]{7,40}$/;
-const SAFE_GIT = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'];
+// Git for Windows turns line endings into CRLF by default. The agent works on
+// Linux, and the harness would see a change in every file.
+const SAFE_GIT = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', '-c', 'core.longpaths=true'];
 
 const git = async (args, { timeout = 300_000 } = {}) => (await run('git', [...SAFE_GIT, ...args], {
   timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
