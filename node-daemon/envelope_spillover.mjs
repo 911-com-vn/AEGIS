@@ -15,7 +15,9 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 
-export const DEFAULT_SPILLOVER_BYTES = 65_536; // 64 KiB
+// 16 KiB stays safely below Windows CreateProcessW's 32,767-char command-line
+// limit when passing `-e=AEGIS_PROMPT=...` to docker/wsl.exe.
+export const DEFAULT_SPILLOVER_BYTES = 16_384; // 16 KiB
 
 function safeUnlink(filePath) {
   if (!filePath) return;
