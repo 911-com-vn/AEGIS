@@ -53,14 +53,14 @@ func RegisterAgentFSRoutes(api fiber.Router, d AgentFSDeps) {
 	if api == nil || d.Store.Pages.DB == nil {
 		return
 	}
-	resolve := func(c fiber.Ctx) (auth.Principal, agentfs.ResolvedSpace, error) {
+	resolve := func(c fiber.Ctx) (auth.Principal, agentfs.ResolvedSpace, bool, error) {
 		p, ok := auth.PrincipalFrom(c)
 		if !ok {
-			return auth.Principal{}, agentfs.ResolvedSpace{}, c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
+			return auth.Principal{}, agentfs.ResolvedSpace{}, false, c.Status(http.StatusUnauthorized).JSON(fiber.Map{"error": "unauthorized"})
 		}
 		ws := strings.Clone(strings.TrimSpace(c.Params("ws")))
 		if ws == "" || !principalCanAccess(p, ws) {
-			return auth.Principal{}, agentfs.ResolvedSpace{}, c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "workspace_not_found"})
+			return auth.Principal{}, agentfs.ResolvedSpace{}, false, c.Status(http.StatusNotFound).JSON(fiber.Map{"error": "workspace_not_found"})
 		}
 		c.Locals("audit.workspace_id", ws)
 		scope := strings.TrimSpace(c.Query("scope", "user"))
@@ -79,15 +79,15 @@ func RegisterAgentFSRoutes(api fiber.Router, d AgentFSDeps) {
 		}, strings.TrimSpace(c.Query("owner")), agentfs.AccessOptions{})
 		if err != nil {
 			st, body := agentFSError(err)
-			return auth.Principal{}, agentfs.ResolvedSpace{}, c.Status(st).JSON(body)
+			return auth.Principal{}, agentfs.ResolvedSpace{}, false, c.Status(st).JSON(body)
 		}
-		return p, rs, nil
+		return p, rs, true, nil
 	}
 
 	const base = "/workspaces/:ws/agent-files"
 	api.Get(base, func(c fiber.Ctx) error {
-		_, rs, err := resolve(c)
-		if err != nil {
+		_, rs, ok, err := resolve(c)
+		if !ok {
 			return err
 		}
 		items, err := d.Store.List(c.Context(), rs)
@@ -99,8 +99,8 @@ func RegisterAgentFSRoutes(api fiber.Router, d AgentFSDeps) {
 	})
 
 	api.Get(base+"/file", func(c fiber.Ctx) error {
-		_, rs, err := resolve(c)
-		if err != nil {
+		_, rs, ok, err := resolve(c)
+		if !ok {
 			return err
 		}
 		revNum, _ := strconv.Atoi(c.Query("revision", "0"))
@@ -113,8 +113,8 @@ func RegisterAgentFSRoutes(api fiber.Router, d AgentFSDeps) {
 	})
 
 	api.Put(base+"/file", func(c fiber.Ctx) error {
-		p, rs, err := resolve(c)
-		if err != nil {
+		p, rs, ok, err := resolve(c)
+		if !ok {
 			return err
 		}
 		var body struct {
@@ -146,8 +146,8 @@ func RegisterAgentFSRoutes(api fiber.Router, d AgentFSDeps) {
 	})
 
 	api.Get(base+"/search", func(c fiber.Ctx) error {
-		_, rs, err := resolve(c)
-		if err != nil {
+		_, rs, ok, err := resolve(c)
+		if !ok {
 			return err
 		}
 		hits, err := d.Store.Search(c.Context(), rs, c.Query("q"))

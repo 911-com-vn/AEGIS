@@ -118,5 +118,29 @@ rules:
   - name: allow-kb-health
     tool: aegis_kb_health
     decision: allow
+  # AG-12 read-only DocPages MCP tools (R13: explicit rule per tool).
+  - name: allow-docs-tree
+    tool: aegis_docs_tree
+    decision: allow
+  - name: allow-docs-search
+    tool: aegis_docs_search
+    decision: allow
+  - name: allow-docs-read
+    tool: aegis_docs_read
+    decision: allow
+  # AG-09 AgentFS workspace/user-scoped file tools (R13: explicit rule per tool).
+  - name: allow-files-list
+    tool: aegis_files_list
+    decision: allow
+  - name: allow-files-read
+    tool: aegis_files_read
+    decision: allow
+  - name: allow-files-write
+    tool: aegis_files_write
+    decision: allow
+  # AG-23 read-only business data query tool (R13: explicit rule per tool).
+  - name: allow-ops-query
+    tool: aegis_ops_query
+    decision: allow
   # everything else (aegis_dispatch, aegis_cancel, ...)
   # falls through to ask -> pending approval via the F5 broker.

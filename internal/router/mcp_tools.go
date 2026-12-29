@@ -141,8 +141,9 @@ func RegisterMCPToolRoutesWithPolicy(app *fiber.App, idp auth.IdentityProvider, 
 			}
 		}
 	}
-	app.Post("/mcp", MCPHostGuardMiddleware(allowedHosts), auth.RequireBearerHandler(idp), mcpRPCHandler(reg, gate))
-	app.Get("/mcp/tools", auth.RequireBearerHandler(idp), func(c fiber.Ctx) error {
+	hostGuard := MCPHostGuardMiddleware(allowedHosts)
+	app.Post("/mcp", hostGuard, auth.RequireBearerHandler(idp), mcpRPCHandler(reg, gate))
+	app.Get("/mcp/tools", hostGuard, auth.RequireBearerHandler(idp), func(c fiber.Ctx) error {
 		b, err := reg.SchemaJSON()
 		if err != nil {
 			return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
@@ -150,7 +151,7 @@ func RegisterMCPToolRoutesWithPolicy(app *fiber.App, idp auth.IdentityProvider, 
 		c.Set("Content-Type", "application/json")
 		return c.Send(b)
 	})
-	app.Post("/mcp/tools/:name", auth.RequireBearerHandler(idp), func(c fiber.Ctx) error {
+	app.Post("/mcp/tools/:name", hostGuard, auth.RequireBearerHandler(idp), func(c fiber.Ctx) error {
 		p, _ := auth.PrincipalFrom(c)
 		status, body := callMCPTool(c, p, reg, gate, c.Params("name"), c.Body(), c.Get(ApprovalIDHeader))
 		if text, ok := body.(string); ok {
