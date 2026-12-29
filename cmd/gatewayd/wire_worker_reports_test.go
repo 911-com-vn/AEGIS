@@ -9,6 +9,7 @@ import (
 
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/integration"
+	"github.com/aegis/aegis/internal/factory/publish"
 	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/router"
@@ -73,7 +74,7 @@ blueprint:
 		}}}
 	if _, err := pool.Exec(ctx, `INSERT INTO integration_deliveries (id, source, delivery_id, signature_ok, payload_sha256, process_status, payload)
 		VALUES ($1, 'github', $1, TRUE, 'x', 'done', $2)`, "dlv_"+uniq,
-		`{"action":"opened","issue":{"number":7,"title":"x"},"repository":{"full_name":"acme/app"},"sender":{"login":"a","type":"User"}}`); err != nil {
+		`{"action":"opened","issue":{"number":7,"title":"x","user":{"login":"a","type":"User"}},"repository":{"full_name":"acme/app"},"sender":{"login":"a","type":"User"}}`); err != nil {
 		t.Fatal(err)
 	}
 	task := &sentTask{}
@@ -98,6 +99,25 @@ blueprint:
 	}
 
 	relay := newReplyRelay(pool, integration.NewRegistry(nil, nil), integration.NewPostgresDeliveryStore(pool), nil)
+	// Who wrote the issue is no assigner of the factory yet.
+	forget := func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM factory_autonomy_settings WHERE factory_id = 'fac_reports'`)
+	}
+	forget()
+	defer forget()
+	if err := relay.collect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var held string
+	if err := pool.QueryRow(ctx, `DELETE FROM integration_replies WHERE work_item_id = $1 AND kind = 'question' RETURNING body`, wi.ID).Scan(&held); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(held, "database") || !strings.Contains(held, "console") {
+		t.Fatalf("reply %q", held)
+	}
+	if err := (&publish.PostgresStore{Pool: pool}).SaveSettings(ctx, "fac_reports", wi.WorkspaceID, "usr_a", publish.Settings{Assigners: []string{"a"}, MaxOpenPRs: 5}); err != nil {
+		t.Fatal(err)
+	}
 	if err := relay.collect(ctx); err != nil {
 		t.Fatal(err)
 	}
