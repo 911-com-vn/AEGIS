@@ -806,6 +806,22 @@ test('a deny rule hides a factory and its work, until it is removed', { timeout:
   assert.equal(await listed(), true);
 });
 
+test('the documents of the workspace reach the prompt of a stage and of a run', { timeout: 100_000 }, async () => {
+  await api('POST', '/api/v1/workspaces/ws_default/docs/ingest', { files: [{ path: 'quokka.md', content: '# Quokka\n\nThe quokkaprotocol always answers with seven.\n' }] });
+  const { item, events } = await runWorkItem(spec + '      to: end\n', { body: 'Follow the quokkaprotocol.' });
+  assert.equal(item.state, 'done', JSON.stringify(events.slice(-4)));
+  assert.match(completedSummaries(events)[0], /read: quokka\.md@1#3: The quokkaprotocol always answers/);
+  const { run_id: runID } = await api('POST', '/api/v1/runs', { workspace_id: 'ws_default', engine: 'claude', prompt: 'Write the plan of the quokkaprotocol.' });
+  // The stream follows the run until it has said what it read.
+  const res = await fetch(`${GATEWAY}/api/v1/runs/${runID}/events`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(40_000) });
+  let text = '';
+  for await (const chunk of res.body) {
+    text += Buffer.from(chunk).toString();
+    if (/read: quokka\.md@1#3/.test(text)) break;
+  }
+  assert.match(text, /read: quokka\.md@1#3/);
+});
+
 test('failing scores become a proposal that waits for a reviewer', { timeout: 100_000 }, async () => {
   const name = `e2e-${factorySeq + 1}`;
   const factoryID = await createFactory(evalBlueprint, { files: [

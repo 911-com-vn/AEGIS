@@ -402,6 +402,12 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 			known = append(known, g)
 		}
 	}
+	if s.cfg.Documents != nil && wi.Source != "benchmark" {
+		// First: what is cut when grounding is too long is at the end.
+		if d := strings.TrimSpace(s.cfg.Documents(ctx, wi.WorkspaceID, wi.Title+"\n"+wi.Body)); d != "" {
+			known = append([]string{d}, known...)
+		}
+	}
 	if len(known) > 0 {
 		stageCtx["grounding"] = strings.Join(known, "\n---\n")
 	}

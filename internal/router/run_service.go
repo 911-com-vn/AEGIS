@@ -13,6 +13,7 @@ import (
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/factory/fence"
 	"github.com/aegis/aegis/internal/idempotency"
 	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/aegis/aegis/internal/metrics"
@@ -70,6 +71,10 @@ type RunRequest struct {
 // RunQueuedHook, when set, is told about each run of a caller before it is
 // queued: its prompt as given, and what was added after it.
 var RunQueuedHook func(runID, workspaceID, prompt, added string)
+
+// DispatchDocumentsHook, when set, returns passages of the documents of a
+// workspace that fit a prompt, fenced.
+var DispatchDocumentsHook func(ctx context.Context, workspaceID, task string) string
 
 func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunRequest) (int, fiber.Map) {
 	// Before the idempotency lookup, which would otherwise return a run ID
@@ -243,6 +248,15 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 		}
 		if m := DispatchMemoryHook(ctx, body.WorkspaceID, person); m != "" {
 			prompt += "\n\n" + m
+		}
+	}
+	// Nodes read the prompt only, so what was found for this run goes into it.
+	if g, ok := ctxMap["grounding"].(string); ok && g != "" {
+		prompt += "\n\n" + fence.Wrap("knowledge retrieved for this task", g)
+	}
+	if DispatchDocumentsHook != nil {
+		if d := DispatchDocumentsHook(ctx, body.WorkspaceID, body.Prompt); d != "" {
+			prompt += "\n\n" + d
 		}
 	}
 	task := queue.DispatchTask{

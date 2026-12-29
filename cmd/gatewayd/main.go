@@ -826,6 +826,7 @@ func main() {
 				time.AfterFunc(time.Second, func() { prs.onFinished(wi, workItemSvc) })
 			},
 			Grounding:      workItemGrounding,
+			Documents:      documentsFor(pool),
 			Hold:           prs.hold,
 			Quota:          workitem.PostgresQuota{Pool: pool},
 			Lessons:        prs.lessonsFor,

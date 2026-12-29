@@ -11,11 +11,14 @@ package docpages
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/aegis/aegis/internal/pages"
@@ -304,6 +307,49 @@ func (s Store) IngestDir(ctx context.Context, workspaceID, rootDir, author, comm
 		return IngestReport{}, walkErr
 	}
 	return s.IngestFiles(ctx, workspaceID, batch, author, comment)
+}
+
+// Passages are the lines of the pages that best fit a task, each with the
+// reference path@revision#line, for a prompt. It returns "" when nothing fits.
+// The caller fences the result: pages are written by many people.
+func (s Store) Passages(ctx context.Context, workspaceID, task string, maxBytes int) (string, error) {
+	words := keywords(task, 1+MaxSearchAlternatives)
+	if len(words) == 0 {
+		return "", nil
+	}
+	found, err := s.Search(ctx, workspaceID, words[0], words[1:], MaxSearchBytes)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, hit := range found.Hits[:min(len(found.Hits), 3)] {
+		for _, m := range hit.Matches[:min(len(hit.Matches), 4)] {
+			line := fmt.Sprintf("%s@%d#%d: %s\n", hit.Path, hit.Revision, m.LineNumber, strings.TrimSpace(m.Line))
+			if b.Len()+len(line) > maxBytes {
+				return b.String(), nil
+			}
+			b.WriteString(line)
+		}
+	}
+	return b.String(), nil
+}
+
+// keywords picks the longest distinct words of a text: a whole task never
+// occurs in a page as it is written.
+func keywords(text string, n int) []string {
+	words := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '-'
+	})
+	slices.SortStableFunc(words, func(a, b string) int { return utf8.RuneCountInString(b) - utf8.RuneCountInString(a) })
+	var out []string
+	for _, w := range words {
+		if utf8.RuneCountInString(w) >= 4 && !slices.Contains(out, w) {
+			if out = append(out, w); len(out) == n {
+				break
+			}
+		}
+	}
+	return out
 }
 
 // PrepareQuery normalizes primary + up to 3 distinct alternative search phrases.

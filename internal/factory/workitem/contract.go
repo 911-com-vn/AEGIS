@@ -130,6 +130,9 @@ type Config struct {
 	// OnDecision, when set, writes down what was decided about a work item. It
 	// may run in the transaction of the item, and more than once per decision.
 	OnDecision func(ctx context.Context, wi WorkItem, d Decision)
+	// Documents, when set, returns passages of the workspace's documents that
+	// fit a task, fenced for a prompt. A benchmark goes without.
+	Documents func(ctx context.Context, workspaceID, task string) string
 	// Playbooks, when set, returns the guidance that people wrote for this
 	// factory. A benchmark goes without: it measures the definition alone.
 	Playbooks func(ctx context.Context, wi WorkItem) string
