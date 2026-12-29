@@ -45,6 +45,16 @@ code đang sửa dở trong `C:\AEGIS` không bị đụng tới.
 - Đổi lại: bản cập nhật lỗi sẽ dừng luôn hệ thống đi sửa lỗi. Trước khi cập nhật, giữ lại `gatewayd.exe`
   cũ và ghi lại commit đang chạy để quay về được.
 
+## Mỗi factory một repo
+
+Một factory làm việc trên repo đã khai báo khi tạo (`repository`, hoặc `repositories` trong
+`factory.yaml`). Node tìm repo đó trong thư mục workspace; nếu không có thì tự clone từ GitHub vào
+`.aegis-workitems-<tên>-repos` cạnh thư mục workspace. Mỗi việc lại có bản sao riêng.
+
+- Repo private: `git clone` phải chạy được với user đang chạy node (ví dụ qua Git Credential Manager).
+- Clone không được thì run dừng với `workspace_repository_missing`; không bao giờ chạy tạm trên repo khác.
+- `AEGIS_GIT_BASE_URL` trên node: đặt khi repo không nằm ở `https://github.com`.
+
 ## Bật
 
 ```bash

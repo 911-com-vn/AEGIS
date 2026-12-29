@@ -57,15 +57,44 @@ export function withoutCredentials(url) {
 }
 
 async function findSource(root, owner, name) {
-  for (const dir of [join(root, owner, name), join(root, name)]) {
-    if (await exists(join(dir, '.git'))) return dir;
+  const want = `${owner}/${name}`.toLowerCase();
+  const isWanted = (url) => {
+    const u = url.replace(/\/+$/, '').replace(/\.git$/, '').toLowerCase();
+    return u.endsWith(`/${want}`) || u.endsWith(`:${want}`);
+  };
+  const named = join(root, owner, name);
+  if (await exists(join(named, '.git'))) return named;
+  // The name alone can be the repository of another owner.
+  const short = join(root, name);
+  if (await exists(join(short, '.git'))) {
+    const url = await originURL(short);
+    if (!url || isWanted(url)) return short;
   }
-  if (await exists(join(root, '.git'))) {
-    const url = (await originURL(root)).replace(/\.git$/, '').toLowerCase();
-    const want = `${owner}/${name}`.toLowerCase();
-    if (url.endsWith(`/${want}`) || url.endsWith(`:${want}`)) return root;
-  }
+  if (await exists(join(root, '.git')) && isWanted(await originURL(root))) return root;
   return '';
+}
+
+/**
+ * A bare clone of a repository that nobody checked out on this node, kept
+ * beside the clones of the work items. The node's own git login is used, so a
+ * private repository needs `git clone` to work for the user of the daemon.
+ */
+async function fetchSource({ base, owner, name }) {
+  const dir = join(`${base}-repos`, owner, `${name}.git`);
+  if (await exists(join(dir, 'HEAD'))) return dir;
+  const from = `${(process.env.AEGIS_GIT_BASE_URL || 'https://github.com').replace(/\/+$/, '')}/${owner}/${name}.git`;
+  const tmp = `${dir}.partial-${randomBytes(6).toString('hex')}`;
+  try {
+    await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
+    await git(['clone', '--quiet', '--bare', '--', from, tmp], { timeout: 15 * 60_000 });
+    await rename(tmp, dir);
+  } catch (err) {
+    await rm(tmp, { recursive: true, force: true }).catch(() => {});
+    if (!(await exists(join(dir, 'HEAD')))) {
+      throw new Error(`${withoutCredentials(from)} cannot be cloned: ${withoutCredentials(err?.stderr?.trim() || err.message)}`);
+    }
+  }
+  return dir;
 }
 
 /**
@@ -129,9 +158,8 @@ async function openToAgent(path) {
 
 /**
  * @param {{mount: string, spec?: {work_item_id?: string, repository?: string, ref?: string, branch_slot?: string}, baseDir?: string, cacheDir?: string}} opts
- * @returns {Promise<{dir: string, mount: string, harness: string, note?: string} | {error: string} | {note: string} | null>}
- *   null when the dispatch names no repository; a bare note when the run has to
- *   use the shared mount.
+ * @returns {Promise<{dir: string, mount: string, harness: string, note?: string} | {error: string} | null>}
+ *   null when the dispatch names no repository.
  */
 export async function prepareWorkspace({ mount, spec, baseDir, cacheDir }) {
   if (!spec || !spec.repository) return null;
@@ -145,7 +173,7 @@ export async function prepareWorkspace({ mount, spec, baseDir, cacheDir }) {
   }
   const parsed = parseMount(mount);
   if (!parsed || parsed.mode.split(',').includes('ro')) {
-    return { note: 'shared workspace: the node mount is read only or unreadable' };
+    return { error: 'workspace_read_only: a factory needs a node whose workspace mount can be written' };
   }
   const root = resolve(parsed.src);
   const base = workItemsDir({ mount, baseDir });
@@ -156,9 +184,13 @@ export async function prepareWorkspace({ mount, spec, baseDir, cacheDir }) {
   const done = { dir, harness, mount: `${dir}:${parsed.dst}${parsed.mode ? `:${parsed.mode}` : ''}` };
   if (await exists(dir)) return done;
 
-  const source = await findSource(root, owner, name);
-  if (!source) {
-    return { note: `shared workspace: ${spec.repository} is not checked out under ${root}` };
+  // Never the shared directory instead: it may hold the repository of another
+  // factory, or the work of a person.
+  let source;
+  try {
+    source = await findSource(root, owner, name) || await fetchSource({ base, owner, name });
+  } catch (err) {
+    return { error: `workspace_repository_missing: ${err.message}` };
   }
   let cloneSource = source;
   const effectiveCacheDir = cacheDir ?? process.env.AEGIS_REPO_CACHE_DIR ?? '';

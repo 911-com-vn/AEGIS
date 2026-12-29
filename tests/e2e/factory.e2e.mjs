@@ -12,7 +12,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, openSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, chmodSync, mkdirSync, openSync, rmSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
@@ -28,6 +28,20 @@ const GATEWAY = 'http://127.0.0.1:8443';
 const children = [];
 let token;
 let factorySeq = 0;
+let demoCommit;
+
+/** A repository acme/<name> where the node looks for the ones it has not got. */
+function hostRepository(name, files = {}) {
+  const src = join(work, 'hub-src', name);
+  mkdirSync(src, { recursive: true });
+  for (const [path, text] of Object.entries({ 'README.md': `${name}\n`, ...files })) writeFileSync(join(src, path), text);
+  const git = (...args) => execFileSync('git', ['-C', src, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args], { encoding: 'utf8', stdio: 'pipe' });
+  git('init', '-q');
+  git('add', '-A');
+  git('commit', '-qm', 'init');
+  git('clone', '-q', '--bare', src, join(work, 'hub', 'acme', `${name}.git`));
+  return git('rev-parse', 'HEAD').trim();
+}
 
 const freePort = () => new Promise((done) => {
   const s = createServer().listen(0, '127.0.0.1', () => {
@@ -127,6 +141,7 @@ before(async () => {
   mkdirSync(bin);
   mkdirSync(join(work, 'sessions', 'hooks'), { recursive: true });
   mkdirSync(join(work, 'workspace'));
+  demoCommit = hostRepository('demo-app');
   // `docker run … -e=K=V … image node /app/agent-run.mjs` runs the same entry
   // point on the host with that environment.
   script(join(bin, 'docker'), `#!/usr/bin/env node
@@ -233,6 +248,7 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
     AEGIS_NODE_TOKEN: 'e2e-node-token',
     NODE_EXTRA_CA_CERTS: join(tls, 'ca.pem'),
     AEGIS_AGENT_SESSIONS: join(work, 'sessions'),
+    AEGIS_GIT_BASE_URL: `file://${join(work, 'hub')}`,
     // Improvement runs get only the broker and a short lived token.
     AEGIS_BROKER_URL: 'http://127.0.0.1:1',
     ANTHROPIC_API_KEY: 'e2e-not-a-real-key',
@@ -431,7 +447,7 @@ test('a stage whose agent crashes is run again', { timeout: 120_000 }, async () 
   assert.equal(events.filter((e) => e.type === 'stage.failed').length, 1);
 });
 
-const evalFiles = [
+const evalFiles = () => [
   { path: 'scorers/quality/scorer.md', content: `---
 name: Code Quality
 description: Judge the implementation
@@ -466,7 +482,7 @@ tasks:
 prompt: Say hello.
 successCriteria: The reply greets the user.
 startingRepoRefs:
-  - github.com:acme/demo-app@0123456789abcdef0123456789abcdef01234567
+  - github.com:acme/demo-app@${demoCommit}
 ` },
 ];
 
@@ -478,7 +494,7 @@ const evalBlueprint = spec + `      to: implement
 `;
 
 test('a finished stage is scored, and a benchmark runs its trials and grades them', { timeout: 150_000 }, async () => {
-  const factoryID = await createFactory(evalBlueprint, { files: evalFiles });
+  const factoryID = await createFactory(evalBlueprint, { files: evalFiles() });
 
   const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Ship it', body: 'Build it.', budget_usd: 5 });
   const id = created.id ?? created.work_item?.id;
@@ -595,6 +611,27 @@ test('a work item runs in its own checkout of the repository', { timeout: 100_00
     ['Write the specification.', 'Implement the specification.']);
   assert.equal(readFileSync(join(clone, 'setup.log'), 'utf8'), 'ran\n');
   assert.equal(git(source, 'status', '--porcelain'), '');
+});
+
+test('two factories on one node each work in their own repository', { timeout: 100_000 }, async () => {
+  const build = async (repo) => {
+    hostRepository(repo, { TRACE: '' });
+    const factoryID = await createFactory(spec + '      to: end\n', { repo });
+    const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: `Ship ${repo}`, body: 'Build it.', budget_usd: 5 });
+    const id = created.id ?? created.work_item?.id;
+    await waitFor(`the work item of ${repo}`, async () => {
+      const got = await api('GET', `/api/v1/work-items/${id}`);
+      return (got.work_item ?? got).state === 'done';
+    }, 60_000);
+    const clones = readdirSync(join(work, '.aegis-workitems-workspace', id)).filter((n) => !n.endsWith('.git'));
+    assert.deepEqual(clones, [repo]);
+    const clone = join(work, '.aegis-workitems-workspace', id, repo);
+    assert.equal(readFileSync(join(clone, 'README.md'), 'utf8'), `${repo}\n`);
+    assert.equal(readFileSync(join(clone, 'stages.log'), 'utf8').trim(), 'Write the specification.');
+    assert.ok(!existsSync(join(work, 'workspace', 'acme', repo)));
+  };
+  await Promise.all([build('first'), build('second')]);
+  assert.ok(!existsSync(join(work, 'workspace', 'stages.log')), 'nothing ran in the shared directory');
 });
 
 test('failing scores become a proposal that waits for a reviewer', { timeout: 100_000 }, async () => {
