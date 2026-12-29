@@ -31,18 +31,23 @@ function trustedEnv(extra = {}) {
 }
 
 // safe.directory: files that the agent's user created do not belong to us.
-const OPTS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'gc.auto=0',
+// protectHFS and protectNTFS: names that another file system reads as .git.
+const OPTS = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.protectHFS=true', '-c', 'core.protectNTFS=true', '-c', 'core.fsmonitor=false', '-c', 'gc.auto=0',
   '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', '-c', 'core.longpaths=true', '-c', 'diff.renames=false', '-c', 'safe.directory=*'];
 
 /** Run git in a repository of the harness. */
-export function trustedGit(repo, args, { env, timeout = 300_000, encoding = 'utf8' } = {}) {
+export function trustedGit(repo, args, { env, timeout = 300_000, encoding = 'utf8', input } = {}) {
   return new Promise((resolve, reject) => {
-    execFile('git', [...OPTS, `--git-dir=${repo}`, ...args], {
+    const child = execFile('git', [...OPTS, `--git-dir=${repo}`, ...args], {
       env: trustedEnv(env), timeout, encoding, maxBuffer: 64 * 1024 * 1024, windowsHide: true,
     }, (err, stdout, stderr) => {
       if (err) reject(Object.assign(new Error(String(stderr || err.message).trim().slice(0, 500)), { code: err.code }));
       else resolve(stdout);
     });
+    if (input !== undefined) {
+      child.stdin?.on('error', () => {}); // git ended early, and says why
+      child.stdin?.end(input);
+    }
   });
 }
 

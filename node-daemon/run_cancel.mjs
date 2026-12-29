@@ -64,6 +64,8 @@ export function createRunCancelRegistry(opts = {}) {
         },
       };
     },
+    /** Whether this node still works on a run. */
+    holds: (runId) => active.has(runId),
     /** @returns {'stopping'|'already'|'unknown'|'invalid'} */
     cancel(runId) {
       if (typeof runId !== 'string' || !RUN_ID.test(runId)) return 'invalid';

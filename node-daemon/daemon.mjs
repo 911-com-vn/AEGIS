@@ -75,6 +75,7 @@ import {
   resolveContainerEnv,
   parseRunnerLabels,
   spawnContainer,
+  removeRunContainers,
   stopContainer,
   interruptContainer,
   warmPoolSize,
@@ -86,9 +87,11 @@ import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './ru
 import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { syncCodexStaging } from './codex_staging.mjs';
 import { formatAcpMcpServers, gatewayMcpServer, RUN_TOKEN_ENV } from './mcp_adapter.mjs';
-import { prepareWorkspace, temporaryHarness, workItemsDir } from './executors/workitem_workspace.mjs';
+import { dropWorkItem, prepareWorkspace, temporaryHarness, workItemsDir } from './executors/workitem_workspace.mjs';
 import { changeSubject, createChangeExport } from './change_export.mjs';
-import { runHarnessVerify, wantsVerify } from './executors/verify_commands.mjs';
+import { fetchCheckpoint, keepCheckpoint } from './checkpoint.mjs';
+import { createStopHandler, stopSubject } from './node_stop.mjs';
+import { runHarnessVerify, snapshotOfAgent, wantsVerify } from './executors/verify_commands.mjs';
 import { checkFindings, createAnswer } from './executors/finding_evidence.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
 import { buildSafeChildEnv, pickEngineEnv } from './env_allowlist.mjs';
@@ -666,6 +669,9 @@ const initPromise = (async () => {
         const taskId = d.task_id || ('tsk_' + makeUlid());
         const tenantId = d.tenant_id || 'tnt_default';
         const nodeId = argv['node-id'];
+        // Which move of the work item brought it here. The gateway takes no result
+        // of an earlier one.
+        const placement = d.context?.placement;
         // F17 §8.1: per-run selectors + W13-W14 runtime controls. Read only
         // from the dispatch payload — process.env is NEVER mutated, because
         // several runs execute concurrently on one node.
@@ -769,6 +775,7 @@ const initPromise = (async () => {
             task_id: taskId,
             run_id,
             node_id: nodeId,
+            ...(placement ? { node_generation: placement.generation } : {}),
             engine,
             ...(model ? { model } : {}),
             type,
@@ -782,12 +789,14 @@ const initPromise = (async () => {
         let verify = null;
         let answer = null; // kept only where findings can be checked
         let harnessRepo = '';
+        let checkpoint = null; // keeps the state of the checkout after a stage
         // What the daemon vouches for at the end of a run.
         const harnessResults = async () => {
           flushStream();
           const verified = verify ? await verify() : null;
           const evidence = answer ? await checkFindings({ repo: harnessRepo, answer: answer.text() }) : null;
-          return { ...(verified ? { harness_verify: verified } : {}), ...(evidence ? { harness_evidence: evidence } : {}) };
+          const kept = checkpoint ? await checkpoint(verified?.commit_sha) : null;
+          return { ...(verified ? { harness_verify: verified } : {}), ...(evidence ? { harness_evidence: evidence } : {}), ...(kept ? { checkpoint: kept } : {}) };
         };
         let disposeHarness = async () => {};
         const recordRunStep = (kind, summary, detail) => {
@@ -870,7 +879,7 @@ const initPromise = (async () => {
               ...(e.usage ? { usage: e.usage } : {}),
               ...(rollup.inputTokens > 0 || rollup.outputTokens > 0 || Object.keys(rollup.bySubagent).length > 0 ? { subagent_rollup: rollup } : {}),
             };
-            if (eof.type === 'completed' && (verify || answer)) {
+            if (eof.type === 'completed' && (verify || answer || checkpoint)) {
               // Run harness verify off the synchronous event-loop turn so NATS
               // heartbeats, cancel/steer, and sibling runs remain responsive.
               activeRunsCount += 1;
@@ -1075,6 +1084,8 @@ const initPromise = (async () => {
           mount: argv['workspace-mount'],
           spec: workspaceSpec,
           baseDir: process.env.AEGIS_WORKITEM_DIR,
+          placement,
+          fetchCheckpoint: (sha256) => fetchCheckpoint({ nc, nodeId, workItemId: workspaceSpec.work_item_id, sha256 }),
         });
         if (checkout?.error) {
           emitEnv('failed', { status: 'FAILED', error: checkout.error });
@@ -1090,6 +1101,15 @@ const initPromise = (async () => {
         if (checkout?.harness && runCwd === checkout.dir) {
           answer = createAnswer();
           harnessRepo = checkout.harness;
+          if (contextKind === 'stage') {
+            checkpoint = (commit) => keepCheckpoint({
+              repo: checkout.harness, commit, scrub,
+              snapshot: () => snapshotOfAgent({
+                repo: checkout.harness, dir: checkout.dir, isolation,
+                image: process.env.AEGIS_VERIFY_IMAGE || process.env.AEGIS_WORKER_IMAGE || DEFAULT_WORKER_IMAGE,
+              }),
+            }).catch((err) => ({ error: scrub(String(err?.message ?? err)).slice(0, 300) }));
+          }
         }
         // Set up before the agent starts: afterwards its checkout, and the
         // configuration in it, are its own.
@@ -1550,8 +1570,20 @@ const initPromise = (async () => {
         }
       },
     });
-    const exportChange = createChangeExport({
-      baseDir: () => workItemsDir({ mount: argv['workspace-mount'], baseDir: process.env.AEGIS_WORKITEM_DIR }),
+    const itemsDir = () => workItemsDir({ mount: argv['workspace-mount'], baseDir: process.env.AEGIS_WORKITEM_DIR });
+    const exportChange = createChangeExport({ baseDir: itemsDir });
+    const stop = createStopHandler({
+      cancel: runCancels.cancel, holds: runCancels.holds,
+      removeContainers: removeRunContainers,
+      drop: (workItemId, generation) => dropWorkItem({ baseDir: itemsDir(), workItemId, generation }),
+    });
+    nats.nc.subscribe(stopSubject(argv['node-id']), {
+      callback: async (err, msg) => {
+        if (err || !msg.reply) return;
+        let request = null;
+        try { request = msg.json(); } catch { /* answered as invalid */ }
+        msg.respond(JSON.stringify(await stop(request)));
+      },
     });
     nats.nc.subscribe(changeSubject(argv['node-id']), {
       callback: async (err, msg) => {

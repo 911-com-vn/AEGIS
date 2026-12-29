@@ -17,6 +17,7 @@ import { chmod, constants, cp, lstat, mkdir, mkdtemp, readdir, readFile, rename,
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { readCheckpoint, restoreCheckpoint } from '../checkpoint.mjs';
 import { ensureRepoMirror } from './repo_cache.mjs';
 import { setBase, trustedGit } from './trusted_repo.mjs';
 
@@ -34,6 +35,9 @@ const SAFE_GIT = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false'
 // what the checkout of an attempt was made from.
 const PROMOTED = 'aegis-promoted';
 const SLOT_START = 'aegis-slot-start';
+// Beside the checkouts of an item: how often the item had moved to another node
+// when they were made.
+const GENERATION = 'aegis-generation';
 
 const git = async (args, { timeout = 300_000 } = {}) => (await run('git', [...SAFE_GIT, ...args], {
   timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
@@ -164,14 +168,20 @@ async function openToAgent(path) {
 
 /**
  * @param {{mount: string, spec?: {work_item_id?: string, repository?: string, ref?: string, branch_slot?: string,
- *   slot_start?: string, promote?: {slot: string, id: string, optional?: boolean}}, baseDir?: string, cacheDir?: string}} opts
+ *   slot_start?: string, promote?: {slot: string, id: string, optional?: boolean}}, baseDir?: string, cacheDir?: string,
+ *   placement?: {generation?: number, missing?: string, checkpoint?: {sha256: string, base_sha: string, commit_sha: string,
+ *   tree_sha: string, stage_run_id: string}}, fetchCheckpoint?: (sha256: string) => Promise<Buffer>}} opts
  * @returns {Promise<{dir: string, mount: string, harness: string, note?: string} | {error: string} | null>}
  *   null when the dispatch names no repository.
  *
  * An attempt of a bestOf stage (branch_slot) has a checkout of its own. It
  * starts as a copy of the main one, and is made anew when slot_start changes.
+ *
+ * placement says how often the item has moved. After a move the checkouts of
+ * this node are out of date: they are dropped, and the main one is made from the
+ * checkpoint, as it is when it is not here at all.
  */
-export async function prepareWorkspace({ mount, spec, baseDir, cacheDir }) {
+export async function prepareWorkspace({ mount, spec, baseDir, cacheDir, placement, fetchCheckpoint }) {
   if (!spec || !spec.repository) return null;
   const [owner, name, ...rest] = String(spec.repository).split('/');
   if (rest.length || !NAME.test(owner || '') || !NAME.test(name || '') || !WORK_ITEM.test(spec.work_item_id || '')) {
@@ -192,28 +202,80 @@ export async function prepareWorkspace({ mount, spec, baseDir, cacheDir }) {
     : join(base, spec.work_item_id, name);
   const harness = `${dir}.harness.git`;
   const done = { dir, harness, mount: `${dir}:${parsed.dst}${parsed.mode ? `:${parsed.mode}` : ''}` };
+  const itemDir = join(base, spec.work_item_id);
+  const main = join(itemDir, name);
+  const checkpoint = placement?.checkpoint;
+  let failed = 'workspace_prepare_failed';
   try {
-    await alone(join(base, spec.work_item_id), async () => {
-      if (spec.promote) {
-        await promoteBranchSlot({ baseDir: base, workItemId: spec.work_item_id, repoName: name, winnerSlot: spec.promote.slot, id: spec.promote.id })
-          .catch((err) => { if (err.code !== 'WINNER_MISSING' || !spec.promote.optional) throw err; });
+    await alone(itemDir, async () => {
+      const generation = Number(placement?.generation) || 0;
+      if (generation > 0) {
+        const here = await generationOf(itemDir);
+        failed = 'workspace_moved';
+        if (generation < here) throw new Error('the work item has moved to another node since');
+        if (generation > here) {
+          await dropCheckouts(itemDir);
+          await mkdir(itemDir, { recursive: true, mode: 0o700 });
+          await writeFile(join(itemDir, GENERATION), String(generation));
+        }
       }
+      let missing = null; // the winner to promote ran on the node that was lost
+      if (spec.promote) {
+        failed = 'workspace_promote_failed';
+        await promoteBranchSlot({ baseDir: base, workItemId: spec.work_item_id, repoName: name, winnerSlot: spec.promote.slot, id: spec.promote.id })
+          .catch((err) => { if (err.code !== 'WINNER_MISSING') throw err; missing = err; });
+        if (missing && checkpoint?.stage_run_id === spec.promote.id) await dropCheckouts(itemDir);
+      }
+      if (!(await exists(main))) {
+        if (checkpoint) {
+          failed = 'workspace_restore_failed';
+          const c = readCheckpoint(await fetchCheckpoint(checkpoint.sha256), checkpoint);
+          const promoted = [...new Set([...c.promoted, checkpoint.stage_run_id])];
+          const note = await makeCheckout({ dir: main, base, root, owner, name, cacheDir, spec: { ...spec, ref: c.base }, fill: async (tmp, tmpHarness) => {
+            await restoreCheckpoint({ repo: tmpHarness, dir: tmp, checkpoint: c });
+            await writeFile(join(tmpHarness, PROMOTED), promoted.join('\n'));
+          } });
+          done.note = `the work so far was restored from the checkpoint of ${checkpoint.stage_run_id}${note ? `; ${note}` : ''}`;
+          if (promoted.includes(spec.promote?.id)) missing = null;
+        } else if (placement?.missing) {
+          failed = 'workspace_restore_failed';
+          throw new Error(placement.missing);
+        }
+      }
+      if (missing && !spec.promote.optional) throw missing;
       if (slot && spec.slot_start && await exists(harness) && await readText(join(harness, SLOT_START)) !== spec.slot_start) {
         await discard(dirname(dir));
       }
     });
   } catch (err) {
-    return { error: `workspace_promote_failed: ${err.message}` };
+    return { error: `${failed}: ${err.message}` };
   }
   if (await exists(dir)) return done;
+  try {
+    const note = await makeCheckout({ dir, copyOf: slot && await exists(main) ? main : '', base, root, owner, name, cacheDir, spec,
+      fill: slot && spec.slot_start ? (_tmp, tmpHarness) => writeFile(join(tmpHarness, SLOT_START), String(spec.slot_start)) : null });
+    if (note) done.note = note;
+    return done;
+  } catch (err) {
+    return { error: err.message };
+  }
+}
 
+/**
+ * Make a checkout and its harness repository, from the repository or as a copy
+ * of another one.
+ * @returns {Promise<string>} a note for the run, or ''
+ */
+async function makeCheckout({ dir, copyOf = '', base, root, owner, name, cacheDir, spec, fill }) {
+  const harness = `${dir}.harness.git`;
+  let note = '';
   // Never the shared directory instead: it may hold the repository of another
   // factory, or the work of a person.
   let source;
   try {
     source = await findSource(root, owner, name) || await fetchSource({ base, owner, name });
   } catch (err) {
-    return { error: `workspace_repository_missing: ${err.message}` };
+    throw new Error(`workspace_repository_missing: ${err.message}`);
   }
   let cloneSource = source;
   const effectiveCacheDir = cacheDir ?? process.env.AEGIS_REPO_CACHE_DIR ?? '';
@@ -234,14 +296,12 @@ export async function prepareWorkspace({ mount, spec, baseDir, cacheDir }) {
     if (spec.ref && !COMMIT.test(spec.ref)) throw new Error(`not a commit id: ${spec.ref}`);
     await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
     await chmod(base, 0o700);
-    const main = join(base, spec.work_item_id, name);
-    if (slot && await exists(main)) {
-      await copyTree(`${main}.harness.git`, tmpHarness);
-      await copyTree(main, tmp);
+    if (copyOf) {
+      await copyTree(`${copyOf}.harness.git`, tmpHarness);
+      await copyTree(copyOf, tmp);
     } else {
       const url = await originURL(source);
-      const note = await createHarness({ repo: tmpHarness, source: cloneSource, url, ref: spec.ref });
-      if (note) done.note = note;
+      note = await createHarness({ repo: tmpHarness, source: cloneSource, url, ref: spec.ref });
       await trustedGit(tmpHarness, ['update-ref', 'refs/heads/aegis-start', 'refs/aegis/base']);
       // For a benchmark the clone holds nothing newer than the start: later
       // commits have the solution. A plain local clone copies every object.
@@ -252,17 +312,17 @@ export async function prepareWorkspace({ mount, spec, baseDir, cacheDir }) {
       const shown = withoutCredentials(url);
       if (shown) await git(['-C', tmp, 'remote', 'set-url', 'origin', shown]);
     }
-    if (slot && spec.slot_start) await writeFile(join(tmpHarness, SLOT_START), String(spec.slot_start));
+    await fill?.(tmp, tmpHarness);
     await openToAgent(tmp);
     // The clone last: whoever sees it finds its harness repository too.
     await rename(tmpHarness, harness).catch(async (err) => { if (!(await exists(harness))) throw err; });
     await rename(tmp, dir);
   } catch (err) {
     for (const p of [tmp, tmpHarness]) await rm(p, { recursive: true, force: true }).catch(() => {});
-    if (await exists(dir)) return { dir, harness, mount: done.mount };
-    return { error: `workspace_prepare_failed: ${spec.repository}: ${err?.stderr?.trim() || err.message}` };
+    if (await exists(dir)) return note;
+    throw new Error(`workspace_prepare_failed: ${spec.repository}: ${err?.stderr?.trim() || err.message}`);
   }
-  return done;
+  return note;
 }
 
 const readText = (path) => readFile(path, 'utf8').catch(() => '');
@@ -278,6 +338,26 @@ async function alone(key, fn) {
   } finally {
     if (busy.get(key) === settled) busy.delete(key);
   }
+}
+
+const generationOf = async (itemDir) => Number(await readText(join(itemDir, GENERATION))) || 1;
+
+async function dropCheckouts(itemDir) {
+  for (const name of await readdir(itemDir).catch(() => [])) {
+    if (name !== GENERATION && !name.startsWith('.old-')) await discard(join(itemDir, name));
+  }
+}
+
+/**
+ * Drop what this node holds of a work item that has moved away. A checkout made
+ * after the move (the item came back) stays.
+ */
+export async function dropWorkItem({ baseDir, workItemId, generation }) {
+  if (!WORK_ITEM.test(workItemId || '') || !(generation > 1)) throw new Error('dropWorkItem: invalid work item or generation');
+  const itemDir = join(resolve(baseDir), workItemId);
+  await alone(itemDir, async () => {
+    if (await generationOf(itemDir) < generation) await rm(itemDir, { recursive: true, force: true }).catch(() => dropCheckouts(itemDir));
+  });
 }
 
 /**

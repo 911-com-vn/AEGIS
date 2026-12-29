@@ -194,6 +194,18 @@ export async function sortRisk({ repo, base, commit, shadowMode = true }) {
   }
 }
 
+/** snapshot(), also when the agent made files that only its own user can read. */
+export async function snapshotOfAgent({ repo, dir, image, isolation, exec = docker }) {
+  return snapshot({ repo, dir }).catch(async () => {
+    await inContainer({ dir, image, isolation, exec }, 'find . -user "$(id -u)" -exec chmod a+rwX {} +');
+    return snapshot({ repo, dir });
+  });
+}
+
+const inContainer = ({ dir, image, isolation, exec }, command) => exec(buildVerifyArgs({
+  name: `aegis-files-${randomBytes(8).toString('hex')}`, image, isolation, dir, command: ['sh', '-c', command],
+}), { timeoutMs: 60_000 });
+
 /** Whether a stage asks for any check. */
 export function wantsVerify(spec) {
   return Boolean(spec && typeof spec === 'object' && (spec.commands?.length || Number(spec.max_added_lines) > 0
@@ -222,14 +234,7 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
   const commands = list(spec.commands);
   const maxAdded = Math.max(0, Math.trunc(Number(spec.max_added_lines) || 0));
 
-  const asContainerUser = (where, command) => exec(buildVerifyArgs({
-    name: `aegis-files-${randomBytes(8).toString('hex')}`, image, isolation, dir: where, command: ['sh', '-c', command],
-  }), { timeoutMs: 60_000 });
-  // The agent may have made files that only its own user can read.
-  const snap = await snapshot({ repo, dir }).catch(async () => {
-    await asContainerUser(dir, 'find . -user "$(id -u)" -exec chmod a+rwX {} +');
-    return snapshot({ repo, dir });
-  });
+  const snap = await snapshotOfAgent({ repo, dir, image, isolation, exec });
   const paths = snap.files.map((f) => f.path);
   const touched = matchForbiddenPaths(paths, list(spec.forbidden_paths));
   const out = {
@@ -318,7 +323,7 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
       // What the commands created belongs to the container's user.
       await rm(work, { recursive: true, force: true }).catch(async () => {
         await chmod(work, 0o777);
-        await asContainerUser(work, 'rm -rf -- ./*');
+        await inContainer({ dir: work, image, isolation, exec }, 'rm -rf -- ./*');
         await rm(work, { recursive: true, force: true }).catch(() => {});
       });
     }

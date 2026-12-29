@@ -475,6 +475,7 @@ async function runDocker(args, { stdio = ['ignore', 'pipe', 'pipe'] } = {}) {
   const { spawn } = await import('node:child_process');
   const spec = resolveDockerCommand(args);
   return await new Promise((resolve) => {
+    let stdout = '';
     let stderr = '';
     let child;
     try {
@@ -483,13 +484,15 @@ async function runDocker(args, { stdio = ['ignore', 'pipe', 'pipe'] } = {}) {
       resolve({ ok: false, code: null, error: e.message });
       return;
     }
+    child.stdout?.on('data', (d) => { if (stdout.length < 65536) stdout += d.toString('utf8'); });
     if (child.stderr) {
       child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
     }
-    child.on('error', (e) => resolve({ ok: false, code: null, error: e.message }));
+    child.on('error', (e) => resolve({ ok: false, code: null, error: e.message, missing: e.code === 'ENOENT' }));
     child.on('close', (code) => resolve({
       ok: code === 0,
       code,
+      stdout,
       error: code === 0 ? '' : (stderr.trim().slice(0, 400) || ('docker exited ' + code)),
     }));
   });
@@ -552,6 +555,20 @@ export async function stopContainer(name, opts) {
   }
   if (!opts.isAlive()) return true;
   return (await docker(['rm', '-f', name])).ok;
+}
+
+/**
+ * Remove the containers of a run, whoever started them: they outlive a daemon
+ * that crashed. False means that docker did not say they are gone. A node
+ * without docker, which runs its agents on the host, has none.
+ */
+export async function removeRunContainers(runId, { docker = runDocker } = {}) {
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(runId)) return false;
+  const list = () => docker(['ps', '-aq', '--filter', `name=^aegis-${runId}-a[0-9]+$`]);
+  const found = await list();
+  if (!found.ok) return Boolean(found.missing);
+  const ids = String(found.stdout ?? '').split(/\s+/).filter((id) => /^[0-9a-f]{12,64}$/.test(id));
+  return !ids.length || (await docker(['rm', '-f', ...ids])).ok;
 }
 
 // Runs inside the container. The agent is a child of agent-run.mjs, which is
