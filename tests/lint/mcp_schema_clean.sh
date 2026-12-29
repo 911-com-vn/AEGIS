@@ -13,7 +13,9 @@ forbidden=(aegis_approve aegis_delegate aegis_suspend)
 schema="$(go run ./tests/lint/cmd/mcp_schema_emit)"
 
 for name in "${forbidden[@]}"; do
-  if echo "$schema" | grep -q "\"name\":\"$name\""; then
+  # No pipe: grep -q ends early, and with pipefail a match in a long schema
+  # would count as none.
+  if grep -qE "\"name\": *\"$name\"" <<<"$schema"; then
     echo "S11 FAIL: forbidden tool '$name' present in MCP schema" >&2
     fail=1
   fi
@@ -21,6 +23,6 @@ done
 
 if [ "$fail" -eq 0 ]; then
   echo "S11 OK: schema clean (no forbidden names in tools/list)"
-  echo "$schema" | head -3
+  head -3 <<<"$schema"
 fi
 exit "$fail"
