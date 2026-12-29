@@ -284,6 +284,9 @@ func wiFollowup(c fiber.Ctx, svc *workitem.Service) error {
 	if err := wiDecode(c, &req); err != nil {
 		return err
 	}
+	if p.ServiceAccountID != "" && req.BudgetUSD != 0 {
+		return factoryHTTPError{http.StatusForbidden, "service_account_cannot_raise_budget"}
+	}
 	msg, wi, err := svc.Followup(c.Context(), c.Params("id"), req.Body, req.ReplyToMessageID, req.BudgetUSD, string(p.Kind), p.ID)
 	if err != nil {
 		return wiError(err)

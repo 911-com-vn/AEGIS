@@ -104,6 +104,10 @@ type Config struct {
 	Grounding func(ctx context.Context, workspaceID, query string) string
 	// Hold, when set, says why a factory may not start an agent now, or "".
 	Hold func(ctx context.Context, factoryID string) string
+	// RunsAs, when set, names the account that unattended work runs as, or "".
+	RunsAs func(ctx context.Context, factoryID, automationID string) (string, error)
+	// PrincipalBlocked, when set, says why no work may run for a principal, or "".
+	PrincipalBlocked func(ctx context.Context, principalID string) (string, error)
 	// Quota, when set, remembers which engines are out of quota, and work waits
 	// for them. Without it such a run fails like any other.
 	Quota EngineQuota

@@ -42,6 +42,11 @@ type Principal struct {
 	// run token. InitiatedBy is then who started the root run of its tree.
 	RunID       string
 	InitiatedBy string
+	// ServiceAccountID is set when the rights of the caller are those of a
+	// service account: its token, or an agent in a run it started. Flags are then
+	// its scopes, and FactoryID the only factory it may touch, if it has one.
+	ServiceAccountID string
+	FactoryID        string
 }
 
 // HasWorkspaceAccess reports whether the principal can act on `workspaceID`.
@@ -101,8 +106,20 @@ var (
 	ErrTokenInvalid    = fmt.Errorf("auth: token invalid")
 	ErrTokenExpired    = fmt.Errorf("auth: token expired")
 	ErrTokenWrongIssuer = fmt.Errorf("auth: token wrong issuer")
+	ErrTooManyAttempts = fmt.Errorf("auth: too many failed attempts")
 	ErrTokenWrongAud    = fmt.Errorf("auth: token wrong audience")
 )
+
+type clientIPKey struct{}
+
+// ClientIP is the address of the caller whose token is being verified, or "".
+func ClientIP(ctx context.Context) string {
+	ip, _ := ctx.Value(clientIPKey{}).(string)
+	return ip
+}
+
+// ServiceTokenPrefix starts every token of a service account.
+const ServiceTokenPrefix = "asa_"
 
 const principalKey = "auth.principal"
 

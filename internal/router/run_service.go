@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 	"time"
@@ -79,6 +80,9 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 		if !principalCanAccessAll(p, recs) {
 			return fiber.StatusNotFound, fiber.Map{"error": "unknown task " + body.TaskID}
 		}
+	}
+	if p.ServiceAccountID != "" {
+		body.PrincipalID = p.ServiceAccountID // checked again, and charged, at dispatch
 	}
 	// F17-Δ4 #2 + Δ7 #38: reject suspended callers and revoked sessions at intake.
 	if IsPrincipalSuspended(p.ID) {
@@ -294,6 +298,9 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 	}
 	if _, err := s.Queue.Enqueue(ctx, task); err != nil {
 		failRun()
+		if errors.Is(err, queue.ErrPrincipalSuspended) {
+			return fiber.StatusForbidden, fiber.Map{"error": "principal_blocked", "detail": err.Error()}
+		}
 		return fiber.StatusInternalServerError, fiber.Map{"error": "enqueue failed"}
 	}
 	accepted = true

@@ -198,6 +198,9 @@ func (s *Service) svcRunStage(ctx context.Context, wi *WorkItem, st blueprint.St
 	// F15-Δ1 / F19-Δ5: defer new stage dispatches when the factory is paused,
 	// outside its shiftWindow, or over its daily limit. Running stages finish.
 	// The tick comes back to the item, so it is told only once.
+	if stopped, err := s.svcStopBlocked(ctx, wi, st.Name, decisionID, actorID); stopped || err != nil {
+		return err
+	}
 	hold := map[string]any(nil)
 	if s.cfg.Factory != nil {
 		if fac, ferr := s.cfg.Factory.GetFactory(ctx, wi.FactoryID); ferr == nil && fac.Paused {
@@ -324,6 +327,15 @@ func (s *Service) svcRecordGroupRun(ctx context.Context, wi *WorkItem, frame Sco
 }
 
 func (s *Service) svcHandleTerminalRun(ctx context.Context, wi *WorkItem, sr StageRun, c *blueprint.Compiled, snap definition.Snapshot) error {
+	if sr.State != "completed" {
+		// The queue drops a run whose account ended while it waited for a node.
+		active := wi.ActiveStageRunID
+		wi.ActiveStageRunID = ""
+		if stopped, err := s.svcStopBlocked(ctx, wi, sr.Stage, "", "system:foreman"); stopped || err != nil {
+			return err
+		}
+		wi.ActiveStageRunID = active
+	}
 	if sr.State != "completed" && sr.ErrorCode == errEnqueueFailed {
 		wi.ActiveStageRunID = ""
 		return s.svcTransition(ctx, wi, "", StateBlocked, "dispatch_failed", sr.Stage, "", "system", "system:foreman", map[string]any{"error": sr.ErrorMessage})
@@ -650,6 +662,9 @@ func (s *Service) svcDispatchForeman(ctx context.Context, wi *WorkItem, snap def
 		Name: stageName, Worker: foreman,
 		Prompt: svcForemanPrompt(*wi, purpose, candidates, gateName),
 		To:     candidates,
+	}
+	if stopped, err := s.svcStopBlocked(ctx, wi, stageName, "", actorID); stopped || err != nil {
+		return err
 	}
 	later := pendingDispatch{Stage: stageName, Attempt: attempt, Foreman: foreman, Purpose: purpose, Gate: gateName, Subject: subject, Candidates: candidates}
 	hold, err := s.svcEngineHold(ctx, *wi, snap, spec, &later)
