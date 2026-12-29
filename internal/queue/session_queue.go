@@ -84,11 +84,17 @@ func (s *SessionSerializer) ActiveRun(sessionID string) string {
 type PendingPromptStore struct {
 	mu      sync.Mutex
 	entries map[string]*pendingPromptEntry
+	claimed []string // oldest first, so that the map stays small
 }
+
+// How many started runs are remembered, to say that it is too late to edit them.
+const keptClaimedPrompts = 1000
 
 type pendingPromptEntry struct {
 	workspaceID string
 	prompt      string
+	suffix      string // what AEGIS put after the caller's prompt
+	edited      bool
 	claimed     bool
 }
 
@@ -97,8 +103,9 @@ func NewPendingPromptStore() *PendingPromptStore {
 	return &PendingPromptStore{entries: map[string]*pendingPromptEntry{}}
 }
 
-// Register records a newly queued run's initial prompt.
-func (p *PendingPromptStore) Register(runID, workspaceID, prompt string) {
+// Register records a newly queued run's prompt as the caller gave it, and what
+// AEGIS added after it, which an edit keeps.
+func (p *PendingPromptStore) Register(runID, workspaceID, prompt string, suffix ...string) {
 	rid := strings.TrimSpace(runID)
 	if rid == "" {
 		return
@@ -108,6 +115,7 @@ func (p *PendingPromptStore) Register(runID, workspaceID, prompt string) {
 	p.entries[rid] = &pendingPromptEntry{
 		workspaceID: workspaceID,
 		prompt:      prompt,
+		suffix:      strings.Join(suffix, ""),
 	}
 }
 
@@ -124,7 +132,7 @@ func (p *PendingPromptStore) Edit(runID, workspaceID, newPrompt string) (oldProm
 		return "", ErrRunAlreadyStarted
 	}
 	old := e.prompt
-	e.prompt = newPrompt
+	e.prompt, e.edited = newPrompt, true
 	return old, nil
 }
 
@@ -139,11 +147,19 @@ func (p *PendingPromptStore) ClaimForDispatch(runID, fallback string) string {
 	defer p.mu.Unlock()
 	e, ok := p.entries[rid]
 	if !ok {
-		p.entries[rid] = &pendingPromptEntry{prompt: fallback, claimed: true}
+		return fallback // not a run that can be edited: nothing to remember
+	}
+	if !e.claimed {
+		e.claimed = true
+		if p.claimed = append(p.claimed, rid); len(p.claimed) > keptClaimedPrompts {
+			delete(p.entries, p.claimed[0])
+			p.claimed = p.claimed[1:]
+		}
+	}
+	if !e.edited {
 		return fallback
 	}
-	e.claimed = true
-	return e.prompt
+	return e.prompt + e.suffix
 }
 
 // Forget removes a terminal run entry to keep memory bounded.

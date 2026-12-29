@@ -67,6 +67,10 @@ type RunRequest struct {
 
 // Dispatch starts a run for p. 202 means it was queued; 200 means the
 // idempotency key had already started one.
+// RunQueuedHook, when set, is told about each run of a caller before it is
+// queued: its prompt as given, and what was added after it.
+var RunQueuedHook func(runID, workspaceID, prompt, added string)
+
 func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunRequest) (int, fiber.Map) {
 	// Before the idempotency lookup, which would otherwise return a run ID
 	// from the other workspace.
@@ -308,6 +312,10 @@ func (s *RunService) Dispatch(ctx context.Context, p auth.Principal, body RunReq
 	if s.Queue == nil {
 		failRun()
 		return fiber.StatusServiceUnavailable, fiber.Map{"error": "scheduler not configured"}
+	}
+	// Registered first: a worker may take the run at once.
+	if RunQueuedHook != nil {
+		RunQueuedHook(runID, body.WorkspaceID, body.Prompt, strings.TrimPrefix(task.Prompt, body.Prompt))
 	}
 	if _, err := s.Queue.Enqueue(ctx, task); err != nil {
 		failRun()
