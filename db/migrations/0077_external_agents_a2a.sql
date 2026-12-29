@@ -2,8 +2,6 @@
 -- BYOA External Agents (A2A 1.0) with immutable connection revisions,
 -- binding_epoch, separate facts model, usage provenance (0 vs NULL), and tombstones.
 
-BEGIN;
-
 CREATE TABLE IF NOT EXISTS external_agent_heads (
     id                  TEXT PRIMARY KEY,
     workspace_id        TEXT NOT NULL,
@@ -75,5 +73,3 @@ CREATE TABLE IF NOT EXISTS data_tombstones (
     PRIMARY KEY (entity_kind, entity_id)
 );
 CREATE INDEX IF NOT EXISTS data_tombstones_ws_idx ON data_tombstones (workspace_id, deleted_at DESC);
-
-COMMIT;

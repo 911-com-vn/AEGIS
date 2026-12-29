@@ -1,8 +1,6 @@
 -- 0076_knowledge_v2_hybrid_chunks.sql — Dify Wave D2 (DF-06..DF-09, up-only, R7).
 -- Upgrades Knowledge Plane on existing PostgreSQL (pgvector 1536 + tsvector + GIN).
 
-BEGIN;
-
 -- DF-06: Hybrid retrieval (FTS tsvector) + JSONB metadata on knowledge_records.
 ALTER TABLE knowledge_records
     ADD COLUMN IF NOT EXISTS doc_id TEXT,
@@ -72,5 +70,3 @@ CREATE TABLE IF NOT EXISTS knowledge_lifecycle_outbox (
 CREATE INDEX IF NOT EXISTS knowledge_lifecycle_pending_idx
     ON knowledge_lifecycle_outbox (status, lease_until, id)
     WHERE status IN ('pending','running');
-
-COMMIT;

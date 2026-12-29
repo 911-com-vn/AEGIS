@@ -1,7 +1,5 @@
 -- 0078_eval_v2_trace_hitl.sql — Dify Wave D4 (DF-20, DF-21, DF-23, up-only, R7).
 
-BEGIN;
-
 -- DF-20: 4-rubric reference-free Agent Judge metadata on scorer_results.
 ALTER TABLE scorer_results
     ADD COLUMN IF NOT EXISTS rubric_mode TEXT NOT NULL DEFAULT 'classification'
@@ -55,5 +53,3 @@ CREATE TABLE IF NOT EXISTS im_directory_sync_runs (
     status          TEXT NOT NULL CHECK (status IN ('planned', 'blocked', 'applied', 'failed')),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-COMMIT;
