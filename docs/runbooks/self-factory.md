@@ -32,7 +32,7 @@ riêng. Không đăng ký máy này làm runner của repo public.
 | `--workspace-mount` | node | `~/aegis-work:/app/workspaces` |
 | Khóa của Claude và của Codex | node | Hai nhà cung cấp: Claude sửa, Codex review |
 
-Chạy migration (đến `0067`) trước khi khởi động gateway.
+Chạy migration (đến `0068`) trước khi khởi động gateway.
 
 ## Dùng chung một bản AEGIS (Windows)
 

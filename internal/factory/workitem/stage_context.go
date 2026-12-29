@@ -42,23 +42,32 @@ func (s *Service) svcStageContextWithMode(ctx context.Context, wi WorkItem, mode
 	if err != nil {
 		return "", err
 	}
+	winners := tournamentWinners(runs)
 	ownQuestion := map[string]bool{}
 	for _, r := range runs {
 		if r.ErrorCode == errNeedsInput && r.Stage == wi.CurrentStage {
 			ownQuestion[r.RunID] = true
 		}
-		if r.Kind != KindStage || r.State != "completed" || r.Purpose == purposeGroupReview {
+		if r.Kind != KindStage || r.State != "completed" || r.Purpose == purposeGroupReview || winners[r.ID] != nil {
 			continue
+		}
+		entry := map[string]any{"stage": r.Stage, "attempt": r.Attempt}
+		if r.Purpose == PurposeTournamentAttempt {
+			// Several answers to one task; the files of one of them were kept.
+			w := winners[r.SubjectStageRunID]
+			entry["branch"], entry["files_kept"] = r.Branch, w != nil && w.ID == r.ID
 		}
 		if blind {
 			if verify, ok := r.OutputJSON[verifyOutputKey].(map[string]any); ok && len(verify) > 0 {
 				verify = maps.Clone(verify)
 				delete(verify, "hidden_ok") // the answer to a benchmark task
-				add(map[string]any{"stage": r.Stage, "attempt": r.Attempt, "harness_verify": verify})
+				entry["harness_verify"] = verify
+				add(entry)
 			}
 			continue
 		}
-		add(map[string]any{"stage": r.Stage, "attempt": r.Attempt, "summary": r.OutputJSON["summary"], "outputs": r.OutputJSON["outputs"]})
+		entry["summary"], entry["outputs"] = r.OutputJSON["summary"], r.OutputJSON["outputs"]
+		add(entry)
 	}
 	decided, _, err := s.cfg.Store.ListEvents(ctx, wi.ID, 0, 200, "gate.decided")
 	if err != nil {

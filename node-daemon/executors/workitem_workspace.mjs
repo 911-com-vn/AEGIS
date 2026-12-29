@@ -13,7 +13,7 @@
 
 import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmod, lstat, mkdir, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises';
+import { chmod, constants, cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -23,11 +23,17 @@ import { setBase, trustedGit } from './trusted_repo.mjs';
 const run = promisify(execFile);
 const WORK_ITEM = /^wi_[A-Za-z0-9]{1,64}$/;
 const BRANCH_SLOT = /^attempt-[1-9]$/;
+const STAGE_RUN = /^stgr_[A-Za-z0-9]{1,64}$/;
 const NAME = /^(?!\.{1,2}$)[A-Za-z0-9._-]{1,100}$/;
 const COMMIT = /^[0-9a-f]{7,40}$/;
 // Git for Windows turns line endings into CRLF by default. The agent works on
 // Linux, and the harness would see a change in every file.
 const SAFE_GIT = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'core.autocrlf=false', '-c', 'core.eol=lf', '-c', 'core.longpaths=true'];
+
+// Files of ours in a harness repository: the winners that were promoted, and
+// what the checkout of an attempt was made from.
+const PROMOTED = 'aegis-promoted';
+const SLOT_START = 'aegis-slot-start';
 
 const git = async (args, { timeout = 300_000 } = {}) => (await run('git', [...SAFE_GIT, ...args], {
   timeout, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
@@ -157,9 +163,13 @@ async function openToAgent(path) {
 }
 
 /**
- * @param {{mount: string, spec?: {work_item_id?: string, repository?: string, ref?: string, branch_slot?: string}, baseDir?: string, cacheDir?: string}} opts
+ * @param {{mount: string, spec?: {work_item_id?: string, repository?: string, ref?: string, branch_slot?: string,
+ *   slot_start?: string, promote?: {slot: string, id: string, optional?: boolean}}, baseDir?: string, cacheDir?: string}} opts
  * @returns {Promise<{dir: string, mount: string, harness: string, note?: string} | {error: string} | null>}
  *   null when the dispatch names no repository.
+ *
+ * An attempt of a bestOf stage (branch_slot) has a checkout of its own. It
+ * starts as a copy of the main one, and is made anew when slot_start changes.
  */
 export async function prepareWorkspace({ mount, spec, baseDir, cacheDir }) {
   if (!spec || !spec.repository) return null;
@@ -182,6 +192,19 @@ export async function prepareWorkspace({ mount, spec, baseDir, cacheDir }) {
     : join(base, spec.work_item_id, name);
   const harness = `${dir}.harness.git`;
   const done = { dir, harness, mount: `${dir}:${parsed.dst}${parsed.mode ? `:${parsed.mode}` : ''}` };
+  try {
+    await alone(join(base, spec.work_item_id), async () => {
+      if (spec.promote) {
+        await promoteBranchSlot({ baseDir: base, workItemId: spec.work_item_id, repoName: name, winnerSlot: spec.promote.slot, id: spec.promote.id })
+          .catch((err) => { if (err.code !== 'WINNER_MISSING' || !spec.promote.optional) throw err; });
+      }
+      if (slot && spec.slot_start && await exists(harness) && await readText(join(harness, SLOT_START)) !== spec.slot_start) {
+        await discard(dirname(dir));
+      }
+    });
+  } catch (err) {
+    return { error: `workspace_promote_failed: ${err.message}` };
+  }
   if (await exists(dir)) return done;
 
   // Never the shared directory instead: it may hold the repository of another
@@ -211,18 +234,25 @@ export async function prepareWorkspace({ mount, spec, baseDir, cacheDir }) {
     if (spec.ref && !COMMIT.test(spec.ref)) throw new Error(`not a commit id: ${spec.ref}`);
     await mkdir(dirname(dir), { recursive: true, mode: 0o700 });
     await chmod(base, 0o700);
-    const url = await originURL(source);
-    const note = await createHarness({ repo: tmpHarness, source: cloneSource, url, ref: spec.ref });
-    if (note) done.note = note;
-    await trustedGit(tmpHarness, ['update-ref', 'refs/heads/aegis-start', 'refs/aegis/base']);
-    // For a benchmark the clone holds nothing newer than the start: later
-    // commits have the solution. A plain local clone copies every object.
-    const history = spec.without_later_commits ? ['--no-local', '--single-branch', '--no-tags'] : ['--no-hardlinks'];
-    await git(['clone', '--quiet', ...history, '--branch', 'aegis-start', '--', tmpHarness, tmp]);
-    await git(['-C', tmp, 'checkout', '--quiet', '--detach']);
-    await git(['-C', tmp, 'branch', '--quiet', '-D', 'aegis-start']);
-    const shown = withoutCredentials(url);
-    if (shown) await git(['-C', tmp, 'remote', 'set-url', 'origin', shown]);
+    const main = join(base, spec.work_item_id, name);
+    if (slot && await exists(main)) {
+      await copyTree(`${main}.harness.git`, tmpHarness);
+      await copyTree(main, tmp);
+    } else {
+      const url = await originURL(source);
+      const note = await createHarness({ repo: tmpHarness, source: cloneSource, url, ref: spec.ref });
+      if (note) done.note = note;
+      await trustedGit(tmpHarness, ['update-ref', 'refs/heads/aegis-start', 'refs/aegis/base']);
+      // For a benchmark the clone holds nothing newer than the start: later
+      // commits have the solution. A plain local clone copies every object.
+      const history = spec.without_later_commits ? ['--no-local', '--single-branch', '--no-tags'] : ['--no-hardlinks'];
+      await git(['clone', '--quiet', ...history, '--branch', 'aegis-start', '--', tmpHarness, tmp]);
+      await git(['-C', tmp, 'checkout', '--quiet', '--detach']);
+      await git(['-C', tmp, 'branch', '--quiet', '-D', 'aegis-start']);
+      const shown = withoutCredentials(url);
+      if (shown) await git(['-C', tmp, 'remote', 'set-url', 'origin', shown]);
+    }
+    if (slot && spec.slot_start) await writeFile(join(tmpHarness, SLOT_START), String(spec.slot_start));
     await openToAgent(tmp);
     // The clone last: whoever sees it finds its harness repository too.
     await rename(tmpHarness, harness).catch(async (err) => { if (!(await exists(harness))) throw err; });
@@ -235,34 +265,83 @@ export async function prepareWorkspace({ mount, spec, baseDir, cacheDir }) {
   return done;
 }
 
+const readText = (path) => readFile(path, 'utf8').catch(() => '');
+
+// One change at a time to the set of checkouts of a work item.
+const busy = new Map();
+async function alone(key, fn) {
+  const turn = (busy.get(key) ?? Promise.resolve()).then(fn);
+  const settled = turn.catch(() => {});
+  busy.set(key, settled);
+  try {
+    return await turn;
+  } finally {
+    if (busy.get(key) === settled) busy.delete(key);
+  }
+}
+
 /**
- * Promote the winning Best-of-N branch slot to the canonical work item checkout
- * and delete all losing branch slot directories (F16-Δ15).
- * @param {{baseDir: string, workItemId: string, repoName: string, winnerSlot: string, loserSlots?: string[]}} opts
+ * Take a checkout away in one step. Files that only the container's user may
+ * delete stay behind under a name that nothing reads.
  */
-export async function promoteBranchSlot({ baseDir, workItemId, repoName, winnerSlot, loserSlots = [] }) {
-  if (!WORK_ITEM.test(workItemId || '') || !NAME.test(repoName || '') || !BRANCH_SLOT.test(winnerSlot || '')) {
-    throw new Error('promoteBranchSlot: invalid workItemId, repoName, or winnerSlot');
+async function discard(path) {
+  const old = join(dirname(path), `.old-${randomBytes(6).toString('hex')}`);
+  try {
+    await rename(path, old);
+  } catch (err) {
+    if (err.code === 'ENOENT') return;
+    throw err;
   }
-  const base = resolve(baseDir);
-  const wiDir = join(base, workItemId);
-  const winnerDir = join(wiDir, winnerSlot, repoName);
-  const canonicalDir = join(wiDir, repoName);
-  if (!(await exists(winnerDir))) {
-    throw new Error(`promoteBranchSlot: winner checkout missing at ${winnerDir}`);
+  await rm(old, { recursive: true, force: true }).catch(() => {});
+}
+
+/** Copy a checkout as it is. Links are copied as links and never followed. */
+async function copyTree(from, to) {
+  await cp(from, to, {
+    recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE,
+    filter: async (path) => {
+      const info = await lstat(path);
+      return info.isFile() || info.isDirectory() || info.isSymbolicLink();
+    },
+  });
+}
+
+/**
+ * Make the checkout of a winning Best-of-N attempt, with its harness
+ * repository, the main one of the work item, and drop all attempts (F16-Δ15).
+ *
+ * Every later run asks for this, so a promotion that was done is remembered in
+ * the harness repository, and one that was interrupted is finished.
+ * @param {{baseDir: string, workItemId: string, repoName: string, winnerSlot: string, id: string}} opts
+ *   id: the stage run that won.
+ */
+export async function promoteBranchSlot({ baseDir, workItemId, repoName, winnerSlot, id }) {
+  if (!WORK_ITEM.test(workItemId || '') || !NAME.test(repoName || '') || !BRANCH_SLOT.test(winnerSlot || '') || !STAGE_RUN.test(id || '')) {
+    throw new Error('promoteBranchSlot: invalid workItemId, repoName, winnerSlot or id');
   }
-  await rm(canonicalDir, { recursive: true, force: true });
-  await rename(winnerDir, canonicalDir);
-  const winnerHarness = `${winnerDir}.harness.git`;
-  if (await exists(winnerHarness)) {
-    await rm(`${canonicalDir}.harness.git`, { recursive: true, force: true });
-    await rename(winnerHarness, `${canonicalDir}.harness.git`);
+  const wiDir = join(resolve(baseDir), workItemId);
+  const main = join(wiDir, repoName);
+  const winner = join(wiDir, winnerSlot, repoName);
+  const harness = (dir) => `${dir}.harness.git`;
+  const promoted = async (dir) => (await readText(join(harness(dir), PROMOTED))).split('\n').filter(Boolean);
+  const missing = () => Object.assign(new Error(`the checkout of the winner ${winnerSlot} is not on this node`), { code: 'WINNER_MISSING' });
+
+  let done = await promoted(main);
+  if (!done.includes(id)) {
+    if (!(await exists(winner)) || !(await exists(harness(winner)))) throw missing();
+    // The winner's own list has what an interrupted promotion took from main.
+    done = [...new Set([...await promoted(winner), ...done])].filter((x) => x !== id).concat(id);
+    await writeFile(join(harness(winner), PROMOTED), done.join('\n'));
+    // The checkout goes first and comes back last: whoever sees it finds the
+    // harness repository that belongs to it.
+    await discard(main);
+    await discard(harness(main));
+    await rename(harness(winner), harness(main));
   }
-  await rm(join(wiDir, winnerSlot), { recursive: true, force: true }).catch(() => {});
-  for (const loser of loserSlots) {
-    if (BRANCH_SLOT.test(loser || '')) {
-      await rm(join(wiDir, loser), { recursive: true, force: true }).catch(() => {});
-    }
+  if (!(await exists(main))) {
+    if (done.at(-1) !== id || !(await exists(winner))) throw missing();
+    await rename(winner, main);
+    for (const name of await readdir(wiDir)) if (BRANCH_SLOT.test(name)) await discard(join(wiDir, name));
   }
-  return { dir: canonicalDir };
+  return { dir: main };
 }

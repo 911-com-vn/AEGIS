@@ -65,6 +65,9 @@ if (/^# Self-improvement task/.test(prompt)) {
     fs.writeFileSync(`${dir}/total.sh`, prompt.includes('say TOTAL') ? 'echo TOTAL 4\n' : 'echo 4\n');
     fs.writeFileSync(`${dir}/tests/total_test.sh`, 'sh total.sh | grep -q 4\n');
     if (prompt.includes('NOTES.md is missing')) fs.writeFileSync(`${dir}/NOTES.md`, 'The total was wrong.\n');
+    // Of the attempts of a bestOf stage the second is the smallest.
+    const attempt = (prompt.match(/\[Best-of-\d · Attempt (\d)\//) || [])[1];
+    if (attempt && attempt !== '2') fs.writeFileSync(`${dir}/padding-${attempt}.txt`, 'x\n'.repeat(20));
   }
   // "Implement the guess." is right only when its worker was told to test.
   if (/^Implement the guess\.$/m.test(prompt)) fs.writeFileSync(`${dir}/total.sh`, prompt.includes('Run the tests.') ? 'echo 4\n' : 'echo 7\n');

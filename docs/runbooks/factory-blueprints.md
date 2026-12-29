@@ -7,7 +7,7 @@
 |---|---|---|
 | `coordinate`: trưởng nhóm chọn ai làm tiếp | Bước có nhiều lối ra, chỉ ghi `when`: foreman đọc kết quả rồi chọn | Chưa có (xem dưới) |
 | `route`: chuyển việc tới đúng một người | Lối ra có `x-aegis.if`: dữ liệu quyết định, không gọi foreman | `issue-triage`, `bug-fix` |
-| `broadcast`: cả nhóm cùng nhận một đề | `x-aegis.bestOf`, chỉ được một phần | Không (engine chưa đủ) |
+| `broadcast`: cả nhóm cùng nhận một đề | `x-aegis.bestOf`, cùng một worker | Không |
 | `tasks`: chia việc thành danh sách, làm đến hết | Một bước lập kế hoạch, rồi một bước tự lặp | `plan-and-work` |
 
 Quy tắc chung:
@@ -102,7 +102,8 @@ blueprint:
 ## broadcast: nhiều câu trả lời cho cùng một đề
 
 `x-aegis.bestOf: 3` chạy cùng một worker ba lần (tối đa 3), mỗi lần trong bản sao riêng của repo; từ lần thứ
-hai agent được yêu cầu đi hướng khác. Bước sau đọc được cả ba câu trả lời.
+hai agent được yêu cầu đi hướng khác. Bước sau đọc được cả ba câu trả lời, và biết file của bản nào được giữ
+(`files_kept`).
 
 ```yaml
 blueprint:
@@ -123,14 +124,26 @@ blueprint:
       to: end
 ```
 
-Engine **chưa hỗ trợ** đầy đủ kiểu này:
-
-- Không giao được một đề cho nhiều worker khác nhau cùng lúc. Muốn nhiều vai thì xếp các bước nối tiếp nhau.
-- Chỉ dùng cho việc đọc và viết nhận xét. AEGIS chọn bản thắng bằng kết quả kiểm chứng (đạt, ít dòng
-  thêm nhất, chạy nhanh nhất), nhưng **file của bản thắng chưa được chép về bản làm việc chính**: bước
-  sau không thấy thay đổi đó. Đừng dùng `bestOf` cho bước sửa code.
-
 `forbiddenPaths: ["**"]` để một lần thử có sửa file bị loại; thiếu mọi kiểm chứng thì không bản nào thắng.
+Kiểm chứng tính mọi thay đổi của work item, nên đừng dùng `forbiddenPaths: ["**"]` ở bước đứng sau bước sửa code.
+
+Engine **chưa hỗ trợ** giao một đề cho nhiều worker khác nhau cùng lúc. Muốn nhiều vai thì xếp các bước nối
+tiếp nhau.
+
+### bestOf cho bước sửa code
+
+AEGIS chọn bản thắng bằng kết quả kiểm chứng: đạt, ít dòng thêm nhất, chạy nhanh nhất. Vì vậy bước này cần
+`verifyCommands` hoặc `proveRedGreen`.
+
+- Mỗi lần thử bắt đầu từ một bản sao của bản làm việc chính, tức là có sẵn thay đổi của các bước trước.
+- Bước sau, lần sửa lại và lần chạy lại đều bắt đầu từ file của bản thắng. Node thay bản làm việc chính bằng
+  bản thắng và xóa các bản thua khi bước kế tiếp bắt đầu. Với `x-aegis.publish`, pull request cũng lấy bản thắng.
+- Không bản nào đạt thì bản làm việc chính giữ nguyên. Nếu blueprint quay lại đúng bước đó, mỗi lần thử làm
+  tiếp trong bản sao của mình.
+- Một vòng `bestOf: 3` tính là 4 lần chạy trong `maxEntries` và trong trần 10 lần, nên đặt `maxEntries` từ 5
+  trở lên nếu muốn có vòng thứ hai.
+- Bước dừng với lỗi `workspace_promote_failed` khi node không còn giữ bản thắng (ví dụ thư mục đã bị xóa).
+  Thay đổi đó đã mất: hãy tạo work item mới.
 
 ## tasks: chia việc rồi làm đến hết
 

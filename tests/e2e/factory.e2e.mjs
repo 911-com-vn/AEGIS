@@ -1010,6 +1010,30 @@ test('verified work becomes a draft pull request that follows CI, reviews and th
   assert.deepEqual([(await item(other)).result.rejected_by, (await item(other)).result.rejected_reason], ['owner', 'Not worth it.']);
 });
 
+test('the winner of a bestOf stage is what the review sees, what is published and what a revision goes on from', { timeout: 170_000 }, async () => {
+  const factoryID = await createFactory(publishing.replace('maxEntries: 3', 'bestOf: 3'), { repo: 'live', workers: { reviewer: 'codex' } });
+  await api('PUT', `/api/v1/factories/${factoryID}/autonomy`, { assigners: [], reviewers: ['owner'], daily_limit_usd: 20 });
+  const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Best total', body: 'It says 5.', budget_usd: 5 });
+  const id = created.id ?? created.work_item?.id;
+  const open = (what, fn) => waitFor(what, async () => {
+    const p = (await api('GET', `/api/v1/factories/${factoryID}/publications`)).items.find((i) => i.work_item_id === id);
+    return p?.state === 'open' && fn(p) && p;
+  }, 80_000);
+  const files = (p) => live.git('diff', '--name-only', 'main', live.pull(p.pr_number).branch).split('\n');
+  const clones = join(work, '.aegis-workitems-workspace', id);
+
+  const first = await open('the pull request of the winner', () => true);
+  assert.deepEqual(files(first), ['tests/total_test.sh', 'total.sh'], 'attempts 1 and 3 also passed, with more lines');
+  assert.deepEqual(readdirSync(clones).sort(), ['live', 'live.harness.git'], 'the reviewer worked in the checkout of the winner');
+  assert.equal(readFileSync(join(clones, 'live', 'total.sh'), 'utf8'), 'echo 4\n');
+
+  live.logs.set(30, '2026-12-28T10:00:01.0000000Z --- FAIL: NOTES.md is missing\n');
+  live.checks.set(first.head_sha, [{ id: 30, name: 'tests', status: 'completed', conclusion: 'failure', app: { slug: 'github-actions' } }]);
+  const second = await open('the repair after CI', (p) => p.head_sha !== first.head_sha);
+  assert.deepEqual(files(second), ['NOTES.md', 'tests/total_test.sh', 'total.sh']);
+  assert.deepEqual(readdirSync(clones).sort(), ['live', 'live.harness.git']);
+});
+
 test('a red main and a labelled issue start work on their own', { timeout: 120_000 }, async () => {
   const main = live.head('main');
   live.logs.set(20, '2026-12-28T10:00:00.0000000Z --- FAIL: TestTotal (0.01s)\n');

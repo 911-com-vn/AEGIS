@@ -113,6 +113,7 @@ type DispatchHandler struct {
 	onNodePicked func(runID, nodeID, engine, model string)
 	affinity     NodeAffinity
 	unroutable  UnroutableFunc
+	attemptMu   sync.Mutex
 	hostLimits  *HostLimits
 	prioritySem *PrioritySemaphore
 	turnSlots   *TurnSlots
@@ -350,6 +351,12 @@ func (h *DispatchHandler) dispatch(ctx context.Context, task DispatchTask) error
 	labels, err := runnerLabelsFor(task)
 	if err != nil {
 		return fmt.Errorf("pick node: %w", err)
+	}
+	if slot, _ := task.Context["branch_slot"].(string); slot != "" && h.affinity != nil {
+		// Attempts are queued together, and all have to be on the node that the
+		// first of them binds.
+		h.attemptMu.Lock()
+		defer h.attemptMu.Unlock()
 	}
 	nodeID, bind, err := h.place(ctx, task, labels)
 	if err != nil {
