@@ -1,6 +1,7 @@
 package router
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -38,8 +39,9 @@ type SystemWiringDeps struct {
 	ApprovalCards     *approval.CardStateStore
 	AutoPolicy        *approval.AutomationPolicyStore
 	MCPAccess         *MCPAccessStore
-	OAuthProxy        *OAuthProxyStore
-	WebhookHistory    *automation.WebhookCallHistory
+	OAuthProxy         *OAuthProxyStore
+	OAuthRefreshLocker RefreshLocker
+	WebhookHistory     *automation.WebhookCallHistory
 	ReleasePolicy     *config.ReleaseAssetPolicy
 	PluginConsent     *PluginConsentStore
 	Notifications     *approval.NotificationRegistry
@@ -928,6 +930,37 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 				"expires_at": exp,
 			})
 		})
+		// DF-15 / R39: Lease-protected OAuth token refresh endpoint.
+		api.Post("/oauth/proxy/tokens/:provider/refresh", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+			provider := strings.TrimSpace(c.Params("provider"))
+			var body struct {
+				AccountID        string `json:"account_id"`
+				AccessToken      string `json:"access_token"`
+				ExpiresInSeconds int    `json:"expires_in_seconds"`
+			}
+			if err := c.Bind().Body(&body); err != nil || strings.TrimSpace(body.AccessToken) == "" {
+				return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "access_token required"})
+			}
+			acct := strings.TrimSpace(body.AccountID)
+			if acct == "" {
+				acct = "default"
+			}
+			exp := time.Now().UTC().Add(time.Hour)
+			if body.ExpiresInSeconds > 0 {
+				exp = time.Now().UTC().Add(time.Duration(body.ExpiresInSeconds) * time.Second)
+			}
+			locker := d.OAuthRefreshLocker
+			if locker == nil {
+				locker = NewMemoryRefreshLocker()
+			}
+			tok, err := d.OAuthProxy.RefreshWithLease(c.Context(), locker, provider, acct, func(_ context.Context) (ProxyOAuthToken, error) {
+				return ProxyOAuthToken{AccessToken: body.AccessToken, ExpiresAt: exp}, nil
+			})
+			if err != nil {
+				return c.Status(http.StatusConflict).JSON(fiber.Map{"error": err.Error()})
+			}
+			return c.JSON(fiber.Map{"ok": true, "server": tok.Server, "account_id": tok.AccountID, "expires_at": tok.ExpiresAt})
+		})
 	}
 
 	// Capabilities & live policy summary
@@ -986,12 +1019,44 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 		if err := ValidateAttachments(body.Files); err != nil {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
 		}
+		// DF-18: scan inline sample bytes when an optional malware scanner is configured.
+		if scanner := CurrentFileScanner(); scanner != nil {
+			failClosed := os.Getenv("AEGIS_FILE_SCAN_FAIL_CLOSED") == "1"
+			for _, f := range body.Files {
+				if f.SampleBase64 == "" {
+					continue
+				}
+				raw, err := base64.StdEncoding.DecodeString(f.SampleBase64)
+				if err != nil {
+					return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "invalid sample_base64"})
+				}
+				verdict := scanner.Scan(c.Context(), ScanTarget{Name: f.Name, ContentType: f.ContentType, Content: raw})
+				if verdict.Status == ScanStatusInfected {
+					return c.Status(http.StatusUnprocessableEntity).JSON(fiber.Map{"error": "attachment_infected", "file": f.Name})
+				}
+				if verdict.Status == ScanStatusUnavailable && failClosed {
+					return c.Status(http.StatusServiceUnavailable).JSON(fiber.Map{"error": "file_scan_unavailable", "file": f.Name})
+				}
+			}
+		}
 		if body.BalanceTenths != nil {
 			if err := budget.CheckMediaCreditGate(*body.BalanceTenths, body.EstimatedTenths); err != nil {
 				return c.Status(http.StatusPaymentRequired).JSON(fiber.Map{"error": err.Error()})
 			}
 		}
 		return c.JSON(fiber.Map{"ok": true, "count": len(body.Files)})
+	})
+
+	// DF-18: Admin connectivity self-check for optional malware scanner (EICAR).
+	api.Get("/system/file-scan/check", authz.RequireAdminFlag, func(c fiber.Ctx) error {
+		scanner := CurrentFileScanner()
+		if scanner == nil {
+			return c.JSON(fiber.Map{"enabled": false, "status": ScanStatusUnavailable})
+		}
+		if err := scanner.Check(c.Context()); err != nil {
+			return c.Status(http.StatusBadGateway).JSON(fiber.Map{"enabled": true, "status": ScanStatusUnavailable, "error": err.Error()})
+		}
+		return c.JSON(fiber.Map{"enabled": true, "status": "ok"})
 	})
 
 	// FIFO Follow-up Queue + BusyMessageMode (F17-Δ5 #7, F17-Δ6 #21) — Postgres 0024 when wired.

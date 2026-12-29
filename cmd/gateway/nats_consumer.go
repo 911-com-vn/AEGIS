@@ -598,9 +598,18 @@ func (e *wireRunEvent) correctOutcome(typ string) string {
 // publishToHub is the local callback used by both the JetStream and
 // the core-NATS paths; shared shape.
 func (c *NatsConsumer) publishToHub(data []byte) {
+	if _, misfit := stream.ReadFrame(data); misfit != nil {
+		// Check if it is an ACP permission request envelope (handled below).
+		var permCheck PermissionRequestPayload
+		if err := json.Unmarshal(data, &permCheck); err != nil || permCheck.RequestID == "" {
+			// DF-22 / R42: log only event name and offending field paths, never raw values.
+			log.Printf("nats_consumer: %s", misfit.Error())
+			return
+		}
+	}
 	var ev wireRunEvent
 	if err := json.Unmarshal(data, &ev); err != nil {
-		log.Printf("nats_consumer: bad payload: %v", err)
+		log.Printf("nats_consumer: frame misfit (invalid json)")
 		return
 	}
 	if ev.Type == "" {

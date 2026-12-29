@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"os"
@@ -24,11 +23,11 @@ func noRedirectPolicy(*http.Request, []*http.Request) error {
 }
 
 var defaultJudgeHTTPClient = &http.Client{
-	Transport: &http.Transport{
+	Transport: redact.SafeTransport(&http.Transport{
 		MaxIdleConns:        64,
 		MaxIdleConnsPerHost: 16,
 		IdleConnTimeout:     90 * time.Second,
-	},
+	}),
 	CheckRedirect: noRedirectPolicy,
 }
 
@@ -233,13 +232,13 @@ func (j *HTTPJudgeCaller) Call(ctx context.Context, spec JudgeSpec, prompt Judge
 			{"role": "user", "content": prompt.User},
 		},
 	})
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, spec.BaseURL, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(redact.WithSensitiveHTTPLog(reqCtx), http.MethodPost, spec.BaseURL, bytes.NewReader(body))
 	if err != nil {
-		return JudgeOutput{}, &JudgeError{Code: ErrCodeJudgeProviderError, Retryable: false, Err: err}
+		return JudgeOutput{}, &JudgeError{Code: ErrCodeJudgeProviderError, Retryable: false, Err: redact.SanitizeHTTPError(redact.WithSensitiveHTTPLog(reqCtx), err)}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
-	resp, err := client.Do(req)
+	resp, err := redact.DoSensitiveHTTP(client, req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) || os.IsTimeout(err) {
 			return JudgeOutput{}, &JudgeError{Code: ErrCodeJudgeTimeout, Retryable: true, Err: err}
@@ -247,9 +246,9 @@ func (j *HTTPJudgeCaller) Call(ctx context.Context, spec JudgeSpec, prompt Judge
 		return JudgeOutput{}, &JudgeError{Code: ErrCodeJudgeProviderError, Retryable: true, Err: err}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	raw, err := redact.ReadBounded(resp.Body, 1<<20)
 	if err != nil {
-		return JudgeOutput{}, &JudgeError{Status: resp.StatusCode, Code: ErrCodeJudgeProviderError, Retryable: true, Err: err}
+		return JudgeOutput{}, &JudgeError{Status: resp.StatusCode, Code: ErrCodeJudgeProviderError, Retryable: !errors.Is(err, redact.ErrBodyTooLarge), Err: err}
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return JudgeOutput{}, &JudgeError{Status: resp.StatusCode, Code: ErrCodeJudgeAuth, Retryable: false}

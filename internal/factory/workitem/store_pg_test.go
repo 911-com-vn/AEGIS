@@ -178,7 +178,9 @@ func TestPostgresWorkItemStoreIntegration(t *testing.T) {
 		t.Fatalf("TickCandidates: err=%v len=%d", err, len(cands))
 	}
 	// Items that nothing changes must not keep the others out of every batch.
-	if _, err := tx.Exec(ctx, `INSERT INTO work_items SELECT (jsonb_populate_record(w, jsonb_build_object('id', left(w.id, -1) || (g + 1), 'idempotency_key', NULL))).*
+	// Pick a guaranteed-distinct Crockford base32 last char so generated IDs
+	// never collide with wi.ID (fixes deterministic SQLSTATE 23505 flake).
+	if _, err := tx.Exec(ctx, `INSERT INTO work_items SELECT (jsonb_populate_record(w, jsonb_build_object('id', left(w.id, -1) || CASE WHEN right(w.id, 1) ~ '[0-9]' THEN substr('ABCDEFGH', g, 1) ELSE g::text END, 'idempotency_key', NULL))).*
 		FROM work_items w, generate_series(1, 7) g WHERE w.id = $1`, wi.ID); err != nil {
 		t.Fatal(err)
 	}

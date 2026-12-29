@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pgvector/pgvector-go"
@@ -71,6 +72,16 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)`,
 }
 
 func (p *PgProvider) Retrieve(ctx context.Context, q RetrieveQuery) ([]Snippet, error) {
+	if os.Getenv("AEGIS_KNOWLEDGE_HYBRID") == "1" {
+		if scored, err := p.HybridRetrieve(ctx, HybridQuery{RetrieveQuery: q, Rerank: DefaultRerankConfig()}); err == nil {
+			out := make([]Snippet, len(scored))
+			for i, s := range scored {
+				out[i] = s.Snippet
+			}
+			return out, nil
+		}
+		// Fail-open to legacy vector-only query if migration 0076 is not yet applied (N3).
+	}
 	budget := q.BudgetTokens
 	if budget <= 0 {
 		budget = 1200
