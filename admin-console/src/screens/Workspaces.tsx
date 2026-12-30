@@ -253,7 +253,7 @@ export default function Workspaces() {
                     <LLMModeBadge mode={w.llm_mode} />
                   </td>
                   <td className="px-3 py-2">
-                    <Badge variant="outline" className="font-mono text-[11px]">
+                    <Badge variant="outline" className="font-mono text-xs">
                       {w.datasource_id}
                     </Badge>
                   </td>

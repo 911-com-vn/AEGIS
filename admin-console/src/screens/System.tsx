@@ -327,7 +327,7 @@ export default function System() {
             ) : null}
           </div>
           {schemaCheck && !schemaCheck.ok && (schemaCheck.missing_or_stale?.length ?? 0) > 0 ? (
-            <p className="text-[11px] text-destructive pt-1">
+            <p className="text-xs text-destructive pt-1">
               Missing/stale: {schemaCheck.missing_or_stale!.join(', ')}
             </p>
           ) : null}
@@ -343,7 +343,7 @@ export default function System() {
             </div>
           ) : null}
           {opsQuery.data.perf_notices && opsQuery.data.perf_notices.length > 0 ? (
-            <p className="text-[11px] text-muted-foreground pt-1">
+            <p className="text-xs text-muted-foreground pt-1">
               Perf: {opsQuery.data.perf_notices.slice(0, 3).map((n) => n.operation).join(' · ')}
             </p>
           ) : null}

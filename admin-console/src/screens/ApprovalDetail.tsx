@@ -204,7 +204,7 @@ export default function ApprovalDetail() {
             <span className="text-muted-foreground">{t(locale, 'approvals.label.hash')}:</span>
             <code className="break-all bg-muted/40 px-1.5 py-0.5 rounded">{a.command_hash || '—'}</code>
             {a.command_hash ? (
-              <Button size="sm" variant="ghost" className="h-6 text-[11px]" onClick={() => void copyValue('hash', a.command_hash!)}>
+              <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={() => void copyValue('hash', a.command_hash!)}>
                 {copiedKey === 'hash' ? t(locale, 'approvals.action.copied') : t(locale, 'approvals.action.copy')}
               </Button>
             ) : null}
@@ -213,7 +213,7 @@ export default function ApprovalDetail() {
             <span className="text-muted-foreground">{t(locale, 'approvals.label.nonce')}:</span>
             <code className="break-all bg-muted/40 px-1.5 py-0.5 rounded">{a.nonce || '—'}</code>
             {a.nonce ? (
-              <Button size="sm" variant="ghost" className="h-6 text-[11px]" onClick={() => void copyValue('nonce', a.nonce!)}>
+              <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={() => void copyValue('nonce', a.nonce!)}>
                 {copiedKey === 'nonce' ? t(locale, 'approvals.action.copied') : t(locale, 'approvals.action.copy')}
               </Button>
             ) : null}

@@ -12,6 +12,7 @@ import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
 import { EmptyState } from '~/components/EmptyState';
+import { PaginationBar } from '~/components/PaginationBar';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { MenuItemBlockedReason } from '~/components/MenuItemBlockedReason';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
@@ -150,6 +151,12 @@ export default function Runs() {
   const [laneFilter, setLaneFilter] = useState<string>('all');
   const [serverMatches, setServerMatches] = useState<RunSummary[] | null>(null);
   const [cancelTargetId, setCancelTargetId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, statusFilter, wsFilter, laneFilter, serverMatches, pageSize]);
 
   useEffect(() => {
     if (paramWs) {
@@ -389,11 +396,20 @@ export default function Runs() {
     );
   });
   const wrapped = computeWrappedSummary(allItems);
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = (safePage - 1) * pageSize;
+  const pagedItems = items.slice(pageStart, pageStart + pageSize);
 
   return (
-    <div className="space-y-6">
+    <div className="w-full space-y-5">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h1 className="text-2xl font-semibold">{t(locale, 'runs.title')}</h1>
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <h1 className="font-mono text-2xl font-semibold tracking-tight">{t(locale, 'runs.title')}</h1>
+          <Badge variant="outline" className="tabular-nums whitespace-nowrap">
+            {items.length} / {allItems.length}
+          </Badge>
+        </div>
         <Button size="sm" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
           {t(locale, 'runs.refresh')}
         </Button>
@@ -401,7 +417,7 @@ export default function Runs() {
 
       <form
         onSubmit={onSubmit}
-        className="rounded-md border border-border p-4 space-y-3 bg-muted/20"
+        className="rounded-lg border border-border bg-card p-4 space-y-3"
       >
         <div className="flex items-center justify-between flex-wrap gap-2">
           <h2 className="text-sm font-semibold">{t(locale, 'runs.dispatch.title')}</h2>
@@ -654,7 +670,8 @@ export default function Runs() {
       ) : allItems.length === 0 ? (
         <EmptyState message={t(locale, 'runs.empty')} hint={t(locale, 'runs.empty_hint')} />
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-3">
+          <div className="rounded-lg border border-border bg-card p-3 space-y-2.5">
           <div className="flex items-center gap-2 flex-wrap">
             <Input
               ref={(node) => {
@@ -762,6 +779,7 @@ export default function Runs() {
               {formatSearchCountStatus(items.length, allItems.length)} · {wrapped.done}/{wrapped.total} done
             </span>
           </div>
+          </div>
           <div className="rounded-lg border border-border bg-card overflow-x-auto">
             <table className="w-full text-sm border-collapse">
               <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
@@ -780,7 +798,7 @@ export default function Runs() {
                 </tr>
               </thead>
               <tbody>
-                {items.map((r) => {
+                {pagedItems.map((r) => {
                   const isLive = r.status === 'RUNNING' || r.status === 'QUEUED' || r.status === 'PENDING';
                   return (
                     <tr key={r.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
@@ -848,6 +866,20 @@ export default function Runs() {
               </tbody>
             </table>
           </div>
+          {items.length > 0 ? (
+            <PaginationBar
+              total={items.length}
+              page={safePage}
+              pageSize={pageSize}
+              onPageChange={setPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
+              locale={locale}
+              ariaLabel={locale === 'vi' ? 'Phân trang danh sách runs' : 'Runs pagination'}
+            />
+          ) : null}
           <ConfirmDialog
             open={cancelTargetId !== null}
             title="Cancel active run?"

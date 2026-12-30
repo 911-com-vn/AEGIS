@@ -127,7 +127,7 @@ export default function Knowledge() {
           <div className="text-muted-foreground">
             Workspace: <code>{selected.workspace_id}</code> · Source: <code>{selected.source || '—'}</code> · Tokens: {selected.token_count} · Confidence: {selected.confidence.toFixed(2)}
           </div>
-          <pre className="whitespace-pre-wrap rounded border border-border bg-muted/20 p-3 font-mono text-[11px] max-h-64 overflow-auto">
+          <pre className="whitespace-pre-wrap rounded border border-border bg-muted/20 p-3 font-mono text-xs max-h-64 overflow-auto">
             {selected.body}
           </pre>
         </aside>
