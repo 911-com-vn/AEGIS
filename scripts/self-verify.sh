@@ -1,10 +1,19 @@
 #!/usr/bin/env bash
 # Check a checkout of AEGIS without network, in company/aegis-worker-dev.
-# Usage: self-verify.sh [go|node|console|all|changed|changed-tests]
+# Usage: self-verify.sh [fast|go|node|console|all|changed|changed-tests|prove|risk]
 # changed-tests runs the test files listed in AEGIS_TEST_FILES, one per line.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -d /usr/local/go/bin ] && export PATH="/usr/local/go/bin:$PATH"
+
+# Prefer the compiled Go static binary when available (cgroup-aware CPU
+# detection, affected-only dependency graph, ~5ms startup, no bash quoting pitfalls).
+if [ "${AEGIS_VERIFY_USE_SH:-0}" != "1" ]; then
+  VERIFY_BIN="${AEGIS_VERIFY_BIN:-$(command -v aegis-verify 2>/dev/null || true)}"
+  if [ -n "$VERIFY_BIN" ] && [ -x "$VERIFY_BIN" ]; then
+    exec "$VERIFY_BIN" "$@"
+  fi
+fi
 
 detect_cpus() {
   if command -v nproc >/dev/null 2>&1; then
@@ -194,11 +203,11 @@ changed_tests() {
 }
 
 case "${1:-all}" in
-  changed-tests) changed_tests ;;
-  changed) changed_checks ;;
+  changed-tests | prove) changed_tests ;;
+  fast | changed) changed_checks ;;
   go) go_checks ;;
   node) node_checks ;;
   console) console_checks ;;
   all) all_checks ;;
-  *) echo "usage: $0 [go|node|console|all|changed|changed-tests]" >&2; exit 2 ;;
+  *) echo "usage: $0 [fast|go|node|console|all|changed|changed-tests|prove|risk]" >&2; exit 2 ;;
 esac
