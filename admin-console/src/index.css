@@ -84,6 +84,16 @@
     --security-accent: #f97066;
   }
 
+  *,
+  ::before,
+  ::after {
+    border-color: hsl(var(--border));
+  }
+
+  tbody tr {
+    border-color: hsl(var(--border) / 0.45);
+  }
+
   body {
     font-family: var(--font-body);
   }

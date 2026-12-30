@@ -762,28 +762,28 @@ export default function Runs() {
               {formatSearchCountStatus(items.length, allItems.length)} · {wrapped.done}/{wrapped.total} done
             </span>
           </div>
-          <div className="rounded-md border border-border overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/50 text-left">
+          <div className="rounded-lg border border-border bg-card overflow-x-auto">
+            <table className="w-full text-sm border-collapse">
+              <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th className="px-3 py-2">ID</th>
-                  <th className="px-3 py-2">Workspace</th>
-                  <th className="px-3 py-2">Status</th>
-                  <th className="px-3 py-2">Lane</th>
-                  <th className="px-3 py-2">Engine / Model</th>
-                  <th className="px-3 py-2">Node</th>
-                  <th className="px-3 py-2 text-right">Cost</th>
-                  <th className="px-3 py-2 text-right">Duration</th>
-                  <th className="px-3 py-2">Prompt</th>
-                  <th className="px-3 py-2">Created</th>
-                  <th className="px-3 py-2 text-right">Actions</th>
+                  <th className="px-3 py-2.5 font-medium">ID</th>
+                  <th className="px-3 py-2.5 font-medium">Workspace</th>
+                  <th className="px-3 py-2.5 font-medium">Status</th>
+                  <th className="px-3 py-2.5 font-medium">Lane</th>
+                  <th className="px-3 py-2.5 font-medium">Engine / Model</th>
+                  <th className="px-3 py-2.5 font-medium">Node</th>
+                  <th className="px-3 py-2.5 font-medium text-right">Cost</th>
+                  <th className="px-3 py-2.5 font-medium text-right">Duration</th>
+                  <th className="px-3 py-2.5 font-medium">Prompt</th>
+                  <th className="px-3 py-2.5 font-medium">Created</th>
+                  <th className="px-3 py-2.5 font-medium text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((r) => {
                   const isLive = r.status === 'RUNNING' || r.status === 'QUEUED' || r.status === 'PENDING';
                   return (
-                    <tr key={r.id} className="border-t hover:bg-muted/30 transition-colors duration-150">
+                    <tr key={r.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
                       <td className="px-3 py-2">
                         <Link
                           className="text-primary underline inline-flex items-center gap-1.5"
