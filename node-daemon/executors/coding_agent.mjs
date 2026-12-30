@@ -28,6 +28,17 @@ export function buildCodingAgentCommand(engine, prompt, sessionId, extra = {}) {
     reasoningLevel: extra.reasoningLevel,
     newSession: extra.newSession,
   });
+  // Codex CLI accepts `--sandbox <mode>` only on `codex exec` (not on
+  // `codex exec resume`), and before the prompt positional argument.
+  // Keep `engine_matrix.mjs` untouched so the doc mirror contract stays intact.
+  if (engine === 'codex' && extra.args && extra.args.length && extra.args.includes('--sandbox') && args[0] === 'exec') {
+    const rest = args.slice(1).filter((a) => a !== 'resume' && a !== '--last');
+    if (sessionId) {
+      const sidIdx = rest.indexOf(sessionId);
+      if (sidIdx >= 0) rest.splice(sidIdx, 1);
+    }
+    return { command, args: ['exec', ...extra.args, ...rest] };
+  }
   // Tool-restriction argv (AO AllowedTools/DisallowedTools) appended AFTER the
   // engine's own flags, so a restricted profile's policy is what reaches the
   // CLI last - the fail-closed guarantee lives in tool_policy.mjs.
