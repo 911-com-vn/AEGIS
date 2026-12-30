@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 
 const script = resolve(import.meta.dirname, '../../scripts/ci-plan.sh');
-const ALL = { fast: 'true', code: 'true', backend: 'true', container: 'true' };
-const NONE = { fast: 'false', code: 'false', backend: 'false', container: 'false' };
+const ALL = { fast: 'true', code: 'true', backend: 'true', e2e: 'true', container: 'true' };
+const NONE = { fast: 'false', code: 'false', backend: 'false', e2e: 'false', container: 'false' };
 
 function repo(t) {
   const dir = mkdtempSync(join(tmpdir(), 'aegis-plan-'));
@@ -28,22 +28,22 @@ function repo(t) {
 
 test('a pull request runs the jobs that its files need', (t) => {
   const { git, write, plan } = repo(t);
-  for (const [files, code, backend, container] of [
-    [['docs/a.md', 'README.md'], false, false, false],
-    [['admin-console/src/a.tsx', 'docs/a.md'], true, false, false],
-    [['internal/a.go'], true, true, false],
-    [['internal/console/README.md'], true, true, false],
-    [['docs/a.md', 'db/migrations/0099_a.sql'], true, true, false],
-    [['node-daemon/daemon.mjs'], true, true, true],
-    [['docker/Dockerfile.aegis-worker'], true, true, true],
-    [['.github/workflows/ci.yml'], true, true, true],
-    [['tests/integration/no_root_user_test.mjs'], true, true, true],
-    [['a-new-directory/x'], true, true, false],
+  for (const [files, code, backend, e2e, container] of [
+    [['docs/a.md', 'README.md'], false, false, false, false],
+    [['admin-console/src/a.tsx', 'docs/a.md'], true, false, false, false],
+    [['internal/a.go'], true, true, false, false],
+    [['internal/console/README.md'], true, true, false, false],
+    [['docs/a.md', 'db/migrations/0099_a.sql'], true, true, true, false],
+    [['node-daemon/daemon.mjs'], true, true, true, true],
+    [['docker/Dockerfile.aegis-worker'], true, true, false, true],
+    [['.github/workflows/ci.yml'], true, true, true, true],
+    [['tests/integration/no_root_user_test.mjs'], true, true, false, true],
+    [['a-new-directory/x'], true, true, false, false],
   ]) {
     for (const f of files) write(f, String(Math.random()));
     git('add', '-A');
     git('commit', '-qm', 'change');
-    const want = { fast: 'true', code: `${code}`, backend: `${backend}`, container: `${container}` };
+    const want = { fast: 'true', code: `${code}`, backend: `${backend}`, e2e: `${e2e}`, container: `${container}` };
     assert.deepEqual(plan('pull_request'), want, files.join(' '));
   }
   git('mv', 'node-daemon/moved.mjs', 'docs/moved.mjs');
