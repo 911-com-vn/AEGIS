@@ -336,14 +336,14 @@ export default function Audit() {
         <table className="w-full text-sm border-collapse">
           <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
             <tr>
-              <th className="px-3 py-2.5 font-medium">When</th>
-              <th className="px-3 py-2.5 font-medium">Actor</th>
-              <th className="px-3 py-2.5 font-medium">Workspace</th>
-              <th className="px-3 py-2.5 font-medium">Action</th>
-              <th className="px-3 py-2.5 font-medium">Outcome</th>
-              <th className="px-3 py-2.5 font-medium">Refs</th>
-              <th className="px-3 py-2.5 font-medium">Detail</th>
-              <th className="px-3 py-2.5 font-medium text-right">JSON</th>
+              <th scope="col" className="px-3 py-2.5 font-medium">When</th>
+              <th scope="col" className="px-3 py-2.5 font-medium">Actor</th>
+              <th scope="col" className="px-3 py-2.5 font-medium">Workspace</th>
+              <th scope="col" className="px-3 py-2.5 font-medium">Action</th>
+              <th scope="col" className="px-3 py-2.5 font-medium">Outcome</th>
+              <th scope="col" className="px-3 py-2.5 font-medium">Refs</th>
+              <th scope="col" className="px-3 py-2.5 font-medium">Detail</th>
+              <th scope="col" className="px-3 py-2.5 font-medium text-right">JSON</th>
             </tr>
           </thead>
           <tbody>
