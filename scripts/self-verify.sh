@@ -70,13 +70,21 @@ go_vet() {
 
 go_test_all() {
   # Avoid running vet twice; go_vet runs concurrently alongside go_test_all.
-  go test -vet=off -timeout "$GO_TEST_TIMEOUT" -p "$GO_PARALLEL" ./...
+  # Unset live Postgres DSNs unless AEGIS_VERIFY_FULL=1 so unit verification
+  # stays deterministic and fast (<30s) just like the --network=none sandbox.
+  local -a env_prefix=()
+  if [ "${AEGIS_VERIFY_FULL:-0}" != "1" ]; then
+    env_prefix=(env -u AEGIS_TEST_PG -u AEGIS_PG_DSN)
+  fi
+  "${env_prefix[@]}" go test -vet=off -timeout "$GO_TEST_TIMEOUT" -p "$GO_PARALLEL" ./...
 }
 
 go_checks() {
-  # Warm build cache once and fail fast on compile errors.
+  run_parallel "go build" go_build "go vet" go_vet "go test" go_test_all
+}
+
+go_build() {
   go build -p "$GO_PARALLEL" ./...
-  run_parallel "go vet" go_vet "go test" go_test_all
 }
 
 node_checks() {
@@ -96,7 +104,7 @@ console_tsc() {
 
 console_vitest() {
   deps admin-console
-  (cd admin-console && node_modules/.bin/vitest run --maxWorkers="$CPUS")
+  (cd admin-console && node_modules/.bin/vitest run --pool=threads --maxWorkers="$CPUS")
 }
 
 console_checks() {
