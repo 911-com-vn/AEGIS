@@ -280,24 +280,59 @@ export default function Approvals() {
     }
   };
 
+  const destructiveCount = useMemo(
+    () => items.filter((a) => a.risk_class === 'destructive').length,
+    [items],
+  );
+  const expiringCount = useMemo(
+    () => items.filter((a) => a.state === 'pending' && isExpiringSoon(a.expires_at)).length,
+    [items],
+  );
+  const impactedWorkspaceCount = useMemo(
+    () => new Set(items.map((a) => a.workspace_id).filter(Boolean)).size,
+    [items],
+  );
+
   const headerBar = (
-    <div className="space-y-3 mb-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-semibold">
-          {stateFilter === 'pending' && activeTab === 'queue'
-            ? t(locale, 'approvals.title.pending')
-            : t(locale, 'approvals.title.all')}
-        </h1>
-        <div className="flex items-center gap-1.5" role="tablist" aria-label="Approvals view">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="text-xl font-semibold font-mono tracking-tight">
+            {stateFilter === 'pending' && activeTab === 'queue'
+              ? t(locale, 'approvals.title.pending')
+              : t(locale, 'approvals.title.all')}
+          </h1>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
+            {activeTab === 'queue' ? (
+              <span>
+                {items.length} {locale === 'vi' ? 'yêu cầu' : items.length === 1 ? 'request' : 'requests'}
+              </span>
+            ) : null}
+            {dataUpdatedAt > 0 && activeTab === 'queue' ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>
+                  {locale === 'vi' ? 'Cập nhật' : 'Updated'} {new Date(dataUpdatedAt).toLocaleTimeString()}
+                </span>
+              </>
+            ) : null}
+          </div>
+        </div>
+
+        <div
+          className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/60 p-1"
+          role="tablist"
+          aria-label="Approvals view"
+        >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'queue'}
             onClick={() => switchTab('queue')}
-            className={`rounded-md border px-3 py-1 text-xs transition-colors duration-150 ${
+            className={`rounded-md px-3 py-1.5 text-xs transition-colors duration-150 whitespace-nowrap ${
               activeTab === 'queue'
-                ? 'border-primary bg-muted font-medium'
-                : 'border-border text-muted-foreground hover:bg-muted/50'
+                ? 'bg-card text-foreground font-medium shadow-sm border border-border/70'
+                : 'border border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
             {t(locale, 'approvals.tab.queue')}
@@ -307,10 +342,10 @@ export default function Approvals() {
             role="tab"
             aria-selected={activeTab === 'policies'}
             onClick={() => switchTab('policies')}
-            className={`rounded-md border px-3 py-1 text-xs transition-colors duration-150 ${
+            className={`rounded-md px-3 py-1.5 text-xs transition-colors duration-150 whitespace-nowrap ${
               activeTab === 'policies'
-                ? 'border-primary bg-muted font-medium'
-                : 'border-border text-muted-foreground hover:bg-muted/50'
+                ? 'bg-card text-foreground font-medium shadow-sm border border-border/70'
+                : 'border border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
             {t(locale, 'approvals.tab.policies')}
@@ -320,10 +355,10 @@ export default function Approvals() {
             role="tab"
             aria-selected={activeTab === 'inbox'}
             onClick={() => switchTab('inbox')}
-            className={`rounded-md border px-3 py-1 text-xs transition-colors duration-150 ${
+            className={`rounded-md px-3 py-1.5 text-xs transition-colors duration-150 whitespace-nowrap ${
               activeTab === 'inbox'
-                ? 'border-primary bg-muted font-medium'
-                : 'border-border text-muted-foreground hover:bg-muted/50'
+                ? 'bg-card text-foreground font-medium shadow-sm border border-border/70'
+                : 'border border-transparent text-muted-foreground hover:text-foreground'
             }`}
           >
             Operator Inbox
@@ -332,99 +367,145 @@ export default function Approvals() {
       </div>
 
       {activeTab === 'queue' ? (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Approval state filter">
-            {filterOptions.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                role="tab"
-                aria-selected={stateFilter === opt.value}
-                onClick={() => setStateFilter(opt.value)}
-                className={`rounded-md border px-2.5 py-1 text-xs transition-colors duration-150 ${
-                  stateFilter === opt.value
-                    ? 'border-primary bg-muted font-medium'
-                    : 'border-border text-muted-foreground hover:bg-muted/50'
+        <>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-lg border border-border bg-card px-4 py-3 flex flex-col gap-1">
+              <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                {locale === 'vi' ? 'Trong hàng đợi' : 'In queue'}
+              </span>
+              <span className="font-mono text-2xl font-semibold tabular-nums leading-none text-foreground">
+                {items.length}
+              </span>
+            </div>
+            <div className="rounded-lg border border-border bg-card px-4 py-3 flex flex-col gap-1">
+              <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                destructive
+              </span>
+              <span
+                className={`font-mono text-2xl font-semibold tabular-nums leading-none ${
+                  destructiveCount > 0 ? 'text-destructive' : 'text-foreground'
                 }`}
               >
-                {opt.label}
-              </button>
-            ))}
+                {destructiveCount}
+              </span>
+            </div>
+            <div className="rounded-lg border border-border bg-card px-4 py-3 flex flex-col gap-1">
+              <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground whitespace-nowrap">
+                {locale === 'vi' ? 'Sắp hết hạn (<15p)' : 'Expiring < 15m'}
+              </span>
+              <span
+                className={`font-mono text-2xl font-semibold tabular-nums leading-none ${
+                  expiringCount > 0 ? 'text-amber-400' : 'text-foreground'
+                }`}
+              >
+                {expiringCount}
+              </span>
+            </div>
+            <div className="rounded-lg border border-border bg-card px-4 py-3 flex flex-col gap-1">
+              <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                {t(locale, 'approvals.col.workspace')}
+              </span>
+              <span className="font-mono text-2xl font-semibold tabular-nums leading-none text-foreground">
+                {impactedWorkspaceCount}
+              </span>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            <select
-              aria-label="Filter by workspace"
-              value={workspaceFilter}
-              onChange={(e) => setWorkspaceFilter(e.target.value)}
-              className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+          <div className="rounded-lg border border-border bg-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="inline-flex flex-wrap items-center gap-1 rounded-md bg-muted/50 p-1"
+              role="tablist"
+              aria-label="Approval state filter"
             >
-              <option value="">{t(locale, 'approvals.filter.workspace_all')}</option>
-              {workspaces.map((ws) => (
-                <option key={ws} value={ws}>
-                  {ws}
-                </option>
+              {filterOptions.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={stateFilter === opt.value}
+                  onClick={() => setStateFilter(opt.value)}
+                  className={`rounded-md px-2.5 py-1 text-xs transition-colors duration-150 whitespace-nowrap ${
+                    stateFilter === opt.value
+                      ? 'bg-background text-foreground font-medium shadow-sm border border-border/70'
+                      : 'border border-transparent text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {opt.label}
+                </button>
               ))}
-            </select>
-            <select
-              aria-label="Filter by risk class"
-              value={riskFilter}
-              onChange={(e) => setRiskFilter(e.target.value as RiskFilter)}
-              className="h-8 rounded-md border border-border bg-background px-2 text-xs"
-            >
-              <option value="all">{t(locale, 'approvals.filter.risk_all')}</option>
-              <option value="destructive">destructive</option>
-              <option value="write.shared">write.shared</option>
-              <option value="egress">egress</option>
-              <option value="write.local">write.local</option>
-            </select>
-            <Input
-              aria-label="Search approvals"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              placeholder={t(locale, 'approvals.filter.search')}
-              className="h-8 w-48 text-xs"
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-8 text-xs"
-              disabled={isFetching}
-              onClick={() => void refetch()}
-            >
-              {t(locale, 'approvals.action.refresh')}
-            </Button>
-            {dataUpdatedAt > 0 ? (
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {new Date(dataUpdatedAt).toLocaleTimeString()}
-              </span>
-            ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Filter by workspace"
+                value={workspaceFilter}
+                onChange={(e) => setWorkspaceFilter(e.target.value)}
+                className="h-8 rounded-md border border-input bg-background px-2.5 text-xs"
+              >
+                <option value="">{t(locale, 'approvals.filter.workspace_all')}</option>
+                {workspaces.map((ws) => (
+                  <option key={ws} value={ws}>
+                    {ws}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Filter by risk class"
+                value={riskFilter}
+                onChange={(e) => setRiskFilter(e.target.value as RiskFilter)}
+                className="h-8 rounded-md border border-input bg-background px-2.5 text-xs"
+              >
+                <option value="all">{t(locale, 'approvals.filter.risk_all')}</option>
+                <option value="destructive">destructive</option>
+                <option value="write.shared">write.shared</option>
+                <option value="egress">egress</option>
+                <option value="write.local">write.local</option>
+              </select>
+              <Input
+                aria-label="Search approvals"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder={t(locale, 'approvals.filter.search')}
+                className="h-8 w-52 text-xs"
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 text-xs whitespace-nowrap"
+                disabled={isFetching}
+                onClick={() => void refetch()}
+              >
+                {t(locale, 'approvals.action.refresh')}
+              </Button>
+            </div>
           </div>
-        </div>
+        </>
       ) : null}
     </div>
   );
 
   if (activeTab === 'policies') {
     return (
-      <>
+      <div className="max-w-7xl mx-auto space-y-5">
         {headerBar}
-        <ApprovalAutoPoliciesPanel locale={locale} />
-      </>
+        <div className="rounded-lg border border-border bg-card p-4">
+          <ApprovalAutoPoliciesPanel locale={locale} />
+        </div>
+      </div>
     );
   }
 
   if (activeTab === 'inbox') {
     const inboxItems = inboxQuery.data?.items ?? [];
     return (
-      <>
+      <div className="max-w-7xl mx-auto space-y-5">
         {headerBar}
         <div className="space-y-3" data-testid="operator-inbox-panel">
-          <div className="flex items-center justify-between gap-2">
+          <div className="rounded-lg border border-border bg-card px-4 py-3 flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground">
               Tổng hợp các Work Item đang chờ người vận hành, chờ duyệt cổng hoặc bị chặn, và chỉ dẫn lạ mà worker đã gặp và bỏ qua ({inboxItems.length}).
             </p>
-            <Button size="sm" variant="outline" onClick={() => void inboxQuery.refetch()}>
+            <Button size="sm" variant="outline" className="h-8 text-xs whitespace-nowrap" onClick={() => void inboxQuery.refetch()}>
               Làm mới Inbox
             </Button>
           </div>
@@ -436,25 +517,25 @@ export default function Approvals() {
               hint="Không có công việc nào đang chờ phản hồi hoặc bị chặn."
             />
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {inboxItems.map((it) => (
                 <div
                   key={`${it.kind}-${it.id}`}
-                  className="flex items-center justify-between gap-3 rounded-md border border-border bg-card px-4 py-3 text-sm"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3.5 text-sm hover:bg-accent/50 transition-colors duration-150"
                 >
-                  <div className="min-w-0 space-y-1">
+                  <div className="min-w-0 space-y-1.5">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <Badge variant={it.urgency === 'high' ? 'destructive' : 'secondary'}>
+                      <Badge variant={it.urgency === 'high' ? 'destructive' : 'secondary'} className="whitespace-nowrap">
                         {it.urgency}
                       </Badge>
-                      <Badge variant="outline">{it.kind}</Badge>
+                      <Badge variant="outline" className="whitespace-nowrap">{it.kind}</Badge>
                       <span className="font-medium truncate">{it.title}</span>
                     </div>
                     <div className="text-xs text-muted-foreground font-mono">
                       {it.id} · {it.workspace_id}
                     </div>
                   </div>
-                  <Button asChild size="sm" variant="outline">
+                  <Button asChild size="sm" variant="outline" className="h-8 text-xs whitespace-nowrap">
                     <Link to={it.href}>{it.action_label}</Link>
                   </Button>
                 </div>
@@ -462,21 +543,21 @@ export default function Approvals() {
             </div>
           )}
         </div>
-      </>
+      </div>
     );
   }
 
   if (isLoading) {
     return (
-      <div>
+      <div className="max-w-7xl mx-auto space-y-5">
         {headerBar}
-        <p className="text-muted-foreground">{t(locale, 'approvals.loading')}</p>
+        <p className="text-muted-foreground text-sm">{t(locale, 'approvals.loading')}</p>
       </div>
     );
   }
   if (error) {
     return (
-      <div>
+      <div className="max-w-7xl mx-auto space-y-5">
         {headerBar}
         <QueryErrorBanner resource="approvals" error={error} />
       </div>
@@ -486,7 +567,7 @@ export default function Approvals() {
   const me = meQuery.data;
   const recentStrip =
     recentClosed.length > 0 ? (
-      <div className="mb-3 flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap gap-1.5">
         {recentClosed.map((c) => (
           <Link key={c.id} to={`/admin/approvals/${encodeURIComponent(c.id)}`}>
             <UiBlockClosedRow title={c.id} answer={c.decision} />
@@ -499,12 +580,12 @@ export default function Approvals() {
     fatiguedTasks.length > 0 ? (
       <div
         role="alert"
-        className="mb-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200"
+        className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-800 dark:text-amber-200"
       >
         <div className="font-medium">{t(locale, 'approvals.warn.fatigue')}</div>
-        <div className="mt-0.5 flex flex-wrap gap-2">
+        <div className="mt-1 flex flex-wrap gap-2">
           {fatiguedTasks.map(([taskId, count]) => (
-            <code key={taskId} className="tabular-nums">
+            <code key={taskId} className="tabular-nums rounded bg-background/40 px-1.5 py-0.5">
               {taskId} ({count})
             </code>
           ))}
@@ -514,7 +595,7 @@ export default function Approvals() {
 
   if (items.length === 0) {
     return (
-      <div className="space-y-3">
+      <div className="max-w-7xl mx-auto space-y-5">
         {headerBar}
         {recentStrip}
         {fatigueBanner}
@@ -531,21 +612,18 @@ export default function Approvals() {
   }
 
   return (
-    <>
+    <div className="max-w-7xl mx-auto space-y-5">
       {headerBar}
       {recentStrip}
       {fatigueBanner}
-      <SecuritySurface title={t(locale, 'approvals.surface.title')}>
-        <div className="rounded-md border border-border overflow-x-auto bg-background">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-left">
+      <SecuritySurface title={t(locale, 'approvals.surface.title')} className="space-y-3">
+        <div className="rounded-lg border border-border overflow-x-auto bg-card">
+          <table className="w-full text-sm border-collapse">
+            <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="px-3 py-2">{t(locale, 'approvals.col.id')}</th>
-                <th className="px-3 py-2">{t(locale, 'approvals.col.workspace')}</th>
-                <th className="px-3 py-2">{t(locale, 'approvals.col.risk')}</th>
-                <th className="px-3 py-2">{t(locale, 'approvals.col.authority')}</th>
-                <th className="px-3 py-2">{t(locale, 'approvals.col.request')}</th>
-                <th className="px-3 py-2 text-right">{t(locale, 'approvals.col.decide')}</th>
+                <th className="px-4 py-2.5 font-medium w-[34%] min-w-[280px]">{t(locale, 'approvals.col.id')}</th>
+                <th className="px-4 py-2.5 font-medium w-[44%] min-w-[300px]">{t(locale, 'approvals.col.request')}</th>
+                <th className="px-4 py-2.5 font-medium text-right w-[22%] min-w-[220px]">{t(locale, 'approvals.col.decide')}</th>
               </tr>
             </thead>
             <tbody>
@@ -569,19 +647,38 @@ export default function Approvals() {
                     ? t(locale, 'approvals.warn.self_approval')
                     : null;
 
+                const riskAccent =
+                  a.risk_class === 'destructive'
+                    ? 'border-l-2 border-l-destructive'
+                    : a.risk_class === 'write.shared' || a.risk_class === 'egress'
+                      ? 'border-l-2 border-l-amber-400'
+                      : 'border-l-2 border-l-transparent';
+
                 return (
-                  <tr key={a.id} className="border-t align-top hover:bg-muted/20 transition-colors duration-150">
-                    <td className="px-3 py-2 space-y-1">
-                      <Link
-                        to={`/admin/approvals/${encodeURIComponent(a.id)}`}
-                        className="block font-mono text-xs underline hover:text-primary"
-                      >
-                        {a.id}
-                      </Link>
-                      <div className="flex flex-wrap gap-1">
+                  <tr
+                    key={a.id}
+                    className={`border-t border-border/70 align-top hover:bg-accent/50 transition-colors duration-150 ${riskAccent}`}
+                  >
+                    <td className="px-4 py-4 space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          to={`/admin/approvals/${encodeURIComponent(a.id)}`}
+                          className="font-mono text-xs font-semibold text-foreground underline underline-offset-2 hover:text-primary"
+                        >
+                          {a.id}
+                        </Link>
                         <StateBadge state={a.state} />
+                        <RiskBadge risk={a.risk_class} />
+                        {expiringSoon ? (
+                          <Badge variant="destructive" className="text-xs py-0 whitespace-nowrap">
+                            {t(locale, 'approvals.label.expiring_soon')}
+                          </Badge>
+                        ) : null}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {a.action ? (
-                          <Badge variant="outline" className="whitespace-nowrap max-w-full truncate">
+                          <Badge variant="outline" className="whitespace-nowrap max-w-full truncate font-mono">
                             {a.action}
                           </Badge>
                         ) : null}
@@ -595,74 +692,83 @@ export default function Approvals() {
                           </Badge>
                         ) : null}
                       </div>
-                      <div className="text-xs text-muted-foreground space-y-0.5">
-                        {a.run_id ? (
-                          <div>
-                            {t(locale, 'approvals.label.run')}:{' '}
-                            <Link className="underline hover:text-foreground" to={`/admin/runs/${encodeURIComponent(a.run_id)}`}>
-                              <code>{a.run_id}</code>
-                            </Link>
-                          </div>
-                        ) : null}
-                        {a.task_id ? (
-                          <div>
-                            {t(locale, 'approvals.label.task')}: <code>{a.task_id}</code>
-                          </div>
-                        ) : null}
-                        <div>
-                          {t(locale, 'approvals.label.created')}:{' '}
-                          <span
-                            className={
-                              (age.level === 'high'
-                                ? 'text-destructive font-medium'
-                                : age.level === 'warn'
-                                  ? 'text-amber-600 dark:text-amber-300 font-medium'
-                                  : '') + ' tabular-nums'
-                            }
-                            title={formatTimestamp(a.created_at)}
-                          >
-                            {age.text}
+
+                      <div className="pt-2 border-t border-border/50 text-xs text-muted-foreground space-y-1">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                          <span>
+                            {t(locale, 'approvals.col.workspace')}:{' '}
+                            <code className="font-mono text-foreground/90">{a.workspace_id || '—'}</code>
                           </span>
+                          {a.run_id ? (
+                            <span>
+                              {t(locale, 'approvals.label.run')}:{' '}
+                              <Link
+                                className="underline hover:text-foreground"
+                                to={`/admin/runs/${encodeURIComponent(a.run_id)}`}
+                              >
+                                <code className="font-mono">{a.run_id}</code>
+                              </Link>
+                            </span>
+                          ) : null}
+                          {a.task_id ? (
+                            <span>
+                              {t(locale, 'approvals.label.task')}:{' '}
+                              <code className="font-mono text-foreground/90">{a.task_id}</code>
+                            </span>
+                          ) : null}
                         </div>
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="tabular-nums">
+
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
+                          <span>
+                            {t(locale, 'approvals.label.created')}:{' '}
+                            <span
+                              className={
+                                age.level === 'high'
+                                  ? 'text-destructive font-medium'
+                                  : age.level === 'warn'
+                                    ? 'text-amber-600 dark:text-amber-300 font-medium'
+                                    : 'text-foreground/90'
+                              }
+                              title={formatTimestamp(a.created_at)}
+                            >
+                              {age.text}
+                            </span>
+                          </span>
+                          <span>
                             {t(locale, 'approvals.label.expires')}: {formatTimestamp(a.expires_at)}
                           </span>
-                          {expiringSoon ? (
-                            <Badge variant="destructive" className="text-xs py-0 whitespace-nowrap">
-                              {t(locale, 'approvals.label.expiring_soon')}
-                            </Badge>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="font-mono text-foreground/80">
+                            {chain.join(' → ') || '—'}
+                          </span>
+                          {a.command_hash ? (
+                            <div className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <code title={a.command_hash} className="font-mono rounded bg-muted px-1.5 py-0.5">
+                                #{a.command_hash.slice(0, 10)}
+                              </code>
+                              <button
+                                type="button"
+                                aria-label={
+                                  copiedId === a.id
+                                    ? `${t(locale, 'approvals.action.copied')} ${t(locale, 'approvals.label.hash')} ${a.id}`
+                                    : `${t(locale, 'approvals.action.copy')} ${t(locale, 'approvals.label.hash')} ${a.id}`
+                                }
+                                className="underline hover:text-foreground transition-colors duration-150"
+                                onClick={() => void copyHash(a.id, a.command_hash!)}
+                              >
+                                {copiedId === a.id
+                                  ? t(locale, 'approvals.action.copied')
+                                  : t(locale, 'approvals.action.copy')}
+                              </button>
+                            </div>
                           ) : null}
                         </div>
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-xs">{a.workspace_id || '—'}</td>
-                    <td className="px-3 py-2">
-                      <RiskBadge risk={a.risk_class} />
-                    </td>
-                    <td className="px-3 py-2 text-xs space-y-1">
-                      <div className="font-mono">{chain.join(' → ') || '—'}</div>
-                      {a.command_hash ? (
-                        <div className="flex items-center gap-1 text-xs text-muted-foreground">
-                          <code title={a.command_hash}>#{a.command_hash.slice(0, 10)}</code>
-                          <button
-                            type="button"
-                            aria-label={
-                              copiedId === a.id
-                                ? `${t(locale, 'approvals.action.copied')} ${t(locale, 'approvals.label.hash')} ${a.id}`
-                                : `${t(locale, 'approvals.action.copy')} ${t(locale, 'approvals.label.hash')} ${a.id}`
-                            }
-                            className="underline hover:text-foreground"
-                            onClick={() => void copyHash(a.id, a.command_hash!)}
-                          >
-                            {copiedId === a.id
-                              ? t(locale, 'approvals.action.copied')
-                              : t(locale, 'approvals.action.copy')}
-                          </button>
-                        </div>
-                      ) : null}
-                    </td>
-                    <td className="px-3 py-2 max-w-sm">
+
+                    <td className="px-4 py-4">
                       <ApprovalPayloadCard
                         approval={a}
                         locale={locale}
@@ -672,11 +778,12 @@ export default function Approvals() {
                         }
                       />
                     </td>
-                    <td className="px-3 py-2 text-right">
+
+                    <td className="px-4 py-4 text-right">
                       {isPending ? (
-                        <div className="flex flex-col items-end gap-1.5 min-w-[164px]">
+                        <div className="flex flex-col items-stretch gap-2 w-full">
                           {blockedReason ? (
-                            <div className="text-xs text-destructive text-right max-w-[180px]">
+                            <div className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive text-left">
                               {blockedReason}
                             </div>
                           ) : null}
@@ -687,12 +794,13 @@ export default function Approvals() {
                               setReasons((prev) => ({ ...prev, [a.id]: e.target.value }))
                             }
                             placeholder={t(locale, 'approvals.label.reason')}
-                            className="h-7 text-xs"
+                            className="h-8 text-xs"
                           />
-                          <div className="space-x-1">
+                          <div className="grid grid-cols-2 gap-2">
                             <Button
                               size="sm"
                               variant="default"
+                              className="w-full"
                               disabled={decide.isPending || Boolean(blockedReason)}
                               onClick={() => {
                                 if (a.risk_class === 'destructive') {
@@ -712,6 +820,7 @@ export default function Approvals() {
                             <Button
                               size="sm"
                               variant="destructive"
+                              className="w-full"
                               disabled={decide.isPending || Boolean(blockedReason)}
                               onClick={() => {
                                 if (a.risk_class === 'destructive') {
@@ -731,7 +840,7 @@ export default function Approvals() {
                           </div>
                         </div>
                       ) : (
-                        <div className="text-xs text-muted-foreground space-y-0.5 text-right">
+                        <div className="rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-xs text-muted-foreground space-y-1 text-right">
                           <div className="font-medium text-foreground">{a.decision_by || '—'}</div>
                           {a.decision_reason ? <div>{a.decision_reason}</div> : null}
                           {a.decision_at ? (
@@ -795,6 +904,6 @@ export default function Approvals() {
           });
         }}
       />
-    </>
+    </div>
   );
 }
