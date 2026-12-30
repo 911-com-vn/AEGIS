@@ -15,7 +15,7 @@ export function ReferenceChip({
       type="button"
       data-slot="reference-chip"
       onClick={onClick}
-      className="inline-flex items-center gap-1 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] hover:bg-accent"
+      className="inline-flex items-center gap-1 rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs hover:bg-accent"
     >
       <span className="text-muted-foreground">{kind}:</span>
       <span>{value}</span>

@@ -764,7 +764,7 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
                       )}
                       {d.error && <div className="text-destructive">Lỗi: {d.error}</div>}
                       {includePayload && d.payload !== undefined && (
-                        <pre className="mt-1 max-w-md whitespace-pre-wrap rounded bg-muted/50 p-2 font-mono text-[11px] overflow-x-auto">
+                        <pre className="mt-1 max-w-md whitespace-pre-wrap rounded bg-muted/50 p-2 font-mono text-xs overflow-x-auto">
                           {JSON.stringify(d.payload, null, 2)}
                         </pre>
                       )}

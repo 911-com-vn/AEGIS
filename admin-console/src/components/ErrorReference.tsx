@@ -15,7 +15,7 @@ export function ErrorReference({ code, category }: { code: string; category?: st
         setCopied(true);
         setTimeout(() => setCopied(false), 1200);
       }}
-      className="inline-flex items-center gap-1.5 rounded border border-border bg-muted px-2 py-0.5 font-mono text-[11px] hover:bg-accent"
+      className="inline-flex items-center gap-1.5 rounded border border-border bg-muted px-2 py-0.5 font-mono text-xs hover:bg-accent"
     >
       {category ? <span className="text-muted-foreground">[{category}]</span> : null}
       <span>{code}</span>

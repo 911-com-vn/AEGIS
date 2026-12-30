@@ -97,10 +97,13 @@ export default function Automations() {
   const items = listQuery.data?.items ?? [];
 
   return (
-    <div className="space-y-6">
+    <div className="w-full space-y-5">
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div>
-          <h1 className="text-2xl font-semibold">{t(locale, 'automations.title')}</h1>
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="font-mono text-2xl font-semibold tracking-tight">{t(locale, 'automations.title')}</h1>
+            <Badge variant="outline" className="tabular-nums whitespace-nowrap">{items.length}</Badge>
+          </div>
           <p className="text-sm text-muted-foreground">{t(locale, 'automations.subtitle')}</p>
         </div>
         <Button size="sm" variant="outline" onClick={() => void listQuery.refetch()}>
@@ -109,7 +112,7 @@ export default function Automations() {
       </div>
 
       <form
-        className="rounded-md border border-border bg-muted/20 p-4 space-y-3"
+        className="rounded-lg border border-border bg-card p-4 space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
           if (!prompt.trim()) {

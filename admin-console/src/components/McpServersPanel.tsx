@@ -308,7 +308,7 @@ export function McpServersPanel() {
                   onClick={() =>
                     saveGrant.mutate({ agentId: g.agent_id, serverName: g.server_name, allowed: !g.allowed })
                   }
-                  className="text-[11px] px-2 py-1 rounded border border-border hover:bg-muted/50 font-mono"
+                  className="text-xs px-2 py-1 rounded border border-border hover:bg-muted/50 font-mono"
                   title="Bấm để đảo trạng thái cho phép/chặn"
                 >
                   {g.agent_id} → {g.server_name}:{' '}
@@ -439,7 +439,7 @@ export function McpServersPanel() {
               {(policiesQ.data?.policies ?? []).map((p) => (
                 <div
                   key={p.id}
-                  className="text-[11px] font-mono flex items-center justify-between gap-2 px-2 py-1 rounded border border-border"
+                  className="text-xs font-mono flex items-center justify-between gap-2 px-2 py-1 rounded border border-border"
                 >
                   <span>
                     {p.workspace_id} • {p.server_name}/{p.tool_name}
@@ -459,11 +459,11 @@ export function McpServersPanel() {
 
           {(trustRulesQ.data?.trust_rules ?? []).length > 0 ? (
             <div className="space-y-1 pt-1">
-              <div className="text-[11px] font-semibold text-muted-foreground">Revocable Trust Rules</div>
+              <div className="text-xs font-semibold text-muted-foreground">Revocable Trust Rules</div>
               {(trustRulesQ.data?.trust_rules ?? []).map((tr) => (
                 <div
                   key={tr.id}
-                  className="text-[11px] font-mono flex items-center justify-between gap-2 px-2 py-1 rounded border border-border"
+                  className="text-xs font-mono flex items-center justify-between gap-2 px-2 py-1 rounded border border-border"
                 >
                   <span>
                     {tr.principal_id} → {tr.server_name}/{tr.tool_name}
@@ -475,7 +475,7 @@ export function McpServersPanel() {
                       type="button"
                       size="sm"
                       variant="ghost"
-                      className="h-6 text-[11px]"
+                      className="h-6 text-xs"
                       onClick={() => revokeTrust.mutate(tr.id)}
                     >
                       Revoke

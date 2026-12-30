@@ -290,7 +290,7 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
                     <span className="font-semibold">{m.title || m.id}</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="text-[11px] text-muted-foreground">uses: {m.use_count}</span>
+                    <span className="text-xs text-muted-foreground">uses: {m.use_count}</span>
                     {shared(m) && !m.archived ? (
                       <button
                         type="button"
@@ -331,7 +331,7 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
                 </div>
                 <p className="text-muted-foreground">{m.content}</p>
                 {m.provenance && (m.provenance.work_item_id || m.provenance.run_id) ? (
-                  <div className="text-[11px] font-mono text-muted-foreground">
+                  <div className="text-xs font-mono text-muted-foreground">
                     Provenance: {m.provenance.work_item_id || '—'} · {m.provenance.run_id || '—'} · {m.provenance.stage || '—'}
                   </div>
                 ) : null}
@@ -349,7 +349,7 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
         ) : null}
         <div className="flex flex-wrap gap-2 items-end">
           <div className="space-y-1">
-            <Label htmlFor="mem-bind-target-kind" className="text-[11px]">Target Kind</Label>
+            <Label htmlFor="mem-bind-target-kind" className="text-xs">Target Kind</Label>
             <select
               id="mem-bind-target-kind"
               aria-label="Binding target kind"
@@ -363,7 +363,7 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
             </select>
           </div>
           <div className="space-y-1">
-            <Label htmlFor="mem-bind-target-id" className="text-[11px]">Target ID</Label>
+            <Label htmlFor="mem-bind-target-id" className="text-xs">Target ID</Label>
             <Input
               id="mem-bind-target-id"
               aria-label="Binding target ID"
@@ -373,7 +373,7 @@ export function FactoryMemoryPanel({ workspaceId }: { workspaceId: string }) {
             />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="mem-bind-provider" className="text-[11px]">Provider</Label>
+            <Label htmlFor="mem-bind-provider" className="text-xs">Provider</Label>
             <select
               id="mem-bind-provider"
               aria-label="Binding provider key"

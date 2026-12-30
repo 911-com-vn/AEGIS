@@ -13,7 +13,7 @@ export function HostRuntimeBadge({ labels }: { labels?: string[] }) {
   return (
     <span
       data-slot="host-runtime-badge"
-      className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+      className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-2 py-0.5 text-xs font-medium uppercase tracking-wider text-muted-foreground"
     >
       <span aria-hidden="true" className={`inline-block h-1.5 w-1.5 ${dotTone}`} />
       {mode}

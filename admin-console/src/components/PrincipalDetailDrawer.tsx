@@ -300,7 +300,7 @@ export function PrincipalDetailDrawer({
           {issuedToken ? (
             <div className="rounded border border-amber-500/50 bg-amber-500/10 p-2.5 text-xs space-y-1.5">
               <div className="font-medium">{t(locale, 'principals.drawer.tokens_once')}</div>
-              <pre className="break-all whitespace-pre-wrap font-mono text-[11px] bg-background p-2 rounded border">
+              <pre className="break-all whitespace-pre-wrap font-mono text-xs bg-background p-2 rounded border">
                 {issuedToken}
               </pre>
               <div className="flex gap-2">
@@ -392,7 +392,7 @@ export function PrincipalDetailDrawer({
                         depth {tk.depth}/{tk.max_depth}
                       </span>
                     </div>
-                    <div className="text-[11px] text-muted-foreground">
+                    <div className="text-xs text-muted-foreground">
                       {tk.workspace_id} · scope: {tk.scope.join(', ') || '—'} · exp: {formatTs(tk.expires_at)}
                     </div>
                   </div>
@@ -416,7 +416,7 @@ export function PrincipalDetailDrawer({
           <h3 className="text-sm font-semibold">Roles &amp; Tags (F12)</h3>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
-              <label className="text-[11px] text-muted-foreground">Roles (comma-separated)</label>
+              <label className="text-xs text-muted-foreground">Roles (comma-separated)</label>
               <Input
                 aria-label="Principal roles"
                 value={rolesInput}
@@ -426,7 +426,7 @@ export function PrincipalDetailDrawer({
               />
             </div>
             <div>
-              <label className="text-[11px] text-muted-foreground">Tags (comma-separated)</label>
+              <label className="text-xs text-muted-foreground">Tags (comma-separated)</label>
               <Input
                 aria-label="Principal tags"
                 value={tagsInput}

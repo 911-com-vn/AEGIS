@@ -69,7 +69,7 @@ export function WorkItemWatchdogPanel({ workItemId }: { workItemId: string }) {
       </div>
 
       {cfg?.last_reviewed_fingerprint ? (
-        <div className="text-[11px] text-muted-foreground font-mono truncate">
+        <div className="text-xs text-muted-foreground font-mono truncate">
           stop_fingerprint: {cfg.last_reviewed_fingerprint.slice(0, 16)}…
           {cfg.last_review_run_id ? ` • run: ${cfg.last_review_run_id}` : ''}
         </div>

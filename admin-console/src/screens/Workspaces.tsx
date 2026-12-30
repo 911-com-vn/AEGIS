@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { listWorkspaces, registerWorkspace } from '~/api/workspaces';
@@ -8,6 +8,7 @@ import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
 import { EmptyState } from '~/components/EmptyState';
+import { PaginationBar } from '~/components/PaginationBar';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { WorkspaceDetailDrawer } from '~/components/WorkspaceDetailDrawer';
 import { emitToast } from '~/components/ToastHost';
@@ -47,6 +48,8 @@ export default function Workspaces() {
   const [modeFilter, setModeFilter] = useState<LLMMode | 'all'>('all');
   const [dsFilter, setDsFilter] = useState('');
   const [searchText, setSearchText] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [detailId, setDetailId] = useState<string | null>(null);
 
   const [form, setForm] = useState<{
@@ -116,6 +119,15 @@ export default function Workspaces() {
     });
   }, [allItems, archiveFilter, modeFilter, dsFilter, searchText]);
 
+  useEffect(() => {
+    setPage(1);
+  }, [archiveFilter, modeFilter, dsFilter, searchText, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = (safePage - 1) * pageSize;
+  const pagedItems = items.slice(pageStart, pageStart + pageSize);
+
   function submit() {
     const id = form.id.trim();
     const display_name = form.display_name.trim();
@@ -142,19 +154,20 @@ export default function Workspaces() {
   const detailWorkspace = detailId ? allItems.find((w) => w.id === detailId) ?? null : null;
 
   return (
-    <div className="space-y-4">
+    <div className="w-full space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h1 className="text-2xl font-semibold">{t(locale, 'workspaces.title')}</h1>
-          {data?.storage ? <Badge variant="outline">{data.storage}</Badge> : null}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <h1 className="font-mono text-2xl font-semibold tracking-tight">{t(locale, 'workspaces.title')}</h1>
+          <Badge variant="outline" className="tabular-nums whitespace-nowrap">{counts.all}</Badge>
+          {data?.storage ? <Badge variant="outline" className="whitespace-nowrap">{data.storage}</Badge> : null}
         </div>
         <Button size="sm" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
           {t(locale, 'workspaces.action.refresh')}
         </Button>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Workspace archive filter">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-3">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/60 p-1" role="tablist" aria-label="Workspace archive filter">
           {([
             ['active', t(locale, 'workspaces.filter.active'), counts.active],
             ['archived', t(locale, 'workspaces.filter.archived'), counts.archived],
@@ -166,17 +179,17 @@ export default function Workspaces() {
               role="tab"
               aria-selected={archiveFilter === val}
               onClick={() => setArchiveFilter(val)}
-              className={`rounded-md border px-2.5 py-1 text-xs ${
+              className={`rounded-md px-2.5 py-1 text-xs transition-colors whitespace-nowrap tabular-nums ${
                 archiveFilter === val
-                  ? 'border-primary bg-muted font-medium'
-                  : 'border-border text-muted-foreground hover:bg-muted/50'
+                  ? 'bg-background font-medium text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               {label} ({cnt})
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="Filter by LLM mode"
             value={modeFilter}
@@ -206,7 +219,7 @@ export default function Workspaces() {
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             placeholder={t(locale, 'workspaces.filter.search')}
-            className="h-8 w-48 text-xs"
+            className="h-8 w-52 text-xs"
           />
         </div>
       </div>
@@ -233,7 +246,7 @@ export default function Workspaces() {
               </tr>
             </thead>
             <tbody>
-              {items.map((w) => (
+              {pagedItems.map((w) => (
                 <tr key={w.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
                   <td className="px-3 py-2 space-x-1.5">
                     <button
@@ -275,7 +288,21 @@ export default function Workspaces() {
         </div>
       )}
 
-      <div className="rounded-md border border-border p-4 space-y-3 max-w-lg bg-background">
+      {items.length > 0 ? (
+        <PaginationBar
+          total={items.length}
+          page={safePage}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+          locale={locale}
+        />
+      ) : null}
+
+      <div className="rounded-lg border border-border p-4 space-y-3 max-w-lg bg-card">
         <h2 className="text-sm font-semibold">{t(locale, 'workspaces.action.register')}</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-1">

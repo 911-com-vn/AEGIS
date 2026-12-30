@@ -19,7 +19,7 @@ export function ShortcutKeyCombo({ keys }: { keys: string[] }) {
   return (
     <kbd
       data-slot="shortcut-combo"
-      className="inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+      className="inline-flex items-center rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground"
     >
       {formatShortcut(keys)}
     </kbd>

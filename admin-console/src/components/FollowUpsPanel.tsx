@@ -43,7 +43,7 @@ export function FollowUpsPanel({ runId }: { runId: string }) {
           aria-label="Busy message mode"
           value={busyMode}
           onChange={(e) => setBusyMode(e.target.value as 'queue' | 'steer' | 'interrupt')}
-          className="rounded border border-border bg-background px-2 py-0.5 text-[11px]"
+          className="rounded border border-border bg-background px-2 py-0.5 text-xs"
         >
           <option value="queue">queue</option>
           <option value="steer">steer</option>
@@ -86,7 +86,7 @@ export function FollowUpsPanel({ runId }: { runId: string }) {
           ))}
         </ul>
       ) : (
-        <p className="text-[11px] text-muted-foreground">No queued follow-ups.</p>
+        <p className="text-xs text-muted-foreground">No queued follow-ups.</p>
       )}
     </section>
   );

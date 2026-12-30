@@ -291,7 +291,7 @@ export function WorkspaceMembersTeamsPanel({ workspaceId }: { workspaceId: strin
                       </Button>
                     </div>
                     {teamMembers.map((m) => (
-                      <div key={m.id} className="flex items-center justify-between text-[11px]">
+                      <div key={m.id} className="flex items-center justify-between text-xs">
                         <span>
                           <code className="font-mono">{m.principal_id}</code> ({m.role})
                         </span>

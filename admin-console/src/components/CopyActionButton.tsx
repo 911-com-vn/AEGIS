@@ -28,7 +28,7 @@ export function CopyActionButton({
         successRef.current.trigger(setCopied);
         emitToast(`Copied ${value}`, 'success');
       }}
-      className={`inline-flex items-center rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors ${className}`}
+      className={`inline-flex items-center rounded border border-border px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground transition-colors ${className}`}
     >
       {copied ? '✓' : label}
     </button>
