@@ -789,8 +789,10 @@ func main() {
 			}
 		}
 
+		decisionCli := initDecisionClientFromEnv()
 		prs = newPullRequests(pool, runStore)
 		prs.ledger = auditLedger
+		prs.decision = decisionCli
 		workItemSvc = workitem.NewService(accounts.bind(workitem.Config{
 			Store:                workitem.NewPostgresStore(pool),
 			Factory:              defStore,
@@ -803,6 +805,7 @@ func main() {
 			CancelRun:            router.EmitRunCancel,
 			SpendCapExceeded:     newSpendCapChecker(pool),
 			RecordRiskAssessment: newRiskAssessmentRecorder(pool),
+			DecisionClient:       decisionCli,
 			RunRecorder: func(runID, taskID, workspaceID, lane, promptPreview, startedBy string) {
 				if runStore == nil || runID == "" {
 					return

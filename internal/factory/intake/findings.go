@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/aegis/aegis/internal/decision"
 	"github.com/aegis/aegis/internal/factory/workitem"
 )
 
@@ -69,6 +70,30 @@ func (in *Intake) Findings(ctx context.Context, f Factory, scan workitem.WorkIte
 	checked := workitem.EvidenceOf(output)
 	room, now := maxFindings, in.now()
 	source, _ := scan.SourceRef["automation_name"].(string)
+
+	// Optional batch false-positive triage via Gemini Decision 2 (~170ms, 1 call).
+	var triaged []decision.FindingTriageOutcome
+	var triagedOK bool
+	if in.Decision != nil && in.Decision.Enabled() && len(found) > 0 {
+		cands := make([]decision.FindingCandidate, 0, min(len(found), maxReported))
+		for i, r := range found {
+			if i == maxReported {
+				break
+			}
+			var tmp Finding
+			if json.Unmarshal(r, &tmp) == nil {
+				cands = append(cands, decision.FindingCandidate{
+					Title: strings.Join(strings.Fields(tmp.Title), " "),
+					Body:  strings.TrimSpace(tmp.Body),
+					Files: tmp.Files,
+				})
+			} else {
+				cands = append(cands, decision.FindingCandidate{})
+			}
+		}
+		triaged, triagedOK = in.Decision.TriageSecurityFindings(ctx, false, cands, nil, 0.90)
+	}
+
 	var outcomes []Outcome
 	var errs []error
 	for i, raw := range found {
@@ -96,8 +121,14 @@ func (in *Intake) Findings(ctx context.Context, f Factory, scan workitem.WorkIte
 			drop(why)
 			continue
 		}
+		if triagedOK && i < len(triaged) && triaged[i].DropAsFalsePos {
+			drop(fmt.Sprintf("triaged as false positive by %s (confidence=%.2f)", in.Decision.Model(), triaged[i].Confidence))
+			continue
+		}
 		slices.Sort(x.Files)
-		sum := sha256.Sum256([]byte(x.Stage + "\x00" + strings.Join(x.Files, "\x00")))
+		// Include normalized finding title alongside stage+files so distinct
+		// vulnerabilities in the same file are not collapsed into one proposal.
+		sum := sha256.Sum256([]byte(x.Stage + "\x00" + strings.Join(x.Files, "\x00") + "\x00" + strings.ToLower(x.Title)))
 		origin := "scan:" + hex.EncodeToString(sum[:8])
 		last, err := in.Store.Newest(ctx, f.ID, origin)
 		if err != nil {
