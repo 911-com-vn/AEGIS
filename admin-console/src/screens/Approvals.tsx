@@ -113,9 +113,15 @@ export default function Approvals() {
   const [selectedOptions, setSelectedOptions] = useState<Record<string, string>>({});
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [recentClosed, setRecentClosed] = useState<Array<{ id: string; decision: string }>>(() =>
     readRecentClosed(),
   );
+
+  useEffect(() => {
+    setPage(1);
+  }, [stateFilter, workspaceFilter, riskFilter, searchText, pageSize]);
 
   useEffect(() => {
     writeRecentClosed(recentClosed);
@@ -279,6 +285,13 @@ export default function Approvals() {
       emitToast(hash, 'default');
     }
   };
+
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = (safePage - 1) * pageSize;
+  const pagedItems = items.slice(pageStart, pageStart + pageSize);
+  const showingFrom = items.length === 0 ? 0 : pageStart + 1;
+  const showingTo = Math.min(pageStart + pageSize, items.length);
 
   const destructiveCount = useMemo(
     () => items.filter((a) => a.risk_class === 'destructive').length,
@@ -486,7 +499,7 @@ export default function Approvals() {
 
   if (activeTab === 'policies') {
     return (
-      <div className="max-w-7xl mx-auto space-y-5">
+      <div className="w-full space-y-5">
         {headerBar}
         <div className="rounded-lg border border-border bg-card p-4">
           <ApprovalAutoPoliciesPanel locale={locale} />
@@ -498,7 +511,7 @@ export default function Approvals() {
   if (activeTab === 'inbox') {
     const inboxItems = inboxQuery.data?.items ?? [];
     return (
-      <div className="max-w-7xl mx-auto space-y-5">
+      <div className="w-full space-y-5">
         {headerBar}
         <div className="space-y-3" data-testid="operator-inbox-panel">
           <div className="rounded-lg border border-border bg-card px-4 py-3 flex flex-wrap items-center justify-between gap-2">
@@ -549,7 +562,7 @@ export default function Approvals() {
 
   if (isLoading) {
     return (
-      <div className="max-w-7xl mx-auto space-y-5">
+      <div className="w-full space-y-5">
         {headerBar}
         <p className="text-muted-foreground text-sm">{t(locale, 'approvals.loading')}</p>
       </div>
@@ -557,7 +570,7 @@ export default function Approvals() {
   }
   if (error) {
     return (
-      <div className="max-w-7xl mx-auto space-y-5">
+      <div className="w-full space-y-5">
         {headerBar}
         <QueryErrorBanner resource="approvals" error={error} />
       </div>
@@ -595,7 +608,7 @@ export default function Approvals() {
 
   if (items.length === 0) {
     return (
-      <div className="max-w-7xl mx-auto space-y-5">
+      <div className="w-full space-y-5">
         {headerBar}
         {recentStrip}
         {fatigueBanner}
@@ -612,7 +625,7 @@ export default function Approvals() {
   }
 
   return (
-    <div className="max-w-7xl mx-auto space-y-5">
+    <div className="w-full space-y-5">
       {headerBar}
       {recentStrip}
       {fatigueBanner}
@@ -627,7 +640,7 @@ export default function Approvals() {
               </tr>
             </thead>
             <tbody>
-              {items.map((a) => {
+              {pagedItems.map((a) => {
                 const payload = a.payload ?? {};
                 const options = extractPermissionOptions(payload);
                 const chosenOptionId = selectedOptions[a.id] || options[0]?.optionId || '';
@@ -657,7 +670,7 @@ export default function Approvals() {
                 return (
                   <tr
                     key={a.id}
-                    className={`border-t border-border/70 align-top hover:bg-accent/50 transition-colors duration-150 ${riskAccent}`}
+                    className={`border-t border-border/45 align-top hover:bg-accent/50 transition-colors duration-150 ${riskAccent}`}
                   >
                     <td className="px-4 py-4 space-y-2.5">
                       <div className="flex flex-wrap items-center gap-2">
@@ -854,6 +867,55 @@ export default function Approvals() {
               })}
             </tbody>
           </table>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/40 px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-3 text-muted-foreground tabular-nums">
+              <span>
+                {locale === 'vi'
+                  ? `Hiển thị ${showingFrom}–${showingTo} / ${items.length}`
+                  : `Showing ${showingFrom}–${showingTo} of ${items.length}`}
+              </span>
+              <label className="inline-flex items-center gap-1.5">
+                <span>{locale === 'vi' ? 'Mỗi trang' : 'Per page'}</span>
+                <select
+                  aria-label={locale === 'vi' ? 'Số mục mỗi trang' : 'Items per page'}
+                  value={pageSize}
+                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  className="h-7 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+                >
+                  <option value={10}>10</option>
+                  <option value={20}>20</option>
+                  <option value={50}>50</option>
+                </select>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 px-2.5 text-xs"
+                disabled={safePage <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                {locale === 'vi' ? 'Trước' : 'Previous'}
+              </Button>
+              <span className="text-muted-foreground tabular-nums whitespace-nowrap">
+                {locale === 'vi'
+                  ? `Trang ${safePage} / ${totalPages}`
+                  : `Page ${safePage} / ${totalPages}`}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 px-2.5 text-xs"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                {locale === 'vi' ? 'Sau' : 'Next'}
+              </Button>
+            </div>
+          </div>
         </div>
       </SecuritySurface>
       <ConfirmDialog

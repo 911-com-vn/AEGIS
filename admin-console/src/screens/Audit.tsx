@@ -332,23 +332,23 @@ export default function Audit() {
         <EmptyState message={t(locale, 'audit.empty')} />
       ) : null}
 
-      <div className="rounded-md border border-border overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="bg-muted/50 text-left">
+      <div className="rounded-lg border border-border bg-card overflow-x-auto">
+        <table className="w-full text-sm border-collapse">
+          <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
             <tr>
-              <th className="px-3 py-2">When</th>
-              <th className="px-3 py-2">Actor</th>
-              <th className="px-3 py-2">Workspace</th>
-              <th className="px-3 py-2">Action</th>
-              <th className="px-3 py-2">Outcome</th>
-              <th className="px-3 py-2">Refs</th>
-              <th className="px-3 py-2">Detail</th>
-              <th className="px-3 py-2 text-right">JSON</th>
+              <th className="px-3 py-2.5 font-medium">When</th>
+              <th className="px-3 py-2.5 font-medium">Actor</th>
+              <th className="px-3 py-2.5 font-medium">Workspace</th>
+              <th className="px-3 py-2.5 font-medium">Action</th>
+              <th className="px-3 py-2.5 font-medium">Outcome</th>
+              <th className="px-3 py-2.5 font-medium">Refs</th>
+              <th className="px-3 py-2.5 font-medium">Detail</th>
+              <th className="px-3 py-2.5 font-medium text-right">JSON</th>
             </tr>
           </thead>
           <tbody>
             {items.map((e) => (
-              <tr key={e.id} className="border-t hover:bg-muted/30">
+              <tr key={e.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
                 <td className="px-3 py-2 text-xs text-muted-foreground whitespace-nowrap">
                   {new Date(e.ts).toLocaleString()}
                 </td>

@@ -82,23 +82,23 @@ export default function Knowledge() {
           hint="Configure AEGIS_EMBED_URL / AEGIS_EMBED_MODEL to populate grounding records."
         />
       ) : (
-        <div className="rounded-md border border-border overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-muted/50 text-left">
+        <div className="rounded-lg border border-border bg-card overflow-x-auto">
+          <table className="w-full text-xs border-collapse">
+            <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="px-3 py-2">ID</th>
-                <th className="px-3 py-2">Vault</th>
-                <th className="px-3 py-2">Workspace</th>
-                <th className="px-3 py-2">Content</th>
-                <th className="px-3 py-2">Source</th>
-                <th className="px-3 py-2 text-right">Confidence</th>
+                <th className="px-3 py-2.5 font-medium">ID</th>
+                <th className="px-3 py-2.5 font-medium">Vault</th>
+                <th className="px-3 py-2.5 font-medium">Workspace</th>
+                <th className="px-3 py-2.5 font-medium">Content</th>
+                <th className="px-3 py-2.5 font-medium">Source</th>
+                <th className="px-3 py-2.5 font-medium text-right">Confidence</th>
               </tr>
             </thead>
             <tbody>
               {items.map((it) => (
                 <tr
                   key={it.id}
-                  className="border-t hover:bg-muted/30 cursor-pointer"
+                  className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150 cursor-pointer"
                   onClick={() => setSelected(it)}
                 >
                   <td className="px-3 py-2 font-mono">{it.id}</td>

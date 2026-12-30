@@ -221,20 +221,20 @@ export default function Workspaces() {
           hint={t(locale, 'workspaces.empty_hint')}
         />
       ) : (
-        <div className="rounded-md border border-border overflow-x-auto bg-background">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-left">
+        <div className="rounded-lg border border-border overflow-x-auto bg-card">
+          <table className="w-full text-sm border-collapse">
+            <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="px-3 py-2">ID</th>
-                <th className="px-3 py-2">Display name</th>
-                <th className="px-3 py-2">LLM mode</th>
-                <th className="px-3 py-2">DataSource</th>
-                <th className="px-3 py-2 text-right">Actions</th>
+                <th className="px-3 py-2.5 font-medium">ID</th>
+                <th className="px-3 py-2.5 font-medium">Display name</th>
+                <th className="px-3 py-2.5 font-medium">LLM mode</th>
+                <th className="px-3 py-2.5 font-medium">DataSource</th>
+                <th className="px-3 py-2.5 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {items.map((w) => (
-                <tr key={w.id} className="border-t">
+                <tr key={w.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
                   <td className="px-3 py-2 space-x-1.5">
                     <button
                       type="button"

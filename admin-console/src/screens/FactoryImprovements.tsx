@@ -74,22 +74,22 @@ export default function FactoryImprovements({
           {embedded ? 'Đang tải đề xuất…' : 'Loading proposals…'}
         </p>
       ) : (
-        <div className="rounded-md border border-border overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50">
+        <div className="rounded-lg border border-border bg-card overflow-x-auto">
+          <table className="w-full text-sm border-collapse">
+            <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="text-left p-2">{embedded ? 'Mã' : 'ID'}</th>
-                <th className="text-left p-2">Worker</th>
-                <th className="text-left p-2">{embedded ? 'Trạng thái' : 'Status'}</th>
-                <th className="text-left p-2">{embedded ? 'Số lỗi' : 'Failures'}</th>
-                <th className="text-left p-2">{embedded ? 'Phê duyệt / PR' : 'Decision / PR'}</th>
+                <th className="text-left px-3 py-2.5 font-medium">{embedded ? 'Mã' : 'ID'}</th>
+                <th className="text-left px-3 py-2.5 font-medium">Worker</th>
+                <th className="text-left px-3 py-2.5 font-medium">{embedded ? 'Trạng thái' : 'Status'}</th>
+                <th className="text-left px-3 py-2.5 font-medium">{embedded ? 'Số lỗi' : 'Failures'}</th>
+                <th className="text-left px-3 py-2.5 font-medium">{embedded ? 'Phê duyệt / PR' : 'Decision / PR'}</th>
               </tr>
             </thead>
             <tbody>
               {items.map((p) => (
                 <tr
                   key={p.id}
-                  className={`border-t border-border cursor-pointer hover:bg-muted/40 ${selected === p.id ? 'bg-muted/60' : ''}`}
+                  className={`border-t border-border/45 cursor-pointer hover:bg-accent/50 transition-colors duration-150 ${selected === p.id ? 'bg-muted/60' : ''}`}
                   onClick={() => setSelected(p.id)}
                 >
                   <td className="p-2 font-mono">{p.id}</td>
