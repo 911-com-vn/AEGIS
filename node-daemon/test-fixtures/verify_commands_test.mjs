@@ -294,7 +294,7 @@ test('RAM-tmpfs verify session uses one container, streams tar archives, injects
   assert.equal(r.suite_ok, true);
   const runCalls = calls.filter((c) => c.args[0] === 'run');
   assert.equal(runCalls.length, 1, 'should start exactly ONE session container');
-  assert.ok(runCalls[0].args.includes('--tmpfs=/work:rw,exec,nosuid,size=2g'));
+  assert.ok(runCalls[0].args.includes('--tmpfs=/work:rw,exec,nosuid,size=2g,mode=1777'));
   assert.ok(runCalls[0].args.includes('--network=none'));
   assert.equal(runCalls[0].args.filter((a) => a.includes(':/app/workspaces')).length, 0, 'no host bind-mount for workspace');
   assert.ok(calls.some((c) => c.hasTarInput), 'should stream tar archive over stdin');
@@ -304,7 +304,7 @@ test('RAM-tmpfs verify session uses one container, streams tar archives, injects
 test('buildVerifySessionArgs and buildAgentRunArgs configure tmpfs /cache and shared agent GOCACHE', () => {
   const sArgs = buildVerifySessionArgs({ name: 'v1', image: 'img', cacheVolume: 'aegis-verify-gocache', cpus: 6 });
   assert.ok(sArgs.includes('-d'));
-  assert.ok(sArgs.includes('--tmpfs=/work:rw,exec,nosuid,size=2g'));
+  assert.ok(sArgs.includes('--tmpfs=/work:rw,exec,nosuid,size=2g,mode=1777'));
   assert.ok(sArgs.includes('-v=aegis-verify-gocache:/cache'));
   assert.ok(sArgs.includes('-e=GOCACHE=/cache/go'));
   assert.ok(sArgs.includes('--cpus=6'));

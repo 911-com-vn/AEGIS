@@ -455,7 +455,7 @@ export function buildVerifySessionArgs({ name, image, isolation, cache, cacheVol
   const cacheArgs = vol
     ? [`-v=${vol}:/cache`, '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/tmp']
     : cache === 'tmpfs' || !cache
-      ? ['--tmpfs=/cache:rw,exec,nosuid,size=4g', '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/cache']
+      ? ['--tmpfs=/cache:rw,exec,nosuid,size=4g,mode=1777', '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/cache']
       : [`-v=${dockerMountSpec(`${cache}:/cache`)}`, '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/cache'];
   const sleepSec = Math.max(60, Math.min(3600, Math.trunc(Number(holdSec) || 1800)));
   return [
@@ -463,7 +463,7 @@ export function buildVerifySessionArgs({ name, image, isolation, cache, cacheVol
     ...(cpuFlag ? [cpuFlag] : []),
     ...flags,
     '--tmpfs=/tmp:rw,exec,nosuid,size=2g',
-    '--tmpfs=/work:rw,exec,nosuid,size=2g',
+    '--tmpfs=/work:rw,exec,nosuid,size=2g,mode=1777',
     ...isolationRuntimeArgs(isolation),
     '--network=none',
     ...cacheArgs,
