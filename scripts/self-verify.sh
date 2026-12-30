@@ -113,7 +113,7 @@ console_tsc() {
 
 console_vitest() {
   deps admin-console
-  (cd admin-console && node_modules/.bin/vitest run --pool=threads --maxWorkers="$VITEST_WORKERS" --testTimeout="$VITEST_TEST_TIMEOUT")
+  (cd admin-console && node_modules/.bin/vitest run --pool=threads --minWorkers=1 --maxWorkers="$VITEST_WORKERS" --testTimeout="$VITEST_TEST_TIMEOUT")
 }
 
 console_checks() {
@@ -126,15 +126,11 @@ all_checks() {
   if [ "$half" -lt 2 ]; then
     half=2
   fi
-  local vitest_all="$half"
-  if [ "$vitest_all" -gt 4 ]; then
-    vitest_all=4
-  fi
   if [ -z "${AEGIS_GO_PARALLEL:-}" ]; then
     GO_PARALLEL="$half"
   fi
   if [ -z "${AEGIS_VITEST_WORKERS:-}" ]; then
-    VITEST_WORKERS="$vitest_all"
+    VITEST_WORKERS="$half"
   fi
   run_parallel "go" go_checks "node" node_checks "console" console_checks
 }

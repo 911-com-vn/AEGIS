@@ -40,13 +40,13 @@ vi.mock('~/api/improvements');
 vi.mock('~/api/runs');
 
 beforeAll(() => {
-  // Under parallel Vitest load (6 workers in verify container), lazy tabs can
+  // Under parallel Vitest load in verify containers, lazy tabs can
   // take >1s to mount on first render.
   configure({ asyncUtilTimeout: 5000 });
 });
 
 afterAll(() => {
-  configure({ asyncUtilTimeout: 1000 });
+  configure({ asyncUtilTimeout: 5000 });
 });
 
 const BASE_FACTORY: factoriesApi.FactoryDetail = {
