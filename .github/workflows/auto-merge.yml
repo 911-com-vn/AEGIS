@@ -40,7 +40,7 @@ jobs:
       group: auto-merge-update-branches
       cancel-in-progress: true
     steps:
-      - name: Update the branches of PRs waiting to merge
+      - name: Update the next PR waiting to merge (FIFO, avoids O(N^2) rebase cascade)
         env:
           GH_TOKEN: ${{ secrets.AUTOMERGE_TOKEN }}
           REPO: ${{ github.repository }}
@@ -49,9 +49,29 @@ jobs:
             echo "::notice::AUTOMERGE_TOKEN is not set; branches are not updated."
             exit 0
           fi
-          prs=$(gh pr list -R "$REPO" --base main --limit 100 --json number,autoMergeRequest \
-            --jq '.[] | select(.autoMergeRequest != null) | .number')
-          for n in $prs; do
-            gh api -X PUT "repos/$REPO/pulls/$n/update-branch" ||
-              echo "::warning::could not update PR $n (a conflict, or already up to date)"
+          # Inspect open auto-merge PRs in FIFO order (oldest PR first).
+          # If an earlier PR is already up-to-date and running checks (CLEAN/BLOCKED/UNKNOWN),
+          # let it finish and merge before rebasing later PRs to prevent O(N^2) CI restarts.
+          mapfile -t candidates < <(gh pr list -R "$REPO" --base main --limit 100 \
+            --json number,autoMergeRequest,mergeStateStatus \
+            --jq 'map(select(.autoMergeRequest != null)) | sort_by(.number) | .[] | "\(.number) \(.mergeStateStatus)"')
+          for row in "${candidates[@]}"; do
+            read -r n state <<<"$row"
+            case "$state" in
+              CLEAN|BLOCKED|UNKNOWN|HAS_HOOKS)
+                echo "PR #$n is already up to date ($state); waiting for it to merge before updating later PRs."
+                exit 0
+                ;;
+              BEHIND)
+                if gh api -X PUT "repos/$REPO/pulls/$n/update-branch"; then
+                  echo "Updated head-of-line PR #$n (FIFO)."
+                  exit 0
+                else
+                  echo "::warning::could not update PR #$n (conflict or race); checking next candidate"
+                fi
+                ;;
+              *)
+                echo "Skipping PR #$n (state=$state)"
+                ;;
+            esac
           done
