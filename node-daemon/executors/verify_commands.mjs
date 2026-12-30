@@ -295,9 +295,10 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
   let proof = null;
   let hidden = {};
   const changedFilesEnv = { AEGIS_CHANGED_FILES: paths.join('\n') };
+  const tmpfsEnv = String(process.env.AEGIS_VERIFY_TMPFS ?? '').trim();
   const preferTmpfs = typeof useTmpfs === 'boolean'
     ? useTmpfs
-    : (exec === docker && process.env.AEGIS_VERIFY_TMPFS !== '0');
+    : (exec === docker && (tmpfsEnv === '1' || (tmpfsEnv !== '0' && process.platform === 'win32')));
   if (worthTesting && (spec.prove_red_green || commands.length || spec.hidden_tests)) {
     const cacheVolume = resolveVerifyCacheVolume(process.env);
     const cache = cacheVolume ? '' : 'tmpfs';
