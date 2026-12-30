@@ -40,7 +40,7 @@ describe('FactoryMetrics screen', () => {
     } as never);
     renderMetrics();
     await waitFor(() => expect(screen.getByText('12.5')).toBeInTheDocument());
-    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.getAllByText('—').length).toBeGreaterThan(0));
     expect(screen.getByText(/spend_bucketed_by_charge_time/)).toBeInTheDocument();
   });
 });
