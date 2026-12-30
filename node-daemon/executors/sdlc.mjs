@@ -15,7 +15,7 @@
 // event publisher, coding agent, test runner, PR maker — is replaceable.
 
 import { LeaseConflict } from '../lease.mjs';
-import { createWorktree } from '../worktree.mjs';
+import { createWorktreeAsync } from '../worktree.mjs';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -52,7 +52,7 @@ export async function runProfileB(ticket, deps) {
     }
     deps.event?.({ type: 'stage.start', stage: 'worktree' });
     try {
-      worktreeObj = (deps.worktree ?? createWorktree)({
+      worktreeObj = await (deps.worktree ?? createWorktreeAsync)({
         repoDir: deps.repoDir,
         workspaceId: ticket.workspaceId,
         slug: ticket.id,

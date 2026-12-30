@@ -8,10 +8,14 @@
 // later, post-Plan-Approval). Worktree is reusable on retry — same
 // path returns `reused: true` when present.
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { mkdir, rm } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { createWorktreeTrustStore } from './worktree_trust.mjs';
+
+const execFileAsync = promisify(execFile);
 import { inspectWorkspaceKind } from './folder_workspace.mjs';
 import { buildArchiveHookEnv } from './archive_hook_env.mjs';
 import { isPathInsideWorkspace } from './workspace_sandbox_guard.mjs';
@@ -83,6 +87,42 @@ export function createWorktree({ repoDir, workspaceId, slug }) {
 }
 
 /**
+ * createWorktreeAsync({ repoDir, workspaceId, slug }) → Promise<{ path, parentOfWorktree, reused, kind }>
+ *
+ * Non-blocking counterpart to createWorktree() that runs `git worktree add`
+ * via execFileAsync so the daemon event loop stays responsive.
+ */
+export async function createWorktreeAsync({ repoDir, workspaceId, slug }) {
+  if (!existsSync(repoDir)) {
+    throw new Error(`worktree.create: repoDir not found: ${repoDir}`);
+  }
+  const ws = inspectWorkspaceKind(repoDir);
+  if (!ws.supportsWorktrees) {
+    return {
+      path: ws.path,
+      parentOfWorktree: parentOf(ws.path),
+      reused: true,
+      kind: ws.kind,
+    };
+  }
+  const repoParent = parentOf(repoDir);
+  const wtRoot = join(repoParent, '.aegis-worktrees');
+  const wtParent = join(wtRoot, workspaceId);
+  const wtPath = join(wtParent, slug);
+  if (!isPathInsideWorkspace(wtRoot, wtPath)) {
+    throw new Error(`worktree.create: unsafe worktree path escapes root: ${wtPath}`);
+  }
+  if (!existsSync(wtParent)) await mkdir(wtParent, { recursive: true });
+  if (existsSync(wtPath)) {
+    return { path: wtPath, parentOfWorktree: repoParent, reused: true, kind: 'git' };
+  }
+  await execFileAsync('git', ['-C', repoDir, 'worktree', 'add', '--detach', wtPath], {
+    windowsHide: true,
+  });
+  return { path: wtPath, parentOfWorktree: repoParent, reused: false, kind: 'git' };
+}
+
+/**
  * discardWorktree({ repoDir, path, workspaceId, onArchiveHook }) — best-effort cleanup.
  * Builds minimal safe archive hook environment and removes worktree cleanly.
  */
@@ -100,6 +140,30 @@ export function discardWorktree({ repoDir, path, workspaceId = '', onArchiveHook
   }
   try {
     rmSync(path, { recursive: true, force: true });
+  } catch {
+    /* gone */
+  }
+  return { archiveEnv };
+}
+
+/**
+ * discardWorktreeAsync({ repoDir, path, workspaceId, onArchiveHook }) — non-blocking
+ * best-effort cleanup using execFileAsync and fs/promises rm.
+ */
+export async function discardWorktreeAsync({ repoDir, path, workspaceId = '', onArchiveHook } = {}) {
+  const archiveEnv = buildArchiveHookEnv({ workspaceId, worktreePath: path, repoDir });
+  if (typeof onArchiveHook === 'function') {
+    try { onArchiveHook(archiveEnv); } catch { /* best effort */ }
+  }
+  try {
+    await execFileAsync('git', ['-C', repoDir, 'worktree', 'remove', '--force', path], {
+      windowsHide: true,
+    });
+  } catch {
+    /* gone */
+  }
+  try {
+    await rm(path, { recursive: true, force: true });
   } catch {
     /* gone */
   }
