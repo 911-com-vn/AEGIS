@@ -25,6 +25,8 @@ fi
 CPUS="${AEGIS_VERIFY_CPUS:-$(detect_cpus)}"
 GO_TEST_TIMEOUT="${AEGIS_GO_TEST_TIMEOUT:-120s}"
 GO_PARALLEL="${AEGIS_GO_PARALLEL:-$CPUS}"
+VITEST_WORKERS="${AEGIS_VITEST_WORKERS:-$CPUS}"
+VITEST_TEST_TIMEOUT="${AEGIS_VITEST_TIMEOUT_MS:-15000}"
 CACHE_ROOT="${AEGIS_VERIFY_CACHE:-/cache}"
 if [ ! -d "$CACHE_ROOT" ] || [ ! -w "$CACHE_ROOT" ]; then
   CACHE_ROOT="${TMPDIR:-/tmp}/aegis-verify-cache"
@@ -111,7 +113,7 @@ console_tsc() {
 
 console_vitest() {
   deps admin-console
-  (cd admin-console && node_modules/.bin/vitest run --pool=threads --maxWorkers="$CPUS")
+  (cd admin-console && node_modules/.bin/vitest run --pool=threads --maxWorkers="$VITEST_WORKERS" --testTimeout="$VITEST_TEST_TIMEOUT")
 }
 
 console_checks() {
@@ -120,6 +122,20 @@ console_checks() {
 }
 
 all_checks() {
+  local half=$((CPUS / 2))
+  if [ "$half" -lt 2 ]; then
+    half=2
+  fi
+  local vitest_all="$half"
+  if [ "$vitest_all" -gt 4 ]; then
+    vitest_all=4
+  fi
+  if [ -z "${AEGIS_GO_PARALLEL:-}" ]; then
+    GO_PARALLEL="$half"
+  fi
+  if [ -z "${AEGIS_VITEST_WORKERS:-}" ]; then
+    VITEST_WORKERS="$vitest_all"
+  fi
   run_parallel "go" go_checks "node" node_checks "console" console_checks
 }
 
@@ -178,7 +194,7 @@ changed_tests() {
   fi
   if [ ${#go[@]} -gt 0 ]; then go test -count=1 -p "$GO_PARALLEL" $(printf '%s\n' "${go[@]}" | sort -u); fi
   if [ ${#node[@]} -gt 0 ]; then deps node-daemon; node --test "${node[@]}"; fi
-  if [ ${#console[@]} -gt 0 ]; then deps admin-console; (cd admin-console && node_modules/.bin/vitest run "${console[@]}"); fi
+  if [ ${#console[@]} -gt 0 ]; then deps admin-console; (cd admin-console && node_modules/.bin/vitest run --testTimeout="$VITEST_TEST_TIMEOUT" "${console[@]}"); fi
 }
 
 case "${1:-all}" in
