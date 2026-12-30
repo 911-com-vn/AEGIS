@@ -13,8 +13,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/aegis/aegis/internal/redact"
@@ -47,6 +50,36 @@ func NewClient() *Client {
 		Token:   os.Getenv("AEGIS_GITHUB_TOKEN"),
 		Timeout: 10 * time.Second,
 	}
+}
+
+// newSafeGitHubHTTPClient builds an SSRF-safe, redirect-disabled HTTP client
+// for outbound GitHub calls. If baseURL explicitly targets a loopback IP
+// literal (e.g. an httptest or operator-configured E2E stub), only that exact
+// host:port is permitted; redirects are unconditionally refused.
+func newSafeGitHubHTTPClient(baseURL string, timeout time.Duration) (*http.Client, error) {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return nil, fmt.Errorf("%w: invalid github base url", redact.ErrSSRFBlocked)
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("%w: userinfo forbidden in github base url", redact.ErrSSRFBlocked)
+	}
+	var allowedLoopback []string
+	if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsLoopback() {
+		port := u.Port()
+		if port == "" {
+			if strings.EqualFold(u.Scheme, "https") {
+				port = "443"
+			} else {
+				port = "80"
+			}
+		}
+		allowedLoopback = []string{net.JoinHostPort(ip.String(), port)}
+	}
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	return redact.NewSSRFSafeHTTPClientWithAllowedLoopback(timeout, allowedLoopback), nil
 }
 
 type rawBodyKey struct{}
@@ -104,11 +137,14 @@ func (c *Client) send(ctx context.Context, method, path string, body any, workIt
 	req.Header.Set(HeaderWorkItem, workItemID)
 	chainHash := sha256.Sum256([]byte(authorityChain))
 	req.Header.Set(HeaderAuthorityChainHash, hex.EncodeToString(chainHash[:]))
-	tr := c.Transport
-	if tr == nil {
-		tr = &http.Client{Timeout: c.Timeout}
+	if c.Transport != nil {
+		return c.Transport.Do(req)
 	}
-	return tr.Do(req)
+	hc, err := newSafeGitHubHTTPClient(base, c.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	return redact.DoSensitiveHTTP(hc, req)
 }
 
 func redactValue(v any) any {
