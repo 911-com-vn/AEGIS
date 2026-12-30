@@ -5,8 +5,6 @@ package integration
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -367,7 +365,3 @@ func TestF18ScorerPipelineSpecValidateGate(t *testing.T) {
 	}
 	t.Fatal("deterministic scorer row missing")
 }
-
-// f18AuditLedgerNoop keeps errors.Is usable in integration assertions.
-var _ = errors.Is
-var _ = json.Marshal

@@ -49,15 +49,3 @@ func RequireCredentialOnDestinationChange(oldDest, newDest map[string]string, ha
 	}
 	return nil
 }
-
-// HasFreshSecretValue reports whether a map contains at least one non-empty
-// value distinct from the provided masked sentinel (e.g. MaskedMCPSecret).
-func HasFreshSecretValue(vals map[string]string, maskedSentinel string) bool {
-	for _, v := range vals {
-		t := strings.TrimSpace(v)
-		if t != "" && t != maskedSentinel {
-			return true
-		}
-	}
-	return false
-}

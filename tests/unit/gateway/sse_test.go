@@ -1,8 +1,6 @@
 package gateway
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"fmt"
 	"net/http"
@@ -168,7 +166,3 @@ func drainEvents(t *testing.T, ctx context.Context, sub <-chan stream.Event) []s
 		}
 	}
 }
-
-// keep bufio + bytes imported for downstream tests if added
-var _ = bufio.NewReader
-var _ = bytes.NewBuffer

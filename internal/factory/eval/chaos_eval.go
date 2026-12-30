@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -395,9 +394,4 @@ func HarnessFromSourceRef(sourceRef map[string]any) *TaskEvalHarness {
 		return nil
 	}
 	return &h
-}
-
-// SearchGone reports whether the knowledge of the workspace is to be withheld.
-func (h *TaskEvalHarness) SearchGone() bool {
-	return h != nil && slices.ContainsFunc(h.InjectFaults, func(f FaultInjection) bool { return f.Kind == "search_unavailable" })
 }

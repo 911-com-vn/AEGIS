@@ -14,7 +14,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -548,5 +547,3 @@ func itoa64F19(n int64) string {
 	}
 	return out
 }
-
-var _ = json.Unmarshal

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -358,6 +357,3 @@ func (s *pgKnowledgeMCPStore) Health(ctx context.Context) knowledge.Health {
 }
 
 var _ router.KnowledgeMCPStore = (*pgKnowledgeMCPStore)(nil)
-
-// ErrKnowledgeMCPUnconfigured signals missing pool.
-var ErrKnowledgeMCPUnconfigured = errors.New("knowledge_mcp_unconfigured")
