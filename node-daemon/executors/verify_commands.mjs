@@ -21,6 +21,11 @@ const DEFAULT_TIMEOUT_SEC = 300;
 const MIN_TIMEOUT_SEC = 10;
 const MAX_TIMEOUT_SEC = 1800;
 const TEST_FILE_RE = /(?:^|\/)(?:tests?|test-fixtures)\/|(_test\.go|\.(?:test|spec)\.[cm]?[jt]sx?|_test\.py)$/i;
+const DOCKER_CPU_RANGE_RE = /range of CPUs is from/i;
+
+function commandsEqual(a, b) {
+  return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((c, i) => c === b[i]);
+}
 
 /**
  * Convert a safe repository-relative glob pattern into a RegExp.
@@ -158,10 +163,18 @@ export async function runInSandbox({ dir, cache, cacheVolume, commands, env, ima
   const name = `aegis-verify-${randomBytes(8).toString('hex')}`;
   // Each command is one argument, so none of them is parsed twice.
   const script = 'for c in "$@"; do echo "\\$ $c"; sh -c "$c" || exit $?; done';
-  const r = await exec(buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolume, env, command: ['sh', '-c', script, 'verify', ...commands] }), {
-    timeoutMs,
-    onTimeout: () => exec(['kill', name], { timeoutMs: 20_000 }),
-  });
+  const invoke = (omitCpus) => exec(
+    buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolume, omitCpus, env, command: ['sh', '-c', script, 'verify', ...commands] }),
+    {
+      timeoutMs,
+      onTimeout: () => exec(['kill', name], { timeoutMs: 20_000 }),
+    },
+  );
+  let r = await invoke(false);
+  if (!r.timedOut && !r.error && r.code === 125 && DOCKER_CPU_RANGE_RE.test(r.output ?? '')) {
+    await exec(['rm', '-f', name], { timeoutMs: 20_000 }).catch(() => {});
+    r = await invoke(true);
+  }
   if (r.timedOut) return { code: 124, output: `${r.output}\nverify timeout exceeded`, unavailable: false };
   // 125: docker itself failed; it never ran the commands.
   if (r.error || r.code === null || r.code === 125) {
@@ -207,9 +220,15 @@ export function wantsVerify(spec) {
  */
 export async function startVerifySession({ image, isolation, cache, cacheVolume, cpus, holdSec, timeoutMs, exec = docker }) {
   const name = `aegis-verify-${randomBytes(8).toString('hex')}`;
-  const start = await exec(buildVerifySessionArgs({ name, image, isolation, cache, cacheVolume, cpus, holdSec }), {
-    timeoutMs: Math.min(timeoutMs, 60_000),
-  });
+  const startOnce = (omitCpus) => exec(
+    buildVerifySessionArgs({ name, image, isolation, cache, cacheVolume, cpus, omitCpus, holdSec }),
+    { timeoutMs: Math.min(timeoutMs, 60_000) },
+  );
+  let start = await startOnce(false);
+  if (!start.timedOut && !start.error && start.code !== 0 && DOCKER_CPU_RANGE_RE.test(start.output ?? '')) {
+    await exec(['rm', '-f', name], { timeoutMs: 20_000 }).catch(() => {});
+    start = await startOnce(true);
+  }
   if (start.timedOut) {
     await exec(['rm', '-f', name], { timeoutMs: 20_000 }).catch(() => {});
     return { unavailable: false, timedOut: true, output: `${start.output}\nverify timeout exceeded` };
@@ -322,6 +341,7 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
           const headTar = await archive({ repo, commit: snap.commit });
           await session.stage('head', headTar, left());
 
+          let headAlreadyRanCommands = false;
           if (spec.prove_red_green) {
             proof = { proof_mode: 'red_green', before_exit_code: -1, after_exit_code: -1, red_before_ok: false, green_after_ok: false, prove_reason: '' };
             const wanted = list(spec.prove_test_files);
@@ -354,6 +374,9 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
                 const green = await session.run('head', proving, env, left());
                 proof.after_exit_code = green.code;
                 proof.green_after_ok = green.code === 0;
+                if (proof.green_after_ok && commandsEqual(proving, commands)) {
+                  headAlreadyRanCommands = true;
+                }
                 if (!proof.green_after_ok) {
                   proof.prove_reason = 'test_failed_on_head';
                   output.push(green.output);
@@ -365,7 +388,7 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
               output.unshift(`prove: ${proof.prove_reason}`);
             }
           }
-          if (exitCode === 0 && commands.length) {
+          if (exitCode === 0 && commands.length && !headAlreadyRanCommands) {
             const suite = await session.run('head', commands, changedFilesEnv, left());
             exitCode = suite.code;
             if (exitCode !== 0) output.push(suite.output);
@@ -389,6 +412,7 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
         const head = await make('head');
         await checkout({ repo, commit: snap.commit, dir: head });
 
+        let headAlreadyRanCommands = false;
         if (spec.prove_red_green) {
           proof = { proof_mode: 'red_green', before_exit_code: -1, after_exit_code: -1, red_before_ok: false, green_after_ok: false, prove_reason: '' };
           const wanted = list(spec.prove_test_files);
@@ -420,6 +444,9 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
               const green = await run(head, proving, env);
               proof.after_exit_code = green.code;
               proof.green_after_ok = green.code === 0;
+              if (proof.green_after_ok && commandsEqual(proving, commands)) {
+                headAlreadyRanCommands = true;
+              }
               if (!proof.green_after_ok) {
                 proof.prove_reason = 'test_failed_on_head';
                 output.push(green.output);
@@ -431,7 +458,7 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
             output.unshift(`prove: ${proof.prove_reason}`);
           }
         }
-        if (exitCode === 0 && commands.length) {
+        if (exitCode === 0 && commands.length && !headAlreadyRanCommands) {
           const suite = await run(head, commands, changedFilesEnv);
           exitCode = suite.code;
           if (exitCode !== 0) output.push(suite.output);

@@ -323,4 +323,71 @@ test('buildVerifySessionArgs and buildAgentRunArgs configure tmpfs /cache and sh
   });
   assert.ok(aArgs.includes('-v=aegis-verify-gocache:/cache'));
   assert.ok(aArgs.includes('-e=GOCACHE=/cache/go-agent'));
+
+  const noCpuSession = buildVerifySessionArgs({ name: 'v2', image: 'img', cpus: 6, omitCpus: true });
+  assert.ok(!noCpuSession.some((a) => a.startsWith('--cpus=')), 'omitCpus should strip --cpus flag');
+  const noCpuSandbox = buildVerifyArgs({ name: 'v3', image: 'img', dir: '/d', cpus: 6, omitCpus: true, command: ['true'] });
+  assert.ok(!noCpuSandbox.some((a) => a.startsWith('--cpus=')), 'omitCpus should strip --cpus flag in buildVerifyArgs');
+});
+
+test('startVerifySession retries without --cpus on Docker CPU range error and skips duplicate head suite run', async (t) => {
+  const ws = await workItem(t);
+  ws.put(FIX);
+  const calls = [];
+  const root = mkdtempSync(join(tmpdir(), 'aegis-tmpfs-dedup-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  let runAttempt = 0;
+  let headExecCount = 0;
+  const fakeExec = async (args, opts = {}) => {
+    calls.push(args);
+    if (args[0] === 'run' && args.includes('-d')) {
+      runAttempt += 1;
+      if (runAttempt === 1) {
+        return {
+          code: 125,
+          output: 'docker: Error response from daemon: range of CPUs is from 0.01 to 4.00, as there are only 4 CPUs available',
+        };
+      }
+      assert.ok(!args.some((a) => a.startsWith('--cpus=')), 'retry after CPU range error must omit --cpus');
+      return { code: 0, output: 'cid_retry_ok\n' };
+    }
+    if (args[0] === 'rm') return { code: 0, output: '' };
+    if (args[0] === 'exec' && args.includes('-i')) {
+      const m = args[args.length - 1].match(/\/work\/([a-z]+)/);
+      const slotDir = join(root, m[1]);
+      mkdirSync(slotDir, { recursive: true });
+      const tar = spawnSync('tar', ['-xf', '-'], { cwd: slotDir, input: opts.input });
+      return { code: tar.status, output: String(tar.stderr || '') };
+    }
+    if (args[0] === 'exec') {
+      const wIdx = args.indexOf('-w');
+      const slot = args[wIdx + 1].replace('/work/', '');
+      if (slot === 'head') headExecCount += 1;
+      const slotDir = join(root, slot);
+      const shIdx = args.indexOf('sh');
+      const r = spawnSync('sh', args.slice(shIdx + 1), { cwd: slotDir, encoding: 'utf8' });
+      return { code: r.status, output: (r.stdout || '') + (r.stderr || '') };
+    }
+    return { code: 0, output: '' };
+  };
+
+  const r = await runHarnessVerify({
+    repo: ws.harness,
+    dir: ws.dir,
+    spec: {
+      prove_red_green: true,
+      commands: ['sh tests/sum_test.sh'],
+    },
+    image: 'test-image',
+    useTmpfs: true,
+    exec: fakeExec,
+  });
+
+  assert.equal(r.passed, true, JSON.stringify(r));
+  assert.equal(r.red_before_ok, true);
+  assert.equal(r.green_after_ok, true);
+  assert.equal(r.suite_ok, true);
+  assert.equal(runAttempt, 2, 'should retry once without --cpus after Docker CPU range error');
+  assert.equal(headExecCount, 1, 'should not re-run identical commands on head after green_after already passed');
 });

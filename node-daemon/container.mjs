@@ -408,14 +408,14 @@ export function resolveAgentGoCacheVolume(env = process.env) {
  * lives as long as the verification (or an operator-configured named volume for
  * fast ext4 Go build caching). /tmp may run programs, because compilers put the
  * tests they build there.
- * @param {{name: string, image: string, isolation?: string, dir: string, cache?: string, cacheVolume?: string, cpus?: number|string, env?: Record<string, string>, command: string[]}} opts
+ * @param {{name: string, image: string, isolation?: string, dir: string, cache?: string, cacheVolume?: string, cpus?: number|string, omitCpus?: boolean, env?: Record<string, string>, command: string[]}} opts
  */
-export function buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolume, cpus, env = {}, command }) {
-  const cpuRaw = cpus ?? process.env.AEGIS_VERIFY_CPUS;
+export function buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolume, cpus, omitCpus = false, env = {}, command }) {
+  const cpuRaw = omitCpus ? '' : (cpus ?? process.env.AEGIS_VERIFY_CPUS);
   const cpuNum = Number(cpuRaw);
-  const cpuFlag = Number.isFinite(cpuNum) && cpuNum >= 1 && cpuNum <= 64 ? `--cpus=${cpuNum}` : null;
+  const cpuFlag = !omitCpus && Number.isFinite(cpuNum) && cpuNum >= 1 && cpuNum <= 64 ? `--cpus=${cpuNum}` : null;
   const flags = DEFAULT_FLAGS
-    .filter((f) => !f.startsWith('--tmpfs=') && (!cpuFlag || !f.startsWith('--cpus=')));
+    .filter((f) => !f.startsWith('--tmpfs=') && (!(omitCpus || cpuFlag) || !f.startsWith('--cpus=')));
   const vol = cacheVolume && VERIFY_CACHE_VOLUME_RE.test(cacheVolume) ? cacheVolume : '';
   const cacheArgs = vol
     ? [`-v=${vol}:/cache`, '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/tmp']
@@ -443,14 +443,14 @@ export function buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolum
  * Args for a single detached RAM-tmpfs verification session container.
  * Eliminates host bind-mount 9P I/O on Windows/WSL2 and avoids spawning
  * separate containers for red, green, suite, and hidden-test checks.
- * @param {{name: string, image: string, isolation?: string, cache?: string, cacheVolume?: string, cpus?: number|string, holdSec?: number}} opts
+ * @param {{name: string, image: string, isolation?: string, cache?: string, cacheVolume?: string, cpus?: number|string, omitCpus?: boolean, holdSec?: number}} opts
  */
-export function buildVerifySessionArgs({ name, image, isolation, cache, cacheVolume, cpus, holdSec = 1800 }) {
-  const cpuRaw = cpus ?? process.env.AEGIS_VERIFY_CPUS;
+export function buildVerifySessionArgs({ name, image, isolation, cache, cacheVolume, cpus, omitCpus = false, holdSec = 1800 }) {
+  const cpuRaw = omitCpus ? '' : (cpus ?? process.env.AEGIS_VERIFY_CPUS);
   const cpuNum = Number(cpuRaw);
-  const cpuFlag = Number.isFinite(cpuNum) && cpuNum >= 1 && cpuNum <= 64 ? `--cpus=${cpuNum}` : null;
+  const cpuFlag = !omitCpus && Number.isFinite(cpuNum) && cpuNum >= 1 && cpuNum <= 64 ? `--cpus=${cpuNum}` : null;
   const flags = DEFAULT_FLAGS
-    .filter((f) => !f.startsWith('--tmpfs=') && (!cpuFlag || !f.startsWith('--cpus=')));
+    .filter((f) => !f.startsWith('--tmpfs=') && (!(omitCpus || cpuFlag) || !f.startsWith('--cpus=')));
   const vol = cacheVolume && VERIFY_CACHE_VOLUME_RE.test(cacheVolume) ? cacheVolume : '';
   const cacheArgs = vol
     ? [`-v=${vol}:/cache`, '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/tmp']

@@ -8,7 +8,7 @@ You work on AEGIS, the system that runs you. You find the root cause before you 
 
 - The code is Go (`cmd/`, `internal/`), a Node daemon (`node-daemon/`) and a React console (`admin-console/`). There is no network, but all dependencies are installed.
 - Prefer built-in file tools (`Read`, `Edit`, `Write`, `Grep`, `Glob`) over Bash. In headless container runs, run single simple Bash commands (avoid chained `;`/`|`, shell variables, `touch`, `ps`, or paths outside `/app/workspaces`) so commands do not stall on interactive approval prompts.
-- `scripts/self-verify.sh go`, `node` or `console` runs what the harness will run. Run the part you touched before you finish.
+- `scripts/self-verify.sh fast` runs the fast affected checks that the harness runs (`go`, `node`, or `console` run full per-layer suites only when needed). Run `scripts/self-verify.sh fast` before you finish.
 - Make the smallest change that repairs the cause. Do not rewrite, rename or reformat what is not part of it.
 - Never weaken, skip or delete a test to make it pass. If a test is wrong, correct it and say why.
 - The harness refuses changes to security code, migrations, CI and the checks themselves. If the fix belongs there, change nothing: describe it in your summary.
