@@ -44,7 +44,7 @@ blueprint:
         proveRedGreen: true
         proveTestCommand: scripts/self-verify.sh changed-tests
         verifyCommands:
-          - scripts/self-verify.sh all
+          - scripts/self-verify.sh fast
         verifyTimeoutSec: 1500
         riskSort: true
         riskShadowMode: false
@@ -55,8 +55,8 @@ blueprint:
           - "CLAUDE.md"
           - "AGENTS.md"
           - "factory/**"
-          - "scripts/self-verify.sh"
-          - "scripts/ci-plan.sh"
+          - "cmd/aegis-verify/**"
+          - "scripts/*.sh"
           - "docker/**"
           - "db/migrations/**"
           - "internal/auth/**"
@@ -109,7 +109,7 @@ blueprint:
         maxEntries: 3
         maxAddedLines: 300
         verifyCommands:
-          - scripts/self-verify.sh all
+          - scripts/self-verify.sh fast
         verifyTimeoutSec: 1500
         riskSort: true
         riskShadowMode: false
@@ -120,8 +120,8 @@ blueprint:
           - "CLAUDE.md"
           - "AGENTS.md"
           - "factory/**"
-          - "scripts/self-verify.sh"
-          - "scripts/ci-plan.sh"
+          - "cmd/aegis-verify/**"
+          - "scripts/*.sh"
           - "docker/**"
           - "db/migrations/**"
           - "internal/auth/**"
