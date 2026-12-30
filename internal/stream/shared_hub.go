@@ -28,7 +28,7 @@ type shared struct {
 	cancel context.CancelFunc
 
 	mu      sync.Mutex // guards the fields below; taken before Hub.mu and runBus.mu
-	unsaved []unsaved
+	unsaved unsavedQueue
 	dropped int
 	down    atomic.Bool // written with mu held
 }
@@ -36,6 +36,63 @@ type shared struct {
 type unsaved struct {
 	ev    Event
 	floor int
+}
+
+// unsavedQueue is a bounded FIFO ring buffer of events waiting for Redis.
+// Unlike slice reslicing (s = s[1:]), popping or dropping overwrites the
+// slot with the zero value so Event.Data is immediately eligible for GC, and
+// pushing back on retry (pushFront) is O(1) with zero allocations.
+type unsavedQueue struct {
+	buf  []unsaved
+	head int
+	n    int
+}
+
+func (q *unsavedQueue) pushBack(item unsaved) (dropped bool) {
+	if len(q.buf) == 0 {
+		q.buf = make([]unsaved, maxUnsaved)
+	}
+	if q.n == len(q.buf) {
+		q.buf[q.head] = item
+		q.head = (q.head + 1) % len(q.buf)
+		return true
+	}
+	tail := (q.head + q.n) % len(q.buf)
+	q.buf[tail] = item
+	q.n++
+	return false
+}
+
+func (q *unsavedQueue) popFront() (unsaved, bool) {
+	if q.n == 0 {
+		return unsaved{}, false
+	}
+	item := q.buf[q.head]
+	q.buf[q.head] = unsaved{}
+	q.head = (q.head + 1) % len(q.buf)
+	q.n--
+	return item, true
+}
+
+func (q *unsavedQueue) pushFront(item unsaved) (dropped bool) {
+	if len(q.buf) == 0 {
+		q.buf = make([]unsaved, maxUnsaved)
+	}
+	if q.n == len(q.buf) {
+		q.buf[q.head] = item
+		return true
+	}
+	q.head = (q.head - 1 + len(q.buf)) % len(q.buf)
+	q.buf[q.head] = item
+	q.n++
+	return false
+}
+
+func (q *unsavedQueue) reset() {
+	clear(q.buf)
+	q.head = 0
+	q.n = 0
+	q.buf = nil
 }
 
 // NewSharedHub creates a hub that keeps run events in the Redis at addr
@@ -94,9 +151,7 @@ func (h *Hub) publishShared(ev Event) {
 	if index == 0 {
 		return // it came back from Redis before
 	}
-	s.unsaved = append(s.unsaved, unsaved{ev, index - 1})
-	if len(s.unsaved) > maxUnsaved {
-		s.unsaved = s.unsaved[1:]
+	if s.unsaved.pushBack(unsaved{ev, index - 1}) {
 		s.dropped++
 	}
 	if !s.down.Load() {
@@ -134,19 +189,21 @@ func (h *Hub) storeUnsaved() {
 		err := s.log.rdb.Ping(s.ctx).Err()
 		for err == nil {
 			s.mu.Lock()
-			if len(s.unsaved) == 0 {
+			next, ok := s.unsaved.popFront()
+			if !ok {
 				s.down.Store(false)
 				log.Printf("stream: Redis is back, run events are shared again (%d lost)", s.dropped)
-				s.unsaved, s.dropped = nil, 0
+				s.unsaved.reset()
+				s.dropped = 0
 				s.mu.Unlock()
 				return
 			}
-			next := s.unsaved[0]
-			s.unsaved = s.unsaved[1:]
 			s.mu.Unlock()
 			if _, err = s.log.append(s.ctx, next.ev, next.floor); err != nil {
 				s.mu.Lock()
-				s.unsaved = append([]unsaved{next}, s.unsaved...)
+				if s.unsaved.pushFront(next) {
+					s.dropped++
+				}
 				s.mu.Unlock()
 			}
 		}
@@ -181,8 +238,11 @@ func (h *Hub) stored(ev Event, index int) {
 		return
 	}
 	ev.Seq = index
-	if b.unread = append(b.unread, ev); len(b.unread) > b.cap {
-		b.unread = b.unread[1:]
+	if b.cap > 0 && len(b.unread) >= b.cap {
+		copy(b.unread, b.unread[1:])
+		b.unread[len(b.unread)-1] = ev
+	} else {
+		b.unread = append(b.unread, ev)
 	}
 	select {
 	case b.wake <- struct{}{}:
