@@ -170,11 +170,11 @@ export function PrincipalPermissionsPanel({
                     {g.permission_key}
                   </Badge>
                   {g.scope && Object.keys(g.scope).length > 0 ? (
-                    <code className="text-[10px] text-muted-foreground">
+                    <code className="text-xs text-muted-foreground">
                       {JSON.stringify(g.scope)}
                     </code>
                   ) : (
-                    <span className="text-[10px] text-muted-foreground">toàn workspace</span>
+                    <span className="text-xs text-muted-foreground">toàn workspace</span>
                   )}
                 </div>
                 <button
@@ -213,7 +213,7 @@ export function PrincipalPermissionsPanel({
                   key={k}
                   className="flex items-center justify-between gap-2 rounded border border-border px-2 py-1 cursor-pointer"
                 >
-                  <span className="font-mono text-[11px] truncate" title={k}>
+                  <span className="font-mono text-xs truncate" title={k}>
                     {k}
                   </span>
                   <input

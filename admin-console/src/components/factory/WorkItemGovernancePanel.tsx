@@ -184,7 +184,7 @@ export function WorkItemGovernancePanel({ workItemId }: { workItemId: string }) 
         </div>
       </div>
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="text-[11px] text-muted-foreground">
+        <div className="text-xs text-muted-foreground">
           {constraints && trustTier === 'low'
             ? 'Ràng buộc Low-Trust đang bật: chặn cấp token GitHub, chặn push production, bắt buộc cổng phê duyệt.'
             : 'Mức tin cậy chuẩn: áp dụng chính sách mặc định của workspace.'}
@@ -255,7 +255,7 @@ export function WorkItemGovernancePanel({ workItemId }: { workItemId: string }) 
         <div className="text-xs font-semibold">Tiếp tục sau khi nạp ngân sách (#9 Budget Resume)</div>
         <div className="flex flex-wrap items-end gap-2">
           <div className="space-y-1">
-            <Label htmlFor="wi-spent-tenths" className="text-[11px]">
+            <Label htmlFor="wi-spent-tenths" className="text-xs">
               Đã chi (tenths)
             </Label>
             <Input
@@ -267,7 +267,7 @@ export function WorkItemGovernancePanel({ workItemId }: { workItemId: string }) 
             />
           </div>
           <div className="space-y-1">
-            <Label htmlFor="wi-limit-tenths" className="text-[11px]">
+            <Label htmlFor="wi-limit-tenths" className="text-xs">
               Hạn mức mới (tenths)
             </Label>
             <Input

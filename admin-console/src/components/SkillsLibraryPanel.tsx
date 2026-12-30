@@ -195,7 +195,7 @@ export function SkillsLibraryPanel() {
           <p className="text-xs font-medium">Installed ({installs.length})</p>
           <div className="flex flex-wrap gap-1.5">
             {installs.map((inst, idx) => (
-              <Badge key={`${inst.agent_id}-${inst.skill_id}-${idx}`} variant="secondary" className="font-mono text-[11px]">
+              <Badge key={`${inst.agent_id}-${inst.skill_id}-${idx}`} variant="secondary" className="font-mono text-xs">
                 {inst.agent_id}: {inst.skill_id}@v{inst.revision}
               </Badge>
             ))}

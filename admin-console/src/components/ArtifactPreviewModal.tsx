@@ -217,7 +217,7 @@ export function ArtifactPreviewModal({
                 ) : (
                   comments.map((cm) => (
                     <div key={cm.id} className="rounded border border-border p-2 space-y-1 text-xs">
-                      <div className="font-mono text-[11px] bg-muted/50 px-1.5 py-0.5 rounded truncate">
+                      <div className="font-mono text-xs bg-muted/50 px-1.5 py-0.5 rounded truncate">
                         “{cm.anchor_quote}”
                       </div>
                       <div>{cm.body}</div>
@@ -229,7 +229,7 @@ export function ArtifactPreviewModal({
                           type="button"
                           size="sm"
                           variant="ghost"
-                          className="h-6 text-[11px]"
+                          className="h-6 text-xs"
                           onClick={async () => {
                             const res = await setArtifactCommentResolved(artifactId, cm.id, !cm.resolved);
                             setComments((prev) => prev.map((x) => (x.id === cm.id ? res.comment : x)));

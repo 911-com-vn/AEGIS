@@ -27,7 +27,7 @@ export function AgentCommandFailure({
         <ErrorReference code={code} category={category} />
       </div>
       {stderrTail ? (
-        <pre className="max-h-32 overflow-auto rounded bg-muted p-2 font-mono text-[11px] whitespace-pre-wrap">
+        <pre className="max-h-32 overflow-auto rounded bg-muted p-2 font-mono text-xs whitespace-pre-wrap">
           {stderrTail}
         </pre>
       ) : null}

@@ -14,6 +14,7 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { EmptyState } from '~/components/EmptyState';
+import { PaginationBar } from '~/components/PaginationBar';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { SecuritySurface } from '~/components/SecuritySurface';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
@@ -290,8 +291,6 @@ export default function Approvals() {
   const safePage = Math.min(page, totalPages);
   const pageStart = (safePage - 1) * pageSize;
   const pagedItems = items.slice(pageStart, pageStart + pageSize);
-  const showingFrom = items.length === 0 ? 0 : pageStart + 1;
-  const showingTo = Math.min(pageStart + pageSize, items.length);
 
   const destructiveCount = useMemo(
     () => items.filter((a) => a.risk_class === 'destructive').length,
@@ -867,56 +866,18 @@ export default function Approvals() {
               })}
             </tbody>
           </table>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/40 px-4 py-2.5 text-xs">
-            <div className="flex flex-wrap items-center gap-3 text-muted-foreground tabular-nums">
-              <span>
-                {locale === 'vi'
-                  ? `Hiển thị ${showingFrom}–${showingTo} / ${items.length}`
-                  : `Showing ${showingFrom}–${showingTo} of ${items.length}`}
-              </span>
-              <label className="inline-flex items-center gap-1.5">
-                <span>{locale === 'vi' ? 'Mỗi trang' : 'Per page'}</span>
-                <select
-                  aria-label={locale === 'vi' ? 'Số mục mỗi trang' : 'Items per page'}
-                  value={pageSize}
-                  onChange={(e) => setPageSize(Number(e.target.value))}
-                  className="h-7 rounded-md border border-input bg-background px-2 text-xs text-foreground"
-                >
-                  <option value={10}>10</option>
-                  <option value={20}>20</option>
-                  <option value={50}>50</option>
-                </select>
-              </label>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-7 px-2.5 text-xs"
-                disabled={safePage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-              >
-                {locale === 'vi' ? 'Trước' : 'Previous'}
-              </Button>
-              <span className="text-muted-foreground tabular-nums whitespace-nowrap">
-                {locale === 'vi'
-                  ? `Trang ${safePage} / ${totalPages}`
-                  : `Page ${safePage} / ${totalPages}`}
-              </span>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-7 px-2.5 text-xs"
-                disabled={safePage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              >
-                {locale === 'vi' ? 'Sau' : 'Next'}
-              </Button>
-            </div>
-          </div>
         </div>
+        <PaginationBar
+          total={items.length}
+          page={safePage}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+          locale={locale}
+        />
       </SecuritySurface>
       <ConfirmDialog
         open={confirmApprove !== null}

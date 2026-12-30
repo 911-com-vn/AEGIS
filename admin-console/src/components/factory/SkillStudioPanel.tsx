@@ -153,7 +153,7 @@ export function SkillStudioPanel({
           <div className="text-xs font-semibold">Lịch sử Phiên bản Skill (#10)</div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
             <div className="md:col-span-2 space-y-1">
-              <Label htmlFor="studio-rev-content" className="text-[11px]">
+              <Label htmlFor="studio-rev-content" className="text-xs">
                 Nội dung SKILL.md
               </Label>
               <textarea
@@ -166,7 +166,7 @@ export function SkillStudioPanel({
               />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="studio-rev-note" className="text-[11px]">
+              <Label htmlFor="studio-rev-note" className="text-xs">
                 Ghi chú thay đổi
               </Label>
               <Input
@@ -278,7 +278,7 @@ export function SkillStudioPanel({
                       <Badge variant="outline">Chưa chạy</Badge>
                     )}
                   </div>
-                  <div className="text-[11px] text-muted-foreground">
+                  <div className="text-xs text-muted-foreground">
                     Expected: <code>{(ev.expected_assertions ?? []).join(', ') || '—'}</code>
                   </div>
                   <div className="flex gap-2">

@@ -5,7 +5,7 @@
 export function MenuItemBlockedReason({ reason }: { reason?: string }) {
   if (!reason) return null;
   return (
-    <span data-slot="menu-blocked-reason" className="text-[11px] text-muted-foreground">
+    <span data-slot="menu-blocked-reason" className="text-xs text-muted-foreground">
       {reason}
     </span>
   );

@@ -144,27 +144,27 @@ export function FactoryQualityPanel({
             <div className="rounded-md border border-border p-3">
               <div className="text-xs text-muted-foreground">Cost / Merged PR</div>
               <div className="text-lg font-semibold font-mono">${(sb?.cost_per_merged_usd ?? 0).toFixed(2)}</div>
-              <div className="text-[11px] text-muted-foreground">AI ${(sb?.total_ai_usd ?? 0).toFixed(2)} + Human ${(sb?.total_human_review_usd ?? 0).toFixed(2)}</div>
+              <div className="text-xs text-muted-foreground">AI ${(sb?.total_ai_usd ?? 0).toFixed(2)} + Human ${(sb?.total_human_review_usd ?? 0).toFixed(2)}</div>
             </div>
             <div className="rounded-md border border-border p-3">
               <div className="text-xs text-muted-foreground">Touches / Change</div>
               <div className="text-lg font-semibold font-mono">{(sb?.touches_per_change ?? 0).toFixed(2)}</div>
-              <div className="text-[11px] text-muted-foreground">Target &le; 2.0</div>
+              <div className="text-xs text-muted-foreground">Target &le; 2.0</div>
             </div>
             <div className="rounded-md border border-border p-3">
               <div className="text-xs text-muted-foreground">Merged / Started</div>
               <div className="text-lg font-semibold font-mono">{(sb?.merged_out_of_started_pct ?? 0).toFixed(1)}%</div>
-              <div className="text-[11px] text-muted-foreground">{sb?.merged_count ?? 0} / {sb?.started_count ?? 0}</div>
+              <div className="text-xs text-muted-foreground">{sb?.merged_count ?? 0} / {sb?.started_count ?? 0}</div>
             </div>
             <div className="rounded-md border border-border p-3">
               <div className="text-xs text-muted-foreground">Undone Later</div>
               <div className="text-lg font-semibold font-mono">{sb?.undone_later_count ?? 0}</div>
-              <div className="text-[11px] text-muted-foreground">Critical: {sb?.undone_critical_count ?? 0}</div>
+              <div className="text-xs text-muted-foreground">Critical: {sb?.undone_critical_count ?? 0}</div>
             </div>
             <div className="rounded-md border border-border p-3">
               <div className="text-xs text-muted-foreground">Order &rarr; Live</div>
               <div className="text-lg font-semibold font-mono">{(sb?.days_order_to_live_p50 ?? 0).toFixed(1)}d</div>
-              <div className="text-[11px] text-muted-foreground">p90: {(sb?.days_order_to_live_p90 ?? 0).toFixed(1)}d</div>
+              <div className="text-xs text-muted-foreground">p90: {(sb?.days_order_to_live_p90 ?? 0).toFixed(1)}d</div>
             </div>
           </div>
           {(sb?.alerts?.length ?? 0) > 0 && (
@@ -240,15 +240,15 @@ export function FactoryQualityPanel({
           {racesQ.error && <QueryErrorBanner error={racesQ.error} resource="Model Races" />}
           <div className="grid grid-cols-1 md:grid-cols-4 gap-2 items-end">
             <div>
-              <div className="text-[11px] text-muted-foreground mb-1">Race Name</div>
+              <div className="text-xs text-muted-foreground mb-1">Race Name</div>
               <Input value={raceName} onChange={(e) => setRaceName(e.target.value)} placeholder="Monthly 10-Job Race" />
             </div>
             <div>
-              <div className="text-[11px] text-muted-foreground mb-1">Historical Job IDs (1–10, comma-separated)</div>
+              <div className="text-xs text-muted-foreground mb-1">Historical Job IDs (1–10, comma-separated)</div>
               <Input value={raceJobsInput} onChange={(e) => setRaceJobsInput(e.target.value)} placeholder="wi_01, wi_02, ..." />
             </div>
             <div>
-              <div className="text-[11px] text-muted-foreground mb-1">Candidates (engine:model)</div>
+              <div className="text-xs text-muted-foreground mb-1">Candidates (engine:model)</div>
               <div className="flex gap-1.5">
                 <Input value={candA} onChange={(e) => setCandA(e.target.value)} placeholder="claude:sonnet" />
                 <Input value={candB} onChange={(e) => setCandB(e.target.value)} placeholder="codex:gpt-5" />

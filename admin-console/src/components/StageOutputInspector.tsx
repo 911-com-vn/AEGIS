@@ -70,7 +70,7 @@ export function StageOutputInspector({
         </div>
       )}
 
-      <pre className="max-h-96 overflow-auto rounded bg-muted/50 p-2 font-mono text-[11px] leading-relaxed">
+      <pre className="max-h-96 overflow-auto rounded bg-muted/50 p-2 font-mono text-xs leading-relaxed">
         {displayText}
       </pre>
     </section>

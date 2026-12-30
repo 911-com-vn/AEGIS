@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { listNodes, markNodeOffline, setNodeActive } from '~/api/nodes';
@@ -11,6 +11,7 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { EmptyState } from '~/components/EmptyState';
+import { PaginationBar } from '~/components/PaginationBar';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { HostRuntimeBadge } from '~/components/HostRuntimeBadge';
 import { CopyActionButton } from '~/components/CopyActionButton';
@@ -68,6 +69,8 @@ export default function Nodes() {
   const [statusFilter, setStatusFilter] = useState<'all' | NodeStatus>('all');
   const [runtimeFilter, setRuntimeFilter] = useState<'all' | 'docker' | 'host'>('all');
   const [engineFilter, setEngineFilter] = useState('all');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [offlineTarget, setOfflineTarget] = useState<NodeInfo | null>(null);
   const [revokePrefillNode, setRevokePrefillNode] = useState<string | undefined>(undefined);
@@ -164,6 +167,15 @@ export default function Nodes() {
     });
   }, [items, search, statusFilter, runtimeFilter, engineFilter]);
 
+  useEffect(() => {
+    setPage(1);
+  }, [search, statusFilter, runtimeFilter, engineFilter, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = (safePage - 1) * pageSize;
+  const pagedNodes = filtered.slice(pageStart, pageStart + pageSize);
+
   const selected = selectedId ? items.find((n) => n.id === selectedId) ?? null : null;
 
   if (isLoading) return <p className="text-muted-foreground">{t(locale, 'nodes.loading')}</p>;
@@ -197,50 +209,55 @@ export default function Nodes() {
         </p>
       )}
 
-      <div className="mb-3 flex items-center gap-2 flex-wrap">
-        <Input
-          aria-label={t(locale, 'nodes.search')}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={t(locale, 'nodes.search')}
-          className="h-8 max-w-xs text-xs"
-        />
-        <select
-          aria-label="Filter node status"
-          className="h-8 rounded-md border border-border bg-background px-2 text-xs"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'all' | NodeStatus)}
-        >
-          <option value="all">{t(locale, 'nodes.filter.all_status')}</option>
-          <option value="active">active</option>
-          <option value="standby">standby</option>
-          <option value="offline">offline</option>
-        </select>
-        <select
-          aria-label="Filter node runtime"
-          className="h-8 rounded-md border border-border bg-background px-2 text-xs"
-          value={runtimeFilter}
-          onChange={(e) => setRuntimeFilter(e.target.value as 'all' | 'docker' | 'host')}
-        >
-          <option value="all">{t(locale, 'nodes.filter.all_runtime')}</option>
-          <option value="docker">docker</option>
-          <option value="host">host</option>
-        </select>
-        {engines.length > 0 ? (
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            aria-label={t(locale, 'nodes.search')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t(locale, 'nodes.search')}
+            className="h-8 w-56 text-xs"
+          />
           <select
-            aria-label="Filter node engine"
+            aria-label="Filter node status"
             className="h-8 rounded-md border border-border bg-background px-2 text-xs"
-            value={engineFilter}
-            onChange={(e) => setEngineFilter(e.target.value)}
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'all' | NodeStatus)}
           >
-            <option value="all">{t(locale, 'nodes.filter.all_engine')}</option>
-            {engines.map((eng) => (
-              <option key={eng} value={eng}>
-                engine:{eng}
-              </option>
-            ))}
+            <option value="all">{t(locale, 'nodes.filter.all_status')}</option>
+            <option value="active">active</option>
+            <option value="standby">standby</option>
+            <option value="offline">offline</option>
           </select>
-        ) : null}
+          <select
+            aria-label="Filter node runtime"
+            className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+            value={runtimeFilter}
+            onChange={(e) => setRuntimeFilter(e.target.value as 'all' | 'docker' | 'host')}
+          >
+            <option value="all">{t(locale, 'nodes.filter.all_runtime')}</option>
+            <option value="docker">docker</option>
+            <option value="host">host</option>
+          </select>
+          {engines.length > 0 ? (
+            <select
+              aria-label="Filter node engine"
+              className="h-8 rounded-md border border-border bg-background px-2 text-xs"
+              value={engineFilter}
+              onChange={(e) => setEngineFilter(e.target.value)}
+            >
+              <option value="all">{t(locale, 'nodes.filter.all_engine')}</option>
+              {engines.map((eng) => (
+                <option key={eng} value={eng}>
+                  engine:{eng}
+                </option>
+              ))}
+            </select>
+          ) : null}
+        </div>
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {filtered.length} / {items.length}
+        </span>
       </div>
 
       {items.length === 0 ? (
@@ -264,7 +281,7 @@ export default function Nodes() {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((n) => {
+              {pagedNodes.map((n) => {
                 const labels = n.labels ?? [];
                 const isLocalOnly = !labels.some(
                   (l) => l.toLowerCase() === 'docker' || l.toLowerCase() === 'remote',
@@ -357,6 +374,22 @@ export default function Nodes() {
           </table>
         </div>
       )}
+
+      {filtered.length > 0 ? (
+        <div className="mt-3">
+          <PaginationBar
+            total={filtered.length}
+            page={safePage}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+            locale={locale}
+          />
+        </div>
+      ) : null}
 
       {selected ? (
         <aside

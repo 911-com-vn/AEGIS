@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   grantFlag,
@@ -12,6 +12,7 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { EmptyState } from '~/components/EmptyState';
+import { PaginationBar } from '~/components/PaginationBar';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { CreatePrincipalModal } from '~/components/CreatePrincipalModal';
@@ -33,6 +34,8 @@ export default function Principals() {
   const [filter, setFilter] = useState<KindFilter>('all');
   const [workspaceFilter, setWorkspaceFilter] = useState('');
   const [searchText, setSearchText] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [flagInput, setFlagInput] = useState<Record<string, string>>({});
   const [createOpen, setCreateOpen] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -143,6 +146,15 @@ export default function Principals() {
     });
   }, [allItems, filter, workspaceFilter, searchText]);
 
+  useEffect(() => {
+    setPage(1);
+  }, [filter, workspaceFilter, searchText, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = (safePage - 1) * pageSize;
+  const pagedItems = items.slice(pageStart, pageStart + pageSize);
+
   const detailPrincipal = detailId ? allItems.find((p) => p.id === detailId) ?? null : null;
   const meId = meQuery.data?.id ?? '';
 
@@ -158,11 +170,17 @@ export default function Principals() {
   if (error) return <QueryErrorBanner resource="principals" error={error} />;
 
   return (
-    <div className="space-y-4">
+    <div className="w-full space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h1 className="text-2xl font-semibold">{t(locale, 'principals.title')}</h1>
-          {data?.storage ? <Badge variant="outline">{data.storage}</Badge> : null}
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <h1 className="font-mono text-2xl font-semibold tracking-tight">{t(locale, 'principals.title')}</h1>
+          <Badge variant="outline" className="tabular-nums whitespace-nowrap">{counts.all}</Badge>
+          {data?.storage ? <Badge variant="outline" className="whitespace-nowrap">{data.storage}</Badge> : null}
+          {dataUpdatedAt > 0 ? (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {new Date(dataUpdatedAt).toLocaleTimeString()}
+            </span>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
           <Button
@@ -179,8 +197,8 @@ export default function Principals() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Principal filter">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card p-3">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/60 p-1" role="tablist" aria-label="Principal filter">
           {filterTabs.map((tab) => (
             <button
               key={tab.value}
@@ -188,17 +206,17 @@ export default function Principals() {
               role="tab"
               aria-selected={filter === tab.value}
               onClick={() => setFilter(tab.value)}
-              className={`rounded-md border px-2.5 py-1 text-xs ${
+              className={`rounded-md px-2.5 py-1 text-xs transition-colors whitespace-nowrap tabular-nums ${
                 filter === tab.value
-                  ? 'border-primary bg-muted font-medium'
-                  : 'border-border text-muted-foreground hover:bg-muted/50'
+                  ? 'bg-background font-medium text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               {tab.label} ({tab.count})
             </button>
           ))}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           <select
             aria-label="Filter by workspace"
             value={workspaceFilter}
@@ -217,13 +235,8 @@ export default function Principals() {
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             placeholder={t(locale, 'principals.filter.search')}
-            className="h-8 w-52 text-xs"
+            className="h-8 w-56 text-xs"
           />
-          {dataUpdatedAt > 0 ? (
-            <span className="text-xs text-muted-foreground">
-              {new Date(dataUpdatedAt).toLocaleTimeString()}
-            </span>
-          ) : null}
         </div>
       </div>
 
@@ -258,7 +271,7 @@ export default function Principals() {
               </tr>
             </thead>
             <tbody>
-              {items.map((p) => {
+              {pagedItems.map((p) => {
                 const rawFlag = flagInput[p.id] ?? '';
                 const flagWarn = rawFlag ? getFlagWarning(rawFlag, locale) : null;
                 const isSelf = Boolean(meId && meId === p.id);
@@ -383,6 +396,20 @@ export default function Principals() {
           </table>
         </div>
       )}
+
+      {items.length > 0 ? (
+        <PaginationBar
+          total={items.length}
+          page={safePage}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+          locale={locale}
+        />
+      ) : null}
 
       <ServiceAccountsPanel />
 

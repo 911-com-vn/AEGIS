@@ -126,7 +126,7 @@ export function WorkspaceInvitesPanel({ workspaceId }: { workspaceId: string }) 
             data-testid="invite-token-once"
           >
             <div className="font-medium">Token mời (chỉ hiện 1 lần — lưu SHA-256 hash trên server):</div>
-            <code className="block font-mono break-all text-[11px]">{lastToken}</code>
+            <code className="block font-mono break-all text-xs">{lastToken}</code>
           </div>
         ) : null}
 
@@ -163,7 +163,7 @@ export function WorkspaceInvitesPanel({ workspaceId }: { workspaceId: string }) 
         {lastClaimSecret ? (
           <div className="rounded border border-emerald-500/40 bg-emerald-500/10 p-2 space-y-1">
             <div className="font-medium">Agent Claim Secret (1 lần):</div>
-            <code className="block font-mono break-all text-[11px]">{lastClaimSecret}</code>
+            <code className="block font-mono break-all text-xs">{lastClaimSecret}</code>
           </div>
         ) : null}
         {joinReqs.length === 0 ? (
