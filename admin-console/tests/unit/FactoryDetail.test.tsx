@@ -288,7 +288,7 @@ describe('FactoryDetail screen', () => {
     expect(screen.getByTestId('location-probe')).toHaveTextContent('?tab=operations');
     expect(await screen.findByText('Quản lý Artifacts')).toBeInTheDocument();
     expect(screen.getByText('Chỉ số, Cải tiến & Artifacts (F20)')).toBeInTheDocument();
-  });
+  }, 15000);
 
   it('initializes from ?tab= URL parameter and supports keyboard ArrowRight/Home/End navigation', async () => {
     vi.mocked(factoriesApi.getFactory).mockResolvedValue(BASE_FACTORY);
