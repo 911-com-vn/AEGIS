@@ -21,7 +21,7 @@ jobs:
   # this job fails, the others run.
   plan:
     name: Choose the jobs to run
-    runs-on: ${{ vars.AEGIS_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
@@ -44,7 +44,7 @@ jobs:
 
   fast-checks:
     name: Lint + Go tests + Node unit
-    runs-on: ${{ vars.AEGIS_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.fast != 'false' }}
@@ -146,7 +146,7 @@ jobs:
 
   graph-gate:
     name: Knowledge graph gates (zero import cycles, R15)
-    runs-on: ${{ vars.AEGIS_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.code != 'false' }}
@@ -166,7 +166,7 @@ jobs:
         run: gitnexus check --cycles --repo AEGIS
   migrations:
     name: Migrations bootstrap a clean database
-    runs-on: ${{ vars.AEGIS_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.backend != 'false' }}
@@ -263,7 +263,7 @@ jobs:
 
   factory-e2e-events:
     name: Factory E2E — events across two gateways
-    runs-on: ${{ vars.AEGIS_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.e2e != 'false' }}
@@ -289,7 +289,7 @@ jobs:
 
   factory-e2e-workflow:
     name: Factory E2E — workflow reaches done
-    runs-on: ${{ vars.AEGIS_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.e2e != 'false' }}
@@ -336,7 +336,7 @@ jobs:
 
   factory-e2e:
     name: Factory end to end (gateway + NATS TLS + node)
-    runs-on: ${{ vars.AEGIS_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: [plan, factory-e2e-events, factory-e2e-workflow]
     if: ${{ always() }}
@@ -351,7 +351,7 @@ jobs:
 
   container-tests:
     name: Container isolation tests (docker:dind)
-    runs-on: ${{ vars.AEGIS_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: [plan, fast-checks]
     if: ${{ !cancelled() && needs.fast-checks.result == 'success' && needs.plan.outputs.container != 'false' }}
