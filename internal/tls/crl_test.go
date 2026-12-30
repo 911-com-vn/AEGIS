@@ -29,11 +29,12 @@ func TestRevocationsFromScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	script = filepath.ToSlash(script)
 	sh(`for ca in ca other; do openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$ca" -keyout $ca-key.pem -out $ca.pem; done
 for n in a b; do openssl req -newkey rsa:2048 -nodes -subj "/CN=node-$n" -keyout $n-key.pem -out $n.csr
 openssl x509 -req -in $n.csr -CA ca.pem -CAkey ca-key.pem -CAcreateserial -days 2 -out $n.pem; done
-` + script + ` ca.pem ca-key.pem state
-` + script + ` other.pem other-key.pem otherstate`)
+"` + script + `" ca.pem ca-key.pem state
+"` + script + `" other.pem other-key.pem otherstate`)
 	cert := func(name string) *x509.Certificate {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
@@ -62,12 +63,12 @@ openssl x509 -req -in $n.csr -CA ca.pem -CAkey ca-key.pem -CAcreateserial -days 
 	if r.Revoked(a) {
 		t.Error("an empty list revoked a certificate")
 	}
-	sh(script + " ca.pem ca-key.pem state a.pem")
+	sh(`"` + script + `" ca.pem ca-key.pem state a.pem`)
 	r.checked = time.Now().Add(-crlRecheck)
 	if !r.Revoked(a) || r.Revoked(b) {
 		t.Errorf("after revoking a: a=%v b=%v", r.Revoked(a), r.Revoked(b))
 	}
-	sh(script + " ca.pem ca-key.pem state b.pem")
+	sh(`"` + script + `" ca.pem ca-key.pem state b.pem`)
 	r.checked = time.Now().Add(-crlRecheck)
 	if !r.Revoked(a) || !r.Revoked(b) {
 		t.Error("the second revocation lost one of the two")
