@@ -248,19 +248,19 @@ export default function Nodes() {
       ) : filtered.length === 0 ? (
         <EmptyState message={t(locale, 'nodes.empty')} />
       ) : (
-        <div className="rounded-md border border-border overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-left">
+        <div className="rounded-lg border border-border bg-card overflow-x-auto">
+          <table className="w-full text-sm border-collapse">
+            <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="px-3 py-2">ID</th>
-                <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2">Runtime</th>
-                <th className="px-3 py-2">Models</th>
-                <th className="px-3 py-2">Region</th>
-                <th className="px-3 py-2">Active runs</th>
-                <th className="px-3 py-2">Load</th>
-                <th className="px-3 py-2">Last heartbeat</th>
-                <th className="px-3 py-2 text-right">Actions</th>
+                <th className="px-3 py-2.5 font-medium">ID</th>
+                <th className="px-3 py-2.5 font-medium">Status</th>
+                <th className="px-3 py-2.5 font-medium">Runtime</th>
+                <th className="px-3 py-2.5 font-medium">Models</th>
+                <th className="px-3 py-2.5 font-medium">Region</th>
+                <th className="px-3 py-2.5 font-medium">Active runs</th>
+                <th className="px-3 py-2.5 font-medium">Load</th>
+                <th className="px-3 py-2.5 font-medium">Last heartbeat</th>
+                <th className="px-3 py-2.5 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -278,7 +278,7 @@ export default function Nodes() {
                 return (
                   <tr
                     key={n.id}
-                    className={'border-t transition-colors duration-150 hover:bg-muted/30' + (isSelectedActive ? ' bg-muted/40' : '')}
+                    className={'border-t border-border/45 transition-colors duration-150 hover:bg-accent/50' + (isSelectedActive ? ' bg-muted/40' : '')}
                   >
                     <td className="px-3 py-2">
                       <span className="inline-flex items-center gap-1.5">
