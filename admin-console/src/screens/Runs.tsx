@@ -766,17 +766,17 @@ export default function Runs() {
             <table className="w-full text-sm border-collapse">
               <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th className="px-3 py-2.5 font-medium">ID</th>
-                  <th className="px-3 py-2.5 font-medium">Workspace</th>
-                  <th className="px-3 py-2.5 font-medium">Status</th>
-                  <th className="px-3 py-2.5 font-medium">Lane</th>
-                  <th className="px-3 py-2.5 font-medium">Engine / Model</th>
-                  <th className="px-3 py-2.5 font-medium">Node</th>
-                  <th className="px-3 py-2.5 font-medium text-right">Cost</th>
-                  <th className="px-3 py-2.5 font-medium text-right">Duration</th>
-                  <th className="px-3 py-2.5 font-medium">Prompt</th>
-                  <th className="px-3 py-2.5 font-medium">Created</th>
-                  <th className="px-3 py-2.5 font-medium text-right">Actions</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">ID</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Workspace</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Status</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Lane</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Engine / Model</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Node</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium text-right">Cost</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium text-right">Duration</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Prompt</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Created</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>

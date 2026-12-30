@@ -6,6 +6,8 @@
  * Dark palette aligned with design-system/aegis-admin/tokens.css (Developer Tool / IDE OLED dark). */
 @layer base {
   :root {
+    color-scheme: light;
+    accent-color: hsl(var(--primary));
     --background: 0 0% 100%;
     --foreground: 222 47% 11%;
     --card: 0 0% 100%;
@@ -54,6 +56,8 @@
   }
 
   .dark {
+    color-scheme: dark;
+    accent-color: hsl(var(--primary));
     /* Synced with design-system/aegis-admin/tokens.css:
      * bg #0F172A, card #1B2336, secondary #334155, muted #272F42,
      * muted-fg #94A3B8, border #475569, fg #F8FAFC, run-green #22C55E, destructive #EF4444.

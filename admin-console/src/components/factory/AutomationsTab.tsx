@@ -193,6 +193,7 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
         } catch (e) {
           throw new Error(
             e instanceof Error ? `sample_payload JSON không hợp lệ: ${e.message}` : 'JSON không hợp lệ.',
+            { cause: e },
           );
         }
       }
