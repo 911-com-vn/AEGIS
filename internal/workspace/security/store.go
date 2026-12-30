@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -250,11 +252,25 @@ func (s *PostgresStore) GetFinding(ctx context.Context, ws, id string) (Finding,
 		` FROM security_findings WHERE workspace_id=$1 AND id=$2`, ws, id))
 }
 
+func buildListFindingsQuery(ws, scanID, status string) (string, []any) {
+	var b strings.Builder
+	b.WriteString(`SELECT ` + selectFindingCols + ` FROM security_findings WHERE workspace_id=$1`)
+	args := []any{ws}
+	if scanID != "" {
+		args = append(args, scanID)
+		fmt.Fprintf(&b, ` AND scan_id=$%d`, len(args))
+	}
+	if status != "" {
+		args = append(args, status)
+		fmt.Fprintf(&b, ` AND status=$%d`, len(args))
+	}
+	b.WriteString(` ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, id`)
+	return b.String(), args
+}
+
 func (s *PostgresStore) ListFindings(ctx context.Context, ws, scanID, status string) ([]Finding, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+selectFindingCols+` FROM security_findings
-		WHERE workspace_id=$1 AND ($2::text='' OR scan_id=$2) AND ($3::text='' OR status=$3)
-		ORDER BY CASE severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, id`,
-		ws, scanID, status)
+	q, args := buildListFindingsQuery(ws, scanID, status)
+	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

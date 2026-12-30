@@ -3,6 +3,7 @@ package decisions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -72,20 +73,49 @@ type Filter struct {
 
 const columns = `id, workspace_id, factory_id, work_item_id, COALESCE(about, 0), decision, reasoning, context, outcome, made_by_kind, made_by, link, created_at`
 
+// buildDecisionListQuery builds the explicit firsts subquery for List so PG 18+
+// never caches a generic plan over optional ($n = '' OR col = $n) predicates
+// and omits the unnest/concat_ws text-search SubPlan when Text is empty.
+// Placeholders start at $2 because threads() prepends workspace_id as $1.
+func buildDecisionListQuery(f Filter) (string, []any) {
+	if f.Limit < 1 || f.Limit > 100 {
+		f.Limit = 50
+	}
+	var b strings.Builder
+	b.WriteString(`SELECT DISTINCT COALESCE(about, id) AS first FROM decision_log WHERE workspace_id = $1`)
+	args := make([]any, 0, 6)
+	nextArg := func(v any) int {
+		args = append(args, v)
+		return len(args) + 1 // $1 is workspace_id
+	}
+	if f.FactoryID != "" {
+		fmt.Fprintf(&b, ` AND factory_id = $%d`, nextArg(f.FactoryID))
+	}
+	if f.WorkItemID != "" {
+		fmt.Fprintf(&b, ` AND work_item_id = $%d`, nextArg(f.WorkItemID))
+	}
+	if f.MadeByKind != "" {
+		fmt.Fprintf(&b, ` AND made_by_kind = $%d`, nextArg(f.MadeByKind))
+	}
+	if f.Before != 0 {
+		fmt.Fprintf(&b, ` AND COALESCE(about, id) < $%d`, nextArg(f.Before))
+	}
+	if words := strings.Fields(f.Text); len(words) > 0 {
+		fmt.Fprintf(&b, ` AND NOT EXISTS (SELECT 1 FROM unnest($%d::text[]) w
+				WHERE strpos(lower(concat_ws(' ', decision, reasoning, context, outcome, made_by)), lower(w)) = 0)`, nextArg(words))
+	}
+	fmt.Fprintf(&b, ` ORDER BY first DESC LIMIT $%d`, nextArg(f.Limit+1))
+	return b.String(), args
+}
+
 // List returns threads with an entry that matches, the newest first, and
 // whether there are more.
 func (s *PostgresStore) List(ctx context.Context, workspaceID string, f Filter) ([]Thread, bool, error) {
 	if f.Limit < 1 || f.Limit > 100 {
 		f.Limit = 50
 	}
-	out, err := s.threads(ctx, workspaceID, `
-		SELECT DISTINCT COALESCE(about, id) AS first FROM decision_log
-		WHERE workspace_id = $1 AND ($2 = '' OR factory_id = $2) AND ($3 = '' OR work_item_id = $3) AND ($4 = '' OR made_by_kind = $4)
-			AND ($5 = 0 OR COALESCE(about, id) < $5)
-			AND NOT EXISTS (SELECT 1 FROM unnest($6::text[]) w
-				WHERE strpos(lower(concat_ws(' ', decision, reasoning, context, outcome, made_by)), lower(w)) = 0)
-		ORDER BY first DESC LIMIT $7`,
-		f.FactoryID, f.WorkItemID, f.MadeByKind, f.Before, strings.Fields(f.Text), f.Limit+1)
+	firsts, args := buildDecisionListQuery(f)
+	out, err := s.threads(ctx, workspaceID, firsts, args...)
 	if err != nil {
 		return nil, false, err
 	}

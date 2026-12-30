@@ -44,14 +44,25 @@ func (q PostgresQuota) SaveReport(ctx context.Context, r EngineReport) error {
 	return err
 }
 
-func (q PostgresQuota) OutUntil(ctx context.Context, workspaceID, workItemID, engine string, now time.Time) (time.Time, error) {
-	var until *time.Time
+func buildOutUntilQuery(workspaceID, workItemID, engine string, now time.Time) (string, []any) {
 	// The second latest report is the time that two items agree on, so a false
 	// one can neither put an engine out nor keep it out for longer.
-	err := q.runner(ctx).QueryRow(ctx, `SELECT GREATEST(
-		(SELECT max(out_until) FROM engine_quota_reports WHERE work_item_id = $2 AND ($3 = '' OR engine = $3) AND out_until > $4),
-		(SELECT out_until FROM engine_quota_reports WHERE workspace_id = $1 AND engine = $3 AND out_until > $4
-			ORDER BY out_until DESC OFFSET 1 LIMIT 1))`, workspaceID, workItemID, engine, now).Scan(&until)
+	if engine != "" {
+		return `SELECT GREATEST(
+			(SELECT max(out_until) FROM engine_quota_reports WHERE work_item_id = $2 AND engine = $3 AND out_until > $4),
+			(SELECT out_until FROM engine_quota_reports WHERE workspace_id = $1 AND engine = $3 AND out_until > $4
+				ORDER BY out_until DESC OFFSET 1 LIMIT 1))`, []any{workspaceID, workItemID, engine, now}
+	}
+	return `SELECT GREATEST(
+		(SELECT max(out_until) FROM engine_quota_reports WHERE work_item_id = $2 AND out_until > $3),
+		(SELECT out_until FROM engine_quota_reports WHERE workspace_id = $1 AND engine = '' AND out_until > $3
+			ORDER BY out_until DESC OFFSET 1 LIMIT 1))`, []any{workspaceID, workItemID, now}
+}
+
+func (q PostgresQuota) OutUntil(ctx context.Context, workspaceID, workItemID, engine string, now time.Time) (time.Time, error) {
+	var until *time.Time
+	query, args := buildOutUntilQuery(workspaceID, workItemID, engine, now)
+	err := q.runner(ctx).QueryRow(ctx, query, args...).Scan(&until)
 	if err != nil || until == nil {
 		return time.Time{}, err
 	}

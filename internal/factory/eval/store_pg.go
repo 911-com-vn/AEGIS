@@ -647,13 +647,23 @@ func scanTrial(row pgx.Row) (BenchmarkTrial, error) {
 	return t, mapPGError(err)
 }
 
+func buildListTrialsQuery(runID, cursor string, limit int) (string, []any) {
+	if cursor != "" {
+		return `SELECT ` + trialSelectCols + ` FROM benchmark_trials
+			WHERE benchmark_run_id=$1 AND id > $2
+			ORDER BY configuration_name, repetition, id LIMIT $3`, []any{runID, cursor, limit + 1}
+	}
+	return `SELECT ` + trialSelectCols + ` FROM benchmark_trials
+		WHERE benchmark_run_id=$1
+		ORDER BY configuration_name, repetition, id LIMIT $2`, []any{runID, limit + 1}
+}
+
 func (s *PostgresStore) ListTrials(ctx context.Context, runID, cursor string, limit int) ([]BenchmarkTrial, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 200
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+trialSelectCols+` FROM benchmark_trials
-		WHERE benchmark_run_id=$1 AND ($2='' OR id > $2)
-		ORDER BY configuration_name, repetition, id LIMIT $3`, runID, cursor, limit+1)
+	q, args := buildListTrialsQuery(runID, cursor, limit)
+	rows, err := s.pool.Query(ctx, q, args...)
 	if err != nil {
 		return nil, "", err
 	}

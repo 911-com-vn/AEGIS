@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 import { constants } from 'node:os';
 import { existsSync, statSync } from 'node:fs';
 import { buildCodingAgentCommand } from './executors/coding_agent.mjs';
-import { runSetupCommands } from './executors/setup_commands.mjs';
+import { runSetupCommandsAsync } from './executors/setup_commands.mjs';
 import { consumePromptEnvelope } from './envelope_spillover.mjs';
 import { sandboxed, exitStatus } from './agent_sandbox.mjs';
 
@@ -68,7 +68,7 @@ try {
 }
 // Setup commands come from the repository, so they are confined like the agent.
 const wrap = (cmd, argv) => sandboxed(cmd, argv, workdir, process.env);
-const setupError = runSetupCommands(setup, workdir, { wrap });
+const setupError = await runSetupCommandsAsync(setup, workdir, { wrap });
 if (setupError) {
   console.error(`[agent-run] ${setupError}`);
   process.exit(1);
