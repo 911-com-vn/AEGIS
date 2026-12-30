@@ -395,7 +395,7 @@ export default function Approvals() {
               {t(locale, 'approvals.action.refresh')}
             </Button>
             {dataUpdatedAt > 0 ? (
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-[11px] text-muted-foreground tabular-nums">
                 {new Date(dataUpdatedAt).toLocaleTimeString()}
               </span>
             ) : null}
@@ -504,7 +504,7 @@ export default function Approvals() {
         <div className="font-medium">{t(locale, 'approvals.warn.fatigue')}</div>
         <div className="mt-0.5 flex flex-wrap gap-2">
           {fatiguedTasks.map(([taskId, count]) => (
-            <code key={taskId}>
+            <code key={taskId} className="tabular-nums">
               {taskId} ({count})
             </code>
           ))}
@@ -605,11 +605,11 @@ export default function Approvals() {
                           {t(locale, 'approvals.label.created')}:{' '}
                           <span
                             className={
-                              age.level === 'high'
+                              (age.level === 'high'
                                 ? 'text-destructive font-medium'
                                 : age.level === 'warn'
                                   ? 'text-amber-600 dark:text-amber-300 font-medium'
-                                  : ''
+                                  : '') + ' tabular-nums'
                             }
                             title={formatTimestamp(a.created_at)}
                           >
@@ -617,7 +617,7 @@ export default function Approvals() {
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
-                          <span>
+                          <span className="tabular-nums">
                             {t(locale, 'approvals.label.expires')}: {formatTimestamp(a.expires_at)}
                           </span>
                           {expiringSoon ? (
@@ -639,6 +639,11 @@ export default function Approvals() {
                           <code title={a.command_hash}>#{a.command_hash.slice(0, 10)}</code>
                           <button
                             type="button"
+                            aria-label={
+                              copiedId === a.id
+                                ? `${t(locale, 'approvals.action.copied')} ${t(locale, 'approvals.label.hash')} ${a.id}`
+                                : `${t(locale, 'approvals.action.copy')} ${t(locale, 'approvals.label.hash')} ${a.id}`
+                            }
                             className="underline hover:text-foreground"
                             onClick={() => void copyHash(a.id, a.command_hash!)}
                           >
@@ -722,7 +727,7 @@ export default function Approvals() {
                           <div className="font-medium text-foreground">{a.decision_by || '—'}</div>
                           {a.decision_reason ? <div>{a.decision_reason}</div> : null}
                           {a.decision_at ? (
-                            <div className="text-[11px]">{formatTimestamp(a.decision_at)}</div>
+                            <div className="text-[11px] tabular-nums">{formatTimestamp(a.decision_at)}</div>
                           ) : null}
                         </div>
                       )}

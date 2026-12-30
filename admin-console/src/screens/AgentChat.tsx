@@ -13,6 +13,7 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card';
 import { Input } from '~/components/ui/input';
+import { Label } from '~/components/ui/label';
 import { emitToast } from '~/components/ToastHost';
 
 export default function AgentChat() {
@@ -161,13 +162,23 @@ export default function AgentChat() {
                 if (newTitle.trim()) createThreadMut.mutate();
               }}
             >
+              <Label htmlFor="chat-new-title" className="sr-only">
+                Tiêu đề hội thoại mới
+              </Label>
               <Input
+                id="chat-new-title"
+                aria-label="Tiêu đề hội thoại mới"
                 placeholder="Tiêu đề hội thoại mới…"
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
               />
               <div className="flex gap-2">
+                <Label htmlFor="chat-new-worker" className="sr-only">
+                  Worker phụ trách
+                </Label>
                 <Input
+                  id="chat-new-worker"
+                  aria-label="Worker phụ trách"
                   className="max-w-[140px]"
                   placeholder="worker (foreman)"
                   value={newWorker}
@@ -266,7 +277,7 @@ export default function AgentChat() {
                       <div
                         className={`max-w-[80%] rounded-xl px-3.5 py-2 text-sm whitespace-pre-wrap ${
                           isHuman
-                            ? 'bg-blue-600 text-white'
+                            ? 'bg-primary text-primary-foreground'
                             : 'bg-muted text-foreground border border-border'
                         }`}
                       >
@@ -304,7 +315,12 @@ export default function AgentChat() {
                   if (draft.trim()) sendMsgMut.mutate();
                 }}
               >
+                <Label htmlFor="chat-message-composer" className="sr-only">
+                  Tin nhắn gửi Foreman / Worker
+                </Label>
                 <textarea
+                  id="chat-message-composer"
+                  aria-label="Tin nhắn gửi Foreman / Worker"
                   rows={2}
                   className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
                   placeholder="Nhập tin nhắn trao đổi với Foreman / Worker…"
