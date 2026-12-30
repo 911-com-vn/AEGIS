@@ -2,7 +2,8 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Canonical AEGIS tokens (OpenBot ui-foundation.md + Orca STYLEGUIDE.md, #101-#104, #133-#134). */
+/* Canonical AEGIS tokens (OpenBot ui-foundation.md + Orca STYLEGUIDE.md, #101-#104, #133-#134).
+ * Dark palette aligned with design-system/aegis-admin/tokens.css (Developer Tool / IDE OLED dark). */
 @layer base {
   :root {
     --background: 0 0% 100%;
@@ -10,16 +11,24 @@
     --card: 0 0% 100%;
     --card-foreground: 222 47% 11%;
     --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
     --primary: 222 47% 11%;
     --primary-foreground: 210 40% 98%;
     --secondary: 210 40% 96%;
+    --secondary-foreground: 222 47% 11%;
     --muted: 210 40% 96%;
     --muted-foreground: 215 16% 47%;
     --accent: 210 40% 96%;
+    --accent-foreground: 222 47% 11%;
     --border: 214 32% 91%;
+    --input: 214 32% 91%;
     --ring: 222 84% 5%;
     --destructive: 0 84% 60%;
     --destructive-foreground: 210 40% 98%;
+
+    /* Typography tokens (MASTER.md) */
+    --font-heading: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    --font-body: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
 
     /* Shell frame & split chrome (#111) */
     --shell-frame: hsl(210 33% 97%);
@@ -45,25 +54,42 @@
   }
 
   .dark {
-    --background: 222 47% 7%;
-    --foreground: 210 40% 96%;
-    --card: 222 40% 10%;
-    --card-foreground: 210 40% 96%;
-    --popover: 222 40% 10%;
-    --primary: 210 40% 96%;
+    /* Synced with design-system/aegis-admin/tokens.css:
+     * bg #0F172A, card #1B2336, secondary #334155, muted #272F42,
+     * muted-fg #94A3B8, border #475569, fg #F8FAFC, run-green #22C55E, destructive #EF4444.
+     * Note: --primary uses run-green (#22C55E) with dark ink (#0F172A) for >= 9:1 CTA/link contrast,
+     * while --accent stays subtle elevated slate (#1E293B) so row hover states remain readable. */
+    --background: 222 47% 11%;
+    --foreground: 210 40% 98%;
+    --card: 222 33% 16%;
+    --card-foreground: 210 40% 98%;
+    --popover: 222 33% 16%;
+    --popover-foreground: 210 40% 98%;
+    --primary: 142 71% 45%;
     --primary-foreground: 222 47% 11%;
-    --secondary: 217 33% 17%;
-    --muted: 217 33% 17%;
+    --secondary: 215 25% 27%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 222 26% 21%;
     --muted-foreground: 215 20% 65%;
     --accent: 217 33% 17%;
-    --border: 217 33% 20%;
-    --ring: 212 27% 84%;
-    --destructive: 0 63% 45%;
-    --destructive-foreground: 210 40% 98%;
-    --shell-frame: hsl(222 47% 5%);
+    --accent-foreground: 210 40% 98%;
+    --border: 215 19% 35%;
+    --input: 215 19% 35%;
+    --ring: 210 40% 98%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 222 47% 11%;
+    --shell-frame: hsl(222 47% 8%);
     --security-bg: #1e1212;
     --security-border: #5c2b26;
     --security-accent: #f97066;
+  }
+
+  body {
+    font-family: var(--font-body);
+  }
+
+  code, pre, kbd, samp {
+    font-family: var(--font-heading);
   }
 }
 
