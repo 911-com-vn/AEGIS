@@ -60,14 +60,34 @@ function readStoredLocale(): Locale {
   }
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true',
+  );
+}
+
+function readIsNarrow(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia('(max-width: 959px)').matches;
+  }
+  return window.innerWidth < 960;
+}
+
 function AttentionBadge({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
     <span
       className="rounded-full bg-destructive text-destructive-foreground text-xs px-2 py-0.5"
       title="Pending approvals & failed runs"
+      aria-label={`${count} pending approvals and failed runs`}
     >
       {count}
+      <span className="sr-only"> pending approvals and failed runs</span>
     </span>
   );
 }
@@ -89,6 +109,35 @@ function QuickOpenPalette({
   const [searchHits, setSearchHits] = useState<SearchHit[]>([]);
   const [searching, setSearching] = useState(false);
   const navigate = useNavigate();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const isOpen = open && visible;
+
+  useEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+    if (isOpen && !wasOpen) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      inputRef.current?.focus();
+    } else if (!isOpen && wasOpen) {
+      if (previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+      }
+      previousFocusRef.current = null;
+    }
+  }, [isOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (wasOpenRef.current && previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+        previousFocusRef.current = null;
+        wasOpenRef.current = false;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const q = query.trim();
@@ -126,7 +175,7 @@ function QuickOpenPalette({
   useEffect(() => {
     setActiveIdx(0);
   }, [query, open]);
-  if (!open || !visible) return null;
+  if (!isOpen) return null;
   const pick = (m: CommandCandidate) => {
     setRecent((prev) => [m.to, ...prev.filter((p) => p !== m.to)].slice(0, 6));
     navigate(m.to);
@@ -136,6 +185,7 @@ function QuickOpenPalette({
   };
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="Quick open"
@@ -145,6 +195,26 @@ function QuickOpenPalette({
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           onClose();
+          return;
+        }
+        if (e.key === 'Tab') {
+          const focusables = getFocusableElements(dialogRef.current);
+          e.preventDefault();
+          if (focusables.length === 0) {
+            dialogRef.current?.focus();
+          } else if (focusables.length === 1) {
+            focusables[0].focus();
+          } else {
+            const active = document.activeElement as HTMLElement | null;
+            const idx = active ? focusables.indexOf(active) : -1;
+            if (e.shiftKey) {
+              const prev = idx <= 0 ? focusables[focusables.length - 1] : focusables[idx - 1];
+              prev.focus();
+            } else {
+              const next = idx === -1 || idx >= focusables.length - 1 ? focusables[0] : focusables[idx + 1];
+              next.focus();
+            }
+          }
           return;
         }
         const tag = (e.target as HTMLElement | null)?.tagName?.toUpperCase();
@@ -163,7 +233,7 @@ function QuickOpenPalette({
         onClick={(e) => e.stopPropagation()}
       >
         <input
-          autoFocus
+          ref={inputRef}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Jump to screen… (Esc to close)"
@@ -274,9 +344,7 @@ function AuthenticatedShell({ token }: { token: string }) {
   const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [locale, setLocale] = useState<Locale>(() => readStoredLocale());
-  const [isNarrow, setIsNarrow] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 960 : false,
-  );
+  const [isNarrow, setIsNarrow] = useState(() => readIsNarrow());
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const navRef = useRef<HTMLElement>(null);
   const { announce, liveRegion } = useStatusAnnouncement();
@@ -375,6 +443,18 @@ function AuthenticatedShell({ token }: { token: string }) {
 
   // F17-Δ22 #497: Responsive narrow-window collapse (< 960px).
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (typeof window.matchMedia === 'function') {
+      const mql = window.matchMedia('(max-width: 959px)');
+      setIsNarrow(mql.matches);
+      const onChange = (e: MediaQueryListEvent) => setIsNarrow(e.matches);
+      if (typeof mql.addEventListener === 'function') {
+        mql.addEventListener('change', onChange);
+        return () => mql.removeEventListener('change', onChange);
+      }
+      mql.addListener(onChange);
+      return () => mql.removeListener(onChange);
+    }
     const onResize = () => setIsNarrow(window.innerWidth < 960);
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -494,7 +574,7 @@ function AuthenticatedShell({ token }: { token: string }) {
             }}
           />
         ) : null}
-        <main className="p-4 min-w-0 overflow-y-auto">
+        <main className="p-4 pb-20 md:pb-4 min-w-0 overflow-y-auto">
           {attentionErr ? (
             <div
               role="alert"
