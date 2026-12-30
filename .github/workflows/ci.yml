@@ -288,11 +288,15 @@ jobs:
         run: go test -race -vet=off -count=1 ./internal/stream ./cmd/gateway -run 'Gateway|Redis|Resume|Kept|Slow|Reader'
 
   factory-e2e-workflow:
-    name: Factory E2E — workflow reaches done
+    name: Factory E2E — workflow reaches done (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.e2e != 'false' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -332,7 +336,7 @@ jobs:
           E2E_PG_ADMIN_DSN: postgres://postgres:aegis@localhost:5432/postgres?sslmode=disable
         run: |
           npm ci --no-audit --no-fund --prefix node-daemon
-          E2E_NATS_SERVER="$(go env GOPATH)/bin/nats-server" make e2e
+          E2E_NATS_SERVER="$(go env GOPATH)/bin/nats-server" node tests/e2e/run-shard.mjs ${{ matrix.shard }} 3
 
   factory-e2e:
     name: Factory end to end (gateway + NATS TLS + node)

@@ -31,3 +31,35 @@ func TestClassifyPromptComplexityAndSovereignGuard(t *testing.T) {
 		t.Fatalf("sovereign guard broken: res=%+v called=%d", sov, called)
 	}
 }
+
+func TestHTTPPromptClassifierRefusesRedirectsAndBlocksSSRF(t *testing.T) {
+	targetHit := false
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHit = true
+		_ = json.NewEncoder(w).Encode(map[string]any{"label": "hard", "confidence": 0.99})
+	}))
+	defer target.Close()
+
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redir.Close()
+
+	cli := &HTTPPromptClassifier{URL: redir.URL, APIKey: "sk-secret-classifier-key"}
+	if _, _, err := cli.Classify(context.Background(), "fix bug", []string{"easy", "hard"}); err == nil {
+		t.Fatal("expected redirect response to fail closed")
+	}
+	if targetHit {
+		t.Fatal("classifier followed redirect and leaked bearer token")
+	}
+
+	ssrf := &HTTPPromptClassifier{URL: "http://169.254.169.254/latest/meta-data/"}
+	if _, _, err := ssrf.Classify(context.Background(), "fix bug", []string{"easy"}); err == nil {
+		t.Fatal("expected SSRF metadata URL to be blocked")
+	}
+
+	userinfo := &HTTPPromptClassifier{URL: "http://user:pass@127.0.0.1:8080/classify"}
+	if _, _, err := userinfo.Classify(context.Background(), "fix bug", []string{"easy"}); err == nil {
+		t.Fatal("expected URL with userinfo to be blocked")
+	}
+}
