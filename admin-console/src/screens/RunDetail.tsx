@@ -47,6 +47,19 @@ interface PendingQuestion {
   options: Array<{ optionId?: string; label?: string }>;
 }
 
+const TERMINAL_RUN_STATUSES = new Set([
+  'DONE',
+  'COMPLETED',
+  'FAILED',
+  'ERROR',
+  'CANCELLED',
+  'ORPHANED',
+]);
+
+export function isTerminalRunStatus(status?: string | null): boolean {
+  return Boolean(status && TERMINAL_RUN_STATUSES.has(status.toUpperCase()));
+}
+
 export default function RunDetail() {
   const { id = '' } = useParams();
   const qc = useQueryClient();
@@ -69,7 +82,7 @@ export default function RunDetail() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['run', id],
     queryFn: () => getRun(id),
-    refetchInterval: 5_000,
+    refetchInterval: (query) => (isTerminalRunStatus(query.state.data?.status) ? false : 5_000),
   });
   const cancelMut = useMutation({
     mutationFn: () => cancelRun(id),

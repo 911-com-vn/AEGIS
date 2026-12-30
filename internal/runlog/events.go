@@ -282,6 +282,31 @@ type History struct {
 	Notes   []string       `json:"notes,omitempty"`
 }
 
+// buildSearchHistoryQuery emits explicit SQL without optional `($n = '' OR ...)`
+// predicates so PostgreSQL 18+ never caches a generic plan across unrelated
+// search shapes (no work item, work item without tournament attempt filter, or
+// work item scoped to one tournament attempt).
+func buildSearchHistoryQuery(item, attemptOf string, lineage []string) (string, []any) {
+	if item == "" {
+		return `WITH RECURSIVE t AS (
+			SELECT run_id, ''::text AS stage, ''::text AS answer, created_at FROM run_state WHERE run_id = $1
+			UNION SELECT r.run_id, t.stage, '', r.created_at FROM run_state r JOIN t ON r.parent_run_id = t.run_id
+		) SELECT run_id, stage, answer FROM t ORDER BY created_at DESC, run_id DESC`, []any{lineage[len(lineage)-1]}
+	}
+	if attemptOf == "" {
+		return `WITH RECURSIVE t AS (
+			SELECT run_id, stage, COALESCE(output_text, '') AS answer, created_at FROM stage_runs
+			WHERE work_item_id = $1
+			UNION SELECT r.run_id, t.stage, '', r.created_at FROM run_state r JOIN t ON r.parent_run_id = t.run_id
+		) SELECT run_id, stage, answer FROM t ORDER BY created_at DESC, run_id DESC`, []any{item}
+	}
+	return `WITH RECURSIVE t AS (
+		SELECT run_id, stage, COALESCE(output_text, '') AS answer, created_at FROM stage_runs
+		WHERE work_item_id = $1 AND (run_id = ANY($2) OR COALESCE(subject_stage_run_id, '') <> $3)
+		UNION SELECT r.run_id, t.stage, '', r.created_at FROM run_state r JOIN t ON r.parent_run_id = t.run_id
+	) SELECT run_id, stage, answer FROM t ORDER BY created_at DESC, run_id DESC`, []any{item, lineage, attemptOf}
+}
+
 // SearchHistory looks in the original events of the work that a run belongs to:
 // all runs of its work item, or else the runs that share its root. lineage is
 // the run followed by its ancestors. The newest runs come first.
@@ -302,12 +327,8 @@ func (e *Events) SearchHistory(ctx context.Context, lineage []string, p Pattern,
 	}
 	type run struct{ id, stage, answer string }
 	// Attempts at the same stage work apart from each other.
-	rows, err := e.Pool.Query(ctx, `WITH RECURSIVE t AS (
-			SELECT run_id, stage, COALESCE(output_text, '') AS answer, created_at FROM stage_runs
-			WHERE work_item_id = $1 AND ($2 = '' OR run_id = ANY($3) OR COALESCE(subject_stage_run_id, '') <> $2)
-			UNION SELECT run_id, '', '', created_at FROM run_state WHERE $1 = '' AND run_id = $4
-			UNION SELECT r.run_id, t.stage, '', r.created_at FROM run_state r JOIN t ON r.parent_run_id = t.run_id
-		) SELECT run_id, stage, answer FROM t ORDER BY created_at DESC, run_id DESC`, item, attemptOf, lineage, lineage[len(lineage)-1])
+	query, args := buildSearchHistoryQuery(item, attemptOf, lineage)
+	rows, err := e.Pool.Query(ctx, query, args...)
 	if err != nil {
 		return out, err
 	}
