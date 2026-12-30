@@ -723,6 +723,7 @@ func main() {
 	var cronStore automation.CronStore
 	var accounts *serviceAccounts
 	var opsPool *pgxpool.Pool
+	var chatEnq queue.Enqueuer
 	if sharedPool != nil {
 		pool := sharedPool
 		opsPool = pool
@@ -734,6 +735,7 @@ func main() {
 		var wiEnq queue.Enqueuer
 		if q, qerr := queue.New(cfg.RedisAddr); qerr == nil {
 			wiEnq = q
+			chatEnq = q
 		} else {
 			log.Printf("gatewayd: WARNING F16 work-item dispatch disabled - queue unavailable: %v", qerr)
 		}
@@ -1241,7 +1243,7 @@ func main() {
 	registerWorkItemWatchdogRoutes(app.API, opsPool, auditLedger)
 	registerMCPGovernanceRoutes(app.API, auditLedger)
 	registerToolResults(app, opsPool, runEvents, runStore)
-	registerCommentsAndChatRoutes(app.API, workItemSvc, factoryStore, opsPool, auditLedger)
+	registerCommentsAndChatRoutes(app.API, workItemSvc, factoryStore, opsPool, auditLedger, chatEnq, runStore)
 	registerChatConnectorAndProbeRoutes(app.API)
 	registerPrivacyIdentityRoutes(app.API, opsPool, auditLedger)
 	registerRuntimeRecoveryRoutes(app.API, opsPool, auditLedger)

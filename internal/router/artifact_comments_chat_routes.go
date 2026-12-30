@@ -60,6 +60,25 @@ type AgentChatMessage struct {
 // and returns the newly created work_item_id.
 type ChatHandoffFunc func(ctx context.Context, thread AgentChatThread, transcript string, actor auth.Principal) (string, error)
 
+// ChatResponderFunc dispatches an agent response when a human sends a message
+// in an Agent Chat thread. Return either an immediate reply text, or a runID
+// when the reply will be appended asynchronously once the worker run finishes.
+type ChatResponderFunc func(ctx context.Context, thread AgentChatThread, history []AgentChatMessage, latest AgentChatMessage, actor auth.Principal) (runID string, reply string, err error)
+
+// CollabStore is implemented by both the in-memory CommentsAndChatStore and
+// the PostgreSQL-backed PGCommentsAndChatStore (migration 0047).
+type CollabStore interface {
+	AddComment(c ArtifactComment) ArtifactComment
+	ListArtifactComments(artifactID string) []ArtifactComment
+	SetCommentResolvedIf(artifactID, commentID string, resolved bool, actorID string, allow func(workspaceID string) bool) (ArtifactComment, bool)
+	CreateThread(t AgentChatThread) AgentChatThread
+	ListThreads(factoryID string) []AgentChatThread
+	GetThread(id string) (AgentChatThread, bool)
+	AppendMessage(m AgentChatMessage) (AgentChatMessage, bool)
+	ListMessages(threadID string) []AgentChatMessage
+	LinkWorkItem(threadID, workItemID string) (AgentChatThread, bool)
+}
+
 // FormatUnresolvedAnnotationsPrompt builds the reviewer annotations section
 // injected into subsequent stage/rework prompts.
 func FormatUnresolvedAnnotationsPrompt(comments []ArtifactComment) string {
@@ -263,6 +282,24 @@ func RegisterArtifactCommentsAndChatRoutesWithOwners(
 	artifacts ArtifactWorkspaceLookup,
 	ledger audit.Ledger,
 ) {
+	if store == nil {
+		return
+	}
+	RegisterArtifactCommentsAndChatRoutesFull(api, store, handoff, nil, factories, artifacts, ledger)
+}
+
+// RegisterArtifactCommentsAndChatRoutesFull mounts Wave 5 routes backed by any
+// CollabStore (PostgreSQL or in-memory) with optional ChatResponderFunc so
+// human messages trigger live agent replies.
+func RegisterArtifactCommentsAndChatRoutesFull(
+	api fiber.Router,
+	store CollabStore,
+	handoff ChatHandoffFunc,
+	responder ChatResponderFunc,
+	factories SkillFactoryLookup,
+	artifacts ArtifactWorkspaceLookup,
+	ledger audit.Ledger,
+) {
 	if api == nil || store == nil {
 		return
 	}
@@ -429,13 +466,43 @@ func RegisterArtifactCommentsAndChatRoutesWithOwners(
 		if err := c.Bind().Body(&body); err != nil || strings.TrimSpace(body.Body) == "" {
 			return c.Status(http.StatusBadRequest).JSON(fiber.Map{"error": "message_body_required"})
 		}
-		msg, _ := store.AppendMessage(AgentChatMessage{
+		msg, ok := store.AppendMessage(AgentChatMessage{
 			ThreadID:   t.ID,
 			AuthorID:   p.ID,
 			AuthorKind: string(p.Kind),
 			Body:       strings.TrimSpace(body.Body),
 		})
-		return c.Status(http.StatusCreated).JSON(fiber.Map{"message": msg})
+		if !ok {
+			return c.Status(http.StatusInternalServerError).JSON(fiber.Map{"error": "message_persist_failed"})
+		}
+		resp := fiber.Map{"message": msg}
+		if responder != nil && p.Kind == auth.KindHuman {
+			history := store.ListMessages(t.ID)
+			runID, replyText, err := responder(c.Context(), t, history, msg, p)
+			if err != nil {
+				errMsg, _ := store.AppendMessage(AgentChatMessage{
+					ThreadID:   t.ID,
+					AuthorID:   t.WorkerName,
+					AuthorKind: "agent",
+					Body:       "Không thể gửi yêu cầu tới agent: " + err.Error(),
+				})
+				resp["reply_message"] = errMsg
+				resp["reply_error"] = err.Error()
+			} else if strings.TrimSpace(replyText) != "" {
+				replyMsg, _ := store.AppendMessage(AgentChatMessage{
+					ThreadID:   t.ID,
+					AuthorID:   t.WorkerName,
+					AuthorKind: "agent",
+					Body:       strings.TrimSpace(replyText),
+					RunID:      runID,
+				})
+				resp["reply_message"] = replyMsg
+			} else if runID != "" {
+				resp["reply_pending"] = true
+				resp["reply_run_id"] = runID
+			}
+		}
+		return c.Status(http.StatusCreated).JSON(resp)
 	})
 
 	api.Post("/chats/:threadId/handoff", authz.RequireScope(authz.ScopeWorkItemWrite), func(c fiber.Ctx) error {
