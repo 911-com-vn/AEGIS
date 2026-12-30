@@ -5,10 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/aegis/aegis/internal/redact"
 )
 
 // PromptClassifier classifies a prompt into a complexity label (easy|medium|hard)
@@ -24,15 +28,30 @@ type ClassifierResult struct {
 	Source     string  `json:"source"` // "llm" | "fallback"
 }
 
-var defaultClassifierHTTPClient = &http.Client{
-	Transport: &http.Transport{
-		MaxIdleConns:        64,
-		MaxIdleConnsPerHost: 16,
-		IdleConnTimeout:     90 * time.Second,
-	},
-	CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	},
+func newClassifierHTTPClient(rawURL string, timeout time.Duration) (*http.Client, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return nil, fmt.Errorf("%w: invalid classifier url", redact.ErrSSRFBlocked)
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("%w: userinfo forbidden in classifier url", redact.ErrSSRFBlocked)
+	}
+	var allowedLoopback []string
+	if ip := net.ParseIP(u.Hostname()); ip != nil && ip.IsLoopback() {
+		port := u.Port()
+		if port == "" {
+			if strings.EqualFold(u.Scheme, "https") {
+				port = "443"
+			} else {
+				port = "80"
+			}
+		}
+		allowedLoopback = []string{net.JoinHostPort(ip.String(), port)}
+	}
+	if timeout <= 0 {
+		timeout = 500 * time.Millisecond
+	}
+	return redact.NewSSRFSafeHTTPClientWithAllowedLoopback(timeout, allowedLoopback), nil
 }
 
 // HTTPPromptClassifier calls an OpenAI-compatible or lightweight JSON classifier
@@ -84,10 +103,16 @@ func (c *HTTPPromptClassifier) Classify(ctx context.Context, prompt string, cand
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
 	cli := c.Client
+	var resp *http.Response
 	if cli == nil {
-		cli = defaultClassifierHTTPClient
+		hc, hcErr := newClassifierHTTPClient(c.URL, timeout)
+		if hcErr != nil {
+			return "", 0, hcErr
+		}
+		resp, err = redact.DoSensitiveHTTP(hc, req)
+	} else {
+		resp, err = cli.Do(req)
 	}
-	resp, err := cli.Do(req)
 	if err != nil {
 		return "", 0, err
 	}

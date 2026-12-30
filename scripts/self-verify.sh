@@ -15,6 +15,12 @@ detect_cpus() {
   fi
 }
 
+# Prevent Git Bash / MSYS on Windows from rewriting POSIX args such as /CN=ca
+# inside Go tests (e.g. internal/tls TestRevocationsFromScript).
+if [ -n "${MSYSTEM:-}" ] && [ -z "${MSYS_NO_PATHCONV:-}" ]; then
+  export MSYS_NO_PATHCONV=1
+fi
+
 CPUS="${AEGIS_VERIFY_CPUS:-$(detect_cpus)}"
 GO_TEST_TIMEOUT="${AEGIS_GO_TEST_TIMEOUT:-120s}"
 GO_PARALLEL="${AEGIS_GO_PARALLEL:-$CPUS}"
