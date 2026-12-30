@@ -12,8 +12,8 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { buildVerifyArgs, resolveDockerCommand, resolveVerifyCacheVolume } from '../container.mjs';
-import { checkout, snapshot, trustedGit } from './trusted_repo.mjs';
+import { buildVerifyArgs, buildVerifySessionArgs, resolveDockerCommand, resolveVerifyCacheVolume } from '../container.mjs';
+import { archive, checkout, snapshot, trustedGit } from './trusted_repo.mjs';
 
 const MAX_OUTPUT_TAIL_BYTES = 4096;
 const MAX_CAPTURE_BYTES = 8 * 1024 * 1024;
@@ -201,6 +201,51 @@ export function wantsVerify(spec) {
 }
 
 /**
+ * Create a single detached RAM-tmpfs verify container so commits are streamed
+ * directly into /work/<slot> via `git archive` + `tar -xf -`, avoiding host
+ * NTFS/9P bind-mount I/O and redundant container startups.
+ */
+export async function startVerifySession({ image, isolation, cache, cacheVolume, cpus, holdSec, timeoutMs, exec = docker }) {
+  const name = `aegis-verify-${randomBytes(8).toString('hex')}`;
+  const start = await exec(buildVerifySessionArgs({ name, image, isolation, cache, cacheVolume, cpus, holdSec }), {
+    timeoutMs: Math.min(timeoutMs, 60_000),
+  });
+  if (start.timedOut) {
+    await exec(['rm', '-f', name], { timeoutMs: 20_000 }).catch(() => {});
+    return { unavailable: false, timedOut: true, output: `${start.output}\nverify timeout exceeded` };
+  }
+  if (start.error || start.code === null || start.code !== 0) {
+    return { unavailable: true, output: `verify_sandbox_unavailable: ${start.error?.message ?? start.output}` };
+  }
+  const stage = async (slot, tarBuf, stageTimeoutMs) => {
+    const r = await exec(['exec', '-i', name, 'sh', '-c', `mkdir -p "/work/${slot}" && tar -xf - -C "/work/${slot}"`], {
+      input: tarBuf,
+      timeoutMs: Math.min(stageTimeoutMs, 120_000),
+    });
+    if (r.error || r.code !== 0) {
+      throw new Error(`stage ${slot} failed: ${r.error?.message ?? r.output}`);
+    }
+  };
+  const run = async (slot, commands, env = {}, runTimeoutMs = timeoutMs) => {
+    const script = 'for c in "$@"; do echo "\\$ $c"; sh -c "$c" || exit $?; done';
+    const envFlags = Object.entries(env ?? {}).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
+    const r = await exec(['exec', '-w', `/work/${slot}`, ...envFlags, name, 'sh', '-c', script, 'verify', ...commands], {
+      timeoutMs: runTimeoutMs,
+      onTimeout: () => exec(['rm', '-f', name], { timeoutMs: 20_000 }),
+    });
+    if (r.timedOut) return { code: 124, output: `${r.output}\nverify timeout exceeded`, unavailable: false };
+    if (r.error || r.code === null || r.code === 125) {
+      return { code: 1, output: `verify_sandbox_unavailable: ${r.error?.message ?? r.output}`, unavailable: true };
+    }
+    return { code: r.code, output: r.output, unavailable: false };
+  };
+  const dispose = async () => {
+    await exec(['rm', '-f', name], { timeoutMs: 20_000 }).catch(() => {});
+  };
+  return { unavailable: false, timedOut: false, name, stage, run, dispose };
+}
+
+/**
  * Verify what a run left in its checkout.
  *
  * @param {{
@@ -210,10 +255,10 @@ export function wantsVerify(spec) {
  *     prove_red_green?: boolean, prove_test_command?: string, prove_test_files?: string[],
  *     risk_sort?: boolean, risk_shadow_mode?: boolean,
  *     hidden_tests?: {ref: string, paths: string[], command: string}},
- *   image: string, isolation?: string, tmp?: string, exec?: Function,
+ *   image: string, isolation?: string, tmp?: string, useTmpfs?: boolean, exec?: Function,
  * }} opts
  */
-export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp = tmpdir(), exec = docker }) {
+export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp = tmpdir(), useTmpfs, exec = docker }) {
   if (!wantsVerify(spec)) return null;
   const startedAt = Date.now();
   const deadline = startedAt + clampTimeoutMs(spec.timeout_sec);
@@ -249,79 +294,164 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
   const worthTesting = exitCode === 0 && out.diff_ok && out.forbidden_ok;
   let proof = null;
   let hidden = {};
+  const changedFilesEnv = { AEGIS_CHANGED_FILES: paths.join('\n') };
+  const preferTmpfs = typeof useTmpfs === 'boolean'
+    ? useTmpfs
+    : (exec === docker && process.env.AEGIS_VERIFY_TMPFS !== '0');
   if (worthTesting && (spec.prove_red_green || commands.length || spec.hidden_tests)) {
-    const work = await mkdtemp(join(tmp, '.aegis-verify-'));
-    try {
-      const make = async (name) => { const p = join(work, name); await mkdir(p); return p; };
-      const cacheVolume = resolveVerifyCacheVolume(process.env);
-      const cache = cacheVolume ? '' : 'tmpfs';
-      const run = (where, cmds, env) => runInSandbox({ dir: where, cache, cacheVolume, commands: cmds, env, image, isolation, timeoutMs: left(), exec });
-      const head = await make('head');
-      await checkout({ repo, commit: snap.commit, dir: head });
-
-      if (spec.prove_red_green) {
-        proof = { proof_mode: 'red_green', before_exit_code: -1, after_exit_code: -1, red_before_ok: false, green_after_ok: false, prove_reason: '' };
-        const wanted = list(spec.prove_test_files);
-        const tests = snap.files.filter((f) => f.status !== 'D' && (wanted.length ? wanted.includes(f.path) : TEST_FILE_RE.test(f.path))).map((f) => f.path);
-        // Without a new test, the suite itself has to fail before the change and
-        // pass with it: that is how a red branch is repaired.
-        const single = String(spec.prove_test_command ?? '').trim();
-        const proving = tests.length && single ? [single] : commands.length ? commands : [single].filter(Boolean);
-        const env = { AEGIS_TEST_FILES: tests.join('\n') };
-        if (!proving.length) proof.prove_reason = 'missing_prove_test_command';
-        else {
-          const before = await make('base');
-          await checkout({ repo, commit: snap.base, dir: before });
-          if (tests.length) await checkout({ repo, commit: snap.commit, dir: before, paths: tests });
-          const red = await run(before, proving, env);
-          proof.before_exit_code = red.code;
-          if (red.unavailable) {
-            proof.prove_reason = 'verify_sandbox_unavailable';
-            output.push(red.output);
-          } else if (red.code === 0) {
-            proof.prove_reason = tests.length ? 'lazy_test_passed_on_base' : 'no_test_files_changed';
-            output.push(tests.length ? `REFUSED: the new test also passes without the change\n${red.output}`
-              : 'REFUSED: add a test that fails without the change');
-          } else if (red.code === 124) {
-            proof.prove_reason = 'timeout_on_base';
-            output.push(red.output);
-          } else {
-            proof.red_before_ok = true;
-            const green = await run(head, proving, env);
-            proof.after_exit_code = green.code;
-            proof.green_after_ok = green.code === 0;
-            if (!proof.green_after_ok) {
-              proof.prove_reason = 'test_failed_on_head';
-              output.push(green.output);
-            }
-          }
-        }
-        if (!proof.green_after_ok) {
-          exitCode = 1;
+    const cacheVolume = resolveVerifyCacheVolume(process.env);
+    const cache = cacheVolume ? '' : 'tmpfs';
+    if (preferTmpfs) {
+      const session = await startVerifySession({
+        image, isolation, cache, cacheVolume, holdSec: Math.ceil(left() / 1000) + 60, timeoutMs: left(), exec,
+      });
+      if (session.unavailable || session.timedOut) {
+        exitCode = session.timedOut ? 124 : 1;
+        output.push(session.output);
+        if (spec.prove_red_green) {
+          proof = {
+            proof_mode: 'red_green', before_exit_code: -1, after_exit_code: -1,
+            red_before_ok: false, green_after_ok: false,
+            prove_reason: session.timedOut ? 'timeout_on_base' : 'verify_sandbox_unavailable',
+          };
           output.unshift(`prove: ${proof.prove_reason}`);
         }
+      } else {
+        try {
+          const headTar = await archive({ repo, commit: snap.commit });
+          await session.stage('head', headTar, left());
+
+          if (spec.prove_red_green) {
+            proof = { proof_mode: 'red_green', before_exit_code: -1, after_exit_code: -1, red_before_ok: false, green_after_ok: false, prove_reason: '' };
+            const wanted = list(spec.prove_test_files);
+            const tests = snap.files.filter((f) => f.status !== 'D' && (wanted.length ? wanted.includes(f.path) : TEST_FILE_RE.test(f.path))).map((f) => f.path);
+            const single = String(spec.prove_test_command ?? '').trim();
+            const proving = tests.length && single ? [single] : commands.length ? commands : [single].filter(Boolean);
+            const env = { ...changedFilesEnv, AEGIS_TEST_FILES: tests.join('\n') };
+            if (!proving.length) proof.prove_reason = 'missing_prove_test_command';
+            else {
+              const baseTar = await archive({ repo, commit: snap.base });
+              await session.stage('base', baseTar, left());
+              if (tests.length) {
+                const testTar = await archive({ repo, commit: snap.commit, paths: tests });
+                await session.stage('base', testTar, left());
+              }
+              const red = await session.run('base', proving, env, left());
+              proof.before_exit_code = red.code;
+              if (red.unavailable) {
+                proof.prove_reason = 'verify_sandbox_unavailable';
+                output.push(red.output);
+              } else if (red.code === 0) {
+                proof.prove_reason = tests.length ? 'lazy_test_passed_on_base' : 'no_test_files_changed';
+                output.push(tests.length ? `REFUSED: the new test also passes without the change\n${red.output}`
+                  : 'REFUSED: add a test that fails without the change');
+              } else if (red.code === 124) {
+                proof.prove_reason = 'timeout_on_base';
+                output.push(red.output);
+              } else {
+                proof.red_before_ok = true;
+                const green = await session.run('head', proving, env, left());
+                proof.after_exit_code = green.code;
+                proof.green_after_ok = green.code === 0;
+                if (!proof.green_after_ok) {
+                  proof.prove_reason = 'test_failed_on_head';
+                  output.push(green.output);
+                }
+              }
+            }
+            if (!proof.green_after_ok) {
+              exitCode = 1;
+              output.unshift(`prove: ${proof.prove_reason}`);
+            }
+          }
+          if (exitCode === 0 && commands.length) {
+            const suite = await session.run('head', commands, changedFilesEnv, left());
+            exitCode = suite.code;
+            if (exitCode !== 0) output.push(suite.output);
+          }
+          if (spec.hidden_tests) {
+            await session.stage('graded', headTar, left());
+            const hiddenTar = await archive({ repo, commit: spec.hidden_tests.ref, paths: list(spec.hidden_tests.paths) });
+            await session.stage('graded', hiddenTar, left());
+            const grade = await session.run('graded', [String(spec.hidden_tests.command)], changedFilesEnv, left());
+            if (!grade.unavailable) hidden = { hidden_ok: grade.code === 0 };
+          }
+        } finally {
+          await session.dispose();
+        }
       }
-      if (exitCode === 0 && commands.length) {
-        const suite = await run(head, commands);
-        exitCode = suite.code;
-        if (exitCode !== 0) output.push(suite.output);
+    } else {
+      const work = await mkdtemp(join(tmp, '.aegis-verify-'));
+      try {
+        const make = async (name) => { const p = join(work, name); await mkdir(p); return p; };
+        const run = (where, cmds, env) => runInSandbox({ dir: where, cache, cacheVolume, commands: cmds, env, image, isolation, timeoutMs: left(), exec });
+        const head = await make('head');
+        await checkout({ repo, commit: snap.commit, dir: head });
+
+        if (spec.prove_red_green) {
+          proof = { proof_mode: 'red_green', before_exit_code: -1, after_exit_code: -1, red_before_ok: false, green_after_ok: false, prove_reason: '' };
+          const wanted = list(spec.prove_test_files);
+          const tests = snap.files.filter((f) => f.status !== 'D' && (wanted.length ? wanted.includes(f.path) : TEST_FILE_RE.test(f.path))).map((f) => f.path);
+          // Without a new test, the suite itself has to fail before the change and
+          // pass with it: that is how a red branch is repaired.
+          const single = String(spec.prove_test_command ?? '').trim();
+          const proving = tests.length && single ? [single] : commands.length ? commands : [single].filter(Boolean);
+          const env = { ...changedFilesEnv, AEGIS_TEST_FILES: tests.join('\n') };
+          if (!proving.length) proof.prove_reason = 'missing_prove_test_command';
+          else {
+            const before = await make('base');
+            await checkout({ repo, commit: snap.base, dir: before });
+            if (tests.length) await checkout({ repo, commit: snap.commit, dir: before, paths: tests });
+            const red = await run(before, proving, env);
+            proof.before_exit_code = red.code;
+            if (red.unavailable) {
+              proof.prove_reason = 'verify_sandbox_unavailable';
+              output.push(red.output);
+            } else if (red.code === 0) {
+              proof.prove_reason = tests.length ? 'lazy_test_passed_on_base' : 'no_test_files_changed';
+              output.push(tests.length ? `REFUSED: the new test also passes without the change\n${red.output}`
+                : 'REFUSED: add a test that fails without the change');
+            } else if (red.code === 124) {
+              proof.prove_reason = 'timeout_on_base';
+              output.push(red.output);
+            } else {
+              proof.red_before_ok = true;
+              const green = await run(head, proving, env);
+              proof.after_exit_code = green.code;
+              proof.green_after_ok = green.code === 0;
+              if (!proof.green_after_ok) {
+                proof.prove_reason = 'test_failed_on_head';
+                output.push(green.output);
+              }
+            }
+          }
+          if (!proof.green_after_ok) {
+            exitCode = 1;
+            output.unshift(`prove: ${proof.prove_reason}`);
+          }
+        }
+        if (exitCode === 0 && commands.length) {
+          const suite = await run(head, commands, changedFilesEnv);
+          exitCode = suite.code;
+          if (exitCode !== 0) output.push(suite.output);
+        }
+        if (spec.hidden_tests) {
+          // In a checkout of their own, over whatever the agent put there. The
+          // result is for the benchmark; it does not decide whether this passed.
+          const graded = await make('graded');
+          await checkout({ repo, commit: snap.commit, dir: graded });
+          await checkout({ repo, commit: spec.hidden_tests.ref, dir: graded, paths: list(spec.hidden_tests.paths) });
+          const grade = await run(graded, [String(spec.hidden_tests.command)], changedFilesEnv);
+          if (!grade.unavailable) hidden = { hidden_ok: grade.code === 0 };
+        }
+      } finally {
+        // What the commands created belongs to the container's user.
+        await rm(work, { recursive: true, force: true }).catch(async () => {
+          await chmod(work, 0o777);
+          await asContainerUser(work, 'rm -rf -- ./*');
+          await rm(work, { recursive: true, force: true }).catch(() => {});
+        });
       }
-      if (spec.hidden_tests) {
-        // In a checkout of their own, over whatever the agent put there. The
-        // result is for the benchmark; it does not decide whether this passed.
-        const graded = await make('graded');
-        await checkout({ repo, commit: snap.commit, dir: graded });
-        await checkout({ repo, commit: spec.hidden_tests.ref, dir: graded, paths: list(spec.hidden_tests.paths) });
-        const grade = await run(graded, [String(spec.hidden_tests.command)]);
-        if (!grade.unavailable) hidden = { hidden_ok: grade.code === 0 };
-      }
-    } finally {
-      // What the commands created belongs to the container's user.
-      await rm(work, { recursive: true, force: true }).catch(async () => {
-        await chmod(work, 0o777);
-        await asContainerUser(work, 'rm -rf -- ./*');
-        await rm(work, { recursive: true, force: true }).catch(() => {});
-      });
     }
   }
 

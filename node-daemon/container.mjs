@@ -352,6 +352,12 @@ export function buildAgentRunArgs(opts) {
   const claudeMounts = opts.claudeConfigMount
     ? dockerMountList(opts.claudeConfigMount).split('|').filter(Boolean).map((m) => `-v=${m}`)
     : [];
+  const goVol = opts.goCacheVolume && VERIFY_CACHE_VOLUME_RE.test(opts.goCacheVolume)
+    ? opts.goCacheVolume
+    : '';
+  const goCacheArgs = goVol
+    ? [`-v=${goVol}:/cache`, '-e=GOCACHE=/cache/go-agent']
+    : [];
   return [
     'run', '--rm',
     `--name=${opts.name}`,
@@ -363,6 +369,7 @@ export function buildAgentRunArgs(opts) {
     `--network=${network}`,
     `-v=${dockerMountSpec(opts.workspaceMount)}`,
     `-v=${dockerMountSpec(opts.agentSessionsMount)}`,
+    ...goCacheArgs,
     ...claudeMounts,
     ...envArgs,
     opts.image,
@@ -380,6 +387,18 @@ const VERIFY_CACHE_VOLUME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/;
  */
 export function resolveVerifyCacheVolume(env = process.env) {
   const raw = String(env?.AEGIS_VERIFY_CACHE_VOLUME ?? '').trim();
+  return VERIFY_CACHE_VOLUME_RE.test(raw) ? raw : '';
+}
+
+/**
+ * Parse AEGIS_AGENT_GOCACHE_VOLUME (falling back to AEGIS_VERIFY_CACHE_VOLUME)
+ * so agent containers share a fast ext4 Go build cache instead of cold-compiling
+ * from scratch on every turn.
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {string}
+ */
+export function resolveAgentGoCacheVolume(env = process.env) {
+  const raw = String(env?.AEGIS_AGENT_GOCACHE_VOLUME ?? env?.AEGIS_VERIFY_CACHE_VOLUME ?? '').trim();
   return VERIFY_CACHE_VOLUME_RE.test(raw) ? raw : '';
 }
 
@@ -417,6 +436,41 @@ export function buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolum
     '-w=/app/workspaces',
     image,
     ...command,
+  ];
+}
+
+/**
+ * Args for a single detached RAM-tmpfs verification session container.
+ * Eliminates host bind-mount 9P I/O on Windows/WSL2 and avoids spawning
+ * separate containers for red, green, suite, and hidden-test checks.
+ * @param {{name: string, image: string, isolation?: string, cache?: string, cacheVolume?: string, cpus?: number|string, holdSec?: number}} opts
+ */
+export function buildVerifySessionArgs({ name, image, isolation, cache, cacheVolume, cpus, holdSec = 1800 }) {
+  const cpuRaw = cpus ?? process.env.AEGIS_VERIFY_CPUS;
+  const cpuNum = Number(cpuRaw);
+  const cpuFlag = Number.isFinite(cpuNum) && cpuNum >= 1 && cpuNum <= 64 ? `--cpus=${cpuNum}` : null;
+  const flags = DEFAULT_FLAGS
+    .filter((f) => !f.startsWith('--tmpfs=') && (!cpuFlag || !f.startsWith('--cpus=')));
+  const vol = cacheVolume && VERIFY_CACHE_VOLUME_RE.test(cacheVolume) ? cacheVolume : '';
+  const cacheArgs = vol
+    ? [`-v=${vol}:/cache`, '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/tmp']
+    : cache === 'tmpfs' || !cache
+      ? ['--tmpfs=/cache:rw,exec,nosuid,size=4g', '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/cache']
+      : [`-v=${dockerMountSpec(`${cache}:/cache`)}`, '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/cache'];
+  const sleepSec = Math.max(60, Math.min(3600, Math.trunc(Number(holdSec) || 1800)));
+  return [
+    'run', '-d', '--rm', `--name=${name}`,
+    ...(cpuFlag ? [cpuFlag] : []),
+    ...flags,
+    '--tmpfs=/tmp:rw,exec,nosuid,size=2g',
+    '--tmpfs=/work:rw,exec,nosuid,size=2g',
+    ...isolationRuntimeArgs(isolation),
+    '--network=none',
+    ...cacheArgs,
+    '-e=HOME=/tmp',
+    '-w=/work',
+    image,
+    'sh', '-c', `exec sleep ${sleepSec}`,
   ];
 }
 

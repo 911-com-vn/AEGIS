@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { globToRegExp, matchForbiddenPaths, runHarnessVerify } from '../executors/verify_commands.mjs';
 import { prepareWorkspace, temporaryHarness } from '../executors/workitem_workspace.mjs';
 import { trustedGit } from '../executors/trusted_repo.mjs';
-import { buildVerifyArgs } from '../container.mjs';
+import { buildAgentRunArgs, buildVerifyArgs, buildVerifySessionArgs, resolveAgentGoCacheVolume } from '../container.mjs';
 
 const RISK = readFileSync(new URL('../../factory/risk.py', import.meta.url), 'utf8');
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' }).trim();
@@ -232,4 +232,95 @@ test('hidden tests grade the work, and the agent cannot see them', async (t) => 
   writeFileSync(join(ws.dir, 'sum.sh'), 'echo 4\n');
   assert.equal((await verify(ws, spec)).hidden_ok, true);
   assert.equal((await verify(ws, spec, async () => ({ code: 125, output: '' }))).hidden_ok, undefined);
+});
+
+test('RAM-tmpfs verify session uses one container, streams tar archives, injects AEGIS_CHANGED_FILES, and cleans up', async (t) => {
+  const ws = await workItem(t);
+  ws.put(FIX);
+  const calls = [];
+  const root = mkdtempSync(join(tmpdir(), 'aegis-tmpfs-sim-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const fakeSessionExec = async (args, opts = {}) => {
+    calls.push({ args, hasTarInput: Buffer.isBuffer(opts.input) && opts.input.length > 0 });
+    if (args[0] === 'run' && args.includes('-d')) {
+      return { code: 0, output: 'cid_fake\n' };
+    }
+    if (args[0] === 'rm') {
+      return { code: 0, output: '' };
+    }
+    if (args[0] === 'exec' && args.includes('-i')) {
+      const shCmd = args[args.length - 1];
+      const m = shCmd.match(/\/work\/([a-z]+)/);
+      const slotDir = join(root, m[1]);
+      mkdirSync(slotDir, { recursive: true });
+      const tar = spawnSync('tar', ['-xf', '-'], { cwd: slotDir, input: opts.input });
+      return { code: tar.status, output: String(tar.stderr || '') };
+    }
+    if (args[0] === 'exec') {
+      const wIdx = args.indexOf('-w');
+      const slot = args[wIdx + 1].replace('/work/', '');
+      const slotDir = join(root, slot);
+      const env = { ...process.env };
+      for (let i = 0; i < args.length; i += 1) {
+        if (args[i] === '-e' && args[i + 1]) {
+          const eq = args[i + 1].indexOf('=');
+          if (eq > 0) env[args[i + 1].slice(0, eq)] = args[i + 1].slice(eq + 1);
+        }
+      }
+      const shIdx = args.indexOf('sh');
+      const r = spawnSync('sh', args.slice(shIdx + 1), { cwd: slotDir, env, encoding: 'utf8' });
+      return { code: r.status, output: (r.stdout || '') + (r.stderr || '') };
+    }
+    return { code: 0, output: '' };
+  };
+
+  const r = await runHarnessVerify({
+    repo: ws.harness,
+    dir: ws.dir,
+    spec: {
+      prove_red_green: true,
+      prove_test_command: 'sh tests/sum_test.sh',
+      commands: ['test -n "$AEGIS_CHANGED_FILES" && echo "$AEGIS_CHANGED_FILES" | grep -q "sum.sh"'],
+    },
+    image: 'test-image',
+    useTmpfs: true,
+    exec: fakeSessionExec,
+  });
+
+  assert.equal(r.passed, true, JSON.stringify(r));
+  assert.equal(r.red_before_ok, true);
+  assert.equal(r.green_after_ok, true);
+  assert.equal(r.suite_ok, true);
+  const runCalls = calls.filter((c) => c.args[0] === 'run');
+  assert.equal(runCalls.length, 1, 'should start exactly ONE session container');
+  assert.ok(runCalls[0].args.includes('--tmpfs=/work:rw,exec,nosuid,size=2g'));
+  assert.ok(runCalls[0].args.includes('--network=none'));
+  assert.equal(runCalls[0].args.filter((a) => a.includes(':/app/workspaces')).length, 0, 'no host bind-mount for workspace');
+  assert.ok(calls.some((c) => c.hasTarInput), 'should stream tar archive over stdin');
+  assert.equal(calls.filter((c) => c.args[0] === 'rm' && c.args[1] === '-f').length, 1, 'should rm -f session container');
+});
+
+test('buildVerifySessionArgs and buildAgentRunArgs configure tmpfs /cache and shared agent GOCACHE', () => {
+  const sArgs = buildVerifySessionArgs({ name: 'v1', image: 'img', cacheVolume: 'aegis-verify-gocache', cpus: 6 });
+  assert.ok(sArgs.includes('-d'));
+  assert.ok(sArgs.includes('--tmpfs=/work:rw,exec,nosuid,size=2g'));
+  assert.ok(sArgs.includes('-v=aegis-verify-gocache:/cache'));
+  assert.ok(sArgs.includes('-e=GOCACHE=/cache/go'));
+  assert.ok(sArgs.includes('--cpus=6'));
+  assert.ok(sArgs.includes('--network=none'));
+
+  assert.equal(resolveAgentGoCacheVolume({ AEGIS_AGENT_GOCACHE_VOLUME: 'aegis-agent-go' }), 'aegis-agent-go');
+  assert.equal(resolveAgentGoCacheVolume({ AEGIS_VERIFY_CACHE_VOLUME: 'aegis-verify-gocache' }), 'aegis-verify-gocache');
+  assert.equal(resolveAgentGoCacheVolume({ AEGIS_AGENT_GOCACHE_VOLUME: '../bad' }), '');
+
+  const aArgs = buildAgentRunArgs({
+    name: 'a1',
+    image: 'img',
+    workspaceMount: '/w:/app/workspaces',
+    agentSessionsMount: '/s:/home/agent/.sessions',
+    goCacheVolume: 'aegis-verify-gocache',
+  });
+  assert.ok(aArgs.includes('-v=aegis-verify-gocache:/cache'));
+  assert.ok(aArgs.includes('-e=GOCACHE=/cache/go-agent'));
 });

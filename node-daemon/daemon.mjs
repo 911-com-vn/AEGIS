@@ -69,6 +69,7 @@ import { isPathInsideWorkspace } from './workspace_sandbox_guard.mjs';
 import { runToolHookFailOpen } from './interceptors/tool_hook_gate.mjs';
 import {
   buildAgentRunArgs,
+  resolveAgentGoCacheVolume,
   buildSandboxExecArgs,
   createDockerWarmPool,
   nodeSupportsIsolation,
@@ -1481,6 +1482,7 @@ const initPromise = (async () => {
                   image: process.env.AEGIS_WORKER_IMAGE || DEFAULT_WORKER_IMAGE,
                   workspaceMount: checkout?.mount ?? argv['workspace-mount'],
                   agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
+                  goCacheVolume: resolveAgentGoCacheVolume(process.env),
                   claudeConfigMount,
                   network: 'bridge',
                   isolation,

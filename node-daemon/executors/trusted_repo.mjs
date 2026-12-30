@@ -108,3 +108,20 @@ export async function checkout({ repo, commit, dir, paths = ['.'] }) {
     await rm(index, { force: true });
   }
 }
+
+/**
+ * Produce an uncompressed tar Buffer of a commit (or selected paths) directly
+ * from the trusted bare harness repo — zero host temp files, zero 9P I/O.
+ * @param {{repo: string, commit: string, paths?: string[], timeout?: number}} opts
+ * @returns {Promise<Buffer>}
+ */
+export function archive({ repo, commit, paths = ['.'], timeout = 120_000 }) {
+  return new Promise((resolve, reject) => {
+    execFile('git', [...OPTS, `--git-dir=${repo}`, '--literal-pathspecs', 'archive', '--format=tar', commit, '--', ...paths], {
+      env: trustedEnv(), timeout, encoding: 'buffer', maxBuffer: 256 * 1024 * 1024, windowsHide: true,
+    }, (err, stdout, stderr) => {
+      if (err) reject(Object.assign(new Error(String(stderr?.toString('utf8') || err.message).trim().slice(0, 500)), { code: err.code }));
+      else resolve(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout));
+    });
+  });
+}
