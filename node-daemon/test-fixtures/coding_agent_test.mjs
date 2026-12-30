@@ -39,6 +39,17 @@ test('qodercli: fresh uses -p --continue, resumed uses -p --resume <id>', () => 
   });
 });
 
+test('codex: --sandbox switches to codex exec --sandbox <mode> <prompt>', () => {
+  assert.deepEqual(
+    buildCodingAgentCommand('codex', 'review', '', { args: ['--sandbox', 'read-only'] }),
+    { command: 'codex', args: ['exec', '--sandbox', 'read-only', 'review'] },
+  );
+  assert.deepEqual(
+    buildCodingAgentCommand('codex', 'review', 'ses_abc', { args: ['--sandbox', 'read-only'] }),
+    { command: 'codex', args: ['exec', '--sandbox', 'read-only', 'review'] },
+  );
+});
+
 test('unknown engine falls back to claude', () => {
   assert.equal(buildCodingAgentCommand('bogus', 'hi', '').command, 'claude');
 });
