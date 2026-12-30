@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fireAutomation,
@@ -26,6 +26,16 @@ export interface AutomationsTabProps {
 }
 
 const DELIVERY_KEY_REGEX = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true',
+  );
+}
 
 function generateDeliveryKey(): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -114,6 +124,39 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
   const [resumeFromStage, setResumeFromStage] = useState('');
   const [fireError, setFireError] = useState<string | null>(null);
   const [fireResult, setFireResult] = useState<FireAutomationResponse | null>(null);
+  const fireDialogRef = useRef<HTMLDivElement>(null);
+  const firePreviousFocusRef = useRef<HTMLElement | null>(null);
+  const fireWasOpenRef = useRef(false);
+  const isFireOpen = Boolean(firingTarget);
+
+  useEffect(() => {
+    const wasOpen = fireWasOpenRef.current;
+    fireWasOpenRef.current = isFireOpen;
+    if (isFireOpen && !wasOpen) {
+      firePreviousFocusRef.current = document.activeElement as HTMLElement | null;
+      const focusables = getFocusableElements(fireDialogRef.current);
+      if (focusables.length > 0) {
+        focusables[0].focus();
+      } else {
+        fireDialogRef.current?.focus();
+      }
+    } else if (!isFireOpen && wasOpen) {
+      if (firePreviousFocusRef.current?.isConnected) {
+        firePreviousFocusRef.current.focus();
+      }
+      firePreviousFocusRef.current = null;
+    }
+  }, [isFireOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (fireWasOpenRef.current && firePreviousFocusRef.current?.isConnected) {
+        firePreviousFocusRef.current.focus();
+        firePreviousFocusRef.current = null;
+        fireWasOpenRef.current = false;
+      }
+    };
+  }, []);
 
   const openFirePanel = (auto: FactoryAutomationDTO) => {
     setFiringTarget(auto);
@@ -330,9 +373,38 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
           {/* Fire Automation Modal/Panel */}
           {firingTarget && (
             <div
+              ref={fireDialogRef}
               role="dialog"
               aria-label={`Kích hoạt ${firingTarget.display_name || firingTarget.name}`}
+              tabIndex={-1}
               className="rounded-md border border-border bg-muted/30 p-4 space-y-3"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setFiringTarget(null);
+                  return;
+                }
+                if (e.key === 'Tab') {
+                  const focusables = getFocusableElements(fireDialogRef.current);
+                  e.preventDefault();
+                  if (focusables.length === 0) {
+                    fireDialogRef.current?.focus();
+                  } else if (focusables.length === 1) {
+                    focusables[0].focus();
+                  } else {
+                    const active = document.activeElement as HTMLElement | null;
+                    const idx = active ? focusables.indexOf(active) : -1;
+                    if (e.shiftKey) {
+                      const prev = idx <= 0 ? focusables[focusables.length - 1] : focusables[idx - 1];
+                      prev.focus();
+                    } else {
+                      const next = idx === -1 || idx >= focusables.length - 1 ? focusables[0] : focusables[idx + 1];
+                      next.focus();
+                    }
+                  }
+                }
+              }}
             >
               <div className="flex items-center justify-between gap-2">
                 <div>

@@ -37,7 +37,7 @@ export function DynamicIsland({
       data-slot="dynamic-island"
       data-priority={top?.priority ?? 'running'}
       onClick={onClick}
-      className={`fixed bottom-9 right-4 z-40 inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs shadow-lg aegis-pressable ${toneClass}`}
+      className={`fixed bottom-20 md:bottom-10 right-4 z-40 inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs shadow-lg aegis-pressable ${toneClass}`}
     >
       <span className={`h-2 w-2 rounded-full animate-pulse ${dotClass}`} />
       <span>{text}</span>

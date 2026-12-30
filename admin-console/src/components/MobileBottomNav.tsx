@@ -17,7 +17,7 @@ export function MobileBottomNav() {
     <nav
       aria-label="Mobile navigation"
       data-testid="mobile-bottom-nav"
-      className="md:hidden fixed bottom-3 left-3 right-3 z-40 rounded-full border border-border bg-background/90 backdrop-blur-md shadow-lg px-2 py-1 flex items-center justify-around"
+      className="md:hidden fixed bottom-3 left-3 right-3 z-40 rounded-full border border-border bg-background shadow-lg px-2 py-1 flex items-center justify-around"
     >
       {MOBILE_ITEMS.map((item) => (
         <NavLink

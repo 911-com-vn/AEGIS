@@ -1,6 +1,16 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
+
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true',
+  );
+}
 
 /**
  * F17-Δ16 #219: Accessible ConfirmDialog replacing window.confirm().
@@ -34,12 +44,51 @@ export function ConfirmDialog({
   onCancel: () => void;
 }) {
   const [typed, setTyped] = useState('');
+  const panelRef = useRef<HTMLDivElement>(null);
+  const confirmInputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
     if (!open) {
       setTyped('');
+      if (wasOpen) {
+        if (previousFocusRef.current?.isConnected) {
+          previousFocusRef.current.focus();
+        }
+        previousFocusRef.current = null;
+      }
       return;
     }
+    if (!wasOpen) {
+      previousFocusRef.current = document.activeElement as HTMLElement | null;
+      if (confirmInputRef.current) {
+        confirmInputRef.current.focus();
+      } else {
+        const focusables = getFocusableElements(panelRef.current);
+        if (focusables.length > 0) {
+          focusables[0].focus();
+        } else {
+          panelRef.current?.focus();
+        }
+      }
+    }
+  }, [open]);
+
+  useEffect(() => {
+    return () => {
+      if (wasOpenRef.current && previousFocusRef.current?.isConnected) {
+        previousFocusRef.current.focus();
+        previousFocusRef.current = null;
+        wasOpenRef.current = false;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onCancel();
     };
@@ -60,8 +109,30 @@ export function ConfirmDialog({
       aria-label={title}
       className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
       onClick={onCancel}
+      onKeyDown={(e) => {
+        if (e.key !== 'Tab') return;
+        const focusables = getFocusableElements(panelRef.current);
+        e.preventDefault();
+        if (focusables.length === 0) {
+          panelRef.current?.focus();
+        } else if (focusables.length === 1) {
+          focusables[0].focus();
+        } else {
+          const active = document.activeElement as HTMLElement | null;
+          const idx = active ? focusables.indexOf(active) : -1;
+          if (e.shiftKey) {
+            const prev = idx <= 0 ? focusables[focusables.length - 1] : focusables[idx - 1];
+            prev.focus();
+          } else {
+            const next = idx === -1 || idx >= focusables.length - 1 ? focusables[0] : focusables[idx + 1];
+            next.focus();
+          }
+        }
+      }}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         className="w-full max-w-md rounded-xl border border-border bg-background p-5 shadow-lg space-y-3"
         onClick={(e) => e.stopPropagation()}
       >
@@ -78,7 +149,7 @@ export function ConfirmDialog({
               )}
             </label>
             <Input
-              autoFocus
+              ref={confirmInputRef}
               aria-label="Confirmation text"
               value={typed}
               onChange={(e) => setTyped(e.target.value)}
