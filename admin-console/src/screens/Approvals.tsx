@@ -670,7 +670,7 @@ export default function Approvals() {
                 return (
                   <tr
                     key={a.id}
-                    className={`border-t border-border/70 align-top hover:bg-accent/50 transition-colors duration-150 ${riskAccent}`}
+                    className={`border-t border-border/45 align-top hover:bg-accent/50 transition-colors duration-150 ${riskAccent}`}
                   >
                     <td className="px-4 py-4 space-y-2.5">
                       <div className="flex flex-wrap items-center gap-2">
