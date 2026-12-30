@@ -20,7 +20,12 @@ if (names.length === 0) {
   process.exit(1);
 }
 
-const mine = names.filter((_, i) => i % total === shard - 1);
+// Use contiguous slices so neighboring tests that share setup/state stay
+// together in original execution order.
+const size = Math.ceil(names.length / total);
+const start = (shard - 1) * size;
+const end = shard === total ? names.length : Math.min(names.length, start + size);
+const mine = names.slice(start, end);
 const pattern = `^(${mine.map(escapeRe).join('|')})$`;
 const files = ['tests/e2e/factory.e2e.mjs'];
 if (shard === total) {
