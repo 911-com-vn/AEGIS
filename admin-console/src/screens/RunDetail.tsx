@@ -5,6 +5,7 @@ import { cancelledMessage, cancelRun, getRun, runStreamURL, steerRun } from '~/a
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
+import { Label } from '~/components/ui/label';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { EventStream, type SSEEvent } from '~/components/EventStream';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
@@ -212,15 +213,15 @@ export default function RunDetail() {
           {data.node_id ? (
             <div><span className="text-muted-foreground">Node:</span> <code>{data.node_id}</code></div>
           ) : null}
-          <div><span className="text-muted-foreground">Started:</span> {formatStarted(data.created_at)}</div>
+          <div className="tabular-nums"><span className="text-muted-foreground">Started:</span> {formatStarted(data.created_at)}</div>
           {data.duration_ms ? (
-            <div><span className="text-muted-foreground">Duration:</span> {formatDuration(data.duration_ms)}</div>
+            <div className="tabular-nums"><span className="text-muted-foreground">Duration:</span> {formatDuration(data.duration_ms)}</div>
           ) : null}
           {data.started_by ? (
             <div><span className="text-muted-foreground">Started by:</span> {data.started_by}</div>
           ) : null}
           {rollingCostUsd !== null || (data.cost_usd ?? 0) > 0 ? (
-            <div><span className="text-muted-foreground">Cost:</span> {formatRollingPrice(rollingCostUsd ?? data.cost_usd ?? 0)}</div>
+            <div className="tabular-nums"><span className="text-muted-foreground">Cost:</span> {formatRollingPrice(rollingCostUsd ?? data.cost_usd ?? 0)}</div>
           ) : null}
           {injectedMcp.length > 0 || injectedSkills.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5 pt-1">
@@ -278,7 +279,12 @@ export default function RunDetail() {
           if (t) steer.mutate(t);
         }}
       >
+        <Label htmlFor="run-steer-input" className="sr-only">
+          Steer active ACP run
+        </Label>
         <Input
+          id="run-steer-input"
+          aria-label="Steer active ACP run"
           value={steerText}
           onChange={(e) => setSteerText(e.target.value)}
           placeholder="Steer active ACP run mid-turn…"
@@ -293,26 +299,47 @@ export default function RunDetail() {
       {showDiffReview ? (
         <div className="rounded-md border border-border p-3 space-y-2 text-xs bg-muted/20">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
-            <Input
-              value={diffFile}
-              onChange={(e) => setDiffFile(e.target.value)}
-              placeholder="path/to/file.go"
-              className="h-8 text-xs"
-            />
-            <Input
-              type="number"
-              min="1"
-              value={diffLine}
-              onChange={(e) => setDiffLine(e.target.value)}
-              placeholder="Line"
-              className="h-8 text-xs"
-            />
-            <Input
-              value={diffComment}
-              onChange={(e) => setDiffComment(e.target.value)}
-              placeholder="Review comment…"
-              className="h-8 text-xs md:col-span-2"
-            />
+            <div>
+              <Label htmlFor="diff-review-file" className="sr-only">
+                Diff file path
+              </Label>
+              <Input
+                id="diff-review-file"
+                aria-label="Diff file path"
+                value={diffFile}
+                onChange={(e) => setDiffFile(e.target.value)}
+                placeholder="path/to/file.go"
+                className="h-8 text-xs"
+              />
+            </div>
+            <div>
+              <Label htmlFor="diff-review-line" className="sr-only">
+                Diff line number
+              </Label>
+              <Input
+                id="diff-review-line"
+                aria-label="Diff line number"
+                type="number"
+                min="1"
+                value={diffLine}
+                onChange={(e) => setDiffLine(e.target.value)}
+                placeholder="Line"
+                className="h-8 text-xs"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <Label htmlFor="diff-review-comment" className="sr-only">
+                Diff review comment
+              </Label>
+              <Input
+                id="diff-review-comment"
+                aria-label="Diff review comment"
+                value={diffComment}
+                onChange={(e) => setDiffComment(e.target.value)}
+                placeholder="Review comment…"
+                className="h-8 text-xs"
+              />
+            </div>
           </div>
           <Button
             type="button"

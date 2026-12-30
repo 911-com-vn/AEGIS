@@ -176,10 +176,10 @@ export default function Nodes() {
     <RailPage title={t(locale, 'nodes.title')}>
       <div className="mb-3 flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap text-xs">
-          <Badge variant="success">active: {counts.activeCount}</Badge>
-          <Badge variant="warning">standby: {counts.standbyCount}</Badge>
-          <Badge variant="destructive">offline: {counts.offlineCount}</Badge>
-          <span className="text-muted-foreground">Updated {lastUpdated}</span>
+          <Badge variant="success" className="tabular-nums">active: {counts.activeCount}</Badge>
+          <Badge variant="warning" className="tabular-nums">standby: {counts.standbyCount}</Badge>
+          <Badge variant="destructive" className="tabular-nums">offline: {counts.offlineCount}</Badge>
+          <span className="text-muted-foreground tabular-nums">Updated {lastUpdated}</span>
         </div>
         <Button size="sm" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
           {t(locale, 'nodes.refresh')}
@@ -300,13 +300,13 @@ export default function Nodes() {
                       </span>
                     </td>
                     <td
-                      className="px-3 py-2 text-xs"
+                      className="px-3 py-2 text-xs tabular-nums"
                       title={n.default_model ? `Default: ${n.default_model}` : undefined}
                     >
                       {n.models?.length ?? 0}
                     </td>
                     <td className="px-3 py-2">{n.region}</td>
-                    <td className="px-3 py-2 font-mono text-xs">{n.active_runs}</td>
+                    <td className="px-3 py-2 font-mono text-xs tabular-nums">{n.active_runs}</td>
                     <td className="px-3 py-2">
                       {hasRealSeries ? (
                         <Sparkline values={sparkValues} label={`${n.id} load`} />
@@ -314,7 +314,7 @@ export default function Nodes() {
                         <span className="text-xs text-muted-foreground">—</span>
                       )}
                     </td>
-                    <td className="px-3 py-2 text-muted-foreground text-xs">
+                    <td className="px-3 py-2 text-muted-foreground text-xs tabular-nums">
                       {ageOf(n.last_heartbeat_at)}
                     </td>
                     <td className="px-3 py-2 text-right">
@@ -368,7 +368,7 @@ export default function Nodes() {
               <h2 className="text-lg font-semibold font-mono">{selected.id}</h2>
               <div className="mt-1 flex items-center gap-2">
                 <NodeStatusBadge status={selected.status} />
-                <span className="text-xs text-muted-foreground">
+                <span className="text-xs text-muted-foreground tabular-nums">
                   {ageOf(selected.last_heartbeat_at)}
                 </span>
               </div>
@@ -449,7 +449,7 @@ export default function Nodes() {
           </section>
 
           <section className="space-y-1.5 text-xs">
-            <h3 className="font-semibold text-sm">
+            <h3 className="font-semibold text-sm tabular-nums">
               Models ({selected.models?.length ?? 0})
             </h3>
             {selected.default_model ? (
@@ -495,13 +495,13 @@ export default function Nodes() {
                 <dl className="grid grid-cols-2 gap-2 rounded-md border border-border p-3">
                   <div>
                     <dt className="text-muted-foreground">CPU</dt>
-                    <dd className="font-mono">
+                    <dd className="font-mono tabular-nums">
                       {typeof latest.cpu_pct === 'number' ? `${latest.cpu_pct.toFixed(1)}%` : '—'}
                     </dd>
                   </div>
                   <div>
                     <dt className="text-muted-foreground">RAM</dt>
-                    <dd className="font-mono">
+                    <dd className="font-mono tabular-nums">
                       {typeof latest.ram_used_pct === 'number'
                         ? `${latest.ram_used_pct.toFixed(1)}%`
                         : '—'}
@@ -509,11 +509,11 @@ export default function Nodes() {
                   </div>
                   <div>
                     <dt className="text-muted-foreground">Disk free</dt>
-                    <dd className="font-mono">{formatBytes(latest.disk_free_bytes)}</dd>
+                    <dd className="font-mono tabular-nums">{formatBytes(latest.disk_free_bytes)}</dd>
                   </div>
                   <div>
                     <dt className="text-muted-foreground">Recorded</dt>
-                    <dd className="font-mono">
+                    <dd className="font-mono tabular-nums">
                       {latest.recorded_at ? ageOf(latest.recorded_at) : '—'}
                     </dd>
                   </div>
