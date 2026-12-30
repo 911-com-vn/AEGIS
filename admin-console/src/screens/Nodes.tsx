@@ -23,9 +23,9 @@ import { emitToast } from '~/components/ToastHost';
 import type { NodeInfo, NodeStatus } from '~/api/types';
 
 function NodeStatusBadge({ status }: { status: NodeStatus }) {
-  if (status === 'active') return <Badge variant="success">{status}</Badge>;
-  if (status === 'standby') return <Badge variant="warning">{status}</Badge>;
-  return <Badge variant="destructive">{status}</Badge>;
+  if (status === 'active') return <Badge variant="success" className="whitespace-nowrap">{status}</Badge>;
+  if (status === 'standby') return <Badge variant="warning" className="whitespace-nowrap">{status}</Badge>;
+  return <Badge variant="destructive" className="whitespace-nowrap">{status}</Badge>;
 }
 
 function ageOf(iso: string): string {
@@ -176,9 +176,9 @@ export default function Nodes() {
     <RailPage title={t(locale, 'nodes.title')}>
       <div className="mb-3 flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2 flex-wrap text-xs">
-          <Badge variant="success" className="tabular-nums">active: {counts.activeCount}</Badge>
-          <Badge variant="warning" className="tabular-nums">standby: {counts.standbyCount}</Badge>
-          <Badge variant="destructive" className="tabular-nums">offline: {counts.offlineCount}</Badge>
+          <Badge variant="success" className="whitespace-nowrap tabular-nums">active: {counts.activeCount}</Badge>
+          <Badge variant="warning" className="whitespace-nowrap tabular-nums">standby: {counts.standbyCount}</Badge>
+          <Badge variant="destructive" className="whitespace-nowrap tabular-nums">offline: {counts.offlineCount}</Badge>
           <span className="text-muted-foreground tabular-nums">Updated {lastUpdated}</span>
         </div>
         <Button size="sm" variant="outline" disabled={isFetching} onClick={() => void refetch()}>
@@ -278,7 +278,7 @@ export default function Nodes() {
                 return (
                   <tr
                     key={n.id}
-                    className={'border-t' + (isSelectedActive ? ' bg-muted/40' : '')}
+                    className={'border-t transition-colors duration-150 hover:bg-muted/30' + (isSelectedActive ? ' bg-muted/40' : '')}
                   >
                     <td className="px-3 py-2">
                       <span className="inline-flex items-center gap-1.5">
@@ -293,7 +293,7 @@ export default function Nodes() {
                       <span className="inline-flex items-center gap-1">
                         <HostRuntimeBadge labels={labels} />
                         {isLocalOnly ? (
-                          <span className="text-[10px] text-muted-foreground" title="Runs directly on local host">
+                          <span className="text-xs text-muted-foreground whitespace-nowrap" title="Runs directly on local host">
                             local-only
                           </span>
                         ) : null}
@@ -438,7 +438,7 @@ export default function Nodes() {
             <div className="flex flex-wrap gap-1">
               {(selected.labels ?? []).length > 0 ? (
                 (selected.labels ?? []).map((lbl) => (
-                  <Badge key={lbl} variant="outline" className="font-mono text-[11px]">
+                  <Badge key={lbl} variant="outline" className="font-mono text-xs whitespace-nowrap">
                     {lbl}
                   </Badge>
                 ))
@@ -476,7 +476,7 @@ export default function Nodes() {
             <div className="flex flex-wrap gap-1">
               {(selected.workspaces ?? []).length > 0 ? (
                 (selected.workspaces ?? []).map((ws) => (
-                  <Badge key={ws} variant="secondary" className="font-mono text-[11px]">
+                  <Badge key={ws} variant="secondary" className="font-mono text-xs whitespace-nowrap">
                     {ws}
                   </Badge>
                 ))

@@ -220,24 +220,24 @@ export default function FactoryDetail() {
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-2xl font-semibold text-foreground">{factory.name}</h1>
-                  <Badge variant="outline">{factory.workspace_id}</Badge>
-                  <Badge variant="secondary">
+                  <Badge variant="outline" className="whitespace-nowrap">{factory.workspace_id}</Badge>
+                  <Badge variant="secondary" className="whitespace-nowrap">
                     {factory.source === 'git' ? 'Git' : 'Managed'}
                   </Badge>
                   {factory.paused ? (
-                    <Badge variant="destructive" title={factory.pause_reason || 'Đã tạm dừng'}>
+                    <Badge variant="destructive" className="whitespace-nowrap" title={factory.pause_reason || 'Đã tạm dừng'}>
                       Đã tạm dừng
                     </Badge>
                   ) : null}
                   {activeDefId ? (
-                    <Badge variant="default">
+                    <Badge variant="default" className="whitespace-nowrap max-w-full truncate">
                       {activeSeq !== undefined && activeSeq !== null
                         ? `seq #${activeSeq} · ${activeDefId}`
                         : activeDefId}
                     </Badge>
                   ) : (
                     <>
-                      <Badge variant="warning">Chưa áp dụng snapshot</Badge>
+                      <Badge variant="warning" className="whitespace-nowrap">Chưa áp dụng snapshot</Badge>
                       <Button
                         type="button"
                         variant="outline"
@@ -368,7 +368,7 @@ export default function FactoryDetail() {
                     >
                       <Badge
                         variant={selected ? 'default' : 'secondary'}
-                        className="cursor-pointer px-3 py-1 text-xs"
+                        className="cursor-pointer px-3 py-1 text-xs whitespace-nowrap transition-colors duration-150"
                       >
                         {t.label}
                       </Badge>
