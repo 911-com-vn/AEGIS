@@ -288,15 +288,15 @@ jobs:
         run: go test -race -vet=off -count=1 ./internal/stream ./cmd/gateway -run 'Gateway|Redis|Resume|Kept|Slow|Reader'
 
   factory-e2e-workflow:
-    name: Factory E2E — workflow reaches done (${{ matrix.shard }}/3)
+    name: Factory E2E — workflow reaches done (${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.e2e != 'false' }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -305,9 +305,17 @@ jobs:
         ports: ['5432:5432']
         options: >-
           --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
+      redis:
+        image: redis:7-alpine
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 15
     steps:
       - uses: actions/checkout@v4
 
@@ -321,22 +329,36 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: node-daemon/package-lock.json
 
-      - name: Install psql, redis-server and nats-server
+      - name: Cache nats-server binary
+        id: nats-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bin/nats-server
+          key: nats-server-linux-amd64-v2.14.6
+
+      - name: Install nats-server (prebuilt) and ensure psql
         run: |
-          if ! command -v psql >/dev/null 2>&1 || ! command -v redis-server >/dev/null 2>&1; then
-            sudo apt-get update && sudo apt-get install -y postgresql-client redis-server
+          if [ ! -x "$HOME/.local/bin/nats-server" ]; then
+            mkdir -p "$HOME/.local/bin"
+            curl -fsSL "https://github.com/nats-io/nats-server/releases/download/v2.14.6/nats-server-v2.14.6-linux-amd64.tar.gz" \
+              | tar -xz -C /tmp
+            install -m 0755 /tmp/nats-server-v2.14.6-linux-amd64/nats-server "$HOME/.local/bin/nats-server"
+            rm -rf /tmp/nats-server-v2.14.6-linux-amd64
           fi
-          if [ ! -x "$(go env GOPATH)/bin/nats-server" ]; then
-            go install github.com/nats-io/nats-server/v2@v2.14.6
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y postgresql-client
           fi
 
       - name: Factory workflow reaches done
         env:
           E2E_PG_ADMIN_DSN: postgres://postgres:aegis@localhost:5432/postgres?sslmode=disable
+          E2E_REDIS_ADDR: 127.0.0.1:6379
         run: |
-          npm ci --no-audit --no-fund --prefix node-daemon
-          E2E_NATS_SERVER="$(go env GOPATH)/bin/nats-server" node tests/e2e/run-shard.mjs ${{ matrix.shard }} 3
+          npm ci --no-audit --no-fund --prefer-offline --prefix node-daemon
+          E2E_NATS_SERVER="$HOME/.local/bin/nats-server" node tests/e2e/run-shard.mjs ${{ matrix.shard }} 6
 
   factory-e2e:
     name: Factory end to end (gateway + NATS TLS + node)

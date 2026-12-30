@@ -64,6 +64,7 @@ function start(name, cmd, args, env = {}, cwd = work) {
 async function waitFor(what, probe, timeoutMs = 60_000) {
   const deadline = Date.now() + timeoutMs;
   let last;
+  let attempt = 0;
   while (Date.now() < deadline) {
     try {
       const v = await probe();
@@ -71,7 +72,8 @@ async function waitFor(what, probe, timeoutMs = 60_000) {
     } catch (err) {
       last = err;
     }
-    await sleep(250);
+    attempt += 1;
+    await sleep(attempt <= 10 ? 50 : attempt <= 30 ? 100 : 200);
   }
   throw new Error(`timed out waiting for ${what}${last ? ': ' + last.message : ''}`);
 }
@@ -110,34 +112,54 @@ let judge;
 let nodeNetwork;
 let gatewayNetwork;
 
+const execFileAsync = promisify(execFile);
+
 before(async () => {
   const admin = process.env.E2E_PG_ADMIN_DSN;
   assert.ok(admin, 'E2E_PG_ADMIN_DSN is required');
+
+  // Start compiling gatewayd immediately in parallel with Postgres migrations,
+  // TLS cert generation, NATS startup, and fake server wiring.
+  const prebuiltGateway = process.env.E2E_GATEWAY_BIN;
+  const gatewayBin = prebuiltGateway && existsSync(prebuiltGateway) ? prebuiltGateway : join(work, 'gatewayd');
+  const buildGateway = prebuiltGateway && existsSync(prebuiltGateway)
+    ? Promise.resolve()
+    : execFileAsync('go', ['build', '-o', gatewayBin, './cmd/gatewayd'], { cwd: root });
+
   const db = `aegis_e2e_${process.pid}`;
-  execFileSync('psql', [admin, '-qc', `CREATE DATABASE ${db}`]);
   const dsn = new URL(admin);
   dsn.pathname = `/${db}`;
   dbURL = dsn.href;
-  execFileSync(join(root, 'db/migrations/run.sh'), { env: { ...process.env, DATABASE_URL: dsn.href }, stdio: 'ignore' });
+  const setupDB = (async () => {
+    await execFileAsync('psql', [admin, '-qc', `CREATE DATABASE ${db}`]);
+    await execFileAsync(join(root, 'db/migrations/run.sh'), [], { env: { ...process.env, DATABASE_URL: dsn.href } });
+  })();
 
-  const redisPort = await freePort();
-  start('redis', 'redis-server', ['--port', String(redisPort), '--save', '', '--appendonly', 'no']);
+  let redisAddr = process.env.E2E_REDIS_ADDR;
+  if (!redisAddr) {
+    const redisPort = await freePort();
+    start('redis', 'redis-server', ['--port', String(redisPort), '--save', '', '--appendonly', 'no']);
+    redisAddr = `127.0.0.1:${redisPort}`;
+  }
 
   // NATS exactly as deploy/nats ships it: TLS from a private CA, plus a password.
   const tls = join(work, 'tls');
-  execFileSync(join(root, 'deploy/nats/gen-certs.sh'), [tls], { stdio: 'ignore' });
-  const natsPort = await freePort();
-  const conf = readFileSync(join(root, 'deploy/nats/nats-server.conf'), 'utf8')
-    .replace('port: 4222', `port: ${natsPort}`)
-    .replace('/var/lib/nats', join(work, 'jetstream'))
-    .replaceAll('/etc/nats/tls', tls);
-  writeFileSync(join(work, 'nats.conf'), conf);
-  start('nats', process.env.E2E_NATS_SERVER || 'nats-server', ['-c', join(work, 'nats.conf')], { NATS_PASSWORD: 'e2e-password' });
-  const natsURL = `tls://aegis:e2e-password@localhost:${natsPort}`;
-  nodeNetwork = await startNetwork(natsPort);
-  // The gateway starts before it can reach NATS, and must catch up.
-  gatewayNetwork = await startNetwork(natsPort);
-  gatewayNetwork.cut();
+  const setupNats = (async () => {
+    await execFileAsync(join(root, 'deploy/nats/gen-certs.sh'), [tls]);
+    const natsPort = await freePort();
+    const conf = readFileSync(join(root, 'deploy/nats/nats-server.conf'), 'utf8')
+      .replace('port: 4222', `port: ${natsPort}`)
+      .replace('/var/lib/nats', join(work, 'jetstream'))
+      .replaceAll('/etc/nats/tls', tls);
+    writeFileSync(join(work, 'nats.conf'), conf);
+    start('nats', process.env.E2E_NATS_SERVER || 'nats-server', ['-c', join(work, 'nats.conf')], { NATS_PASSWORD: 'e2e-password' });
+    const natsURL = `tls://aegis:e2e-password@localhost:${natsPort}`;
+    nodeNetwork = await startNetwork(natsPort);
+    // The gateway starts before it can reach NATS, and must catch up.
+    gatewayNetwork = await startNetwork(natsPort);
+    gatewayNetwork.cut();
+    return { natsPort, natsURL };
+  })();
 
   const bin = join(work, 'bin');
   mkdirSync(bin);
@@ -196,8 +218,7 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
   });
   await new Promise((r) => github.listen(0, '127.0.0.1', r));
 
-  const gatewayBin = join(work, 'gatewayd');
-  execFileSync('go', ['build', '-o', gatewayBin, './cmd/gatewayd'], { cwd: root, stdio: 'inherit' });
+  const [, { natsPort, natsURL }] = await Promise.all([setupDB, setupNats, buildGateway]);
   // F5-Δ1: a system outside AEGIS that is told about gates and decides them.
   external = createHttpServer((req, res) => {
     let data = '';
@@ -220,7 +241,7 @@ require(${JSON.stringify(join(root, 'tests/e2e/fake_claude.cjs'))});
     AEGIS_E2E_DECIDER_KEY: DECIDER_KEY,
     AEGIS_DEV_AUTH: '1',
     AEGIS_PG_DSN: dsn.href,
-    AEGIS_REDIS_ADDR: `127.0.0.1:${redisPort}`,
+    AEGIS_REDIS_ADDR: redisAddr,
     AEGIS_NATS_URL: natsURL.replace(`:${natsPort}`, `:${gatewayNetwork.port}`),
     AEGIS_NODE_TOKEN: 'e2e-node-token',
     SSL_CERT_FILE: join(tls, 'ca.pem'),
@@ -935,17 +956,25 @@ test('stage outputs pick the next stage without a foreman turn', { timeout: 120_
   assert.equal(item.state, 'awaiting_human');
 });
 
-test('each shipped template is dry run without a single run, then runs to done', { timeout: 240_000 }, async () => {
-  // A template that limits the change needs a repository to measure it in.
+function ensureAppRepo() {
   const source = join(work, 'workspace', 'acme', 'app');
+  if (existsSync(join(source, '.git'))) return;
   mkdirSync(source, { recursive: true });
   const git = (...args) => execFileSync('git', ['-C', source, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args]);
   git('init', '-q');
   git('commit', '-qm', 'init', '--allow-empty');
+}
+
+test('each shipped template is dry run without a single run, then runs to done', { timeout: 240_000 }, async () => {
+  // A template that limits the change needs a repository to measure it in.
+  ensureAppRepo();
   const { items } = await api('GET', '/api/v1/factory-templates');
   assert.equal(items.length, 7);
   // aegis-self checks its work with the scripts of the AEGIS repository.
-  for (const { id } of items.filter((t) => t.id !== 'aegis-self')) {
+  const targets = items.filter((t) => t.id !== 'aegis-self');
+  const prepared = [];
+  // Dry-run all templates first so runsBefore === runsAfter is checked with zero concurrent runs.
+  for (const { id } of targets) {
     const alias = `tpl-${id}`.slice(0, 40);
     const created = await api('POST', '/api/v1/factories', {
       workspace_id: 'ws_default', name: alias, alias, source: 'managed', template: id, repository: 'acme/app',
@@ -957,14 +986,20 @@ test('each shipped template is dry run without a single run, then runs to done',
     assert.equal(JSON.stringify(await api('GET', '/api/v1/runs')), runsBefore, `${id}: a dry run started a run`);
     assert.deepEqual(plan.warnings, [], `${id}: ${plan.warnings}`);
     assert.ok(plan.stages.length >= 1 && plan.stages.every((s) => s.agent.engine === 'claude'), JSON.stringify(plan));
-
-    const { item, events } = await runWorkItem('', { factory, decisions: [{ decision: 'approve' }] });
-    assert.equal(item.state, 'done', `${id}: ${JSON.stringify(events.slice(-4))}`);
-    assert.equal(completedSummaries(events).length, plan.stages.length, id);
+    prepared.push({ id, factory, plan });
+  }
+  // Execute template work items in bounded parallel batches (3 at a time) for speed.
+  for (let i = 0; i < prepared.length; i += 3) {
+    await Promise.all(prepared.slice(i, i + 3).map(async ({ id, factory, plan }) => {
+      const { item, events } = await runWorkItem('', { factory, decisions: [{ decision: 'approve' }] });
+      assert.equal(item.state, 'done', `${id}: ${JSON.stringify(events.slice(-4))}`);
+      assert.equal(completedSummaries(events).length, plan.stages.length, id);
+    }));
   }
 });
 
 test('the smoke script drives a shipped template against this gateway', { timeout: 180_000 }, async () => {
+  ensureAppRepo();
   const smoke = async (...args) => (await promisify(execFile)(process.execPath,
     [join(root, 'scripts/factory-smoke.mjs'), '--gateway', GATEWAY, '--repo', 'acme/app', ...args],
     { env: { ...process.env, AEGIS_TOKEN: token } })).stdout;
