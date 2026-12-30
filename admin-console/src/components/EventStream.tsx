@@ -260,7 +260,7 @@ function groupConsecutiveEvents(events: SSEEvent[]): Array<{ kind: 'single'; eve
                 className={groupedTurn ? 'py-1 pl-2 border-l-2 border-primary/30' : 'border-b border-border/40 py-1.5'}
               >
                 {showDayHeader ? (
-                  <div className="text-[10px] uppercase tracking-wider text-muted-foreground py-1">
+                  <div className="text-xs uppercase tracking-wider text-muted-foreground py-1">
                     {curDay}
                   </div>
                 ) : null}
@@ -284,18 +284,18 @@ function groupConsecutiveEvents(events: SSEEvent[]): Array<{ kind: 'single'; eve
                       dangerouslySetInnerHTML={{ __html: sanitizeVisualCardHTML(cardHtml) }}
                     />
                   ) : (
-                    <span className="ml-4 text-[10px] text-destructive">Blocked unsafe visual card HTML</span>
+                    <span className="ml-4 text-xs text-destructive">Blocked unsafe visual card HTML</span>
                   )
                 ) : null}
                 {chartSpec ? (
                   <div data-slot="chat-chart" className="ml-4 mt-1 rounded border border-border bg-background p-2">
-                    {chartSpec.title ? <div className="text-[11px] font-semibold mb-1">{chartSpec.title}</div> : null}
+                    {chartSpec.title ? <div className="text-xs font-semibold mb-1">{chartSpec.title}</div> : null}
                     <div className="space-y-1">
                       {chartSpec.labels.map((lbl, idx) => {
                         const maxVal = Math.max(...chartSpec.values, 1);
                         const pct = Math.max(2, Math.round((chartSpec.values[idx] / maxVal) * 100));
                         return (
-                          <div key={`${lbl}-${idx}`} className="flex items-center gap-2 text-[10px]">
+                          <div key={`${lbl}-${idx}`} className="flex items-center gap-2 text-xs">
                             <span className="w-20 truncate">{lbl}</span>
                             <div className="flex-1 h-2 bg-muted rounded overflow-hidden">
                               <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
@@ -312,7 +312,7 @@ function groupConsecutiveEvents(events: SSEEvent[]): Array<{ kind: 'single'; eve
                     {refs.slice(0, 4).map((r, rIdx) => (
                       <span
                         key={`${r.kind}-${rIdx}`}
-                        className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                        className="rounded border border-border bg-background px-1.5 py-0.5 text-xs text-muted-foreground whitespace-nowrap"
                       >
                         {r.kind}: {r.value}
                       </span>

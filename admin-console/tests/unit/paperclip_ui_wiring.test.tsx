@@ -21,6 +21,7 @@ function wrap(ui: React.ReactNode) {
 describe('Paperclip Waves 2/3/5 Admin Console UI wiring', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    window.localStorage.clear();
   });
 
   it('WorkItemWatchdogPanel loads, saves, and disables watchdog', async () => {
@@ -202,7 +203,7 @@ describe('Paperclip Waves 2/3/5 Admin Console UI wiring', () => {
     wrap(<AgentChat />);
     expect(await screen.findByText('Keep migrations up-only')).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Tạo Work Item từ hội thoại' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create Work Item from chat' }));
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledWith(
         expect.stringContaining('/chats/chat_1/handoff'),

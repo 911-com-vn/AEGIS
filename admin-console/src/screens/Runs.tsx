@@ -48,21 +48,21 @@ function StatusBadge({ status }: { status: RunStatus }) {
   switch (status) {
     case 'PENDING':
     case 'QUEUED':
-      return <Badge variant="secondary">{status}</Badge>;
+      return <Badge variant="secondary" className="whitespace-nowrap">{status}</Badge>;
     case 'RUNNING':
-      return <Badge variant="warning">{status}</Badge>;
+      return <Badge variant="warning" className="whitespace-nowrap">{status}</Badge>;
     case 'DONE':
-      return <Badge variant="success">{status}</Badge>;
+      return <Badge variant="success" className="whitespace-nowrap">{status}</Badge>;
     case 'FAILED':
-      return <Badge variant="destructive">FAILED</Badge>;
+      return <Badge variant="destructive" className="whitespace-nowrap">FAILED</Badge>;
     case 'ERROR':
-      return <Badge variant="destructive">ERROR</Badge>;
+      return <Badge variant="destructive" className="whitespace-nowrap">ERROR</Badge>;
     case 'CANCELLED':
-      return <Badge variant="outline">CANCELLED</Badge>;
+      return <Badge variant="outline" className="whitespace-nowrap">CANCELLED</Badge>;
     case 'ORPHANED':
-      return <Badge variant="warning">ORPHANED</Badge>;
+      return <Badge variant="warning" className="whitespace-nowrap">ORPHANED</Badge>;
     default:
-      return <Badge variant="outline">{status}</Badge>;
+      return <Badge variant="outline" className="whitespace-nowrap">{status}</Badge>;
   }
 }
 
@@ -432,7 +432,7 @@ export default function Runs() {
               ))}
             </datalist>
             {selectedWorkspaceArchived ? (
-              <p className="mt-0.5 text-[10px] text-amber-600 dark:text-amber-400">
+              <p className="mt-0.5 text-xs text-amber-600 dark:text-amber-400">
                 {t(locale, 'runs.dispatch.workspace_archived_warn')}
               </p>
             ) : null}
@@ -557,7 +557,7 @@ export default function Runs() {
               value={budgetUsd}
               onChange={(e) => setBudgetUsd(e.target.value)}
             />
-            <p className="mt-0.5 text-[10px] text-muted-foreground">
+            <p className="mt-0.5 text-xs text-muted-foreground">
               {t(locale, 'runs.dispatch.budget_hint')}
             </p>
           </div>
@@ -749,7 +749,7 @@ export default function Runs() {
                 key={st}
                 type="button"
                 onClick={() => setStatusFilter(st)}
-                className={`rounded-md border px-2 py-1 text-[11px] ${
+                className={`rounded-md border px-2 py-1 text-xs transition-colors duration-150 ${
                   statusFilter === st
                     ? 'border-primary bg-muted font-medium'
                     : 'border-border text-muted-foreground hover:bg-muted/50'
@@ -758,7 +758,7 @@ export default function Runs() {
                 {st}
               </button>
             ))}
-            <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">
+            <span className="ml-auto text-xs text-muted-foreground tabular-nums">
               {formatSearchCountStatus(items.length, allItems.length)} · {wrapped.done}/{wrapped.total} done
             </span>
           </div>
@@ -783,7 +783,7 @@ export default function Runs() {
                 {items.map((r) => {
                   const isLive = r.status === 'RUNNING' || r.status === 'QUEUED' || r.status === 'PENDING';
                   return (
-                    <tr key={r.id} className="border-t hover:bg-muted/30">
+                    <tr key={r.id} className="border-t hover:bg-muted/30 transition-colors duration-150">
                       <td className="px-3 py-2">
                         <Link
                           className="text-primary underline inline-flex items-center gap-1.5"
@@ -795,13 +795,13 @@ export default function Runs() {
                       </td>
                       <td className="px-3 py-2">{r.workspace_id}</td>
                       <td className="px-3 py-2"><StatusBadge status={r.status} /></td>
-                      <td className="px-3 py-2"><Badge variant="outline">{r.lane}</Badge></td>
+                      <td className="px-3 py-2"><Badge variant="outline" className="whitespace-nowrap">{r.lane}</Badge></td>
                       <td className="px-3 py-2 text-xs whitespace-nowrap">
                         {r.engine ? (
                           <div>
                             <div className="font-mono">{r.engine}</div>
                             {r.model ? (
-                              <div className="text-[11px] text-muted-foreground">{r.model}</div>
+                              <div className="text-xs text-muted-foreground">{r.model}</div>
                             ) : null}
                           </div>
                         ) : (

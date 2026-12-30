@@ -15,8 +15,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/com
 import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
 import { emitToast } from '~/components/ToastHost';
+import { useLocale } from '~/hooks/useLocale';
+import { t } from '~/i18n/messages';
 
 export default function AgentChat() {
+  const locale = useLocale();
   const qc = useQueryClient();
   const [factoryId, setFactoryId] = useState('');
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
@@ -72,7 +75,7 @@ export default function AgentChat() {
 
   const createThreadMut = useMutation({
     mutationFn: () => {
-      if (!activeFactory) throw new Error('Chưa chọn Factory');
+      if (!activeFactory) throw new Error(t(locale, 'chat.error.no_factory'));
       return createFactoryChat(activeFactory.id, {
         workspace_id: activeFactory.workspace_id,
         worker_name: newWorker.trim() || 'foreman',
@@ -83,7 +86,7 @@ export default function AgentChat() {
       setNewTitle('');
       setSelectedThreadId(res.thread.id);
       void qc.invalidateQueries({ queryKey: ['agent-chats', activeFactoryId] });
-      emitToast('Đã tạo hội thoại Agent Chat mới.', 'default');
+      emitToast(t(locale, 'chat.toast.created'), 'default');
     },
     onError: (err: Error) => emitToast(err.message, 'error'),
   });
@@ -108,26 +111,26 @@ export default function AgentChat() {
     onSuccess: (res) => {
       void qc.invalidateQueries({ queryKey: ['agent-chat-messages', activeThreadId] });
       void qc.invalidateQueries({ queryKey: ['agent-chats', activeFactoryId] });
-      emitToast(`Đã chuyển giao thành Work Item ${res.work_item_id}.`, 'default');
+      emitToast(`${t(locale, 'chat.toast.handed_off_prefix')} ${res.work_item_id}.`, 'default');
     },
-    onError: (err: Error) => emitToast(`Chuyển giao thất bại: ${err.message}`, 'error'),
+    onError: (err: Error) => emitToast(`${t(locale, 'chat.toast.handoff_failed')}: ${err.message}`, 'error'),
   });
 
-  const activeThread = messagesQ.data?.thread ?? threads.find((t) => t.id === activeThreadId) ?? null;
+  const activeThread = messagesQ.data?.thread ?? threads.find((thread) => thread.id === activeThreadId) ?? null;
   const messages = messagesQ.data?.messages ?? [];
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
-          <h1 className="text-xl font-semibold">Agent Chat</h1>
+          <h1 className="text-xl font-semibold">{t(locale, 'chat.title')}</h1>
           <p className="text-sm text-muted-foreground">
-            Trao đổi trực tiếp 1-1 với Foreman / Worker và chuyển giao sang Work Item khi đã chốt phạm vi.
+            {t(locale, 'chat.subtitle')}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <label htmlFor="chat-factory-select" className="text-xs text-muted-foreground">
-            Factory:
+            {t(locale, 'chat.label.factory')}:
           </label>
           <select
             id="chat-factory-select"
@@ -138,7 +141,7 @@ export default function AgentChat() {
               setSelectedThreadId(null);
             }}
           >
-            {factories.length === 0 ? <option value="">Chưa có Factory</option> : null}
+            {factories.length === 0 ? <option value="">{t(locale, 'chat.factory.empty')}</option> : null}
             {factories.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name} ({f.workspace_id})
@@ -151,8 +154,8 @@ export default function AgentChat() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <Card className="lg:col-span-4">
           <CardHeader className="pb-3">
-            <CardTitle className="text-base">Hội thoại ({threads.length})</CardTitle>
-            <CardDescription>Tạo luồng chat mới hoặc chọn luồng đang mở.</CardDescription>
+            <CardTitle className="text-base">{t(locale, 'chat.threads.title')} ({threads.length})</CardTitle>
+            <CardDescription>{t(locale, 'chat.threads.desc')}</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <form
@@ -167,8 +170,8 @@ export default function AgentChat() {
               </Label>
               <Input
                 id="chat-new-title"
-                aria-label="Tiêu đề hội thoại mới"
-                placeholder="Tiêu đề hội thoại mới…"
+                aria-label={t(locale, 'chat.input.new_title')}
+                placeholder={t(locale, 'chat.input.new_title')}
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
               />
@@ -180,7 +183,7 @@ export default function AgentChat() {
                   id="chat-new-worker"
                   aria-label="Worker phụ trách"
                   className="max-w-[140px]"
-                  placeholder="worker (foreman)"
+                  placeholder={t(locale, 'chat.input.worker')}
                   value={newWorker}
                   onChange={(e) => setNewWorker(e.target.value)}
                 />
@@ -189,32 +192,35 @@ export default function AgentChat() {
                   size="sm"
                   disabled={!activeFactoryId || !newTitle.trim() || createThreadMut.isPending}
                 >
-                  Tạo hội thoại
+                  {t(locale, 'chat.action.create_thread')}
                 </Button>
               </div>
             </form>
 
             <div className="divide-y divide-border rounded-md border border-border">
               {threads.length === 0 ? (
-                <p className="p-3 text-xs text-muted-foreground">Chưa có hội thoại nào cho Factory này.</p>
+                <p className="p-3 text-xs text-muted-foreground">{t(locale, 'chat.threads.empty')}</p>
               ) : (
-                threads.map((t) => (
+                threads.map((thread) => (
                   <button
-                    key={t.id}
+                    key={thread.id}
                     type="button"
-                    onClick={() => setSelectedThreadId(t.id)}
-                    className={`w-full text-left px-3 py-2.5 text-sm hover:bg-muted/50 flex items-center justify-between gap-2 ${
-                      t.id === activeThreadId ? 'bg-muted font-medium' : ''
+                    onClick={() => setSelectedThreadId(thread.id)}
+                    className={`w-full text-left px-3 py-2.5 text-sm hover:bg-muted/50 transition-colors duration-150 flex items-center justify-between gap-2 ${
+                      thread.id === activeThreadId ? 'bg-muted font-medium' : ''
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="truncate">{t.title}</div>
-                      <div className="text-[11px] text-muted-foreground font-mono">
-                        @{t.worker_name} • {t.id}
+                      <div className="truncate">{thread.title}</div>
+                      <div className="text-xs text-muted-foreground font-mono">
+                        @{thread.worker_name} • {thread.id}
                       </div>
                     </div>
-                    <Badge variant={t.linked_work_item_id ? 'default' : 'outline'}>
-                      {t.linked_work_item_id ? 'Handed off' : t.status}
+                    <Badge
+                      variant={thread.linked_work_item_id ? 'default' : 'outline'}
+                      className="whitespace-nowrap shrink-0"
+                    >
+                      {thread.linked_work_item_id ? t(locale, 'chat.status.handed_off') : thread.status}
                     </Badge>
                   </button>
                 ))
@@ -227,14 +233,14 @@ export default function AgentChat() {
           <CardHeader className="pb-3 border-b border-border flex flex-row items-center justify-between gap-2 flex-wrap">
             <div>
               <CardTitle className="text-base">
-                {activeThread ? activeThread.title : 'Chọn một hội thoại'}
+                {activeThread ? activeThread.title : t(locale, 'chat.thread.select_prompt')}
               </CardTitle>
               {activeThread ? (
                 <CardDescription className="font-mono text-xs">
                   {activeThread.id} • @{activeThread.worker_name}
                   {activeThread.linked_work_item_id ? (
                     <>
-                      {' '}• Work Item:{' '}
+                      {' '}• {t(locale, 'chat.label.work_item')}:{' '}
                       <Link className="underline text-primary" to={`/admin/factories/${activeThread.factory_id}`}>
                         {activeThread.linked_work_item_id}
                       </Link>
@@ -250,7 +256,7 @@ export default function AgentChat() {
                 disabled={handoffMut.isPending}
                 onClick={() => handoffMut.mutate()}
               >
-                {handoffMut.isPending ? 'Đang chuyển giao…' : 'Tạo Work Item từ hội thoại'}
+                {handoffMut.isPending ? t(locale, 'chat.action.handing_off') : t(locale, 'chat.action.handoff')}
               </Button>
             ) : null}
           </CardHeader>
@@ -259,13 +265,13 @@ export default function AgentChat() {
             <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
               {threadsQ.isError || messagesQ.isError ? (
                 <p className="text-sm text-destructive">
-                  Lỗi tải dữ liệu Agent Chat: {((messagesQ.error ?? threadsQ.error) as Error)?.message}
+                  {t(locale, 'chat.error.load')}: {((messagesQ.error ?? threadsQ.error) as Error)?.message}
                 </p>
               ) : null}
               {!activeThread ? (
-                <p className="text-sm text-muted-foreground">Chọn hoặc tạo một hội thoại bên trái để bắt đầu.</p>
+                <p className="text-sm text-muted-foreground">{t(locale, 'chat.empty.no_thread')}</p>
               ) : messages.length === 0 ? (
-                <p className="text-sm text-muted-foreground">Chưa có tin nhắn nào. Hãy nhập yêu cầu đầu tiên bên dưới.</p>
+                <p className="text-sm text-muted-foreground">{t(locale, 'chat.empty.no_messages')}</p>
               ) : (
                 messages.map((m) => {
                   const isHuman = m.author_kind === 'human';
@@ -281,7 +287,7 @@ export default function AgentChat() {
                             : 'bg-muted text-foreground border border-border'
                         }`}
                       >
-                        <div className="text-[10px] opacity-80 mb-0.5 font-mono">
+                        <div className="text-xs opacity-80 mb-0.5 font-mono">
                           {m.author_id} ({m.author_kind}){m.run_id ? ` • ${m.run_id}` : ''}
                         </div>
                         {m.body}
@@ -293,7 +299,7 @@ export default function AgentChat() {
               {activeThread && (pendingRunId || (messages.length > 0 && messages[messages.length - 1].author_kind === 'human')) ? (
                 <div className="flex justify-start">
                   <div className="rounded-xl px-3.5 py-2 text-xs text-muted-foreground bg-muted/60 border border-dashed border-border">
-                    Đang chờ @{activeThread.worker_name} phản hồi…
+                    {t(locale, 'chat.waiting.prefix')} @{activeThread.worker_name} {t(locale, 'chat.waiting.suffix')}
                     {pendingRunId ? (
                       <>
                         {' '}
@@ -323,12 +329,12 @@ export default function AgentChat() {
                   aria-label="Tin nhắn gửi Foreman / Worker"
                   rows={2}
                   className="flex-1 rounded-md border border-input bg-background px-3 py-2 text-sm"
-                  placeholder="Nhập tin nhắn trao đổi với Foreman / Worker…"
+                  placeholder={t(locale, 'chat.input.message_placeholder')}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                 />
                 <Button type="submit" disabled={!draft.trim() || sendMsgMut.isPending}>
-                  Gửi
+                  {t(locale, 'chat.action.send')}
                 </Button>
               </form>
             ) : null}

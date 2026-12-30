@@ -78,12 +78,12 @@ function readIsNarrow(): boolean {
   return window.innerWidth < 960;
 }
 
-function AttentionBadge({ count }: { count: number }) {
+function AttentionBadge({ count, locale = 'en' }: { count: number; locale?: Locale }) {
   if (count <= 0) return null;
   return (
     <span
-      className="rounded-full bg-destructive text-destructive-foreground text-xs px-2 py-0.5"
-      title="Pending approvals & failed runs"
+      className="rounded-full bg-destructive text-destructive-foreground text-xs px-2 py-0.5 whitespace-nowrap"
+      title={t(locale, 'shell.attention_badge_title')}
       aria-label={`${count} pending approvals and failed runs`}
     >
       {count}
@@ -95,11 +95,13 @@ function AttentionBadge({ count }: { count: number }) {
 function QuickOpenPalette({
   open,
   visible = true,
+  locale = 'en',
   onClose,
   onNavigate,
 }: {
   open: boolean;
   visible?: boolean;
+  locale?: Locale;
   onClose: () => void;
   onNavigate?: (path: string, label: string) => void;
 }) {
@@ -167,19 +169,31 @@ function QuickOpenPalette({
   }, [query, open]);
   const matches = useMemo(
     () =>
-      NAV.map((n) => ({ ...n, score: composedCommandScore(query, n, recent) || fuzzyScore(query, n.label) }))
+      NAV.map((n) => {
+        const localizedLabel = t(locale, n.i18nKey);
+        const candidate: CommandCandidate = {
+          ...n,
+          label: localizedLabel,
+          aliases: [...(n.aliases ?? []), n.label],
+        };
+        return {
+          ...n,
+          localizedLabel,
+          score: composedCommandScore(query, candidate, recent) || fuzzyScore(query, localizedLabel),
+        };
+      })
         .filter((n) => n.score > 0)
         .sort((a, b) => b.score - a.score),
-    [query, recent],
+    [query, recent, locale],
   );
   useEffect(() => {
     setActiveIdx(0);
   }, [query, open]);
   if (!isOpen) return null;
-  const pick = (m: CommandCandidate) => {
+  const pick = (m: (typeof matches)[number]) => {
     setRecent((prev) => [m.to, ...prev.filter((p) => p !== m.to)].slice(0, 6));
     navigate(m.to);
-    onNavigate?.(m.to, m.label);
+    onNavigate?.(m.to, m.localizedLabel);
     setQuery('');
     onClose();
   };
@@ -188,7 +202,7 @@ function QuickOpenPalette({
       ref={dialogRef}
       role="dialog"
       aria-modal="true"
-      aria-label="Quick open"
+      aria-label={t(locale, 'quick_open.aria_label')}
       tabIndex={-1}
       className="fixed inset-0 z-50 bg-black/40 flex items-start justify-center pt-24"
       onClick={onClose}
@@ -236,7 +250,7 @@ function QuickOpenPalette({
           ref={inputRef}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Jump to screen… (Esc to close)"
+          placeholder={t(locale, 'quick_open.placeholder')}
           className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
           onKeyDown={(e) => {
             if (e.key === 'Escape') {
@@ -263,35 +277,37 @@ function QuickOpenPalette({
             <button
               key={m.to}
               type="button"
-              className={`w-full flex items-center justify-between text-left rounded-md px-3 py-2 text-sm hover:bg-muted ${idx === activeIdx ? 'bg-muted font-medium' : ''}`}
+              className={`w-full flex items-center justify-between text-left rounded-md px-3 py-2 text-sm hover:bg-muted transition-colors duration-150 ${idx === activeIdx ? 'bg-muted font-medium' : ''}`}
               onMouseEnter={() => setActiveIdx(idx)}
               onClick={() => pick(m)}
             >
               <span className="flex items-center gap-2">
                 <span className="inline-block w-4 text-center text-xs text-muted-foreground font-mono">
-                  {m.label[0]}
+                  {m.localizedLabel[0]}
                 </span>
-                <span>{m.label}</span>
+                <span>{m.localizedLabel}</span>
               </span>
-              <span className="text-[11px] font-mono text-muted-foreground">{m.to}</span>
+              <span className="text-xs font-mono text-muted-foreground">{m.to}</span>
             </button>
           ))}
         </div>
         {query.trim().length >= 2 ? (
           <div className="border-t border-border pt-2 space-y-1" data-testid="quick-open-search-hits">
-            <div className="text-[11px] font-medium text-muted-foreground px-1">
-              {searching ? 'Đang tìm kiếm toàn workspace…' : `Kết quả Workspace (${searchHits.length})`}
+            <div className="text-xs font-medium text-muted-foreground px-1">
+              {searching
+                ? t(locale, 'quick_open.searching')
+                : `${t(locale, 'quick_open.results_prefix')} (${searchHits.length})`}
             </div>
             {!searching && searchHits.length === 0 ? (
               <div className="px-2 py-1 text-xs text-muted-foreground">
-                Không tìm thấy factory hoặc work item phù hợp.
+                {t(locale, 'quick_open.empty')}
               </div>
             ) : (
               searchHits.slice(0, 8).map((hit) => (
                 <button
                   key={`${hit.kind}-${hit.id}`}
                   type="button"
-                  className="w-full flex items-center justify-between text-left rounded-md px-3 py-1.5 text-xs hover:bg-muted"
+                  className="w-full flex items-center justify-between text-left rounded-md px-3 py-1.5 text-xs hover:bg-muted transition-colors duration-150"
                   onClick={() => {
                     navigate(hit.href);
                     onNavigate?.(hit.href, hit.title);
@@ -300,12 +316,12 @@ function QuickOpenPalette({
                   }}
                 >
                   <span className="truncate pr-2">
-                    <span className="inline-block mr-1.5 rounded bg-muted px-1 py-0.5 font-mono text-[10px]">
+                    <span className="inline-block mr-1.5 rounded bg-muted px-1 py-0.5 font-mono text-xs whitespace-nowrap">
                       {hit.kind}
                     </span>
                     <span className="font-medium">{hit.title}</span>
                   </span>
-                  <span className="text-[10px] font-mono text-muted-foreground shrink-0">
+                  <span className="text-xs font-mono text-muted-foreground shrink-0">
                     {hit.workspace_id}
                   </span>
                 </button>
@@ -495,10 +511,10 @@ function AuthenticatedShell({ token }: { token: string }) {
       {isNarrow ? (
         <div className="h-10 border-b border-border px-3 flex items-center justify-between shrink-0">
           <Button size="sm" variant="ghost" onClick={() => setDrawerOpen((v) => !v)}>
-            {drawerOpen ? 'Close menu' : 'Menu'}
+            {drawerOpen ? t(locale, 'shell.close_menu') : t(locale, 'shell.menu')}
           </Button>
           <span className="text-sm font-semibold">AEGIS Admin</span>
-          <AttentionBadge count={totalAttention} />
+          <AttentionBadge count={totalAttention} locale={locale} />
         </div>
       ) : null}
       <div
@@ -514,19 +530,19 @@ function AuthenticatedShell({ token }: { token: string }) {
         >
           <Link to="/admin/approvals" className="flex items-center justify-between text-lg font-semibold mb-4">
             <span>AEGIS Admin</span>
-            <AttentionBadge count={totalAttention} />
+            <AttentionBadge count={totalAttention} locale={locale} />
           </Link>
           <button
             type="button"
             onClick={() => setQuickOpen(true)}
-            className="w-full flex items-center justify-between rounded-md border border-border bg-background px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted mb-2 aegis-pressable"
+            className="w-full flex items-center justify-between rounded-md border border-border bg-background px-3 py-1.5 text-xs text-muted-foreground hover:bg-muted transition-colors duration-150 mb-2 aegis-pressable"
           >
-            <span>Quick open…</span>
+            <span>{t(locale, 'shell.quick_open')}</span>
             <ShortcutKeyCombo keys={['Mod', 'K']} />
           </button>
           <nav
             ref={navRef}
-            aria-label="Primary navigation"
+            aria-label={t(locale, 'shell.primary_nav')}
             className="space-y-1"
             onKeyDown={(e) => {
               if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
@@ -543,7 +559,7 @@ function AuthenticatedShell({ token }: { token: string }) {
                 key={n.to}
                 to={n.to}
                 className={({ isActive }) =>
-                  `block rounded-md px-3 py-2 text-sm hover:bg-muted ${isActive ? 'bg-muted font-medium' : ''}`
+                  `block rounded-md px-3 py-2 text-sm hover:bg-muted transition-colors duration-150 ${isActive ? 'bg-muted font-medium' : ''}`
                 }
               >
                 {t(locale, n.i18nKey)}
@@ -551,14 +567,14 @@ function AuthenticatedShell({ token }: { token: string }) {
             ))}
           </nav>
           <div className="pt-4 mt-4 border-t border-border space-y-2">
-            <div className="text-xs text-muted-foreground truncate">{email ?? 'Signed in'}</div>
+            <div className="text-xs text-muted-foreground truncate">{email ?? t(locale, 'shell.signed_in')}</div>
             <Button
               size="sm"
               variant="outline"
               className="w-full"
               onClick={() => setConfirmSignOut(true)}
             >
-              Sign out
+              {t(locale, 'shell.sign_out')}
             </Button>
           </div>
         </aside>
@@ -566,7 +582,7 @@ function AuthenticatedShell({ token }: { token: string }) {
           <div
             role="separator"
             aria-orientation="vertical"
-            aria-label="Resize sidebar"
+            aria-label={t(locale, 'shell.resize_sidebar')}
             className="cursor-col-resize hover:bg-primary/30 transition-colors"
             onPointerDown={(e) => {
               e.preventDefault();
@@ -581,9 +597,9 @@ function AuthenticatedShell({ token }: { token: string }) {
               data-slot="server-recovery"
               className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive flex items-center justify-between gap-2"
             >
-              <span>Gateway connection lost while polling attention status.</span>
+              <span>{t(locale, 'shell.attention_lost')}</span>
               <Button size="sm" variant="outline" onClick={() => void refetchAttention()}>
-                Retry
+                {t(locale, 'shell.retry')}
               </Button>
             </div>
           ) : null}
@@ -591,7 +607,7 @@ function AuthenticatedShell({ token }: { token: string }) {
             className="min-h-full border border-border bg-background p-6"
             style={{ borderRadius: 'var(--shell-card-radius)' }}
           >
-            <ErrorBoundary fallbackTitle="This view encountered an error">
+            <ErrorBoundary fallbackTitle={t(locale, 'shell.error_fallback')}>
               <Outlet />
             </ErrorBoundary>
           </div>
@@ -612,6 +628,7 @@ function AuthenticatedShell({ token }: { token: string }) {
         <QuickOpenPalette
           open={quickOpen}
           visible={quickMount.visible}
+          locale={locale}
           onClose={() => setQuickOpen(false)}
           onNavigate={(_path, label) => {
             announce(`Navigated to ${label}`);
@@ -621,13 +638,14 @@ function AuthenticatedShell({ token }: { token: string }) {
       ) : null}
       <ConfirmDialog
         open={confirmSignOut}
-        title="Sign out of AEGIS Admin?"
+        title={t(locale, 'shell.sign_out.title')}
         description={
           activeRuns > 0
-            ? `${activeRuns} run(s) are currently active on connected nodes. They will keep running in the background.`
-            : 'Your current session token will be cleared from this browser tab.'
+            ? `${activeRuns} ${t(locale, 'shell.sign_out.desc_active')}`
+            : t(locale, 'shell.sign_out.desc_idle')
         }
-        confirmLabel="Sign out"
+        confirmLabel={t(locale, 'shell.sign_out')}
+        cancelLabel={t(locale, 'shell.cancel')}
         destructive
         onCancel={() => setConfirmSignOut(false)}
         onConfirm={() => {

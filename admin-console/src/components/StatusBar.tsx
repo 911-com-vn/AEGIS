@@ -17,7 +17,7 @@ export function StatusBar({
   return (
     <footer
       data-slot="status-bar"
-      className="h-7 border-t border-border px-4 flex items-center justify-between text-[11px] text-muted-foreground"
+      className="h-7 border-t border-border px-4 flex items-center justify-between text-xs text-muted-foreground"
       style={{ backgroundColor: 'var(--shell-frame)' }}
     >
       <div className="flex items-center gap-3">
@@ -28,7 +28,7 @@ export function StatusBar({
         <span className="font-mono">{route}</span>
       </div>
       <div>
-        {attentionCount > 0 ? `${attentionCount} needing attention` : t(locale, 'status.no_attention')}
+        {attentionCount > 0 ? `${attentionCount} ${t(locale, 'status.needing_attention')}` : t(locale, 'status.no_attention')}
       </div>
     </footer>
   );

@@ -57,16 +57,16 @@ function writeRecentClosed(items: Array<{ id: string; decision: string }>) {
 }
 
 function RiskBadge({ risk }: { risk: Approval['risk_class'] }) {
-  if (risk === 'destructive') return <Badge variant="destructive">{risk}</Badge>;
-  if (risk === 'write.shared' || risk === 'egress') return <Badge variant="warning">{risk}</Badge>;
-  return <Badge variant="secondary">{risk}</Badge>;
+  if (risk === 'destructive') return <Badge variant="destructive" className="whitespace-nowrap">{risk}</Badge>;
+  if (risk === 'write.shared' || risk === 'egress') return <Badge variant="warning" className="whitespace-nowrap">{risk}</Badge>;
+  return <Badge variant="secondary" className="whitespace-nowrap">{risk}</Badge>;
 }
 
 function StateBadge({ state }: { state: Approval['state'] }) {
-  if (state === 'approved') return <Badge variant="success">{state}</Badge>;
-  if (state === 'denied') return <Badge variant="destructive">{state}</Badge>;
-  if (state === 'expired') return <Badge variant="outline">{state}</Badge>;
-  return <Badge variant="warning">{state}</Badge>;
+  if (state === 'approved') return <Badge variant="success" className="whitespace-nowrap">{state}</Badge>;
+  if (state === 'denied') return <Badge variant="destructive" className="whitespace-nowrap">{state}</Badge>;
+  if (state === 'expired') return <Badge variant="outline" className="whitespace-nowrap">{state}</Badge>;
+  return <Badge variant="warning" className="whitespace-nowrap">{state}</Badge>;
 }
 
 function formatTimestamp(iso?: string): string {
@@ -294,7 +294,7 @@ export default function Approvals() {
             role="tab"
             aria-selected={activeTab === 'queue'}
             onClick={() => switchTab('queue')}
-            className={`rounded-md border px-3 py-1 text-xs ${
+            className={`rounded-md border px-3 py-1 text-xs transition-colors duration-150 ${
               activeTab === 'queue'
                 ? 'border-primary bg-muted font-medium'
                 : 'border-border text-muted-foreground hover:bg-muted/50'
@@ -307,7 +307,7 @@ export default function Approvals() {
             role="tab"
             aria-selected={activeTab === 'policies'}
             onClick={() => switchTab('policies')}
-            className={`rounded-md border px-3 py-1 text-xs ${
+            className={`rounded-md border px-3 py-1 text-xs transition-colors duration-150 ${
               activeTab === 'policies'
                 ? 'border-primary bg-muted font-medium'
                 : 'border-border text-muted-foreground hover:bg-muted/50'
@@ -320,7 +320,7 @@ export default function Approvals() {
             role="tab"
             aria-selected={activeTab === 'inbox'}
             onClick={() => switchTab('inbox')}
-            className={`rounded-md border px-3 py-1 text-xs ${
+            className={`rounded-md border px-3 py-1 text-xs transition-colors duration-150 ${
               activeTab === 'inbox'
                 ? 'border-primary bg-muted font-medium'
                 : 'border-border text-muted-foreground hover:bg-muted/50'
@@ -341,7 +341,7 @@ export default function Approvals() {
                 role="tab"
                 aria-selected={stateFilter === opt.value}
                 onClick={() => setStateFilter(opt.value)}
-                className={`rounded-md border px-2.5 py-1 text-xs ${
+                className={`rounded-md border px-2.5 py-1 text-xs transition-colors duration-150 ${
                   stateFilter === opt.value
                     ? 'border-primary bg-muted font-medium'
                     : 'border-border text-muted-foreground hover:bg-muted/50'
@@ -395,7 +395,7 @@ export default function Approvals() {
               {t(locale, 'approvals.action.refresh')}
             </Button>
             {dataUpdatedAt > 0 ? (
-              <span className="text-[11px] text-muted-foreground tabular-nums">
+              <span className="text-xs text-muted-foreground tabular-nums">
                 {new Date(dataUpdatedAt).toLocaleTimeString()}
               </span>
             ) : null}
@@ -570,7 +570,7 @@ export default function Approvals() {
                     : null;
 
                 return (
-                  <tr key={a.id} className="border-t align-top">
+                  <tr key={a.id} className="border-t align-top hover:bg-muted/20 transition-colors duration-150">
                     <td className="px-3 py-2 space-y-1">
                       <Link
                         to={`/admin/approvals/${encodeURIComponent(a.id)}`}
@@ -580,14 +580,22 @@ export default function Approvals() {
                       </Link>
                       <div className="flex flex-wrap gap-1">
                         <StateBadge state={a.state} />
-                        {a.action ? <Badge variant="outline">{a.action}</Badge> : null}
+                        {a.action ? (
+                          <Badge variant="outline" className="whitespace-nowrap max-w-full truncate">
+                            {a.action}
+                          </Badge>
+                        ) : null}
                         {card ? (
-                          <Badge variant="outline" title={`storage: ${cardsQuery.data?.storage ?? '—'}`}>
+                          <Badge
+                            variant="outline"
+                            className="whitespace-nowrap"
+                            title={`storage: ${cardsQuery.data?.storage ?? '—'}`}
+                          >
                             {t(locale, 'approvals.label.card_sync')}: {card.state}
                           </Badge>
                         ) : null}
                       </div>
-                      <div className="text-[11px] text-muted-foreground space-y-0.5">
+                      <div className="text-xs text-muted-foreground space-y-0.5">
                         {a.run_id ? (
                           <div>
                             {t(locale, 'approvals.label.run')}:{' '}
@@ -621,7 +629,7 @@ export default function Approvals() {
                             {t(locale, 'approvals.label.expires')}: {formatTimestamp(a.expires_at)}
                           </span>
                           {expiringSoon ? (
-                            <Badge variant="destructive" className="text-[10px] py-0">
+                            <Badge variant="destructive" className="text-xs py-0 whitespace-nowrap">
                               {t(locale, 'approvals.label.expiring_soon')}
                             </Badge>
                           ) : null}
@@ -635,7 +643,7 @@ export default function Approvals() {
                     <td className="px-3 py-2 text-xs space-y-1">
                       <div className="font-mono">{chain.join(' → ') || '—'}</div>
                       {a.command_hash ? (
-                        <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                        <div className="flex items-center gap-1 text-xs text-muted-foreground">
                           <code title={a.command_hash}>#{a.command_hash.slice(0, 10)}</code>
                           <button
                             type="button"
@@ -668,7 +676,7 @@ export default function Approvals() {
                       {isPending ? (
                         <div className="flex flex-col items-end gap-1.5 min-w-[164px]">
                           {blockedReason ? (
-                            <div className="text-[11px] text-destructive text-right max-w-[180px]">
+                            <div className="text-xs text-destructive text-right max-w-[180px]">
                               {blockedReason}
                             </div>
                           ) : null}
@@ -727,7 +735,7 @@ export default function Approvals() {
                           <div className="font-medium text-foreground">{a.decision_by || '—'}</div>
                           {a.decision_reason ? <div>{a.decision_reason}</div> : null}
                           {a.decision_at ? (
-                            <div className="text-[11px] tabular-nums">{formatTimestamp(a.decision_at)}</div>
+                            <div className="text-xs tabular-nums">{formatTimestamp(a.decision_at)}</div>
                           ) : null}
                         </div>
                       )}
