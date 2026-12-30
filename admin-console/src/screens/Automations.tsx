@@ -243,21 +243,21 @@ export default function Automations() {
           hint={t(locale, 'automations.empty_hint')}
         />
       ) : (
-        <div className="rounded-md border border-border overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-left">
+        <div className="rounded-lg border border-border bg-card overflow-x-auto">
+          <table className="w-full text-sm border-collapse">
+            <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="px-3 py-2">ID</th>
-                <th className="px-3 py-2">Workspace</th>
-                <th className="px-3 py-2">Prompt</th>
-                <th className="px-3 py-2">Trigger</th>
-                <th className="px-3 py-2">Status</th>
-                <th className="px-3 py-2 text-right">Actions</th>
+                <th className="px-3 py-2.5 font-medium">ID</th>
+                <th className="px-3 py-2.5 font-medium">Workspace</th>
+                <th className="px-3 py-2.5 font-medium">Prompt</th>
+                <th className="px-3 py-2.5 font-medium">Trigger</th>
+                <th className="px-3 py-2.5 font-medium">Status</th>
+                <th className="px-3 py-2.5 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {items.map((a) => (
-                <tr key={a.id} className="border-t">
+                <tr key={a.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
                   <td className="px-3 py-2 font-mono text-xs">{a.id}</td>
                   <td className="px-3 py-2 text-xs">{a.workspace_id}</td>
                   <td className="px-3 py-2 text-xs max-w-sm truncate">{a.template?.prompt}</td>

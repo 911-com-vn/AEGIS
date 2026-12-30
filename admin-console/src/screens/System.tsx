@@ -584,21 +584,21 @@ export default function System() {
             ) : (authJournalQuery.data?.items ?? []).length === 0 ? (
               <p className="text-xs text-muted-foreground">No auth events recorded.</p>
             ) : (
-              <div className="overflow-x-auto max-h-60 overflow-y-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-muted/50 text-left">
+              <div className="rounded-lg border border-border overflow-x-auto max-h-60 overflow-y-auto bg-background/40">
+                <table className="w-full text-xs border-collapse">
+                  <thead className="bg-muted/60 text-left uppercase tracking-wider text-muted-foreground">
                     <tr>
-                      <th className="px-2 py-1">Time</th>
-                      <th className="px-2 py-1">Event</th>
-                      <th className="px-2 py-1">Principal</th>
-                      <th className="px-2 py-1">Detail</th>
+                      <th className="px-2.5 py-2 font-medium">Time</th>
+                      <th className="px-2.5 py-2 font-medium">Event</th>
+                      <th className="px-2.5 py-2 font-medium">Principal</th>
+                      <th className="px-2.5 py-2 font-medium">Detail</th>
                     </tr>
                   </thead>
                   <tbody>
                     {(authJournalQuery.data?.items ?? []).map((row, idx) => {
                       const ts = row.at || row.occurred_at || row.ts;
                       return (
-                        <tr key={row.id ?? idx} className="border-t">
+                        <tr key={row.id ?? idx} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
                           <td className="px-2 py-1 whitespace-nowrap text-muted-foreground">
                             {ts ? new Date(ts).toLocaleString() : '—'}
                           </td>
@@ -632,14 +632,14 @@ export default function System() {
             ) : (webhookHistoryQuery.data?.items ?? []).length === 0 ? (
               <p className="text-xs text-muted-foreground">No webhook calls recorded.</p>
             ) : (
-              <div className="overflow-x-auto max-h-60 overflow-y-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-muted/50 text-left">
+              <div className="rounded-lg border border-border overflow-x-auto max-h-60 overflow-y-auto bg-background/40">
+                <table className="w-full text-xs border-collapse">
+                  <thead className="bg-muted/60 text-left uppercase tracking-wider text-muted-foreground">
                     <tr>
-                      <th className="px-2 py-1">Time</th>
-                      <th className="px-2 py-1">Rule</th>
-                      <th className="px-2 py-1">Status</th>
-                      <th className="px-2 py-1">Target</th>
+                      <th className="px-2.5 py-2 font-medium">Time</th>
+                      <th className="px-2.5 py-2 font-medium">Rule</th>
+                      <th className="px-2.5 py-2 font-medium">Status</th>
+                      <th className="px-2.5 py-2 font-medium">Target</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -652,7 +652,7 @@ export default function System() {
                       const statusLabel = outcome ?? row.status_code ?? (row.ok ? 'ok' : 'err');
                       const targetText = row.skip_reason || row.error || row.source || row.url || row.target || '—';
                       return (
-                        <tr key={row.call_id ?? row.id ?? idx} className="border-t">
+                        <tr key={row.call_id ?? row.id ?? idx} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
                           <td className="px-2 py-1 whitespace-nowrap text-muted-foreground">
                             {ts ? new Date(ts).toLocaleString() : '—'}
                           </td>

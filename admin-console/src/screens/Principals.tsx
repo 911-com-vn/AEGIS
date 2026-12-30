@@ -245,16 +245,16 @@ export default function Principals() {
           hint={t(locale, 'principals.empty_hint')}
         />
       ) : (
-        <div className="rounded-md border border-border overflow-x-auto bg-background">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-left">
+        <div className="rounded-lg border border-border overflow-x-auto bg-card">
+          <table className="w-full text-sm border-collapse">
+            <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="px-3 py-2">{t(locale, 'principals.col.id')}</th>
-                <th className="px-3 py-2">{t(locale, 'principals.col.kind')}</th>
-                <th className="px-3 py-2">{t(locale, 'principals.col.name')}</th>
-                <th className="px-3 py-2">{t(locale, 'principals.col.scope')}</th>
-                <th className="px-3 py-2">{t(locale, 'principals.col.flags')}</th>
-                <th className="px-3 py-2 text-right">{t(locale, 'principals.col.actions')}</th>
+                <th className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.id')}</th>
+                <th className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.kind')}</th>
+                <th className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.name')}</th>
+                <th className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.scope')}</th>
+                <th className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.flags')}</th>
+                <th className="px-3 py-2.5 font-medium text-right">{t(locale, 'principals.col.actions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -263,7 +263,7 @@ export default function Principals() {
                 const flagWarn = rawFlag ? getFlagWarning(rawFlag, locale) : null;
                 const isSelf = Boolean(meId && meId === p.id);
                 return (
-                  <tr key={p.id} className="border-t align-top">
+                  <tr key={p.id} className="border-t border-border/45 align-top hover:bg-accent/50 transition-colors duration-150">
                     <td className="px-3 py-2 space-y-1">
                       <button
                         type="button"
