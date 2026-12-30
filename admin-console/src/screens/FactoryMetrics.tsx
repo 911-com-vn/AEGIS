@@ -126,7 +126,7 @@ export default function FactoryMetrics({ factoryId: factoryIdProp, workspaceId: 
                   style={{ width: `${Math.max(4, Math.round(s.ratio * 100))}%` }}
                 />
               </div>
-              <span className="font-mono text-[11px] tabular-nums">{s.count}</span>
+              <span className="font-mono text-xs tabular-nums">{s.count}</span>
             </div>
           ))}
         </div>

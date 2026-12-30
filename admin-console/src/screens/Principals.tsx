@@ -220,7 +220,7 @@ export default function Principals() {
             className="h-8 w-52 text-xs"
           />
           {dataUpdatedAt > 0 ? (
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {new Date(dataUpdatedAt).toLocaleTimeString()}
             </span>
           ) : null}
@@ -293,7 +293,7 @@ export default function Principals() {
                           <span className="text-muted-foreground">—</span>
                         ) : (
                           (p.workspaces ?? []).map((ws) => (
-                            <Badge key={ws} variant="outline" className="font-mono text-[10px]">
+                            <Badge key={ws} variant="outline" className="font-mono text-xs whitespace-nowrap">
                               {ws}
                             </Badge>
                           ))
@@ -346,7 +346,7 @@ export default function Principals() {
                         </Button>
                       </div>
                       {flagWarn ? (
-                        <div className="text-[11px] text-amber-600 dark:text-amber-300 text-right">
+                        <div className="text-xs text-amber-600 dark:text-amber-300 text-right">
                           {flagWarn}
                         </div>
                       ) : null}

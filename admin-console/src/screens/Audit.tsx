@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { searchAudit, verifyAuditChain, type AuditQuery, type AuditVerifyResult } from '~/api/audit';
@@ -8,14 +8,15 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { EmptyState } from '~/components/EmptyState';
+import { PaginationBar } from '~/components/PaginationBar';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { emitToast } from '~/components/ToastHost';
 import type { AuditEvent } from '~/api/types';
 
 function OutcomeBadge({ o }: { o: 'ok' | 'deny' | 'error' }) {
-  if (o === 'ok') return <Badge variant="success">ok</Badge>;
-  if (o === 'deny') return <Badge variant="warning">deny</Badge>;
-  return <Badge variant="destructive">error</Badge>;
+  if (o === 'ok') return <Badge variant="success" className="whitespace-nowrap">ok</Badge>;
+  if (o === 'deny') return <Badge variant="warning" className="whitespace-nowrap">deny</Badge>;
+  return <Badge variant="destructive" className="whitespace-nowrap">error</Badge>;
 }
 
 function readFiltersFromParams(sp: URLSearchParams): AuditQuery {
@@ -68,11 +69,14 @@ export default function Audit() {
   const [submitted, setSubmitted] = useState<AuditQuery>(() => readFiltersFromParams(searchParams));
   const [selected, setSelected] = useState<AuditEvent | null>(null);
   const [verifyResult, setVerifyResult] = useState<AuditVerifyResult | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
 
   useEffect(() => {
     const next = readFiltersFromParams(searchParams);
     setQ(next);
     setSubmitted(next);
+    setPage(1);
   }, [searchParams]);
 
   const { data, isLoading, isFetching, error, refetch } = useQuery({
@@ -131,6 +135,30 @@ export default function Audit() {
 
   const items = data?.items ?? [];
 
+  const summary = useMemo(() => {
+    let ok = 0;
+    let deny = 0;
+    let err = 0;
+    for (const e of items) {
+      if (e.outcome === 'ok') ok += 1;
+      else if (e.outcome === 'deny') deny += 1;
+      else err += 1;
+    }
+    return { total: items.length, ok, deny, err };
+  }, [items]);
+
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageStart = (safePage - 1) * pageSize;
+  const pagedItems = items.slice(pageStart, pageStart + pageSize);
+
+  function handleSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key !== 'Enter') return;
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    search();
+  }
+
   function exportJson() {
     downloadFile(
       `aegis-audit-${Date.now()}.json`,
@@ -178,9 +206,14 @@ export default function Audit() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <h1 className="text-2xl font-semibold">{t(locale, 'audit.title')}</h1>
+    <div className="w-full space-y-5">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <h1 className="font-mono text-2xl font-semibold tracking-tight">{t(locale, 'audit.title')}</h1>
+          <Badge variant="outline" className="tabular-nums whitespace-nowrap">
+            {summary.total} {locale === 'vi' ? 'sự kiện' : 'events'}
+          </Badge>
+        </div>
         <div className="flex items-center gap-2 flex-wrap">
           <Button
             size="sm"
@@ -228,7 +261,26 @@ export default function Audit() {
         </div>
       ) : null}
 
-      <div className="rounded-md border border-border p-4 grid grid-cols-1 md:grid-cols-4 gap-2 items-end">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="rounded-lg border border-border bg-card px-4 py-3">
+          <div className="text-xs text-muted-foreground">{locale === 'vi' ? 'Tổng sự kiện' : 'Total events'}</div>
+          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">{summary.total}</div>
+        </div>
+        <div className="rounded-lg border border-border bg-card px-4 py-3">
+          <div className="text-xs text-muted-foreground">OK</div>
+          <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">{summary.ok}</div>
+        </div>
+        <div className="rounded-lg border border-border bg-card px-4 py-3">
+          <div className="text-xs text-muted-foreground">Deny</div>
+          <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-amber-600 dark:text-amber-400">{summary.deny}</div>
+        </div>
+        <div className="rounded-lg border border-border bg-card px-4 py-3">
+          <div className="text-xs text-muted-foreground">Error</div>
+          <div className="mt-1 font-mono text-xl font-semibold tabular-nums text-destructive">{summary.err}</div>
+        </div>
+      </div>
+
+      <div className="rounded-lg border border-border bg-card p-4 grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
         <div className="md:col-span-2">
           <label htmlFor="audit-q" className="block text-xs text-muted-foreground mb-1">
             {t(locale, 'audit.filter.query')}
@@ -237,6 +289,7 @@ export default function Audit() {
             id="audit-q"
             value={q.q ?? ''}
             onChange={(e) => setQ((s) => ({ ...s, q: e.target.value }))}
+            onKeyDown={handleSearchKeyDown}
             placeholder="any text, run_id, approval_id…"
           />
         </div>
@@ -347,9 +400,9 @@ export default function Audit() {
             </tr>
           </thead>
           <tbody>
-            {items.map((e) => (
+            {pagedItems.map((e) => (
               <tr key={e.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
-                <td className="px-3 py-2 text-xs text-muted-foreground whitespace-nowrap">
+                <td className="px-3 py-2 text-xs text-muted-foreground whitespace-nowrap tabular-nums">
                   {new Date(e.ts).toLocaleString()}
                 </td>
                 <td className="px-3 py-2">
@@ -407,6 +460,21 @@ export default function Audit() {
           </tbody>
         </table>
       </div>
+
+      {items.length > 0 ? (
+        <PaginationBar
+          total={items.length}
+          page={safePage}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+          locale={locale}
+          ariaLabel={locale === 'vi' ? 'Phân trang nhật ký kiểm toán' : 'Audit log pagination'}
+        />
+      ) : null}
 
       {selected ? (
         <aside
@@ -481,7 +549,7 @@ export default function Audit() {
                 {t(locale, 'audit.action.copy_json')}
               </Button>
             </div>
-            <pre className="rounded-md border border-border bg-muted/40 p-3 text-[11px] overflow-x-auto">
+            <pre className="rounded-md border border-border bg-muted/40 p-3 text-xs overflow-x-auto">
               {JSON.stringify(selected, null, 2)}
             </pre>
           </div>

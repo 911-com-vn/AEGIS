@@ -177,7 +177,7 @@ export default function OrgChart() {
                     <div className="font-mono">
                       <strong>{e.subordinate_id}</strong> → reports to <strong>{e.manager_id}</strong>
                     </div>
-                    <div className="text-[11px] text-muted-foreground font-mono">
+                    <div className="text-xs text-muted-foreground font-mono">
                       Chain: {(chains[e.subordinate_id] ?? []).join(' → ') || '—'}
                     </div>
                   </div>
