@@ -33,16 +33,19 @@ if [ "${1:-}" = schedule ]; then
   answer true true true true true
 fi
 
-if [ "${1:-}" != pull_request ]; then
+if [ "${1:-}" = merge_group ]; then
+  base="${MERGE_GROUP_BASE_SHA:-HEAD^1}"
+  files=$(git diff --no-renames --name-only "$base" HEAD 2>/dev/null) && [ -n "$files" ] || answer true true true true true
+elif [ "${1:-}" != pull_request ]; then
   if already_tested 2>/dev/null; then
     echo "The pull request passed CI with this exact content; not testing it again." >&2
     answer false false false false false
   fi
   answer true true true true true
+else
+  # --no-renames lists a moved file under its old path too.
+  files=$(git diff --no-renames --name-only HEAD^1 HEAD) && [ -n "$files" ] || answer true true true true true
 fi
-
-# --no-renames lists a moved file under its old path too.
-files=$(git diff --no-renames --name-only HEAD^1 HEAD) && [ -n "$files" ] || answer true true true true true
 
 matches() { if grep -qE "$1" <<<"$files"; then echo true; else echo false; fi; }
 matches_other_than() { if grep -qvE "$1" <<<"$files"; then echo true; else echo false; fi; }

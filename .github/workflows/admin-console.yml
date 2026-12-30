@@ -7,6 +7,8 @@ on:
   pull_request:
     branches: [main]
     paths: ['admin-console/**', 'internal/console/**', 'internal/authz/**', '.github/workflows/admin-console.yml']
+  merge_group:
+    branches: [main]
 
 concurrency:
   group: admin-console-${{ github.ref }}
@@ -30,14 +32,26 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      - name: Type-check
-        run: pnpm exec tsc --noEmit
-
-      - name: Build SPA (dist for embed)
-        run: pnpm build:embed
-
-      - name: Unit tests
-        run: pnpm test
-
-      - name: UI token & theme lint
-        run: pnpm run check:ui
+      - name: Parallel type-check, embed build, unit tests, and UI lint
+        run: |
+          set -euo pipefail
+          tmpdir="$(mktemp -d)"
+          trap 'rm -rf "$tmpdir"' EXIT
+          ( pnpm exec tsc --noEmit ) >"$tmpdir/tsc.log" 2>&1 & p1=$!
+          ( pnpm build:embed ) >"$tmpdir/build.log" 2>&1 & p2=$!
+          ( pnpm exec vitest run --pool=threads ) >"$tmpdir/vitest.log" 2>&1 & p3=$!
+          ( pnpm run check:ui ) >"$tmpdir/lint.log" 2>&1 & p4=$!
+          status=0
+          for entry in "tsc|$p1|$tmpdir/tsc.log" "build_embed|$p2|$tmpdir/build.log" "vitest|$p3|$tmpdir/vitest.log" "check_ui|$p4|$tmpdir/lint.log"; do
+            IFS='|' read -r label pid log <<<"$entry"
+            if wait "$pid"; then
+              echo "::group::PASSED: $label"
+            else
+              status=1
+              echo "::group::FAILED: $label"
+              echo "::error::$label failed"
+            fi
+            cat "$log"
+            echo "::endgroup::"
+          done
+          exit "$status"
