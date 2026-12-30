@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/aegis/aegis/internal/capability"
+	"github.com/aegis/aegis/internal/decision"
 	"github.com/aegis/aegis/internal/factory/blueprint"
 	"github.com/aegis/aegis/internal/factory/definition"
 )
@@ -144,6 +145,9 @@ type Config struct {
 	// RecordRiskAssessment, when set, persists daemon-trusted _verify risk sorter
 	// results into factory_risk_assessments upon stage completion.
 	RecordRiskAssessment func(ctx context.Context, wi WorkItem, sr StageRun, verify map[string]any)
+	// DecisionClient, when enabled, runs fast calibrated Gemini Decision 2 checks
+	// (~150ms, zero output tokens) for verify-failure triage and PR card rubrics.
+	DecisionClient *decision.Client
 	GateTTLSeconds int64         // default 86400 (AEGIS_GATE_TTL_SECONDS)
 	StageTimeout   time.Duration // default 2h (AEGIS_STAGE_TIMEOUT)
 	Now            func() time.Time

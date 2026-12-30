@@ -21,6 +21,7 @@ import (
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/fence"
 	"github.com/aegis/aegis/internal/factory/integration"
+	"github.com/aegis/aegis/internal/decision"
 	"github.com/aegis/aegis/internal/factory/integration/github"
 	"github.com/aegis/aegis/internal/factory/publish"
 	"github.com/aegis/aegis/internal/factory/workitem"
@@ -91,7 +92,10 @@ type Intake struct {
 	Hold func(ctx context.Context, factoryID, startStage string) string
 	// Ledger, when set, records what a policy accepted.
 	Ledger workitem.AuditAppender
-	Now    func() time.Time
+	// Decision, when enabled, batches security/quality scan findings through
+	// Gemini Decision 2 (~170ms) to filter high-confidence false positives.
+	Decision *decision.Client
+	Now      func() time.Time
 }
 
 func (in *Intake) now() time.Time {

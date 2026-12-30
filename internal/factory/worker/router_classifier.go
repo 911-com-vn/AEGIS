@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aegis/aegis/internal/decision"
 	"github.com/aegis/aegis/internal/redact"
 )
 
@@ -157,4 +158,43 @@ func deterministicComplexity(prompt string) string {
 		return "easy"
 	}
 	return "medium"
+}
+
+// Decision2PromptClassifier adapts *decision.Client (Google Gemini Decision 2)
+// to PromptClassifier, evaluating complexity in ~150ms with zero output tokens.
+type Decision2PromptClassifier struct {
+	Client *decision.Client
+}
+
+func (c *Decision2PromptClassifier) Classify(ctx context.Context, prompt string, candidates []string) (string, float64, error) {
+	if c == nil || c.Client == nil || !c.Client.Enabled() {
+		return "", 0, decision.ErrDisabled
+	}
+	criteria := make(map[string]string, len(candidates))
+	for _, opt := range candidates {
+		o := strings.ToLower(strings.TrimSpace(opt))
+		switch o {
+		case "easy":
+			criteria[o] = "Short, isolated, low-risk edit or documentation/copy fix."
+		case "medium":
+			criteria[o] = "Scoped single-package bugfix or feature with clear tests."
+		case "hard":
+			criteria[o] = "Cross-package refactor, schema migration, security/auth change, or architectural design."
+		default:
+			if o != "" {
+				criteria[o] = o
+			}
+		}
+	}
+	resp, err := c.Client.Evaluate(ctx, false, prompt, map[string]decision.Question{
+		"complexity": decision.NewChoiceQuestion("Classify the engineering complexity of this task prompt.", criteria),
+	})
+	if err != nil {
+		return "", 0, err
+	}
+	ans, ok := resp.Answers["complexity"]
+	if !ok || strings.TrimSpace(ans.Choice) == "" {
+		return "", 0, fmt.Errorf("decision2 returned empty complexity choice")
+	}
+	return strings.ToLower(strings.TrimSpace(ans.Choice)), ans.Confidence, nil
 }

@@ -434,6 +434,7 @@ func (s *Service) svcHandleTerminalRun(ctx context.Context, wi *WorkItem, sr Sta
 			s.cfg.RecordRiskAssessment(ctx, *wi, sr, verifyMap)
 		}
 	}
+	s.svcScoreVerifiedOutput(ctx, *wi, &sr, out)
 	s.svcAudit(ctx, *wi, "system:foreman", "stage.completed", sr.RunID, "ok", "")
 	return s.svcAfterStage(ctx, wi, &sr, c, snap, "system:foreman")
 }
@@ -578,6 +579,26 @@ func (s *Service) svcTransitionEval(ctx context.Context, wi *WorkItem, sr *Stage
 	}
 	chosen, open := blueprint.RouteByData(candidates, MergeTrustedOutputs(sr.OutputText, sr.OutputJSON))
 	if chosen != nil {
+		// Enforce loop brakes (same failure twice, spend cap, and Gemini Decision 2
+		// flaky/infra triage) before looping back into the same stage on verify refusal.
+		if chosen.Target == sr.Stage && sr.ID != "" {
+			brake, err := s.svcEvaluateVerifyRefusalBrake(ctx, *wi, *sr)
+			if err != nil {
+				return err
+			}
+			if !brake.AllowRetry {
+				_, _ = s.svcAppendEvent(ctx, wi.ID, "stage.loop_brake", "system", "system:foreman", sr.ID, "", "", map[string]any{
+					"stage": sr.Stage, "stage_run_id": sr.ID, "brake_reason": brake.BrakeReason,
+					"failure_fingerprint": brake.Fingerprint, "failure_tail": brake.FailureTail,
+					"triage_category": brake.TriageCategory, "triage_confidence": brake.TriageConf,
+				})
+				s.svcAudit(ctx, *wi, "system:foreman", "stage.loop_brake", sr.RunID, "blocked", brake.BrakeReason)
+				return s.svcTransition(ctx, wi, "", StateAwaitingHuman, brake.BrakeReason, sr.Stage, "", "system", "system:foreman", map[string]any{
+					"stage_run_id": sr.ID, "brake_reason": brake.BrakeReason,
+					"failure_fingerprint": brake.Fingerprint, "triage_category": brake.TriageCategory,
+				})
+			}
+		}
 		ev, err := s.svcEvidence(ctx, wi, EvidenceTransition, MethodData, sr.Stage, candidates,
 			map[string]any{"to": chosen.Target, "rule_index": chosen.Index}, "x-aegis.if on output "+chosen.If.Output, nil, "", "", "")
 		if err != nil {

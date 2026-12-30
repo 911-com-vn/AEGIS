@@ -15,6 +15,7 @@ import (
 
 	"github.com/aegis/aegis/internal/approval"
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/decision"
 	"github.com/aegis/aegis/internal/factory/artifact"
 	"github.com/aegis/aegis/internal/factory/intake"
 	"github.com/aegis/aegis/internal/factory/integration"
@@ -33,8 +34,9 @@ type pullRequests struct {
 	github  *github.Client // nil without a token
 	learned *lessons.PostgresStore
 	decided decisionLog
-	intake  *intake.Intake
-	ledger  workitem.AuditAppender
+	intake   *intake.Intake
+	ledger   workitem.AuditAppender
+	decision *decision.Client
 }
 
 func newPullRequests(pool *pgxpool.Pool, runs cluster.RunStore) *pullRequests {
@@ -211,7 +213,7 @@ func (p *pullRequests) start(ctx context.Context, items *workitem.Service, natsU
 		poll = 10 * publisher.Poll
 	}
 	st := intake.PostgresStore{PostgresStore: p.store}
-	p.intake = &intake.Intake{Store: st, Items: items, GitHub: p.github, Hold: items.StartHold, Ledger: p.ledger}
+	p.intake = &intake.Intake{Store: st, Items: items, GitHub: p.github, Hold: items.StartHold, Ledger: p.ledger, Decision: p.decision}
 	aftermath := &intake.Aftermath{Store: p.store, GitHub: p.github, OnEnd: p.onAftermath}
 	go p.intake.Run(ctx, poll)
 	go every(ctx, poll, func(ctx context.Context) error { return aftermath.Tick(ctx) })
