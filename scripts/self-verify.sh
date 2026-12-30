@@ -1,9 +1,28 @@
 #!/usr/bin/env bash
 # Check a checkout of AEGIS without network, in company/aegis-worker-dev.
-# Usage: self-verify.sh [go|node|console|all|changed-tests]
+# Usage: self-verify.sh [go|node|console|all|changed|changed-tests]
 # changed-tests runs the test files listed in AEGIS_TEST_FILES, one per line.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+detect_cpus() {
+  if command -v nproc >/dev/null 2>&1; then
+    nproc
+  elif [ -n "${NUMBER_OF_PROCESSORS:-}" ]; then
+    echo "$NUMBER_OF_PROCESSORS"
+  else
+    echo 4
+  fi
+}
+
+CPUS="${AEGIS_VERIFY_CPUS:-$(detect_cpus)}"
+GO_TEST_TIMEOUT="${AEGIS_GO_TEST_TIMEOUT:-120s}"
+GO_PARALLEL="${AEGIS_GO_PARALLEL:-$CPUS}"
+CACHE_ROOT="${AEGIS_VERIFY_CACHE:-/cache}"
+if [ ! -d "$CACHE_ROOT" ] || [ ! -w "$CACHE_ROOT" ]; then
+  CACHE_ROOT="${TMPDIR:-/tmp}/aegis-verify-cache"
+  mkdir -p "$CACHE_ROOT" 2>/dev/null || CACHE_ROOT="${TMPDIR:-/tmp}"
+fi
 
 # The image carries the packages; elsewhere use what is installed. Tools write
 # caches into node_modules, so it has to be a directory of our own.
@@ -13,20 +32,119 @@ deps() {
   find "/opt/aegis-dev/$1/node_modules" -mindepth 1 -maxdepth 1 -exec ln -s -t "$1/node_modules" {} +
 }
 
+run_parallel() {
+  local tmpdir status=0 i=0 name cmd pid
+  local -a names=() pids=() logs=()
+  tmpdir="$(mktemp -d)"
+  trap 'rm -rf "$tmpdir"' RETURN
+
+  while [ "$#" -ge 2 ]; do
+    name="$1"
+    cmd="$2"
+    shift 2
+    names+=("$name")
+    logs+=("$tmpdir/$i.log")
+    (
+      set -euo pipefail
+      "$cmd"
+    ) >"$tmpdir/$i.log" 2>&1 &
+    pids+=("$!")
+    i=$((i + 1))
+  done
+
+  for i in "${!pids[@]}"; do
+    if ! wait "${pids[$i]}"; then
+      status=1
+      echo "=== FAILED: ${names[$i]} ===" >&2
+    else
+      echo "=== PASSED: ${names[$i]} ==="
+    fi
+    cat "${logs[$i]}"
+  done
+  return "$status"
+}
+
+go_vet() {
+  go vet -p "$GO_PARALLEL" ./...
+}
+
+go_test_all() {
+  # Avoid running vet twice; go_vet runs concurrently alongside go_test_all.
+  go test -vet=off -timeout "$GO_TEST_TIMEOUT" -p "$GO_PARALLEL" ./...
+}
+
 go_checks() {
-  go build ./...
-  go vet ./...
-  go test -vet=off ./...
+  # Warm build cache once and fail fast on compile errors.
+  go build -p "$GO_PARALLEL" ./...
+  run_parallel "go vet" go_vet "go test" go_test_all
 }
 
 node_checks() {
   deps node-daemon
-  node --test node-daemon/test-fixtures/*_test.mjs
+  local -a extra=()
+  if node --help 2>&1 | grep -q -- '--test-concurrency'; then
+    extra+=(--test-concurrency="$CPUS")
+  fi
+  node --test "${extra[@]}" node-daemon/test-fixtures/*_test.mjs
+}
+
+console_tsc() {
+  deps admin-console
+  local tsbuildinfo="$CACHE_ROOT/admin-console.tsbuildinfo"
+  (cd admin-console && node_modules/.bin/tsc --noEmit --incremental --tsBuildInfoFile "$tsbuildinfo")
+}
+
+console_vitest() {
+  deps admin-console
+  (cd admin-console && node_modules/.bin/vitest run --maxWorkers="$CPUS")
 }
 
 console_checks() {
   deps admin-console
-  (cd admin-console && node_modules/.bin/tsc --noEmit && node_modules/.bin/vitest run)
+  run_parallel "console tsc" console_tsc "console vitest" console_vitest
+}
+
+all_checks() {
+  run_parallel "go" go_checks "node" node_checks "console" console_checks
+}
+
+changed_files_list() {
+  if [ -n "${AEGIS_CHANGED_FILES:-}" ]; then
+    printf '%s\n' "$AEGIS_CHANGED_FILES"
+    return
+  fi
+  if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    {
+      git diff --name-only origin/main...HEAD 2>/dev/null || git diff --name-only HEAD 2>/dev/null || true
+      git status --porcelain 2>/dev/null | sed 's/^...//' || true
+    } | sort -u
+    return
+  fi
+  echo "__FALLBACK_ALL__"
+}
+
+changed_checks() {
+  local run_go=0 run_node=0 run_console=0 f
+  local -a tasks=()
+  while IFS= read -r f; do
+    case "$f" in
+      '') ;;
+      __FALLBACK_ALL__) all_checks; return ;;
+      go.mod | go.sum | *.go | db/migrations/*) run_go=1 ;;
+      node-daemon/* | tests/*) run_node=1 ;;
+      admin-console/*) run_console=1 ;;
+    esac
+  done < <(changed_files_list)
+
+  [ "$run_go" -eq 1 ] && tasks+=("go" go_checks)
+  [ "$run_node" -eq 1 ] && tasks+=("node" node_checks)
+  [ "$run_console" -eq 1 ] && tasks+=("console" console_checks)
+
+  if [ "${#tasks[@]}" -eq 0 ]; then
+    echo "no Go, Node, or Admin Console files changed; skipping full verify"
+    return 0
+  fi
+  run_parallel "${tasks[@]}"
 }
 
 changed_tests() {
@@ -43,16 +161,17 @@ changed_tests() {
     echo "no test file that this script can run" >&2
     exit 0 # it proves nothing, which the harness reads as such
   fi
-  if [ ${#go[@]} -gt 0 ]; then go test -count=1 -vet=off $(printf '%s\n' "${go[@]}" | sort -u); fi
+  if [ ${#go[@]} -gt 0 ]; then go test -count=1 -p "$GO_PARALLEL" $(printf '%s\n' "${go[@]}" | sort -u); fi
   if [ ${#node[@]} -gt 0 ]; then deps node-daemon; node --test "${node[@]}"; fi
   if [ ${#console[@]} -gt 0 ]; then deps admin-console; (cd admin-console && node_modules/.bin/vitest run "${console[@]}"); fi
 }
 
 case "${1:-all}" in
   changed-tests) changed_tests ;;
+  changed) changed_checks ;;
   go) go_checks ;;
   node) node_checks ;;
   console) console_checks ;;
-  all) go_checks; node_checks; console_checks ;;
-  *) echo "usage: $0 [go|node|console|all|changed-tests]" >&2; exit 2 ;;
+  all) all_checks ;;
+  *) echo "usage: $0 [go|node|console|all|changed|changed-tests]" >&2; exit 2 ;;
 esac
