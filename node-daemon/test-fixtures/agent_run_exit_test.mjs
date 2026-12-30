@@ -15,12 +15,14 @@ const exitOf = (t, script) => {
   }).status;
 };
 
-test('an agent that is killed does not look successful', (t) => {
+const isWin = process.platform === 'win32';
+
+test('an agent that is killed does not look successful', { skip: isWin && 'POSIX #!/bin/sh kill semantics' }, (t) => {
   assert.equal(exitOf(t, 'kill -KILL $$'), 137);
   assert.equal(exitOf(t, 'kill -TERM $$'), 143);
 });
 
-test('an exit code is passed on', (t) => {
+test('an exit code is passed on', { skip: isWin && 'POSIX #!/bin/sh shim not executable on Windows' }, (t) => {
   assert.equal(exitOf(t, 'exit 0'), 0);
   assert.equal(exitOf(t, 'exit 3'), 3);
 });

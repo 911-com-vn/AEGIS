@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -12,15 +12,25 @@ import { prepareWorkspace } from '../executors/workitem_workspace.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8' }).trim();
 
+let baseRepoDir;
+function getBaseRepo() {
+  if (!baseRepoDir) {
+    baseRepoDir = mkdtempSync(join(tmpdir(), 'aegis-bestof-tpl-'));
+    git(baseRepoDir, 'init', '-q');
+    writeFileSync(join(baseRepoDir, 'a.txt'), 'start\n');
+    git(baseRepoDir, 'add', '-A');
+    git(baseRepoDir, 'commit', '-qm', 'init');
+    process.once('exit', () => rmSync(baseRepoDir, { recursive: true, force: true }));
+  }
+  return baseRepoDir;
+}
+
 function fixture(t) {
   const tmp = mkdtempSync(join(tmpdir(), 'aegis-bestof-'));
   t.after(() => rmSync(tmp, { recursive: true, force: true }));
   const repo = join(tmp, 'workspaces', 'acme', 'demo');
-  mkdirSync(repo, { recursive: true });
-  git(repo, 'init', '-q');
-  writeFileSync(join(repo, 'a.txt'), 'start\n');
-  git(repo, 'add', '-A');
-  git(repo, 'commit', '-qm', 'init');
+  mkdirSync(dirname(repo), { recursive: true });
+  cpSync(getBaseRepo(), repo, { recursive: true });
   const prepare = (extra = {}) => prepareWorkspace({ mount: `${join(tmp, 'workspaces')}:/w`, spec: { work_item_id: 'wi_1', repository: 'acme/demo', ...extra } });
   const round = (slot_start, extra = {}) => Promise.all([1, 2, 3].map((i) => prepare({ branch_slot: `attempt-${i}`, slot_start, ...extra })));
   return { prepare, round, dir: join(tmp, '.aegis-workitems-workspaces', 'wi_1') };
@@ -30,7 +40,7 @@ const text = (ws, name = 'a.txt') => readFileSync(join(ws.dir, name), 'utf8');
 const verify = (ws) => runHarnessVerify({ repo: ws.harness, dir: ws.dir, spec: { max_added_lines: 1e6 }, image: 'none', tmp: dirname(ws.harness) });
 const won = (n, id = 'stgr_A') => ({ promote: { slot: `attempt-${n}`, id } });
 
-test('the stage after bestOf works on the winner\'s files, and keeps its own later changes', async (t) => {
+test('the stage after bestOf works on the winner\'s files, and keeps its own later changes', { concurrency: true }, async (t) => {
   const { prepare, round, dir } = fixture(t);
   const main = await prepare(); // an earlier stage
   writeFileSync(join(main.dir, 'spec.md'), 'the plan\n');
@@ -56,16 +66,18 @@ test('the stage after bestOf works on the winner\'s files, and keeps its own lat
   assert.equal(text(again), 'reviewed\n', 'the promotion is done once');
 });
 
-test('a revision starts every attempt from the winner, and the next winner replaces it', async (t) => {
+test('a revision starts every attempt from the winner, and the next winner replaces it', { concurrency: true }, async (t) => {
   const { prepare, round } = fixture(t);
   const first = await round('implement:');
   first.forEach((ws, i) => writeFileSync(join(ws.dir, 'a.txt'), `try ${i + 1}\n`));
-  symlinkSync('/etc/hostname', join(first[2].dir, 'link'));
+  const linkPath = join(first[2].dir, 'link');
+  symlinkSync('/etc/hostname', linkPath);
+  const expectedTarget = readlinkSync(linkPath);
 
   // No stage in between, and all three arrive at once.
   const second = await round('implement:stgr_A', won(3));
   assert.deepEqual(second.map((ws) => ws.error ?? text(ws)), ['try 3\n', 'try 3\n', 'try 3\n']);
-  assert.equal(readlinkSync(join(second[0].dir, 'link')), '/etc/hostname', 'a link is copied, not followed');
+  assert.equal(readlinkSync(join(second[0].dir, 'link')), expectedTarget, 'a link is copied, not followed');
   writeFileSync(join(second[0].dir, 'a.txt'), 'second round\n');
   const repeated = await prepare({ branch_slot: 'attempt-1', slot_start: 'implement:stgr_A', ...won(3) });
   assert.equal(text(repeated), 'second round\n', 'the same round goes on where it was');
@@ -75,7 +87,7 @@ test('a revision starts every attempt from the winner, and the next winner repla
   assert.equal(text(await prepare(won(3))), 'second round\n');
 });
 
-test('attempts without a winner go on, until the main checkout has moved', async (t) => {
+test('attempts without a winner go on, until the main checkout has moved', { concurrency: true }, async (t) => {
   const { prepare, round } = fixture(t);
   const [one] = await round('implement:');
   writeFileSync(join(one.dir, 'a.txt'), 'half done\n');
@@ -84,7 +96,7 @@ test('attempts without a winner go on, until the main checkout has moved', async
   assert.deepEqual((await round('implement:stgr_FIX')).map((ws) => text(ws)), Array(3).fill('repaired by hand\n'));
 });
 
-test('a promotion that was cut off is finished by the next run', async (t) => {
+test('a promotion that was cut off is finished by the next run', { concurrency: true }, async (t) => {
   const steps = [
     ['before anything moved', () => {}],
     ['main taken away', (dir) => rmSync(join(dir, 'demo'), { recursive: true })],
@@ -94,7 +106,7 @@ test('a promotion that was cut off is finished by the next run', async (t) => {
       renameSync(join(dir, 'attempt-2', 'demo.harness.git'), join(dir, 'demo.harness.git'));
     }],
   ];
-  for (const [what, cut] of steps) {
+  await Promise.all(steps.map(async ([what, cut]) => {
     const { prepare, round, dir } = fixture(t);
     await prepare();
     const attempts = await round('implement:');
@@ -105,10 +117,10 @@ test('a promotion that was cut off is finished by the next run', async (t) => {
     const next = await prepare(won(2));
     assert.equal(next.error, undefined, what);
     assert.equal((await snapshot({ repo: next.harness, dir: next.dir })).tree, tree_sha, what);
-  }
+  }));
 });
 
-test('a winner that is not on the node fails the stage instead of losing the change', async (t) => {
+test('a winner that is not on the node fails the stage instead of losing the change', { concurrency: true }, async (t) => {
   const { prepare } = fixture(t);
   const main = await prepare();
   assert.match((await prepare(won(1))).error, /^workspace_promote_failed: .*attempt-1/);
@@ -118,7 +130,7 @@ test('a winner that is not on the node fails the stage instead of losing the cha
   assert.equal((await prepare({ promote: { slot: 'attempt-1', id: 'stgr_A', optional: true } })).error, undefined);
 });
 
-test('the winner\'s change can be published before it was promoted, and after', async (t) => {
+test('the winner\'s change can be published before it was promoted, and after', { concurrency: true }, async (t) => {
   const { prepare, round, dir } = fixture(t);
   await prepare();
   const attempts = await round('implement:');
