@@ -22,6 +22,7 @@ export default function AgentChat() {
   const [newTitle, setNewTitle] = useState('');
   const [newWorker, setNewWorker] = useState('foreman');
   const [draft, setDraft] = useState('');
+  const [pendingRunId, setPendingRunId] = useState<string | null>(null);
 
   const factoriesQ = useQuery({
     queryKey: ['factories', 'chat-picker'],
@@ -52,7 +53,21 @@ export default function AgentChat() {
     queryKey: ['agent-chat-messages', activeThreadId],
     queryFn: () => listChatMessages(activeThreadId!),
     enabled: Boolean(activeThreadId),
+    refetchInterval: (query) => {
+      const msgs = query.state.data?.messages ?? [];
+      const last = msgs[msgs.length - 1];
+      if (pendingRunId || (last && last.author_kind === 'human')) return 2000;
+      return false;
+    },
   });
+
+  useEffect(() => {
+    const msgs = messagesQ.data?.messages ?? [];
+    const last = msgs[msgs.length - 1];
+    if (pendingRunId && last && last.author_kind === 'agent') {
+      setPendingRunId(null);
+    }
+  }, [messagesQ.data?.messages, pendingRunId]);
 
   const createThreadMut = useMutation({
     mutationFn: () => {
@@ -74,8 +89,13 @@ export default function AgentChat() {
 
   const sendMsgMut = useMutation({
     mutationFn: () => postChatMessage(activeThreadId!, draft.trim()),
-    onSuccess: () => {
+    onSuccess: (res) => {
       setDraft('');
+      if (res.reply_pending && res.reply_run_id) {
+        setPendingRunId(res.reply_run_id);
+      } else {
+        setPendingRunId(null);
+      }
       void qc.invalidateQueries({ queryKey: ['agent-chat-messages', activeThreadId] });
       void qc.invalidateQueries({ queryKey: ['agent-chats', activeFactoryId] });
     },
@@ -226,6 +246,11 @@ export default function AgentChat() {
 
           <CardContent className="flex-1 flex flex-col justify-between gap-3 pt-4">
             <div className="space-y-2.5 max-h-[340px] overflow-y-auto pr-1">
+              {threadsQ.isError || messagesQ.isError ? (
+                <p className="text-sm text-destructive">
+                  Lỗi tải dữ liệu Agent Chat: {((messagesQ.error ?? threadsQ.error) as Error)?.message}
+                </p>
+              ) : null}
               {!activeThread ? (
                 <p className="text-sm text-muted-foreground">Chọn hoặc tạo một hội thoại bên trái để bắt đầu.</p>
               ) : messages.length === 0 ? (
@@ -246,7 +271,7 @@ export default function AgentChat() {
                         }`}
                       >
                         <div className="text-[10px] opacity-80 mb-0.5 font-mono">
-                          {m.author_id} ({m.author_kind})
+                          {m.author_id} ({m.author_kind}){m.run_id ? ` • ${m.run_id}` : ''}
                         </div>
                         {m.body}
                       </div>
@@ -254,6 +279,21 @@ export default function AgentChat() {
                   );
                 })
               )}
+              {activeThread && (pendingRunId || (messages.length > 0 && messages[messages.length - 1].author_kind === 'human')) ? (
+                <div className="flex justify-start">
+                  <div className="rounded-xl px-3.5 py-2 text-xs text-muted-foreground bg-muted/60 border border-dashed border-border">
+                    Đang chờ @{activeThread.worker_name} phản hồi…
+                    {pendingRunId ? (
+                      <>
+                        {' '}
+                        <Link className="underline font-mono" to={`/admin/runs/${pendingRunId}`}>
+                          {pendingRunId}
+                        </Link>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             {activeThread ? (

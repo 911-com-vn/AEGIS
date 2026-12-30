@@ -210,7 +210,13 @@ export const listChatMessages = (threadId: string) =>
   );
 
 export const postChatMessage = (threadId: string, body: string) =>
-  apiFetch<{ message: AgentChatMessage }>(
+  apiFetch<{
+    message: AgentChatMessage;
+    reply_message?: AgentChatMessage;
+    reply_pending?: boolean;
+    reply_run_id?: string;
+    reply_error?: string;
+  }>(
     api(`/chats/${encodeURIComponent(threadId)}/messages`),
     { method: 'POST', body: JSON.stringify({ body }) },
   );
