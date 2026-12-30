@@ -72,13 +72,13 @@ export function ApprovalPayloadCard({
   return (
     <div className="space-y-1.5">
       {isGate || gatePrompt ? (
-        <div className="rounded border border-border bg-muted/30 p-2 text-xs space-y-1">
-          <div className="font-medium">
+        <div className="rounded-md border border-border/80 bg-muted/30 p-3 text-xs space-y-1.5">
+          <div className="font-semibold text-foreground">
             {gateName ? `Gate: ${gateName}` : 'Gate request'}
             {stageName ? ` (${stageName})` : ''}
           </div>
-          {gatePrompt ? <div className="whitespace-pre-wrap">{gatePrompt}</div> : null}
-          <div className="flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+          {gatePrompt ? <div className="whitespace-pre-wrap leading-relaxed text-foreground/90">{gatePrompt}</div> : null}
+          <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
             {workItemId ? (
               <span>
                 {t(locale, 'approvals.label.work_item')}:{' '}
@@ -98,21 +98,21 @@ export function ApprovalPayloadCard({
       ) : null}
 
       {isImprovement ? (
-        <div className="rounded border border-border bg-muted/30 p-2 text-xs space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5 font-medium">
-            <Badge variant="outline">factory.improvement</Badge>
+        <div className="rounded-md border border-border/80 bg-muted/30 p-3 text-xs space-y-1.5">
+          <div className="flex flex-wrap items-center gap-2 font-medium">
+            <Badge variant="outline" className="whitespace-nowrap">factory.improvement</Badge>
             {proposalId ? (
               <span>
-                {t(locale, 'approvals.label.proposal')}: <code>{proposalId}</code>
+                {t(locale, 'approvals.label.proposal')}: <code className="font-mono text-foreground">{proposalId}</code>
               </span>
             ) : null}
           </div>
-          <div className="grid grid-cols-1 gap-0.5 text-[11px] text-muted-foreground">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-xs text-muted-foreground">
             {factoryId ? (
               <div>
                 {t(locale, 'approvals.label.factory')}:{' '}
                 <Link
-                  className="underline text-foreground"
+                  className="underline text-foreground hover:text-primary"
                   to={`/admin/factories/${encodeURIComponent(factoryId)}/improvements`}
                 >
                   <code>{factoryId}</code>
@@ -121,12 +121,12 @@ export function ApprovalPayloadCard({
             ) : null}
             {target ? (
               <div>
-                {t(locale, 'approvals.label.target')}: <code>{target}</code>
+                {t(locale, 'approvals.label.target')}: <code className="text-foreground/90">{target}</code>
               </div>
             ) : null}
             {reviewerType ? (
               <div>
-                {t(locale, 'approvals.label.reviewer')}: <span>{reviewerType}</span>
+                {t(locale, 'approvals.label.reviewer')}: <span className="text-foreground/90">{reviewerType}</span>
               </div>
             ) : null}
           </div>
@@ -134,26 +134,26 @@ export function ApprovalPayloadCard({
       ) : null}
 
       {isAcpPermission || command || toolName ? (
-        <div className="rounded border border-border bg-muted/30 p-2 text-xs space-y-1">
-          <div className="flex flex-wrap items-center gap-1.5 font-medium">
-            <Badge variant="outline">{toolName || 'tool'}</Badge>
-            {cwd ? <span className="text-[11px] text-muted-foreground font-mono">{cwd}</span> : null}
+        <div className="rounded-md border border-border/80 bg-muted/30 p-3 text-xs space-y-2">
+          <div className="flex flex-wrap items-center gap-2 font-medium">
+            <Badge variant="outline" className="whitespace-nowrap">{toolName || 'tool'}</Badge>
+            {cwd ? <span className="text-xs text-muted-foreground font-mono truncate">{cwd}</span> : null}
           </div>
           {command ? (
-            <pre className="rounded bg-background/80 p-1.5 font-mono text-[11px] whitespace-pre-wrap break-all border border-border/60">
+            <pre className="rounded-md bg-background/90 px-2.5 py-2 font-mono text-xs whitespace-pre-wrap break-all border border-border/70">
               {command}
             </pre>
           ) : null}
-          {summary && !gatePrompt ? <div className="text-muted-foreground">{summary}</div> : null}
+          {summary && !gatePrompt ? <div className="text-muted-foreground leading-relaxed">{summary}</div> : null}
         </div>
       ) : null}
 
       {!isGate && !gatePrompt && !isImprovement && !isAcpPermission && !command && !toolName && summary ? (
-        <div className="rounded border border-border bg-muted/30 p-2 text-xs">{summary}</div>
+        <div className="rounded-md border border-border/80 bg-muted/30 p-3 text-xs leading-relaxed">{summary}</div>
       ) : null}
 
       {securityWarning ? (
-        <div className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1 text-[11px] text-destructive">
+        <div className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-xs text-destructive">
           {securityWarning}
         </div>
       ) : null}
@@ -161,7 +161,7 @@ export function ApprovalPayloadCard({
       {options.length > 0 && isPending && onSelectOption ? (
         <select
           aria-label={`Permission option for ${approval.id}`}
-          className="mt-1 rounded border border-border bg-background px-2 py-1 text-xs"
+          className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs"
           value={chosenOptionId}
           onChange={(e) => onSelectOption(e.target.value)}
         >
@@ -174,10 +174,10 @@ export function ApprovalPayloadCard({
       ) : null}
 
       <details className="text-xs" open={showRawByDefault}>
-        <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+        <summary className="cursor-pointer select-none text-muted-foreground hover:text-foreground transition-colors duration-150">
           {t(locale, 'approvals.label.raw_payload')}
         </summary>
-        <pre className="mt-1 text-[11px] block break-all whitespace-pre-wrap rounded bg-muted/40 p-1.5 font-mono">
+        <pre className="mt-1.5 text-xs block break-all whitespace-pre-wrap rounded-md border border-border/60 bg-background/80 p-2.5 font-mono">
           {formatJSON(payload)}
         </pre>
       </details>
