@@ -3,7 +3,8 @@
 #
 #   fast        lint, Go tests, Node unit tests
 #   code        import graph
-#   backend     migrations and the factory end-to-end test
+#   backend     migrations
+#   e2e         factory end-to-end tests (gateway events + full workflow)
 #   container   worker image and container isolation tests
 #
 # When anything is unclear it answers true: a needless run costs minutes, a
@@ -12,9 +13,10 @@
 # Usage: ci-plan.sh pull_request   HEAD is the merge of the PR into its base
 #        ci-plan.sh push           HEAD is a commit on main; needs GH_TOKEN and
 #                                  GITHUB_REPOSITORY
+#        ci-plan.sh schedule       always run full suite
 set -uo pipefail
 
-answer() { printf 'fast=%s\ncode=%s\nbackend=%s\ncontainer=%s\n' "$@"; exit 0; }
+answer() { printf 'fast=%s\ncode=%s\nbackend=%s\ne2e=%s\ncontainer=%s\n' "$@"; exit 0; }
 
 # Whether CI passed for a PR with exactly the content of this commit of main.
 already_tested() {
@@ -27,22 +29,28 @@ already_tested() {
   return 1
 }
 
+if [ "${1:-}" = schedule ]; then
+  answer true true true true true
+fi
+
 if [ "${1:-}" != pull_request ]; then
   if already_tested 2>/dev/null; then
     echo "The pull request passed CI with this exact content; not testing it again." >&2
-    answer false false false false
+    answer false false false false false
   fi
-  answer true true true true
+  answer true true true true true
 fi
 
 # --no-renames lists a moved file under its old path too.
-files=$(git diff --no-renames --name-only HEAD^1 HEAD) && [ -n "$files" ] || answer true true true true
+files=$(git diff --no-renames --name-only HEAD^1 HEAD) && [ -n "$files" ] || answer true true true true true
 
 matches() { if grep -qE "$1" <<<"$files"; then echo true; else echo false; fi; }
 matches_other_than() { if grep -qvE "$1" <<<"$files"; then echo true; else echo false; fi; }
 
 # Go and Node tests read files in docs/, so fast is always needed.
+# e2e runs only when PR touches gateway/factory/queue/stream/node-daemon/e2e/migrations/CI.
 answer true \
   "$(matches_other_than '^docs/|^[^/]*\.md$')" \
   "$(matches_other_than '^docs/|^[^/]*\.md$|^admin-console/')" \
+  "$(matches '^(cmd/gatewayd|cmd/gateway|internal/factory|internal/queue|internal/stream|node-daemon|tests/e2e|db/migrations)/|^scripts/ci-plan\.sh$|^\.github/workflows/ci\.yml$|^Makefile$')" \
   "$(matches '^(docker|node-daemon|cmd/aegis-runner|internal/sandbox)/|^scripts/(verify-mcp-bins|ci-plan)\.sh$|^\.github/workflows/ci\.yml$|^tests/integration/(container_isolation|no_root_user|readonly_filesystem|verify_sandbox|agent_landlock|gateway_kill)_test\.mjs$')"

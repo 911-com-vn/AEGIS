@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    # Nightly safety net for full E2E regardless of PR path filters.
+    - cron: '0 3 * * *'
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -28,6 +31,7 @@ jobs:
       fast: ${{ steps.plan.outputs.fast }}
       code: ${{ steps.plan.outputs.code }}
       backend: ${{ steps.plan.outputs.backend }}
+      e2e: ${{ steps.plan.outputs.e2e }}
       container: ${{ steps.plan.outputs.container }}
     steps:
       - uses: actions/checkout@v4
@@ -99,7 +103,7 @@ jobs:
           echo "OK: no new duplicate migration prefixes."
 
       - name: Go tests
-        run: go test -race -count=1 ./...
+        run: go test -race -vet=off -count=1 ./...
 
       - name: Go vet + build
         run: |
@@ -257,12 +261,38 @@ jobs:
           git checkout -- db/migrations/0007_approvals.sql
           echo "drift correctly refused"
 
-  factory-e2e:
-    name: Factory end to end (gateway + NATS TLS + node)
+  factory-e2e-events:
+    name: Factory E2E — events across two gateways
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.e2e != 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache: true
+
+      - name: Install redis-server
+        run: |
+          if ! command -v redis-server >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y redis-server
+          fi
+
+      - name: Run events across two gateways
+        env:
+          AEGIS_REQUIRE_REDIS: '1' # fail instead of skipping
+        run: go test -race -vet=off -count=1 ./internal/stream ./cmd/gateway -run 'Gateway|Redis|Resume|Kept|Slow|Reader'
+
+  factory-e2e-workflow:
+    name: Factory E2E — workflow reaches done
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.backend != 'false' }}
+    if: ${{ !cancelled() && needs.plan.outputs.e2e != 'false' }}
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -297,17 +327,27 @@ jobs:
             go install github.com/nats-io/nats-server/v2@v2.14.6
           fi
 
-      - name: Run events across two gateways
-        env:
-          AEGIS_REQUIRE_REDIS: '1' # fail instead of skipping
-        run: go test -race -count=1 ./internal/stream ./cmd/gateway -run 'Gateway|Redis|Resume|Kept|Slow|Reader'
-
       - name: Factory workflow reaches done
         env:
           E2E_PG_ADMIN_DSN: postgres://postgres:aegis@localhost:5432/postgres?sslmode=disable
         run: |
           npm ci --no-audit --no-fund --prefix node-daemon
           E2E_NATS_SERVER="$(go env GOPATH)/bin/nats-server" make e2e
+
+  factory-e2e:
+    name: Factory end to end (gateway + NATS TLS + node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [plan, factory-e2e-events, factory-e2e-workflow]
+    if: ${{ always() }}
+    steps:
+      - name: Require both E2E jobs to pass or skip
+        run: |
+          if [ "${{ needs.plan.outputs.e2e }}" = "false" ]; then
+            echo "E2E skipped by ci-plan.sh."
+            exit 0
+          fi
+          [ "${{ needs.factory-e2e-events.result }}" = "success" ] && [ "${{ needs.factory-e2e-workflow.result }}" = "success" ]
 
   container-tests:
     name: Container isolation tests (docker:dind)
