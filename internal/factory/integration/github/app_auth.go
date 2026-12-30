@@ -14,10 +14,13 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aegis/aegis/internal/redact"
 )
 
 // AppAuth mints and caches GitHub App installation access tokens using stdlib
@@ -130,22 +133,32 @@ func (a *AppAuth) Token(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	instID := strings.TrimSpace(a.InstallationID)
+	if instID == "" || strings.ContainsAny(instID, `/\?#`) || strings.Contains(instID, "..") {
+		return "", errors.New("github app installation id invalid")
+	}
 	base := strings.TrimRight(a.BaseURL, "/")
 	if base == "" {
 		base = "https://api.github.com"
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		fmt.Sprintf("%s/app/installations/%s/access_tokens", base, a.InstallationID), nil)
+		fmt.Sprintf("%s/app/installations/%s/access_tokens", base, url.PathEscape(instID)), nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+jwtTok)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	tr := a.Transport
-	if tr == nil {
-		tr = &http.Client{Timeout: 10 * time.Second}
+	var resp *http.Response
+	if a.Transport != nil {
+		resp, err = a.Transport.Do(req)
+	} else {
+		var hc *http.Client
+		hc, err = newSafeGitHubHTTPClient(base, 10*time.Second)
+		if err != nil {
+			return "", err
+		}
+		resp, err = redact.DoSensitiveHTTP(hc, req)
 	}
-	resp, err := tr.Do(req)
 	if err != nil {
 		return "", err
 	}
