@@ -1,7 +1,6 @@
 package capability_test
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -63,6 +62,3 @@ func TestValidateAcceptsGoodClaims(t *testing.T) {
 		t.Fatalf("good claims rejected: %v", err)
 	}
 }
-
-// _ keeps the context import in case future cases need it.
-var _ = context.Background

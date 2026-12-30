@@ -6,7 +6,6 @@
 package integration
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -85,5 +84,3 @@ func (s *wifStore) SnapshotF19() []string {
 	}
 	return out
 }
-
-var _ = context.Background

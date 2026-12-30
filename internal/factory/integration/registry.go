@@ -392,17 +392,6 @@ func (r *Registry) Custom(name string) (CustomWebhookConfig, bool) {
 	return cfg, ok
 }
 
-// CustomConfigs returns a snapshot of all custom webhook configs.
-func (r *Registry) CustomConfigs() map[string]CustomWebhookConfig {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	out := make(map[string]CustomWebhookConfig, len(r.custom))
-	for k, v := range r.custom {
-		out[k] = v
-	}
-	return out
-}
-
 // Get resolves an adapter for source. Planned-but-unimplemented providers
 // return ErrNotImplemented explicitly (D19.5), never a silent no-op.
 func (r *Registry) Get(source string) (Adapter, error) {

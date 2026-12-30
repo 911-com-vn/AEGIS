@@ -24,8 +24,7 @@ const (
 )
 
 var (
-	ErrJobTunnelNotFound     = errors.New("tunnel_not_found")
-	ErrJobTunnelDisconnected = errors.New("tunnel_disconnected")
+	ErrJobTunnelNotFound = errors.New("tunnel_not_found")
 )
 
 type JobTunnel struct {

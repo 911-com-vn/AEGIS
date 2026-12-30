@@ -131,13 +131,6 @@ func (s *MemoryStore) RecordSpent(_ context.Context, taskID string, tenths int64
 	return nil
 }
 
-// AddSpent is a test helper that charges the underlying task_budget.
-func (s *MemoryStore) AddSpent(taskID string, tenths int64) {
-	_ = s.RecordSpent(context.Background(), taskID, tenths)
-	s.Budget.SetLimit(taskID, 1<<30)
-	_ = s.Budget.TryCharge(context.Background(), taskID, int(tenths))
-}
-
 func cloneOverrides(in map[string]Override) map[string]Override {
 	out := make(map[string]Override, len(in))
 	for k, v := range in {

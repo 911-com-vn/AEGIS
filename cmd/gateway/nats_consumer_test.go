@@ -18,7 +18,6 @@ package gateway
 
 import (
 	"bytes"
-	"sync"
 	"testing"
 	"time"
 
@@ -181,7 +180,3 @@ func recordFetch(t *testing.T, js nats.JetStreamContext, subj, durable string, w
 // the helper above. We keep this var so go vet doesn't complain if the
 // import is shadowed in some future refactor.
 var _ natsd.Server
-
-// Compile-time guard: ensure sync.WaitGroup is referenced (used by
-// other tests in the same package; left here for the vet pass).
-var _ = sync.WaitGroup{}

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -369,5 +368,3 @@ type f19Artifacts struct {
 func (a *f19Artifacts) FindPRLink(context.Context, string, int) (string, bool, error) {
 	return a.id, a.id != "", nil
 }
-
-var _ = httptest.NewRequest

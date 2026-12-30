@@ -20,7 +20,6 @@ var (
 	// generation from committing checkpoints or publishing results (AG-14).
 	ErrSandboxStaleGeneration = errors.New("sandbox_stale_generation")
 	ErrSandboxStopping        = errors.New("sandbox_stopping")
-	ErrSandboxNoCheckpoint    = errors.New("sandbox_no_checkpoint")
 )
 
 // SandboxLease represents one fenced ownership generation for a logical session
