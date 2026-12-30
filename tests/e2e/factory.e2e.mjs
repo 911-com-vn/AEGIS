@@ -1077,9 +1077,9 @@ blueprint:
       to: end
 `;
 
-test('verified work becomes a draft pull request that follows CI, reviews and the merge', { timeout: 170_000 }, async () => {
-  // GitHub has moved on since the node cloned the repository.
+function ensureLiveRepo() {
   const clone = join(work, 'workspace', 'acme', 'live');
+  if (existsSync(join(clone, '.git'))) return;
   const upstream = join(work, 'live-dev');
   const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, '-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   execFileSync('git', ['clone', '-q', join(work, 'live.git'), upstream], { stdio: 'ignore' });
@@ -1093,6 +1093,11 @@ test('verified work becomes a draft pull request that follows CI, reviews and th
   git(upstream, 'add', '-A');
   git(upstream, 'commit', '-qm', 'two');
   git(upstream, 'push', '-q', 'origin', 'main');
+}
+
+test('verified work becomes a draft pull request that follows CI, reviews and the merge', { timeout: 170_000 }, async () => {
+  // GitHub has moved on since the node cloned the repository.
+  ensureLiveRepo();
 
   const factoryID = await createFactory(publishing, { repo: 'live', workers: { reviewer: 'codex' } });
   await api('PUT', `/api/v1/factories/${factoryID}/autonomy`, { assigners: [], reviewers: ['@Owner'], daily_limit_usd: 20 });
@@ -1148,6 +1153,7 @@ test('verified work becomes a draft pull request that follows CI, reviews and th
 });
 
 test('the winner of a bestOf stage is what the review sees, what is published and what a revision goes on from', { timeout: 170_000 }, async () => {
+  ensureLiveRepo();
   const factoryID = await createFactory(publishing.replace('maxEntries: 3', 'maxEntries: 3\n        bestOf: 3'), { repo: 'live', workers: { reviewer: 'codex' } });
   await api('PUT', `/api/v1/factories/${factoryID}/autonomy`, { assigners: [], reviewers: ['owner'], daily_limit_usd: 20 });
   const created = await api('POST', `/api/v1/factories/${factoryID}/work-items`, { title: 'Best total', body: 'It says 5.', budget_usd: 5 });
@@ -1172,6 +1178,7 @@ test('the winner of a bestOf stage is what the review sees, what is published an
 });
 
 test('a red main and a labelled issue start work on their own', { timeout: 120_000 }, async () => {
+  ensureLiveRepo();
   const main = live.head('main');
   live.logs.set(20, '2026-12-28T10:00:00.0000000Z --- FAIL: TestTotal (0.01s)\n');
   live.checks.set(main, [{ id: 20, name: 'Go tests', status: 'completed', conclusion: 'failure', app: { slug: 'github-actions' } }]);
@@ -1198,6 +1205,7 @@ test('a red main and a labelled issue start work on their own', { timeout: 120_0
 });
 
 test('outcomes become lessons that a person approves and later runs get', { timeout: 170_000 }, async () => {
+  ensureLiveRepo();
   const factoryID = await createFactory(publishing, { repo: 'live', workers: { reviewer: 'codex' } });
   await api('PUT', `/api/v1/factories/${factoryID}/autonomy`, { assigners: [], reviewers: ['owner'], daily_limit_usd: 20 });
   const lessons = async () => (await api('GET', `/api/v1/factories/${factoryID}/lessons`)).items;
@@ -1251,6 +1259,7 @@ test('outcomes become lessons that a person approves and later runs get', { time
 });
 
 test('a nightly scan hands its findings to the stage that repairs them', { timeout: 170_000 }, async () => {
+  ensureLiveRepo();
   const scanning = () => createFactory(publishing.replace(/$/, `    scan:
       worker: impl
       prompt: Test the repository for problems.
@@ -1307,6 +1316,7 @@ Look for problems.
 });
 
 test('an improvement is proposed only after it solved more real tasks, graded by hidden tests', { timeout: 170_000 }, async () => {
+  ensureLiveRepo();
   const start = live.git('rev-list', '--max-parents=0', 'main');
   // The repair, with its test, came later than the task starts.
   const solved = live.git('commit-tree', live.git('rev-parse', `${live.pull(live.pulls.find((p) => p.title === 'The total is wrong').number).headSha}^{tree}`), '-p', live.head('main'), '-m', 'solve');

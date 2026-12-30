@@ -60,11 +60,37 @@ if (names.length === 0) {
   process.exit(1);
 }
 
-// LPT (Longest Processing Time First) greedy bin-packing across `total` shards.
-const items = [
-  ...names.map((name, idx) => ({ kind: 'factory', name, idx, weight: WEIGHTS_SEC[name] ?? DEFAULT_WEIGHT_SEC })),
-  RECONNECT_ITEM,
+// Test #30 reads the PR opened by test #25 ('The total is wrong'), so keep them
+// paired in the same shard in their original order.
+const ATOMIC_GROUPS = [
+  [
+    'verified work becomes a draft pull request that follows CI, reviews and the merge',
+    'an improvement is proposed only after it solved more real tasks, graded by hidden tests',
+  ],
 ];
+
+// LPT (Longest Processing Time First) greedy bin-packing across `total` shards.
+const grouped = new Set(ATOMIC_GROUPS.flat());
+const nameToIdx = new Map(names.map((n, idx) => [n, idx]));
+const items = [];
+for (const group of ATOMIC_GROUPS) {
+  const members = group
+    .filter((n) => nameToIdx.has(n))
+    .map((n) => ({ name: n, idx: nameToIdx.get(n), weight: WEIGHTS_SEC[n] ?? DEFAULT_WEIGHT_SEC }));
+  if (members.length > 0) {
+    items.push({
+      kind: 'factory-group',
+      name: members[0].name,
+      members,
+      weight: members.reduce((sum, m) => sum + m.weight, 0),
+    });
+  }
+}
+for (const [idx, name] of names.entries()) {
+  if (grouped.has(name)) continue;
+  items.push({ kind: 'factory-group', name, members: [{ name, idx, weight: WEIGHTS_SEC[name] ?? DEFAULT_WEIGHT_SEC }], weight: WEIGHTS_SEC[name] ?? DEFAULT_WEIGHT_SEC });
+}
+items.push(RECONNECT_ITEM);
 items.sort((a, b) => (b.weight - a.weight) || a.name.localeCompare(b.name));
 
 const bins = Array.from({ length: total }, () => ({ load: 0, factory: [], runReconnect: false }));
@@ -74,7 +100,7 @@ for (const item of items) {
     if (bins[i].load < target.load) target = bins[i];
   }
   target.load += item.weight;
-  if (item.kind === 'factory') target.factory.push(item);
+  if (item.kind === 'factory-group') target.factory.push(...item.members);
   else target.runReconnect = true;
 }
 
