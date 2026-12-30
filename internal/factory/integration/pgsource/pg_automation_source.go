@@ -14,6 +14,7 @@ import (
 
 	"github.com/aegis/aegis/internal/automation"
 	"github.com/aegis/aegis/internal/factory/integration"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -72,10 +73,20 @@ func (s *PostgresAutomationSource) ListForEvent(ctx context.Context, workspaceID
 	if s == nil || s.pool == nil {
 		return nil, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+automationCols+` FROM automations a
-		WHERE a.enabled = TRUE AND COALESCE(a.paused_connection, FALSE) = FALSE
-		  AND a.trigger_kind IN ('event','webhook','db_change')
-		  AND ($1 = '' OR a.workspace_id = $1)`, workspaceID)
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if workspaceID != "" {
+		rows, err = s.pool.Query(ctx, `SELECT `+automationCols+` FROM automations a
+			WHERE a.enabled = TRUE AND COALESCE(a.paused_connection, FALSE) = FALSE
+			  AND a.trigger_kind IN ('event','webhook','db_change')
+			  AND a.workspace_id = $1`, workspaceID)
+	} else {
+		rows, err = s.pool.Query(ctx, `SELECT `+automationCols+` FROM automations a
+			WHERE a.enabled = TRUE AND COALESCE(a.paused_connection, FALSE) = FALSE
+			  AND a.trigger_kind IN ('event','webhook','db_change')`)
+	}
 	if err != nil {
 		return nil, err
 	}

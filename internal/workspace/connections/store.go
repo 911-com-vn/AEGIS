@@ -179,8 +179,17 @@ func (s *PostgresStore) GetOrgConnection(ctx context.Context, id string) (OrgCon
 }
 
 func (s *PostgresStore) ListOrgConnections(ctx context.Context, tenantID string) ([]OrgConnection, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+selectOrgCols+` FROM org_connections
-		WHERE ($1::text = '' OR tenant_id = $1) ORDER BY id`, tenantID)
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if tenantID != "" {
+		rows, err = s.pool.Query(ctx, `SELECT `+selectOrgCols+` FROM org_connections
+			WHERE tenant_id = $1 ORDER BY id`, tenantID)
+	} else {
+		rows, err = s.pool.Query(ctx, `SELECT `+selectOrgCols+` FROM org_connections
+			ORDER BY id`)
+	}
 	if err != nil {
 		return nil, err
 	}

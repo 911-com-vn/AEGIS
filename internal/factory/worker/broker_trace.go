@@ -253,9 +253,19 @@ func (s *PostgresBrokerTraceStore) ListByRun(ctx context.Context, workspaceID, r
 	if s.pool == nil || runID == "" {
 		return []BrokerCallTrace{}, nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+brokerTraceCols+` FROM broker_call_traces
-		WHERE run_id = $1 AND ($2::text = '' OR workspace_id = $2)
-		ORDER BY created_at ASC, id ASC`, runID, workspaceID)
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if workspaceID != "" {
+		rows, err = s.pool.Query(ctx, `SELECT `+brokerTraceCols+` FROM broker_call_traces
+			WHERE run_id = $1 AND workspace_id = $2
+			ORDER BY created_at ASC, id ASC`, runID, workspaceID)
+	} else {
+		rows, err = s.pool.Query(ctx, `SELECT `+brokerTraceCols+` FROM broker_call_traces
+			WHERE run_id = $1
+			ORDER BY created_at ASC, id ASC`, runID)
+	}
 	if err != nil {
 		return nil, err
 	}

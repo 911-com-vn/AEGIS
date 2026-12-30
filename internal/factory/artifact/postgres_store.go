@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -86,16 +88,44 @@ func (s *PostgresArtifactStore) SaveIdempotencyKey(ctx context.Context, factoryI
 	return err
 }
 
+// buildArtifactListQuery builds explicit SQL without optional `($n = '' OR col = $n)`
+// predicates so PostgreSQL 18+ prepared statements (plan_cache_mode=auto) keep
+// composite index scans and omit the correlated cursor subquery when unpaginated.
+func buildArtifactListQuery(f ListFilter, limit int) (string, []any) {
+	var b strings.Builder
+	b.Grow(256)
+	b.WriteString(`SELECT `)
+	b.WriteString(selectArtifactCols)
+	b.WriteString(` FROM artifacts WHERE revoked_at IS NULL AND purged_at IS NULL`)
+	args := make([]any, 0, 5)
+	if f.FactoryID != "" {
+		args = append(args, f.FactoryID)
+		fmt.Fprintf(&b, ` AND factory_id=$%d`, len(args))
+	}
+	if f.WorkItemID != "" {
+		args = append(args, f.WorkItemID)
+		fmt.Fprintf(&b, ` AND work_item_id=$%d`, len(args))
+	}
+	if f.Kind != "" {
+		args = append(args, f.Kind)
+		fmt.Fprintf(&b, ` AND kind=$%d`, len(args))
+	}
+	if f.Cursor != "" {
+		args = append(args, f.Cursor)
+		fmt.Fprintf(&b, ` AND (created_at, id) < (SELECT created_at, id FROM artifacts WHERE id=$%d)`, len(args))
+	}
+	args = append(args, limit)
+	fmt.Fprintf(&b, ` ORDER BY created_at DESC, id ASC LIMIT $%d`, len(args))
+	return b.String(), args
+}
+
 func (s *PostgresArtifactStore) List(ctx context.Context, f ListFilter) ([]Artifact, string, error) {
 	limit := f.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+selectArtifactCols+` FROM artifacts
-		WHERE revoked_at IS NULL AND purged_at IS NULL AND ($1::text = '' OR factory_id=$1)
-		  AND ($2::text = '' OR work_item_id=$2) AND ($3::text = '' OR kind=$3)
-		  AND ($4::text = '' OR (created_at, id) < (SELECT created_at, id FROM artifacts WHERE id=$4))
-		ORDER BY created_at DESC, id ASC LIMIT $5`, f.FactoryID, f.WorkItemID, f.Kind, f.Cursor, limit)
+	query, args := buildArtifactListQuery(f, limit)
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, "", err
 	}

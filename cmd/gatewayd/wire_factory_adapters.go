@@ -87,18 +87,22 @@ func (l *pgMergeLookup) FindPRLinkScoped(ctx context.Context, workspaceID, facto
 	if l == nil || l.pool == nil || repo == "" || number <= 0 {
 		return "", false, nil
 	}
+	var b strings.Builder
+	b.Grow(256)
+	b.WriteString(`SELECT work_item_id FROM artifacts WHERE kind = 'pr_link' AND revoked_at IS NULL AND work_item_id IS NOT NULL`)
+	args := make([]any, 0, 4)
+	if workspaceID != "" {
+		args = append(args, workspaceID)
+		fmt.Fprintf(&b, ` AND workspace_id = $%d`, len(args))
+	}
+	if factoryID != "" {
+		args = append(args, factoryID)
+		fmt.Fprintf(&b, ` AND factory_id = $%d`, len(args))
+	}
+	args = append(args, repo, number)
+	fmt.Fprintf(&b, ` AND meta->>'repo' = $%d AND (meta->>'number')::int = $%d ORDER BY created_at DESC LIMIT 1`, len(args)-1, len(args))
 	var wiID string
-	err := l.pool.QueryRow(ctx, `
-		SELECT work_item_id
-		  FROM artifacts
-		 WHERE kind = 'pr_link'
-		   AND revoked_at IS NULL
-		   AND work_item_id IS NOT NULL
-		   AND ($1 = '' OR workspace_id = $1)
-		   AND ($2 = '' OR factory_id = $2)
-		   AND (meta->>'repo' = $3 AND (meta->>'number')::int = $4)
-		 ORDER BY created_at DESC
-		 LIMIT 1`, workspaceID, factoryID, repo, number).Scan(&wiID)
+	err := l.pool.QueryRow(ctx, b.String(), args...).Scan(&wiID)
 	if err != nil || wiID == "" {
 		return "", false, nil
 	}
@@ -113,17 +117,32 @@ func (l *pgMergeLookup) FindByGithubPRScoped(ctx context.Context, workspaceID, f
 	if l == nil || l.pool == nil {
 		return nil, nil
 	}
-	rows, err := l.pool.Query(ctx, `
-		SELECT id
-		  FROM work_items
-		 WHERE ($1 = '' OR workspace_id = $1)
-		   AND ($2 = '' OR factory_id = $2)
-		   AND (
-		        ($5 <> '' AND (result->>'pr_url' = $5 OR source_ref->>'pr_url' = $5))
-		     OR ($3 <> '' AND $4 > 0 AND source_ref->>'repo' = $3 AND COALESCE(NULLIF(source_ref->>'number',''),'0')::int = $4)
-		   )
-		 ORDER BY updated_at DESC
-		 LIMIT 5`, workspaceID, factoryID, repo, number, prURL)
+	var matchParts []string
+	args := make([]any, 0, 5)
+	var scopeParts []string
+	if workspaceID != "" {
+		args = append(args, workspaceID)
+		scopeParts = append(scopeParts, fmt.Sprintf(`workspace_id = $%d`, len(args)))
+	}
+	if factoryID != "" {
+		args = append(args, factoryID)
+		scopeParts = append(scopeParts, fmt.Sprintf(`factory_id = $%d`, len(args)))
+	}
+	if prURL != "" {
+		args = append(args, prURL)
+		p := len(args)
+		matchParts = append(matchParts, fmt.Sprintf(`(result->>'pr_url' = $%d OR source_ref->>'pr_url' = $%d)`, p, p))
+	}
+	if repo != "" && number > 0 {
+		args = append(args, repo, number)
+		matchParts = append(matchParts, fmt.Sprintf(`(source_ref->>'repo' = $%d AND COALESCE(NULLIF(source_ref->>'number',''),'0')::int = $%d)`, len(args)-1, len(args)))
+	}
+	if len(matchParts) == 0 {
+		return nil, nil
+	}
+	scopeParts = append(scopeParts, "("+strings.Join(matchParts, " OR ")+")")
+	query := `SELECT id FROM work_items WHERE ` + strings.Join(scopeParts, " AND ") + ` ORDER BY updated_at DESC LIMIT 5`
+	rows, err := l.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -535,14 +536,46 @@ func (s *PostgresStore) ActiveProposal(ctx context.Context, factoryID, worker st
 	return scanProposal(row)
 }
 
+// buildProposalListQuery emits explicit SQL predicates instead of `($n = '' OR col = $n)`
+// so PostgreSQL 18+ prepared statements keep index scans and skip the correlated cursor
+// subquery when cursor is empty.
+func buildProposalListQuery(factoryID, status, worker, cursor string, limit int) (string, []any) {
+	var b strings.Builder
+	b.Grow(256)
+	b.WriteString(selectProposalBase)
+	conds := make([]string, 0, 4)
+	args := make([]any, 0, 5)
+	if factoryID != "" {
+		args = append(args, factoryID)
+		conds = append(conds, fmt.Sprintf("factory_id=$%d", len(args)))
+	}
+	if status != "" {
+		args = append(args, status)
+		conds = append(conds, fmt.Sprintf("status=$%d", len(args)))
+	}
+	if worker != "" {
+		args = append(args, worker)
+		conds = append(conds, fmt.Sprintf("worker_slug=$%d", len(args)))
+	}
+	if cursor != "" {
+		args = append(args, cursor)
+		conds = append(conds, fmt.Sprintf("created_at < (SELECT created_at FROM improvement_proposals WHERE id=$%d)", len(args)))
+	}
+	if len(conds) > 0 {
+		b.WriteString(" WHERE ")
+		b.WriteString(strings.Join(conds, " AND "))
+	}
+	args = append(args, limit)
+	fmt.Fprintf(&b, " ORDER BY created_at DESC, id ASC LIMIT $%d", len(args))
+	return b.String(), args
+}
+
 func (s *PostgresStore) ListProposals(ctx context.Context, factoryID, status, worker, cursor string, limit int) ([]Proposal, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.pool.Query(ctx, selectProposalBase+` WHERE ($1::text = '' OR factory_id=$1)
-		AND ($2::text = '' OR status=$2) AND ($3::text = '' OR worker_slug=$3)
-		AND ($4::text = '' OR created_at < (SELECT created_at FROM improvement_proposals WHERE id=$4))
-		ORDER BY created_at DESC, id ASC LIMIT $5`, factoryID, status, worker, cursor, limit)
+	query, args := buildProposalListQuery(factoryID, status, worker, cursor, limit)
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, "", err
 	}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -537,12 +538,35 @@ func (s *PostgresDeliveryStore) List(ctx context.Context, factoryID, source, sta
 	return out, rows.Err()
 }
 
+// buildLastDeliveryQuery builds explicit SQL predicates so PostgreSQL 18+
+// prepared statements preserve composite index scans instead of degrading to
+// generic-plan scans on execution #6+.
+func buildLastDeliveryQuery(factoryID, source string, includeTest bool) (string, []any) {
+	var b strings.Builder
+	b.Grow(192)
+	b.WriteString(`SELECT `)
+	b.WriteString(deliveryColumns)
+	b.WriteString(` FROM integration_deliveries WHERE source <> 'manual'`)
+	args := make([]any, 0, 2)
+	if factoryID != "" {
+		args = append(args, factoryID)
+		fmt.Fprintf(&b, ` AND factory_id = $%d`, len(args))
+	}
+	if source != "" {
+		args = append(args, source)
+		fmt.Fprintf(&b, ` AND source = $%d`, len(args))
+	}
+	if !includeTest {
+		b.WriteString(` AND is_test = FALSE`)
+	}
+	b.WriteString(` ORDER BY received_at DESC LIMIT 1`)
+	return b.String(), args
+}
+
 // LastDelivery returns the most recent non-manual delivery for (factoryID, source).
 func (s *PostgresDeliveryStore) LastDelivery(ctx context.Context, factoryID, source string, includeTest bool) (Delivery, error) {
-	d, err := scanDelivery(s.db().QueryRow(ctx, `SELECT `+deliveryColumns+` FROM integration_deliveries
-		WHERE ($1::text = '' OR factory_id = $1) AND ($2::text = '' OR source = $2)
-		  AND source <> 'manual' AND ($3::boolean OR is_test = FALSE)
-		ORDER BY received_at DESC LIMIT 1`, factoryID, source, includeTest))
+	query, args := buildLastDeliveryQuery(factoryID, source, includeTest)
+	d, err := scanDelivery(s.db().QueryRow(ctx, query, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Delivery{}, ErrDeliveryNotFound
 	}
