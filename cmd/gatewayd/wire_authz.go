@@ -22,8 +22,17 @@ type pgAuthzRules struct{ pool *pgxpool.Pool }
 
 // ListRules returns the rules of a workspace, or of all when it is empty.
 func (s pgAuthzRules) ListRules(ctx context.Context, workspaceID string) ([]router.AuthzRule, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, workspace_id, subject, resource_type, resource_id, action, created_by, created_at
-		FROM authz_rules WHERE $1 = '' OR workspace_id = $1 ORDER BY created_at, id`, workspaceID)
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if workspaceID != "" {
+		rows, err = s.pool.Query(ctx, `SELECT id, workspace_id, subject, resource_type, resource_id, action, created_by, created_at
+			FROM authz_rules WHERE workspace_id = $1 ORDER BY created_at, id`, workspaceID)
+	} else {
+		rows, err = s.pool.Query(ctx, `SELECT id, workspace_id, subject, resource_type, resource_id, action, created_by, created_at
+			FROM authz_rules ORDER BY created_at, id`)
+	}
 	if err != nil {
 		return nil, err
 	}

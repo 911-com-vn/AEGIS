@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -244,14 +245,22 @@ SELECT content FROM knowledge_documents WHERE workspace_id = $1 AND id = $2`,
 }
 
 func (s *pgKnowledgeMCPStore) ListFiles(ctx context.Context, workspaceID, vault, cursor string, limit int) ([]map[string]any, string, error) {
-	rows, err := s.pool.Query(ctx, `
-SELECT id, vault, title, source, updated_at
-FROM knowledge_documents
-WHERE workspace_id = $1
-  AND ($2 = '' OR vault = $2)
-  AND ($3 = '' OR id < $3)
-ORDER BY id DESC
-LIMIT $4`, workspaceID, vault, cursor, limit+1)
+	var b strings.Builder
+	b.Grow(160)
+	b.WriteString(`SELECT id, vault, title, source, updated_at FROM knowledge_documents WHERE workspace_id = $1`)
+	args := make([]any, 0, 4)
+	args = append(args, workspaceID)
+	if vault != "" {
+		args = append(args, vault)
+		fmt.Fprintf(&b, ` AND vault = $%d`, len(args))
+	}
+	if cursor != "" {
+		args = append(args, cursor)
+		fmt.Fprintf(&b, ` AND id < $%d`, len(args))
+	}
+	args = append(args, limit+1)
+	fmt.Fprintf(&b, ` ORDER BY id DESC LIMIT $%d`, len(args))
+	rows, err := s.pool.Query(ctx, b.String(), args...)
 	if err != nil {
 		return nil, "", err
 	}
