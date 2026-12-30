@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aegis/aegis/internal/redact"
 )
@@ -72,6 +73,69 @@ func TestEvaluateWireFormatRedactionAndStats(t *testing.T) {
 	if st.Requests != 1 || st.Succeeded != 1 || st.Fallbacks != 0 {
 		t.Fatalf("unexpected stats: %+v", st)
 	}
+}
+
+func TestSanitizeInputTruncatesAtRuneBoundary(t *testing.T) {
+	multiByte := []struct {
+		name string
+		r    string
+	}{
+		{"vietnamese", "ệ"}, // 3 bytes
+		{"cjk", "漢"},        // 3 bytes
+		{"emoji", "🔒"},      // 4 bytes
+	}
+
+	for _, mb := range multiByte {
+		// Place the rune so the maxInputChars byte limit falls `cut` bytes into it.
+		for cut := 1; cut < len(mb.r); cut++ {
+			t.Run(mb.name+"/cut"+string(rune('0'+cut)), func(t *testing.T) {
+				input := strings.Repeat("a", maxInputChars-cut) + mb.r + strings.Repeat("b", 8)
+				if len(input) <= maxInputChars {
+					t.Fatalf("test setup: input must exceed maxInputChars (%d <= %d)", len(input), maxInputChars)
+				}
+
+				got, ok := sanitizeInput(input).(string)
+				if !ok {
+					t.Fatalf("sanitizeInput returned a non-string for a string input")
+				}
+				if !utf8.ValidString(got) {
+					t.Fatalf("byte limit %d splits %q %d byte(s) in: sanitizeInput returned invalid UTF-8", maxInputChars, mb.r, cut)
+				}
+				if len(got) > maxInputChars {
+					t.Fatalf("sanitizeInput returned %d bytes, want <= %d", len(got), maxInputChars)
+				}
+				want := strings.Repeat("a", maxInputChars-cut)
+				if got != want {
+					t.Fatalf("sanitizeInput kept %d bytes, want the %d-byte rune-safe prefix", len(got), len(want))
+				}
+			})
+		}
+
+		// A rune that ends exactly on the limit must be kept whole.
+		t.Run(mb.name+"/aligned", func(t *testing.T) {
+			input := strings.Repeat("a", maxInputChars-len(mb.r)) + mb.r + strings.Repeat("b", 8)
+			got, _ := sanitizeInput(input).(string)
+			if want := input[:maxInputChars]; got != want {
+				t.Fatalf("rune ending on the limit was dropped: got %d bytes, want %d", len(got), len(want))
+			}
+		})
+	}
+
+	t.Run("short input untouched", func(t *testing.T) {
+		const input = "Tiếng Việt 漢字 🔒"
+		got, _ := sanitizeInput(input).(string)
+		if got != input {
+			t.Fatalf("sanitizeInput altered a short input: %q", got)
+		}
+	})
+
+	t.Run("non-string input untouched", func(t *testing.T) {
+		input := map[string]any{"k": "v"}
+		got, ok := sanitizeInput(input).(map[string]any)
+		if !ok || got["k"] != "v" {
+			t.Fatalf("sanitizeInput altered a non-string input: %#v", sanitizeInput(input))
+		}
+	})
 }
 
 func TestSovereignWorkspaceNeverCallsExternalAPI(t *testing.T) {

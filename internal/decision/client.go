@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aegis/aegis/internal/redact"
 )
@@ -190,7 +191,15 @@ func sanitizeInput(input any) any {
 		return input
 	}
 	if len(s) > maxInputChars {
-		s = s[:maxInputChars]
+		// maxInputChars is a byte budget, so slicing at it can cut a multi-byte
+		// rune in half. Walk back to the start of the rune that straddles the
+		// limit (at most utf8.UTFMax-1 bytes for valid UTF-8) so the request
+		// payload never carries an incomplete rune.
+		cut := maxInputChars
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut]
 	}
 	redacted, _ := redact.Redact(s)
 	return redacted
