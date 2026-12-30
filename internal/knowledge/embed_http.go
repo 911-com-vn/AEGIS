@@ -32,7 +32,15 @@ func NewHTTPEmbedder(baseURL, model, apiKey string) (*HTTPEmbedder, error) {
 	}
 	return &HTTPEmbedder{
 		url: strings.TrimRight(baseURL, "/") + "/embeddings", model: model, apiKey: apiKey,
-		client: &http.Client{Timeout: 10 * time.Second},
+		client: &http.Client{
+			Timeout:   10 * time.Second,
+			Transport: redact.SafeTransport(nil),
+			// Never follow a 3xx: the default policy replays Authorization:
+			// Bearer and, for 307/308, the request body to the redirect target.
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}, nil
 }
 
@@ -53,7 +61,7 @@ func (e *HTTPEmbedder) Embed(ctx context.Context, text string) ([]float32, error
 	if e.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+e.apiKey)
 	}
-	resp, err := e.client.Do(req)
+	resp, err := redact.DoSensitiveHTTP(e.client, req)
 	if err != nil {
 		return nil, err
 	}
