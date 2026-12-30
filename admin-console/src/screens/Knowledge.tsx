@@ -86,12 +86,12 @@ export default function Knowledge() {
           <table className="w-full text-xs border-collapse">
             <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="px-3 py-2.5 font-medium">ID</th>
-                <th className="px-3 py-2.5 font-medium">Vault</th>
-                <th className="px-3 py-2.5 font-medium">Workspace</th>
-                <th className="px-3 py-2.5 font-medium">Content</th>
-                <th className="px-3 py-2.5 font-medium">Source</th>
-                <th className="px-3 py-2.5 font-medium text-right">Confidence</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">ID</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">Vault</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">Workspace</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">Content</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">Source</th>
+                <th scope="col" className="px-3 py-2.5 font-medium text-right">Confidence</th>
               </tr>
             </thead>
             <tbody>

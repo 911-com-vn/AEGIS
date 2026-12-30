@@ -156,6 +156,7 @@ export function ConfirmDialog({
               placeholder={requireConfirmText}
               className="font-mono text-xs"
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter' && !isDisabled) onConfirm(trimmed);
               }}
             />

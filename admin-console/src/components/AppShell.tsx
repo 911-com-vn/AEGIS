@@ -262,6 +262,7 @@ function QuickOpenPalette({
               e.preventDefault();
               setActiveIdx((i) => (matches.length ? (i - 1 + matches.length) % matches.length : 0));
             } else if (e.key === 'Enter' && matches[activeIdx]) {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               pick(matches[activeIdx]);
             } else if (!query) {
               const vimNext = nextVimIndex(e.key, activeIdx, matches.length);

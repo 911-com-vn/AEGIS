@@ -249,12 +249,12 @@ export default function Principals() {
           <table className="w-full text-sm border-collapse">
             <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.id')}</th>
-                <th className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.kind')}</th>
-                <th className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.name')}</th>
-                <th className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.scope')}</th>
-                <th className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.flags')}</th>
-                <th className="px-3 py-2.5 font-medium text-right">{t(locale, 'principals.col.actions')}</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.id')}</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.kind')}</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.name')}</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.scope')}</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">{t(locale, 'principals.col.flags')}</th>
+                <th scope="col" className="px-3 py-2.5 font-medium text-right">{t(locale, 'principals.col.actions')}</th>
               </tr>
             </thead>
             <tbody>
