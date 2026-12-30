@@ -95,7 +95,7 @@ export default function FactoryMetrics({ factoryId: factoryIdProp, workspaceId: 
             <Badge
               key={d}
               variant={days === d ? 'default' : 'secondary'}
-              className="cursor-pointer"
+              className="cursor-pointer tabular-nums"
               onClick={() => setDays(d)}
             >
               {embedded ? `${d} ngày` : `${d} days`}
@@ -126,7 +126,7 @@ export default function FactoryMetrics({ factoryId: factoryIdProp, workspaceId: 
                   style={{ width: `${Math.max(4, Math.round(s.ratio * 100))}%` }}
                 />
               </div>
-              <span className="font-mono text-[11px]">{s.count}</span>
+              <span className="font-mono text-[11px] tabular-nums">{s.count}</span>
             </div>
           ))}
         </div>
@@ -144,7 +144,7 @@ export default function FactoryMetrics({ factoryId: factoryIdProp, workspaceId: 
               {Object.entries(section ?? {}).map(([key, value]) => (
                 <tr key={key} className="border-t border-border">
                   <td className="p-2 font-medium">{key}</td>
-                  <td className="p-2">{displayLocalized(value, embedded)}</td>
+                  <td className="p-2 tabular-nums">{displayLocalized(value, embedded)}</td>
                 </tr>
               ))}
             </tbody>

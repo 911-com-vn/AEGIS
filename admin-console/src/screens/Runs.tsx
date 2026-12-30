@@ -603,7 +603,7 @@ export default function Runs() {
               </label>
               <span>{t(locale, 'runs.dispatch.attach_hint')}</span>
               {attachmentMeta ? (
-                <span className="text-foreground">
+                <span className="text-foreground tabular-nums">
                   {attachmentMeta.name}
                   {attachmentMeta.fitted
                     ? ` (${attachmentMeta.fitted.width}×${attachmentMeta.fitted.height})`
@@ -758,7 +758,7 @@ export default function Runs() {
                 {st}
               </button>
             ))}
-            <span className="ml-auto text-[11px] text-muted-foreground">
+            <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">
               {formatSearchCountStatus(items.length, allItems.length)} · {wrapped.done}/{wrapped.total} done
             </span>
           </div>
@@ -817,14 +817,14 @@ export default function Runs() {
                           <span className="text-muted-foreground">—</span>
                         )}
                       </td>
-                      <td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap">
+                      <td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap tabular-nums">
                         {formatRunCost(r.cost_usd)}
                       </td>
-                      <td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap">
+                      <td className="px-3 py-2 text-right font-mono text-xs whitespace-nowrap tabular-nums">
                         {formatRunDuration(r.duration_ms)}
                       </td>
                       <td className="px-3 py-2 truncate max-w-md">{r.prompt_preview}</td>
-                      <td className="px-3 py-2 text-xs text-muted-foreground">
+                      <td className="px-3 py-2 text-xs text-muted-foreground tabular-nums">
                         {new Date(r.created_at).toLocaleString()}
                       </td>
                       <td className="px-3 py-2 text-right">

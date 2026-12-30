@@ -613,7 +613,7 @@ export default function Factories() {
                   ) : (
                     <div className="grid gap-3 md:grid-cols-4">
                       <div className="space-y-1 md:col-span-1">
-                        <p className="text-xs font-medium text-muted-foreground">
+                        <p className="text-xs font-medium text-muted-foreground tabular-nums">
                           Danh sách tệp ({files.length})
                         </p>
                         <div className="max-h-72 space-y-1 overflow-y-auto rounded-md border border-border bg-background p-1.5">
@@ -815,7 +815,7 @@ export default function Factories() {
                       {activeDefId ? (
                         <div className="space-y-0.5">
                           <div className="flex items-center gap-1.5">
-                            <Badge variant="default">seq #{f.active?.seq ?? '?'}</Badge>
+                            <Badge variant="default" className="tabular-nums">seq #{f.active?.seq ?? '?'}</Badge>
                             <code className="text-xs text-muted-foreground">
                               {truncateSha(f.active?.sha256)}
                             </code>
