@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError } from '~/api/client';
@@ -18,6 +18,7 @@ import {
 import { listWorkspaces } from '~/api/workspaces';
 import { DelayedLoadingStatus } from '~/components/DelayedLoadingStatus';
 import { EmptyState } from '~/components/EmptyState';
+import { PaginationBar } from '~/components/PaginationBar';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { emitToast } from '~/components/ToastHost';
 import { Badge } from '~/components/ui/badge';
@@ -124,6 +125,11 @@ export default function Factories() {
   const qc = useQueryClient();
 
   const [workspaceFilter, setWorkspaceFilter] = useState<string>('');
+  const [search, setSearch] = useState<string>('');
+  const deferredSearch = useDeferredValue(search);
+  const [sourceFilter, setSourceFilter] = useState<'all' | FactorySource>('all');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [showCreate, setShowCreate] = useState(false);
   const [createdFactory, setCreatedFactory] = useState<FactorySummary | null>(null);
 
@@ -380,11 +386,53 @@ export default function Factories() {
 
   const items = factoriesQuery.data?.items ?? [];
 
+  const filteredItems = useMemo(() => {
+    const q = deferredSearch.trim().toLowerCase();
+    return items.filter((f) => {
+      if (sourceFilter !== 'all' && f.source !== sourceFilter) return false;
+      if (!q) return true;
+      return (
+        f.name.toLowerCase().includes(q) ||
+        f.alias.toLowerCase().includes(q) ||
+        f.id.toLowerCase().includes(q) ||
+        (f.git?.repo ?? '').toLowerCase().includes(q)
+      );
+    });
+  }, [items, deferredSearch, sourceFilter]);
+
+  const kpis = useMemo(() => {
+    let managed = 0;
+    let git = 0;
+    let active = 0;
+    for (const f of filteredItems) {
+      if (f.source === 'git') git += 1;
+      else managed += 1;
+      if (getActiveDefinitionId(f)) active += 1;
+    }
+    return { total: filteredItems.length, managed, git, active };
+  }, [filteredItems]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [workspaceFilter, deferredSearch, sourceFilter, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const pagedItems = useMemo(() => {
+    const start = (safePage - 1) * pageSize;
+    return filteredItems.slice(start, start + pageSize);
+  }, [filteredItems, safePage, pageSize]);
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">Nhà máy phần mềm</h1>
+    <div className="w-full space-y-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="font-mono text-2xl font-semibold tracking-tight">Nhà máy phần mềm</h1>
+            <Badge variant="outline" className="tabular-nums whitespace-nowrap">
+              {filteredItems.length} nhà máy
+            </Badge>
+          </div>
           <p className="text-sm text-muted-foreground">
             Quản lý danh sách nhà máy phần mềm (OFS v0.2.0), định nghĩa, worker, đánh giá và tự động hóa.
           </p>
@@ -395,19 +443,6 @@ export default function Factories() {
             loading={factoriesQuery.isLoading || factoriesQuery.isFetching}
             label="Đang tải nhà máy…"
           />
-          <select
-            aria-label="Lọc theo workspace"
-            className="h-10 rounded-md border border-border bg-background px-3 text-sm text-foreground"
-            value={workspaceFilter}
-            onChange={(e) => setWorkspaceFilter(e.target.value)}
-          >
-            <option value="">Tất cả workspace</option>
-            {validWorkspaces.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.display_name ? `${w.display_name} (${w.id})` : w.id}
-              </option>
-            ))}
-          </select>
           <Button
             type="button"
             onClick={() => {
@@ -418,6 +453,89 @@ export default function Factories() {
             {showCreate ? 'Đóng biểu mẫu' : '+ Tạo Nhà máy'}
           </Button>
         </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="rounded-lg border border-border bg-card px-4 py-3">
+          <div className="text-xs uppercase tracking-wider text-muted-foreground">Tổng số</div>
+          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">{kpis.total}</div>
+        </div>
+        <div className="rounded-lg border border-border bg-card px-4 py-3">
+          <div className="text-xs uppercase tracking-wider text-muted-foreground">Managed</div>
+          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">{kpis.managed}</div>
+        </div>
+        <div className="rounded-lg border border-border bg-card px-4 py-3">
+          <div className="text-xs uppercase tracking-wider text-muted-foreground">Git-backed</div>
+          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">{kpis.git}</div>
+        </div>
+        <div className="rounded-lg border border-border bg-card px-4 py-3">
+          <div className="text-xs uppercase tracking-wider text-muted-foreground">Có snapshot active</div>
+          <div className="mt-1 font-mono text-xl font-semibold tabular-nums">{kpis.active}</div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-card p-3">
+        <div className="flex-1 min-w-[220px] space-y-1">
+          <label htmlFor="factories-search" className="text-xs font-medium text-muted-foreground">
+            Tìm kiếm
+          </label>
+          <Input
+            id="factories-search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Tên, alias, ID hoặc repo Git…"
+            className="h-9 text-xs"
+          />
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="factories-ws-filter" className="text-xs font-medium text-muted-foreground">
+            Lọc theo workspace
+          </label>
+          <select
+            id="factories-ws-filter"
+            className="block h-9 rounded-md border border-border bg-background px-2.5 text-xs text-foreground"
+            value={workspaceFilter}
+            onChange={(e) => setWorkspaceFilter(e.target.value)}
+          >
+            <option value="">Tất cả workspace</option>
+            {validWorkspaces.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.display_name ? `${w.display_name} (${w.id})` : w.id}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-1">
+          <label htmlFor="factories-source-filter" className="text-xs font-medium text-muted-foreground">
+            Nguồn
+          </label>
+          <select
+            id="factories-source-filter"
+            aria-label="Lọc theo nguồn"
+            className="block h-9 rounded-md border border-border bg-background px-2.5 text-xs text-foreground"
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value as 'all' | FactorySource)}
+          >
+            <option value="all">Tất cả nguồn</option>
+            <option value="managed">Managed</option>
+            <option value="git">Git-backed</option>
+          </select>
+        </div>
+        {search || workspaceFilter || sourceFilter !== 'all' ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-9 text-xs"
+            onClick={() => {
+              setSearch('');
+              setWorkspaceFilter('');
+              setSourceFilter('all');
+            }}
+          >
+            Xóa lọc
+          </Button>
+        ) : null}
       </div>
 
       {createdFactory ? (
@@ -763,98 +881,117 @@ export default function Factories() {
         <QueryErrorBanner resource="danh sách nhà máy" error={factoriesQuery.error} />
       ) : factoriesQuery.isLoading ? (
         <p className="text-sm text-muted-foreground">Đang tải danh sách nhà máy…</p>
-      ) : items.length === 0 ? (
+      ) : filteredItems.length === 0 ? (
         <EmptyState
-          message="Chưa có nhà máy phần mềm nào được đăng ký."
-          hint="Nhấn '+ Tạo Nhà máy' ở góc trên để khởi tạo từ template Open Factory Spec v0.2.0 hoặc kết nối kho Git."
+          message={
+            items.length === 0
+              ? 'Chưa có nhà máy phần mềm nào được đăng ký.'
+              : 'Không có nhà máy nào khớp với bộ lọc hiện tại.'
+          }
+          hint={
+            items.length === 0
+              ? "Nhấn '+ Tạo Nhà máy' ở góc trên để khởi tạo từ template Open Factory Spec v0.2.0 hoặc kết nối kho Git."
+              : 'Thử xóa bộ lọc hoặc đổi từ khóa tìm kiếm.'
+          }
         />
       ) : (
-        <div className="overflow-x-auto rounded-md border border-border">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-left">
-              <tr>
-                <th className="px-3 py-2 font-medium">ID</th>
-                <th className="px-3 py-2 font-medium">Tên &amp; Alias</th>
-                <th className="px-3 py-2 font-medium">Workspace</th>
-                <th className="px-3 py-2 font-medium">Nguồn</th>
-                <th className="px-3 py-2 font-medium">Snapshot đang hoạt động</th>
-                <th className="px-3 py-2 text-right font-medium">Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((f) => {
-                const activeDefId = getActiveDefinitionId(f);
-                return (
-                  <tr key={f.id} className="border-t border-border hover:bg-muted/20">
-                    <td className="px-3 py-2 align-top">
-                      <code className="text-xs">{f.id}</code>
-                    </td>
-                    <td className="px-3 py-2 align-top">
-                      <div className="font-medium text-foreground">{f.name}</div>
-                      <div className="mt-0.5 text-xs text-muted-foreground">
-                        <code>{f.alias}</code>
-                      </div>
-                    </td>
-                    <td className="px-3 py-2 align-top">
-                      <Badge variant="outline">{f.workspace_id}</Badge>
-                    </td>
-                    <td className="px-3 py-2 align-top">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="secondary">
-                          {f.source === 'git' ? 'Git' : 'Managed'}
-                        </Badge>
-                        <span className="text-xs text-muted-foreground">{f.sync_mode}</span>
-                      </div>
-                      {f.git?.repo ? (
-                        <div className="mt-0.5 font-mono text-xs text-muted-foreground">
-                          {f.git.repo}
+        <div className="space-y-3">
+          <div className="overflow-x-auto rounded-lg border border-border bg-card">
+            <table className="w-full border-collapse text-xs">
+              <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
+                <tr>
+                  <th scope="col" className="px-3 py-2.5 font-medium">ID</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Tên &amp; Alias</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Workspace</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Nguồn</th>
+                  <th scope="col" className="px-3 py-2.5 font-medium">Snapshot đang hoạt động</th>
+                  <th scope="col" className="px-3 py-2.5 text-right font-medium">Thao tác</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pagedItems.map((f) => {
+                  const activeDefId = getActiveDefinitionId(f);
+                  return (
+                    <tr key={f.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
+                      <td className="px-3 py-2.5 align-top whitespace-nowrap">
+                        <code className="font-mono text-xs">{f.id}</code>
+                      </td>
+                      <td className="px-3 py-2.5 align-top">
+                        <div className="font-medium text-foreground">{f.name}</div>
+                        <div className="mt-0.5 text-xs text-muted-foreground">
+                          <code className="font-mono">{f.alias}</code>
                         </div>
-                      ) : null}
-                    </td>
-                    <td className="px-3 py-2 align-top">
-                      {activeDefId ? (
-                        <div className="space-y-0.5">
-                          <div className="flex items-center gap-1.5">
-                            <Badge variant="default" className="tabular-nums">seq #{f.active?.seq ?? '?'}</Badge>
-                            <code className="text-xs text-muted-foreground">
-                              {truncateSha(f.active?.sha256)}
-                            </code>
-                          </div>
-                          <div className="text-xs text-muted-foreground">
-                            <code>{activeDefId}</code>
-                          </div>
+                      </td>
+                      <td className="px-3 py-2.5 align-top">
+                        <Badge variant="outline" className="whitespace-nowrap">{f.workspace_id}</Badge>
+                      </td>
+                      <td className="px-3 py-2.5 align-top">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="secondary" className="whitespace-nowrap">
+                            {f.source === 'git' ? 'Git' : 'Managed'}
+                          </Badge>
+                          <span className="text-xs text-muted-foreground">{f.sync_mode}</span>
                         </div>
-                      ) : (
-                        <Badge variant="outline">Chưa áp dụng</Badge>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-right align-top">
-                      <div className="inline-flex flex-wrap items-center justify-end gap-3">
-                        <Link
-                          className="font-medium text-primary underline"
-                          to={`/admin/factories/${f.id}`}
-                        >
-                          Chi tiết
-                        </Link>
-                        <Link
-                          className="text-primary underline"
-                          to={`/admin/factories/${f.id}/metrics`}
-                        >
-                          Chỉ số
-                        </Link>
-                        <Link
-                          className="text-primary underline"
-                          to={`/admin/factories/${f.id}/improvements`}
-                        >
-                          Cải tiến
-                        </Link>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                        {f.git?.repo ? (
+                          <div className="mt-0.5 font-mono text-xs text-muted-foreground">
+                            {f.git.repo}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-2.5 align-top">
+                        {activeDefId ? (
+                          <div className="space-y-0.5">
+                            <div className="flex items-center gap-1.5">
+                              <Badge variant="default" className="tabular-nums whitespace-nowrap">seq #{f.active?.seq ?? '?'}</Badge>
+                              <code className="font-mono text-xs text-muted-foreground tabular-nums">
+                                {truncateSha(f.active?.sha256)}
+                              </code>
+                            </div>
+                            <div className="text-xs text-muted-foreground">
+                              <code className="font-mono">{activeDefId}</code>
+                            </div>
+                          </div>
+                        ) : (
+                          <Badge variant="outline" className="whitespace-nowrap">Chưa áp dụng</Badge>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right align-top whitespace-nowrap">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-3">
+                          <Link
+                            className="font-medium text-primary underline"
+                            to={`/admin/factories/${f.id}`}
+                          >
+                            Chi tiết
+                          </Link>
+                          <Link
+                            className="text-primary underline"
+                            to={`/admin/factories/${f.id}/metrics`}
+                          >
+                            Chỉ số
+                          </Link>
+                          <Link
+                            className="text-primary underline"
+                            to={`/admin/factories/${f.id}/improvements`}
+                          >
+                            Cải tiến
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <PaginationBar
+            total={filteredItems.length}
+            page={safePage}
+            pageSize={pageSize}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+            locale="vi"
+            ariaLabel="Phân trang danh sách nhà máy"
+          />
         </div>
       )}
     </div>

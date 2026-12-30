@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Runs from '~/screens/Runs';
-import RunDetail from '~/screens/RunDetail';
+import RunDetail, { isTerminalRunStatus } from '~/screens/RunDetail';
 import * as runsApi from '~/api/runs';
 import * as nodesApi from '~/api/nodes';
 
@@ -106,5 +106,22 @@ describe('Cancel run button on Runs and RunDetail', () => {
     fireEvent.click(confirmBtn);
 
     await waitFor(() => expect(runsApi.cancelRun).toHaveBeenCalledWith('run_live_detail'));
+  });
+});
+
+describe('isTerminalRunStatus', () => {
+  it('recognizes all terminal run statuses case-insensitively', () => {
+    for (const status of ['DONE', 'COMPLETED', 'FAILED', 'ERROR', 'CANCELLED', 'ORPHANED']) {
+      expect(isTerminalRunStatus(status)).toBe(true);
+      expect(isTerminalRunStatus(status.toLowerCase())).toBe(true);
+    }
+  });
+
+  it('returns false for active, unknown, or empty statuses', () => {
+    for (const status of ['RUNNING', 'QUEUED', 'PENDING', 'STARTING', '']) {
+      expect(isTerminalRunStatus(status)).toBe(false);
+    }
+    expect(isTerminalRunStatus(null)).toBe(false);
+    expect(isTerminalRunStatus(undefined)).toBe(false);
   });
 });
