@@ -4,6 +4,7 @@
 # changed-tests runs the test files listed in AEGIS_TEST_FILES, one per line.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+[ -d /usr/local/go/bin ] && export PATH="/usr/local/go/bin:$PATH"
 
 detect_cpus() {
   if command -v nproc >/dev/null 2>&1; then
@@ -42,7 +43,6 @@ run_parallel() {
   local tmpdir status=0 i=0 name cmd pid
   local -a names=() pids=() logs=()
   tmpdir="$(mktemp -d)"
-  trap 'rm -rf "$tmpdir"' RETURN
 
   while [ "$#" -ge 2 ]; do
     name="$1"
@@ -67,6 +67,7 @@ run_parallel() {
     fi
     cat "${logs[$i]}"
   done
+  rm -rf "$tmpdir"
   return "$status"
 }
 
