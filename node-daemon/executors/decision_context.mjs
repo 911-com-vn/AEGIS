@@ -1,12 +1,14 @@
-// node-daemon/decision_context.mjs — Engine-agnostic Pre-Dispatch Context
-// Slicer & Post-Verify Harness Triage backed by the zero-secrets Gateway
-// Decision Proxy (`node_rank_candidates` & `node_triage_failure`).
+// node-daemon/executors/decision_context.mjs — Engine-agnostic Pre-Dispatch
+// Context Slicer & Post-Verify Harness Triage backed by the zero-secrets
+// Gateway Decision Proxy (`node_rank_candidates` & `node_triage_failure`).
 //
 // Works uniformly for EVERY engine on AEGIS Nodes:
 //   Claude Code, Codex, OpenCode, Antigravity/AGY, DeepSeek, and future ACP v1.
 // Always fails open with zero prompt mutation when disabled, sovereign, or timed out.
 
 import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
 
 export const MAX_CONTEXT_BLOCK_CHARS = 1_500;
 export const DEFAULT_MIN_RANK_SCORE = 0.65;
@@ -18,10 +20,17 @@ const STOPWORDS = new Set([
   'what', 'which', 'should', 'could', 'would', 'about', 'there', 'their', 'have',
   'has', 'been', 'will', 'your', 'make', 'need', 'only', 'also', 'more', 'some',
   'fix', 'bug', 'add', 'update', 'change', 'check', 'run', 'test', 'code', 'file',
+  'http', 'https', 'utf-8', 'utf8', 'json', 'yaml', 'security', 'error', 'failed',
+  'response', 'request', 'config', 'client', 'server', 'service', 'router', 'handler',
+  'model', 'prompt', 'token', 'system', 'admin', 'console', 'gateway', 'factory',
+  'agent', 'worker', 'node-daemon', 'internal', 'inside', 'without', 'using', 'calls',
+  'reads', 'splits', 'multi-byte', 'boundary', 'route', 'exposing', 'breakdown',
   'của', 'cho', 'với', 'các', 'này', 'được', 'không', 'trong', 'trên', 'khi',
 ]);
 
-const SKIP_FILE_RE = /(?:^|\/)(?:node_modules|vendor|dist|build|\.git|\.next|coverage)\/|\.(?:lock|min\.js|min\.css|map|png|jpg|jpeg|gif|webp|ico|woff2?|pdf|zip|exe)$/i;
+const SKIP_FILE_RE = /(?:^|\/)(?:node_modules|vendor|dist|build|\.git|\.next|coverage|\.agents)\/|\.(?:lock|yaml|yml|min\.js|min\.css|map|png|jpg|jpeg|gif|webp|ico|woff2?|pdf|zip|exe)$/i;
+const DOC_FILE_RE = /(?:^|\/)docs\/|\.md$/i;
+const CODE_EXT_RE = /\.(?:go|ts|tsx|mjs|js|jsx|py|rs|sql)$/i;
 
 export function isContextSlicerEnabled(env = process.env) {
   const raw = String(env?.AEGIS_NODE_CONTEXT_SLICER ?? '1').trim().toLowerCase();
@@ -29,100 +38,200 @@ export function isContextSlicerEnabled(env = process.env) {
 }
 
 /**
- * Deterministically extract up to 6 high-signal technical search terms
- * (identifiers, file names, error tokens) from a prompt in <5ms.
+ * Extract explicit repository-relative file paths mentioned in a prompt.
+ */
+export function extractExplicitPaths(prompt, maxPaths = 6) {
+  const text = String(prompt ?? '');
+  if (!text.trim()) return [];
+  const matches = text.match(/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+/g) ?? [];
+  const out = [];
+  const seen = new Set();
+  for (const raw of matches) {
+    const clean = raw.replace(/^\/+|[.,:;!?)]+$/g, '');
+    if (!clean || clean.includes('..') || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= maxPaths) break;
+  }
+  return out;
+}
+
+/**
+ * Deterministically extract up to 6 high-signal, rare technical search terms
+ * (CamelCase/snake_case symbols, dotted method names, URL paths, file names)
+ * from a prompt in <5ms. Generic words (HTTP, UTF-8, security, node-daemon)
+ * are filtered out so `git grep` is never flooded by boilerplate matches.
  */
 export function extractSearchTerms(prompt, maxTerms = 6) {
   const text = String(prompt ?? '');
   if (!text.trim()) return [];
-  const matches = text.match(/[A-Za-z_][A-Za-z0-9_./-]{2,64}/g) ?? [];
+  const matches = text.match(/[A-Za-z0-9_./-]{3,80}/g) ?? [];
   const scored = new Map();
-  for (const raw of matches) {
-    const clean = raw.replace(/^[./-]+|[./-]+$/g, '');
+
+  const addTerm = (raw, bonus = 0) => {
+    const clean = raw.replace(/^[./-]+|[./:,;!?)("']+$/g, '');
     const low = clean.toLowerCase();
-    if (clean.length < 3 || STOPWORDS.has(low)) continue;
-    let weight = 1;
-    if (/[A-Z]/.test(clean.slice(1)) || clean.includes('_') || clean.includes('/')) weight += 3;
-    if (clean.includes('.go') || clean.includes('.ts') || clean.includes('.mjs') || clean.includes('.py')) weight += 4;
-    if (clean.length >= 6) weight += 1;
+    if (clean.length < 3 || STOPWORDS.has(low) || /^\d+$/.test(clean)) return;
+    let weight = 1 + bonus;
+    if (CODE_EXT_RE.test(clean)) weight += 6;
+    if (/[a-z][A-Z]/.test(clean) || /[A-Z]{2,}[a-z]/.test(clean)) weight += 5; // CamelCase / PascalCase
+    if (clean.includes('_')) weight += 4; // snake_case / CONST_NAME
+    if (clean.includes('/')) weight += 4; // path or API route
+    if (clean.includes('.')) weight += 3; // pkg.Symbol or file.ext
+    if (clean.length >= 10) weight += 2;
     if (!scored.has(clean) || scored.get(clean) < weight) {
       scored.set(clean, weight);
     }
+  };
+
+  for (const raw of matches) {
+    addTerm(raw, 0);
+    // Split dotted symbols like HTTPPromptClassifier.Classify -> also index the class/symbol
+    if (raw.includes('.') && !CODE_EXT_RE.test(raw)) {
+      const parts = raw.split('.').filter((p) => p.length >= 4);
+      for (const p of parts) addTerm(p, 1);
+    }
+    // Extract route/path tails like /system/decision-stats -> decision-stats
+    if (raw.includes('/') && !CODE_EXT_RE.test(raw)) {
+      const tail = raw.split('/').pop();
+      if (tail && tail.length >= 5) addTerm(tail, 2);
+    }
   }
+
   return Array.from(scored.entries())
     .sort((a, b) => (b[1] - a[1]) || (b[0].length - a[0].length))
     .slice(0, maxTerms)
     .map(([term]) => term);
 }
 
-function escapeRegexLiteral(s) {
-  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function readSafeLocalSnippet(cwd, relPath, maxChars = 450) {
+  try {
+    const base = resolve(cwd);
+    const full = resolve(base, relPath);
+    if (!full.startsWith(base + sep)) return null;
+    if (!existsSync(full) || !statSync(full).isFile()) return null;
+    return readFileSync(full, 'utf8').slice(0, maxChars).trim();
+  } catch {
+    return null;
+  }
 }
 
-/**
- * Shortlist up to 25 candidate files/snippets from a local git repository using
- * `git grep` (bounded 500ms timeout, execFileSync without shell).
- */
-export function collectRepoCandidates({
-  cwd,
-  terms,
-  maxCandidates = DEFAULT_MAX_CANDIDATES,
-  maxSnippetChars = 600,
-  timeoutMs = 500,
-} = {}) {
-  if (!cwd || !Array.isArray(terms) || terms.length === 0) return [];
-  const pattern = terms.map(escapeRegexLiteral).join('|');
-  let raw = '';
+function gitGrepFilesForTerm(cwd, term, timeoutMs = 350) {
   try {
-    raw = execFileSync(
+    const raw = execFileSync(
       'git',
-      ['grep', '-n', '-I', '--max-count=3', '-i', '-E', pattern],
+      ['grep', '-l', '-I', '-i', '-F', '--', term],
       {
         cwd,
         encoding: 'utf8',
         timeout: timeoutMs,
-        maxBuffer: 512 * 1024,
+        maxBuffer: 256 * 1024,
         stdio: ['ignore', 'pipe', 'ignore'],
         windowsHide: true,
       },
     );
+    return raw.split(/\r?\n/).map((l) => l.trim().replace(/\\/g, '/')).filter(Boolean);
   } catch (err) {
-    // git grep exits 1 when no matches found; partial stdout on timeout is ignored.
     if (typeof err?.stdout === 'string' && err.stdout.trim()) {
-      raw = err.stdout;
-    } else {
-      return [];
+      return err.stdout.split(/\r?\n/).map((l) => l.trim().replace(/\\/g, '/')).filter(Boolean);
+    }
+    return [];
+  }
+}
+
+function gitGrepSnippetsForFile(cwd, file, terms, maxChars = 450) {
+  const safeTerms = terms.slice(0, 4);
+  if (safeTerms.length === 0) return readSafeLocalSnippet(cwd, file, maxChars) || '';
+  const args = ['grep', '-n', '-I', '-i', '-F', '--max-count=3'];
+  for (const t of safeTerms) args.push('-e', t);
+  args.push('--', file);
+  try {
+    const raw = execFileSync('git', args, {
+      cwd,
+      encoding: 'utf8',
+      timeout: 250,
+      maxBuffer: 64 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    const text = raw.split(/\r?\n/).filter(Boolean).slice(0, 6).join('\n').trim();
+    if (text) return text.slice(0, maxChars);
+  } catch {}
+  return readSafeLocalSnippet(cwd, file, maxChars) || '';
+}
+
+/**
+ * Shortlist up to 25 candidate files/snippets from a local git repository
+ * WITHOUT alphabetical truncation bias:
+ *   1. Explicitly named repo paths in the prompt are always prioritized first.
+ *   2. Per-term `git grep -l -F` ranks every matching file across the ENTIRE
+ *      repo by IDF rarity + multi-term hits + source-code preference.
+ *   3. Compact snippets (<= 450 chars) are fetched only for the Top 25 files.
+ */
+export function collectRepoCandidates({
+  cwd,
+  terms,
+  prompt = '',
+  maxCandidates = DEFAULT_MAX_CANDIDATES,
+  maxSnippetChars = 450,
+} = {}) {
+  if (!cwd) return [];
+  const fileScores = new Map(); // file -> { score, matchedTerms: [] }
+  const bump = (file, delta, term) => {
+    const norm = String(file ?? '').trim().replace(/\\/g, '/');
+    if (!norm || SKIP_FILE_RE.test(norm)) return;
+    let entry = fileScores.get(norm);
+    if (!entry) {
+      entry = { score: 0, matchedTerms: [] };
+      fileScores.set(norm, entry);
+    }
+    entry.score += delta;
+    if (term && !entry.matchedTerms.includes(term)) entry.matchedTerms.push(term);
+  };
+
+  // 1. Explicit file paths mentioned in prompt get guaranteed top priority.
+  for (const p of extractExplicitPaths(prompt)) {
+    if (readSafeLocalSnippet(cwd, p, 32) !== null) {
+      bump(p, 100, p);
     }
   }
 
-  const byFile = new Map();
-  for (const line of raw.split(/\r?\n/)) {
-    if (!line) continue;
-    const firstColon = line.indexOf(':');
-    if (firstColon <= 0) continue;
-    const file = line.slice(0, firstColon).replace(/\\/g, '/');
-    if (SKIP_FILE_RE.test(file)) continue;
-    const rest = line.slice(firstColon + 1).trim();
-    if (!rest) continue;
-    if (!byFile.has(file)) {
-      if (byFile.size >= maxCandidates) continue;
-      byFile.set(file, []);
+  // 2. Per-term repo-wide file list with IDF rarity weighting (no alphabetical cap!).
+  const safeTerms = Array.isArray(terms) ? terms.slice(0, 6) : [];
+  for (let i = 0; i < safeTerms.length; i += 1) {
+    const term = safeTerms[i];
+    const files = gitGrepFilesForTerm(cwd, term);
+    if (files.length === 0) continue;
+    // Rare terms (matching 1..20 files) carry much higher signal than broad matches.
+    const idf = 10 / Math.log2(files.length + 2);
+    const rankBoost = (safeTerms.length - i) * 0.5;
+    for (const f of files) {
+      let score = idf + rankBoost;
+      if (CODE_EXT_RE.test(f)) score += 2.0;
+      if (DOC_FILE_RE.test(f)) score *= 0.35;
+      if (/_test\.go$|\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(f)) score *= 0.75;
+      bump(f, score, term);
     }
-    const arr = byFile.get(file);
-    if (arr.length < 4) arr.push(rest);
   }
+
+  // 3. Sort globally by score and extract compact snippets for the Top N only.
+  const rankedFiles = Array.from(fileScores.entries())
+    .sort((a, b) => (b[1].score - a[1].score) || a[0].localeCompare(b[0]))
+    .slice(0, maxCandidates);
 
   const out = [];
-  for (const [file, lines] of byFile.entries()) {
-    const snippet = lines.join('\n').slice(0, maxSnippetChars);
-    out.push({ id: file, source: 'repo', text: snippet });
+  for (const [file, meta] of rankedFiles) {
+    const snippet = gitGrepSnippetsForFile(cwd, file, meta.matchedTerms, maxSnippetChars);
+    if (snippet) {
+      out.push({ id: file, source: 'repo', text: snippet });
+    }
   }
   return out;
 }
 
 /**
  * Pre-Dispatch Context Slicer: ranks up to 25 local candidate files via
- * Gateway Decision Proxy (`node_rank_candidates`, ~180ms) and prepends a
+ * Gateway Decision Proxy (`node_rank_candidates`, ~200ms) and prepends a
  * compact `<aegis_suggested_files>` header (< 1.5 KB) so any engine jumps
  * directly to the right files on turn 1.
  */
@@ -144,7 +253,7 @@ export async function sliceRelevantContext({
   const terms = extractSearchTerms(original);
   if (terms.length === 0) return unchanged;
 
-  const candidates = collectFn({ cwd, terms, maxCandidates: DEFAULT_MAX_CANDIDATES });
+  const candidates = collectFn({ cwd, terms, prompt: original, maxCandidates: DEFAULT_MAX_CANDIDATES });
   if (!Array.isArray(candidates) || candidates.length < 2) return unchanged;
 
   const ranked = await decisionClient.rankCandidates({

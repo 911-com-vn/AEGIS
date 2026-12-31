@@ -27,6 +27,11 @@ type ScoredSnippet struct {
 	Score        float64
 }
 
+// SnippetReranker is satisfied by both HTTPReranker and Decision2Reranker.
+type SnippetReranker interface {
+	Rerank(ctx context.Context, query string, docs []ScoredSnippet, topN int) ([]ScoredSnippet, error)
+}
+
 // RerankConfig controls weighted fusion, threshold filtering, and top-N cut.
 type RerankConfig struct {
 	VectorWeight   float64

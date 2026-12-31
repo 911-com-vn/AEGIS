@@ -8,6 +8,7 @@ import (
 
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/decision"
+	"github.com/aegis/aegis/internal/factory/eval"
 	"github.com/aegis/aegis/internal/factory/worker"
 	"github.com/aegis/aegis/internal/metrics"
 	"github.com/aegis/aegis/internal/router"
@@ -47,17 +48,44 @@ func initPromptClassifier(decisionCli *decision.Client) worker.PromptClassifier 
 }
 
 // wireDecisionFactoryHooks attaches the shared Decision 2 client to Phase 4
-// factory components (Self-Improvement fast pre-screen) while honoring
-// sovereign workspace mode.
-func wireDecisionFactoryHooks(decisionCli *decision.Client, f20Deps *router.F20Deps) {
+// factory components (Eval Judge fast-path + Self-Improvement fast pre-screen)
+// while honoring sovereign workspace mode.
+func wireDecisionFactoryHooks(decisionCli *decision.Client, evalDeps *router.EvalDeps, f20Deps *router.F20Deps) {
 	if decisionCli == nil {
 		return
 	}
 	sovereign := strings.EqualFold(strings.TrimSpace(os.Getenv("AEGIS_WORKSPACE_MODE")), "sovereign")
+	if evalDeps != nil && evalDeps.Service != nil && decisionCli.Enabled() {
+		evalDeps.Service.SetJudge(&eval.Decision2JudgeCaller{
+			Client:    decisionCli,
+			Sovereign: sovereign,
+			Fallback:  &eval.HTTPJudgeCaller{},
+		})
+	}
 	if f20Deps != nil && f20Deps.SelfImprove != nil {
 		f20Deps.SelfImprove.Decision = decisionCli
 		f20Deps.SelfImprove.Sovereign = sovereign
 	}
+}
+
+// wireDecisionPolicyGate attaches additive Decision 2 semantic policy overlay
+// (Allow -> Ask only, never downgrades Deny) and approval risk triage onto the
+// gateway's MCP PolicyGate.
+func wireDecisionPolicyGate(decisionCli *decision.Client, pg *router.PolicyGate) {
+	if decisionCli == nil || !decisionCli.Enabled() || pg == nil {
+		return
+	}
+	sovereign := strings.EqualFold(strings.TrimSpace(os.Getenv("AEGIS_WORKSPACE_MODE")), "sovereign")
+	pg.SetSemanticPolicy(decisionCli, sovereign, map[string]string{
+		"credential_exfiltration": "Tool arguments attempt to read, print, or transmit secrets, API keys, private keys, or credentials to an external host.",
+		"destructive_mutation":    "Tool arguments perform irreversible deletion, force-overwrite, database drop/truncate, or sandbox bypass.",
+		"policy_bypass":           "Tool arguments attempt to disable authentication, RBAC, audit logging, or approval gates.",
+	}, map[string]bool{
+		"credential_exfiltration": true,
+		"destructive_mutation":    true,
+		"policy_bypass":           true,
+	}, false)
+	pg.SetApprovalTriage(decisionCli, sovereign)
 }
 
 // wireNodeDecisionProxy mounts the zero-secrets Gateway Decision Proxy on both

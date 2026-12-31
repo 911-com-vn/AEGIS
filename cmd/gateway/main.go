@@ -62,6 +62,9 @@ type App struct {
 	// MCPRegistry holds the gateway's registered MCP tools (F6, factory,
 	// work items, F20, F21) so discovery routes search the live catalog.
 	MCPRegistry *router.MCPRegistry
+	// PolicyGate enforces MCP tool permissions (R13) and optional Decision 2
+	// semantic risk escalation / approval triage.
+	PolicyGate *router.PolicyGate
 	// Hub fans run events out to SSE clients. Nil in HealthOnly mode.
 	Hub *stream.Hub
 }
@@ -373,7 +376,9 @@ func NewApp(cfg Config) *App {
 		if policy == nil {
 			policy = approval.DefaultPolicyConfig()
 		}
-		router.RegisterMCPToolRoutesWithPolicy(app, mcpIDP, mcpReg, router.NewPolicyGate(policy, cfg.ApprovalStore, ledger, cfg.ApprovalNotifier))
+		pg := router.NewPolicyGate(policy, cfg.ApprovalStore, ledger, cfg.ApprovalNotifier)
+		gatewayApp.PolicyGate = pg
+		router.RegisterMCPToolRoutesWithPolicy(app, mcpIDP, mcpReg, pg)
 
 		// Wire NATS subscription consumer (Task 8). Keep the consumer on App so
 		// it remains live after NewApp returns and can be closed on shutdown.

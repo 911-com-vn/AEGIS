@@ -25,7 +25,11 @@ type NodeCandidateRankResult struct {
 // sovereign/disabled/error.
 func (c *Client) RankNodeCandidates(ctx context.Context, sovereign bool, query string, candidates []RerankCandidate, topK int) NodeCandidateRankResult {
 	fallback := NodeCandidateRankResult{Items: []RerankScore{}, Source: "fallback"}
-	if !c.Enabled() || sovereign || strings.TrimSpace(query) == "" || len(candidates) == 0 {
+	if sovereign {
+		c.recordEvalFallback("node_rank_candidates", "sovereign", 0)
+		return fallback
+	}
+	if !c.Enabled() || strings.TrimSpace(query) == "" || len(candidates) == 0 {
 		return fallback
 	}
 	limit := len(candidates)
@@ -117,7 +121,11 @@ func (c *Client) TriageNodeFailure(ctx context.Context, sovereign bool, command 
 		ShouldRetry: true,
 		Source:      "fallback",
 	}
-	if !c.Enabled() || sovereign || strings.TrimSpace(errorTail) == "" {
+	if sovereign {
+		c.recordEvalFallback("node_triage_failure", "sovereign", 0)
+		return fallback
+	}
+	if !c.Enabled() || strings.TrimSpace(errorTail) == "" {
 		return fallback
 	}
 	tail := strings.TrimSpace(errorTail)
@@ -197,7 +205,11 @@ type NodePermissionTriageResult struct {
 // never authorizes auto-approval.
 func (c *Client) TriageNodePermission(ctx context.Context, sovereign bool, toolTitle, toolKind, rawInput string) NodePermissionTriageResult {
 	fallback := NodePermissionTriageResult{RiskLevel: "medium", Source: "fallback"}
-	if !c.Enabled() || sovereign || strings.TrimSpace(toolTitle) == "" {
+	if sovereign {
+		c.recordEvalFallback("node_permission_triage", "sovereign", 0)
+		return fallback
+	}
+	if !c.Enabled() || strings.TrimSpace(toolTitle) == "" {
 		return fallback
 	}
 	raw := strings.TrimSpace(rawInput)
@@ -263,7 +275,11 @@ type NodeProofGateResult struct {
 // OR (touches_forbidden_scope >= 0.80 && confidence >= 0.90).
 func (c *Client) VerifyNodeProof(ctx context.Context, sovereign bool, taskSummary, diffStat, testSummary, answerTail string) NodeProofGateResult {
 	fallback := NodeProofGateResult{NeedsFollowup: false, Source: "fallback"}
-	if !c.Enabled() || sovereign || strings.TrimSpace(taskSummary) == "" {
+	if sovereign {
+		c.recordEvalFallback("node_proof_gate", "sovereign", 0)
+		return fallback
+	}
+	if !c.Enabled() || strings.TrimSpace(taskSummary) == "" {
 		return fallback
 	}
 	if len(answerTail) > 6000 {
@@ -325,7 +341,11 @@ type ACPTurnTierResult struct {
 // ConfidentDowngrade=true ONLY when tier != "hard" AND confidence >= 0.90.
 func (c *Client) ClassifyACPTurnTier(ctx context.Context, sovereign bool, prompt string) ACPTurnTierResult {
 	fallback := ACPTurnTierResult{Tier: "hard", Source: "fallback"}
-	if !c.Enabled() || sovereign || strings.TrimSpace(prompt) == "" {
+	if sovereign {
+		c.recordEvalFallback("acp_model_tier", "sovereign", 0)
+		return fallback
+	}
+	if !c.Enabled() || strings.TrimSpace(prompt) == "" {
 		return fallback
 	}
 	qs := map[string]Question{
