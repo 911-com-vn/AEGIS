@@ -266,13 +266,22 @@ func (s *Service) svcDispatchBranch(ctx context.Context, wi *WorkItem, snap defi
 			taskCtx["AEGIS_PRACTICE_DB_URL"] = pURL
 		}
 	}
+	scopeRes := s.cfg.DecisionClient.ClassifyTaskScope(ctx, false, stageName, wi.Title, wi.Body)
+	toolBudget := ResolveToolCallBudget(ToolBudgetInput{
+		Profile:              prepared.Profile,
+		Stage:                stageName,
+		Scope:                scopeRes.Scope,
+		ExplicitMaxToolCalls: extractExplicitMaxToolCalls(*wi),
+	})
+	promptWithBudget := prepared.Prompt + formatToolBudgetPromptNote(toolBudget)
 	task := queue.DispatchTask{
 		WorkspaceID: wi.WorkspaceID, PrincipalID: wi.CreatedBy, TaskID: wi.BudgetTaskID,
-		TenantID: "tnt_default", RunID: runID, Lane: "slow", Prompt: prepared.Prompt, Engine: prepared.Engine,
+		TenantID: "tnt_default", RunID: runID, Lane: "slow", Prompt: promptWithBudget, Engine: prepared.Engine,
 		SessionID: prepared.SessionID, Model: prepared.Model, ReasoningLevel: prepared.ReasoningLevel,
 		Profile: prepared.Profile, RunnerLabels: prepared.RunnerLabels,
 		Isolation: prepared.Isolation, EgressBroker: prepared.EgressBroker,
 		WorkloadToken: prepared.WorkloadToken, WorkerInvocationID: prepared.WorkerInvocationID,
+		MaxToolCalls: toolBudget.MaxToolCalls,
 		Context: taskCtx,
 	}
 	// Recorded first and sent after the commit (see svcSend), so an agent never

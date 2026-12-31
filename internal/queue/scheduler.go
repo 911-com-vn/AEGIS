@@ -65,6 +65,9 @@ type DispatchTask struct {
 	RunnerLabels  []string `json:"runner_labels,omitempty"`
 	// WorkerInvocationID links the dispatch to worker_invocations (F17).
 	WorkerInvocationID string `json:"worker_invocation_id,omitempty"`
+	// MaxToolCalls sets the dynamic per-run tool-call budget resolved by Gateway
+	// (0 = defer to node-daemon default).
+	MaxToolCalls int `json:"max_tool_calls,omitempty"`
 	// EnqueuedAt is set by Enqueue; waiting for a node is limited from here.
 	EnqueuedAt time.Time `json:"enqueued_at,omitzero"`
 }

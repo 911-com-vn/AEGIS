@@ -46,6 +46,7 @@ import { acquireInstanceLock } from './instance_lock.mjs';
 import { createLifecycleGate } from './lifecycle_gate.mjs';
 import { sampleMachineMetrics } from './machine_metrics.mjs';
 import { evaluateDispatchBackpressure, parseNodeCapacity } from './scheduler_guard.mjs';
+import { createToolBudgetTracker, resolveEffectiveToolBudget } from './tool_budget.mjs';
 import { createDaemonAsyncIoProbe } from './async_io_probe.mjs';
 import { createBoundedLogWriter } from './bounded_log_writer.mjs';
 import { createAckBatcher } from './ack_batch.mjs';
@@ -920,10 +921,12 @@ const initPromise = (async () => {
         let sawStopTurn = false;
         let sawDelta = false;
         const runProfile = d.profile || process.env.AEGIS_PROFILE || '';
-        const maxToolCallsRaw = Number(process.env.AEGIS_MAX_TOOL_CALLS);
-        const maxToolCalls = Number.isFinite(maxToolCallsRaw) && maxToolCallsRaw > 0
-          ? maxToolCallsRaw
-          : (runProfile === 'readonly' ? 40 : 0);
+        const toolBudget = resolveEffectiveToolBudget({
+          dispatchMaxToolCalls: d.max_tool_calls,
+          envMaxToolCalls: process.env.AEGIS_MAX_TOOL_CALLS,
+          profile: runProfile,
+        });
+        const budgetTracker = createToolBudgetTracker(toolBudget);
         const containerLoopGuard = createLoopGuard({ maxToolFailures: 5, maxRepeatedSteps: 8, cycleLen: 3 });
         let containerToolCalls = 0;
         let loopGuardTripped = false;
@@ -940,12 +943,13 @@ const initPromise = (async () => {
                   emitEnv('run.tool.invoked', { engine, tool: item.tool, input: item.input });
                   if (!loopGuardTripped) {
                     const lg = containerLoopGuard.recordTool({ key: `${item.tool}:${inputStr.slice(0, 160)}` });
-                    const overBudget = maxToolCalls > 0 && containerToolCalls > maxToolCalls;
-                    if (lg.tripped || overBudget) {
+                    const tb = budgetTracker.record();
+                    if (tb.action === 'soft_warn' || tb.action === 'wind_down') {
+                      emitEnv('run.note', { kind: tb.action === 'soft_warn' ? 'budget_warning' : 'budget_wind_down', engine, detail: tb.detail, tool_calls: containerToolCalls });
+                    }
+                    if (lg.tripped || tb.action === 'hard_kill') {
                       loopGuardTripped = true;
-                      const reason = lg.tripped
-                        ? lg.reason
-                        : `tool call budget exceeded (${containerToolCalls} > ${maxToolCalls})`;
+                      const reason = lg.tripped ? lg.reason : tb.detail;
                       console.warn(`aegis-node: loop guard tripped for ${run_id}: ${reason}`);
                       emitEnv('run.note', { kind: 'loop_guard', engine, detail: reason, tool_calls: containerToolCalls });
                       runCancels.cancel(run_id);

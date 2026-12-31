@@ -32,20 +32,22 @@ flags:
   --body-file PATH  Read work item body from a UTF-8 file
   --stage NAME      Optional start_stage (e.g. fix, security_scan, review)
   --budget USD      Optional budget_usd cap (e.g. 2.50)
+  --max-tool-calls N Optional tool-call budget override (clamped by Gateway ceiling)
   --token TOKEN     Optional Bearer token (overrides OIDC client_credentials)
   --json            Print raw JSON response from Gateway
 `
 
 type factorySubmitConfig struct {
-	gateway  string
-	factory  string
-	title    string
-	body     string
-	bodyFile string
-	stage    string
-	budget   float64
-	token    string
-	jsonOut  bool
+	gateway      string
+	factory      string
+	title        string
+	body         string
+	bodyFile     string
+	stage        string
+	budget       float64
+	maxToolCalls int
+	token        string
+	jsonOut      bool
 }
 
 func factorySubmit(args []string, stdout, stderr io.Writer) int {
@@ -87,6 +89,9 @@ func factorySubmit(args []string, stdout, stderr io.Writer) int {
 	}
 	if cfg.budget > 0 {
 		payload["budget_usd"] = cfg.budget
+	}
+	if cfg.maxToolCalls > 0 {
+		payload["max_tool_calls"] = cfg.maxToolCalls
 	}
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -153,6 +158,7 @@ func parseFactorySubmitArgs(args []string, stderr io.Writer) (factorySubmitConfi
 	fs.StringVar(&cfg.bodyFile, "body-file", "", "Path to work item body file")
 	fs.StringVar(&cfg.stage, "stage", "", "Optional start_stage")
 	fs.Float64Var(&cfg.budget, "budget", 0, "Optional budget_usd cap")
+	fs.IntVar(&cfg.maxToolCalls, "max-tool-calls", 0, "Optional tool-call budget override")
 	fs.StringVar(&cfg.token, "token", "", "Optional Bearer token")
 	fs.BoolVar(&cfg.jsonOut, "json", false, "Emit raw JSON response")
 
