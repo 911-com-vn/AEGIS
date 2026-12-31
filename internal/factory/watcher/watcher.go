@@ -1,10 +1,13 @@
 package watcher
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/aegis/aegis/internal/decision"
 )
 
 const (
@@ -66,11 +69,12 @@ type Watch struct {
 
 // EvaluationResult is the deterministic output of evaluating one metric sample.
 type EvaluationResult struct {
-	AnomalyDetected bool   `json:"anomaly_detected"`
-	AnomalySummary  string `json:"anomaly_summary,omitempty"`
-	NextStatus      string `json:"next_status"`
-	ShouldAutoUndo  bool   `json:"should_auto_undo"`
-	BlockReason     string `json:"block_reason,omitempty"`
+	AnomalyDetected bool                         `json:"anomaly_detected"`
+	AnomalySummary  string                       `json:"anomaly_summary,omitempty"`
+	NextStatus      string                       `json:"next_status"`
+	ShouldAutoUndo  bool                         `json:"should_auto_undo"`
+	BlockReason     string                       `json:"block_reason,omitempty"`
+	Attribution     *decision.AnomalyAttribution `json:"attribution,omitempty"`
 }
 
 var neverAutoActPathTokens = []string{
@@ -154,6 +158,30 @@ func EvaluateSample(policy Policy, w Watch, sample MetricSnapshot) EvaluationRes
 		}
 	default:
 		res.NextStatus = "alert"
+	}
+	return res
+}
+
+// EvaluateSampleWithAttribution runs deterministic EvaluateSample (including
+// CanAutoAct's hard safety lock) and, when an anomaly is detected and Decision 2
+// is enabled, correlates the anomaly against the merged PR diff (~150ms).
+// Fail-closed: if LevelAct would auto-undo but attribution shows an unrelated
+// external/infra outage (LikelyCausedByPR < 0.70), downgrades to undo_suggested
+// so a human confirms instead of reverting an innocent PR.
+func EvaluateSampleWithAttribution(ctx context.Context, cli *decision.Client, sovereign bool, policy Policy, w Watch, sample MetricSnapshot, diffSummary string) EvaluationResult {
+	res := EvaluateSample(policy, w, sample)
+	if !res.AnomalyDetected || cli == nil || !cli.Enabled() || sovereign {
+		return res
+	}
+	attr := cli.AttributePostMergeAnomaly(ctx, sovereign, w.Repo, res.AnomalySummary, w.TouchedPaths, diffSummary)
+	if attr.Source == "fallback" {
+		return res
+	}
+	res.Attribution = &attr
+	if res.ShouldAutoUndo && attr.LikelyCausedByPR < 0.70 {
+		res.ShouldAutoUndo = false
+		res.NextStatus = "undo_suggested"
+		res.BlockReason = fmt.Sprintf("anomaly_attribution_uncertain: cause=%s prob=%.2f", attr.CauseCategory, attr.LikelyCausedByPR)
 	}
 	return res
 }
