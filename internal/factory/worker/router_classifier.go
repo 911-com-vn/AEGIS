@@ -55,6 +55,11 @@ func newClassifierHTTPClient(rawURL string, timeout time.Duration) (*http.Client
 	return redact.NewSSRFSafeHTTPClientWithAllowedLoopback(timeout, allowedLoopback), nil
 }
 
+// maxClassifierResponseBytes caps how much of a classifier HTTP response body is
+// buffered (64 KiB). A misbehaving or malicious endpoint must not be able to
+// exhaust gateway memory, so oversized bodies are rejected instead of decoded.
+const maxClassifierResponseBytes = 64 << 10
+
 // HTTPPromptClassifier calls an OpenAI-compatible or lightweight JSON classifier
 // endpoint with a strict timeout.
 type HTTPPromptClassifier struct {
@@ -121,11 +126,15 @@ func (c *HTTPPromptClassifier) Classify(ctx context.Context, prompt string, cand
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return "", 0, fmt.Errorf("classifier http %d", resp.StatusCode)
 	}
+	body, err := redact.ReadBounded(resp.Body, maxClassifierResponseBytes)
+	if err != nil {
+		return "", 0, err
+	}
 	var out struct {
 		Label      string  `json:"label"`
 		Confidence float64 `json:"confidence"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.Unmarshal(body, &out); err != nil {
 		return "", 0, err
 	}
 	lbl := strings.ToLower(strings.TrimSpace(out.Label))
