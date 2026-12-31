@@ -299,15 +299,43 @@ export function createWarmPool(opts = {}) {
   }
 
   const stats = () => ({ size: target, idle: idle.length, busy: busy.size, pending, closed });
+  const activeNames = () => [...idle, ...busy].map((h) => h?.name).filter(Boolean);
 
   refill();
 
-  return { claim, release, close, stats, start: () => ({ size: target }) };
+  return { claim, release, close, stats, activeNames, start: () => ({ size: target }) };
+}
+
+const LABEL_SAFE_RE = /[^A-Za-z0-9._:/-]/g;
+
+/**
+ * Build Docker management labels so the node container reaper only ever
+ * touches containers created by this specific AEGIS node daemon.
+ * Returns [] when nodeId is omitted (preserving legacy unit-test arg shapes).
+ * @param {{nodeId?: string, runId?: string, kind?: string, expiresAtMs?: number}} [opts]
+ * @returns {string[]}
+ */
+export function buildManagementLabelArgs(opts = {}) {
+  const nodeId = String(opts?.nodeId ?? '').trim().replace(LABEL_SAFE_RE, '_');
+  if (!nodeId) return [];
+  const runId = String(opts?.runId ?? '').trim().replace(LABEL_SAFE_RE, '_');
+  const kind = String(opts?.kind ?? 'agent').trim().toLowerCase().replace(LABEL_SAFE_RE, '_');
+  const expiresAtMs = Number(opts?.expiresAtMs);
+  const args = [
+    '--label=aegis.managed=true',
+    `--label=aegis.node_id=${nodeId}`,
+  ];
+  if (runId) args.push(`--label=aegis.run_id=${runId}`);
+  if (kind) args.push(`--label=aegis.kind=${kind}`);
+  if (Number.isFinite(expiresAtMs) && expiresAtMs > 0) {
+    args.push(`--label=aegis.expires_at=${Math.trunc(expiresAtMs)}`);
+  }
+  return args;
 }
 
 /**
  * Build the full `docker run` argument list.
- * @param {{name: string, image: string, workspaceMount: string, sessionMount: string, network?: string, isolation?: string, extra?: string[]}} opts
+ * @param {{name: string, image: string, workspaceMount: string, sessionMount: string, network?: string, isolation?: string, nodeId?: string, runId?: string, expiresAtMs?: number, extra?: string[]}} opts
  * @returns {string[]}
  */
 export function buildDockerArgs(opts) {
@@ -315,6 +343,7 @@ export function buildDockerArgs(opts) {
   const args = [
     'run', '-d', '--rm',
     `--name=${opts.name}`,
+    ...buildManagementLabelArgs({ nodeId: opts.nodeId, runId: opts.runId, kind: 'docker', expiresAtMs: opts.expiresAtMs }),
     ...DEFAULT_FLAGS,
     ...isolationRuntimeArgs(opts.isolation),
     `--network=${network}`,
@@ -361,6 +390,7 @@ export function buildAgentRunArgs(opts) {
   return [
     'run', '--rm',
     `--name=${opts.name}`,
+    ...buildManagementLabelArgs({ nodeId: opts.nodeId, runId: opts.runId, kind: 'agent', expiresAtMs: opts.expiresAtMs }),
     ...DEFAULT_FLAGS,
     // For compilers: they run the tests they build. The workspace already
     // allows running programs, so this gives an agent nothing new.
@@ -410,7 +440,7 @@ export function resolveAgentGoCacheVolume(env = process.env) {
  * tests they build there.
  * @param {{name: string, image: string, isolation?: string, dir: string, cache?: string, cacheVolume?: string, cpus?: number|string, omitCpus?: boolean, env?: Record<string, string>, command: string[]}} opts
  */
-export function buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolume, cpus, omitCpus = false, env = {}, command }) {
+export function buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolume, cpus, omitCpus = false, env = {}, command, nodeId = '', runId = '', expiresAtMs = 0 }) {
   const cpuRaw = omitCpus ? '' : (cpus ?? process.env.AEGIS_VERIFY_CPUS);
   const cpuNum = Number(cpuRaw);
   const cpuFlag = !omitCpus && Number.isFinite(cpuNum) && cpuNum >= 1 && cpuNum <= 64 ? `--cpus=${cpuNum}` : null;
@@ -424,6 +454,7 @@ export function buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolum
       : [`-v=${dockerMountSpec(`${cache}:/cache`)}`, '-e=GOCACHE=/cache/go', '-e=GOTMPDIR=/cache'];
   return [
     'run', '--rm', `--name=${name}`,
+    ...buildManagementLabelArgs({ nodeId, runId: runId || name, kind: 'verify', expiresAtMs }),
     ...(cpuFlag ? [cpuFlag] : []),
     ...flags,
     '--tmpfs=/tmp:rw,exec,nosuid,size=2g',
@@ -445,7 +476,7 @@ export function buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolum
  * separate containers for red, green, suite, and hidden-test checks.
  * @param {{name: string, image: string, isolation?: string, cache?: string, cacheVolume?: string, cpus?: number|string, omitCpus?: boolean, holdSec?: number}} opts
  */
-export function buildVerifySessionArgs({ name, image, isolation, cache, cacheVolume, cpus, omitCpus = false, holdSec = 1800 }) {
+export function buildVerifySessionArgs({ name, image, isolation, cache, cacheVolume, cpus, omitCpus = false, holdSec = 1800, nodeId = '', runId = '', expiresAtMs = 0 }) {
   const cpuRaw = omitCpus ? '' : (cpus ?? process.env.AEGIS_VERIFY_CPUS);
   const cpuNum = Number(cpuRaw);
   const cpuFlag = !omitCpus && Number.isFinite(cpuNum) && cpuNum >= 1 && cpuNum <= 64 ? `--cpus=${cpuNum}` : null;
@@ -460,6 +491,7 @@ export function buildVerifySessionArgs({ name, image, isolation, cache, cacheVol
   const sleepSec = Math.max(60, Math.min(3600, Math.trunc(Number(holdSec) || 1800)));
   return [
     'run', '-d', '--rm', `--name=${name}`,
+    ...buildManagementLabelArgs({ nodeId, runId: runId || name, kind: 'verify_session', expiresAtMs }),
     ...(cpuFlag ? [cpuFlag] : []),
     ...flags,
     '--tmpfs=/tmp:rw,exec,nosuid,size=2g',
@@ -492,6 +524,7 @@ export function buildWarmSandboxArgs(opts) {
   return [
     'run', '-d',
     `--name=${opts.name}`,
+    ...buildManagementLabelArgs({ nodeId: opts.nodeId, runId: 'warmpool', kind: 'warmpool', expiresAtMs: opts.expiresAtMs }),
     ...DEFAULT_FLAGS,
     ...isolationRuntimeArgs(opts.isolation ?? 'container'),
     `--network=${network}`,
@@ -551,28 +584,37 @@ export function resolveDockerCommand(dockerArgs, env = process.env) {
   return { cmd: parts[0], args: [...parts.slice(1), ...dockerArgs] };
 }
 
-async function runDocker(args, { stdio = ['ignore', 'pipe', 'pipe'] } = {}) {
+export async function runDockerCapture(args, { stdio = ['ignore', 'pipe', 'pipe'] } = {}) {
   const { spawn } = await import('node:child_process');
   const spec = resolveDockerCommand(args);
   return await new Promise((resolve) => {
+    let stdout = '';
     let stderr = '';
     let child;
     try {
       child = spawn(spec.cmd, spec.args, { stdio });
     } catch (e) {
-      resolve({ ok: false, code: null, error: e.message });
+      resolve({ ok: false, code: null, stdout: '', error: e.message });
       return;
+    }
+    if (child.stdout) {
+      child.stdout.on('data', (d) => { stdout += d.toString('utf8'); });
     }
     if (child.stderr) {
       child.stderr.on('data', (d) => { stderr += d.toString('utf8'); });
     }
-    child.on('error', (e) => resolve({ ok: false, code: null, error: e.message }));
+    child.on('error', (e) => resolve({ ok: false, code: null, stdout, error: e.message }));
     child.on('close', (code) => resolve({
       ok: code === 0,
       code,
+      stdout,
       error: code === 0 ? '' : (stderr.trim().slice(0, 400) || ('docker exited ' + code)),
     }));
   });
+}
+
+async function runDocker(args, opts) {
+  return runDockerCapture(args, opts);
 }
 
 /**
@@ -597,6 +639,7 @@ export function createDockerWarmPool(opts = {}) {
         claudeConfigMount: opts.claudeConfigMount || '',
         network: opts.network || 'bridge',
         isolation: 'container',
+        nodeId: opts.nodeId || '',
       });
       const r = await runDocker(args);
       if (!r.ok) throw new Error(r.error || ('docker exit ' + r.code));

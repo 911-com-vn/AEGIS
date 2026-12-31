@@ -14,6 +14,7 @@ import (
 
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/cluster"
+	"github.com/aegis/aegis/internal/metrics"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/adaptor"
 	"github.com/gorilla/websocket"
@@ -206,6 +207,9 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 					}
 					if msg.MachineMetrics != nil {
 						reg.UpdateMetrics(nodeID, msg.MachineMetrics.CPUPct, msg.MachineMetrics.RAMUsedPct, msg.MachineMetrics.DiskFreeBytes)
+						if delta := reg.UpdateReapedContainers(nodeID, msg.MachineMetrics.ReapedContainersTotal); delta > 0 {
+							metrics.Default.OrphanContainersReaped.WithLabelValues(nodeID).Add(float64(delta))
+						}
 						if TunnelOpsHooks != nil && TunnelOpsHooks.OnMetrics != nil {
 							rec := *msg.MachineMetrics
 							rec.NodeID = nodeID
@@ -220,6 +224,9 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 						reg.TouchHeartbeat(nodeID, time.Now())
 						if msg.MachineMetrics != nil {
 							reg.UpdateMetrics(nodeID, msg.MachineMetrics.CPUPct, msg.MachineMetrics.RAMUsedPct, msg.MachineMetrics.DiskFreeBytes)
+							if delta := reg.UpdateReapedContainers(nodeID, msg.MachineMetrics.ReapedContainersTotal); delta > 0 {
+								metrics.Default.OrphanContainersReaped.WithLabelValues(nodeID).Add(float64(delta))
+							}
 							if TunnelOpsHooks != nil && TunnelOpsHooks.OnMetrics != nil {
 								rec := *msg.MachineMetrics
 								rec.NodeID = nodeID

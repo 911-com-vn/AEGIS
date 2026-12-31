@@ -99,11 +99,12 @@ func (s *OpsPGStore) ListAuthEvents(ctx context.Context, limit int) ([]audit.Aut
 }
 
 type NodeMetricRecord struct {
-	NodeID        string    `json:"node_id"`
-	CPUPct        float64   `json:"cpu_pct"`
-	RAMUsedPct    float64   `json:"ram_used_pct"`
-	DiskFreeBytes int64     `json:"disk_free_bytes"`
-	RecordedAt    time.Time `json:"recorded_at"`
+	NodeID                string    `json:"node_id"`
+	CPUPct                float64   `json:"cpu_pct"`
+	RAMUsedPct            float64   `json:"ram_used_pct"`
+	DiskFreeBytes         int64     `json:"disk_free_bytes"`
+	ReapedContainersTotal int64     `json:"reaped_containers_total,omitempty"`
+	RecordedAt            time.Time `json:"recorded_at"`
 }
 
 func (s *OpsPGStore) RecordNodeMetrics(ctx context.Context, m NodeMetricRecord) error {

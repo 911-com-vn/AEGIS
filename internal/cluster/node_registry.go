@@ -92,11 +92,12 @@ type NodeStatus struct {
 	// Smart multi-node scheduling capacity & live health telemetry:
 	// MaxConcurrency caps simultaneous runs (0 = legacy unbounded).
 	// Weight breaks load-ratio ties in favor of faster/preferred nodes (e.g. Linux native = 100, Windows WSL2 = 50).
-	MaxConcurrency int     `json:"max_concurrency,omitempty"`
-	Weight         int     `json:"weight,omitempty"`
-	CPUPct         float64 `json:"cpu_pct,omitempty"`
-	RAMUsedPct     float64 `json:"ram_used_pct,omitempty"`
-	DiskFreeBytes  int64   `json:"disk_free_bytes,omitempty"`
+	MaxConcurrency        int     `json:"max_concurrency,omitempty"`
+	Weight                int     `json:"weight,omitempty"`
+	CPUPct                float64 `json:"cpu_pct,omitempty"`
+	RAMUsedPct            float64 `json:"ram_used_pct,omitempty"`
+	DiskFreeBytes         int64   `json:"disk_free_bytes,omitempty"`
+	ReapedContainersTotal int64   `json:"reaped_containers_total,omitempty"`
 
 	// Per-node infra circuit breaker (OpenBot pattern): consecutive infra failures
 	// place a degraded node in temporary cooldown so it cannot blackhole work items.
@@ -329,6 +330,28 @@ func (r *Registry) UpdateMetrics(nodeID string, cpuPct, ramUsedPct float64, disk
 		s.DiskFreeBytes = diskFreeBytes
 	}
 	r.nodes[nodeID] = s
+}
+
+// UpdateReapedContainers updates the monotonic orphan-container reap counter
+// reported by a node daemon and returns the positive delta since the previous
+// sample (0 on first sight or reset) so Prometheus counters increment cleanly.
+func (r *Registry) UpdateReapedContainers(nodeID string, total int64) int64 {
+	if total < 0 {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.nodes[nodeID]
+	if !ok {
+		return 0
+	}
+	var delta int64
+	if total > s.ReapedContainersTotal {
+		delta = total - s.ReapedContainersTotal
+	}
+	s.ReapedContainersTotal = total
+	r.nodes[nodeID] = s
+	return delta
 }
 
 // RecordInfraFailure increments a node's consecutive infrastructure failure
