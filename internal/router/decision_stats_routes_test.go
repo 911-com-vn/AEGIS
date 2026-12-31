@@ -3,8 +3,10 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,5 +79,55 @@ func TestDecisionStatsRouteAdminAuthzAndPayload(t *testing.T) {
 	}
 	if !body.Enabled || body.Model != decision.DefaultModel || body.Requests != 1 || body.InputTokens != 5000 || len(body.ByEvaluator) != 1 || body.ByEvaluator[0].Evaluator != "pr_rubric" {
 		t.Fatalf("unexpected decision-stats payload: %+v", body)
+	}
+}
+
+func TestDecisionStatsRouteCacheControlAndEvaluatorFilter(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(decision.CreateDecisionResponse{Answers: map[string]decision.Answer{"q": {Type: decision.QuestionTypeNoul, Noul: 0.9}}})
+	}))
+	defer srv.Close()
+	cli := decision.NewClient(decision.Config{Enabled: true, Provider: "gemini", Endpoint: srv.URL, APIKey: "test-key", Timeout: 2 * time.Second, AllowLoopback: true})
+	for _, name := range []string{"foreman_route", "eval_judge"} {
+		_, _ = cli.EvaluateNamed(context.Background(), name, false, "diff", map[string]decision.Question{"q": decision.NewNoulQuestion("ok?")})
+	}
+	app := fiber.New()
+	idp := auth.NewMockProvider([]byte("test-secret-key-32-bytes-long!!"), "iss", "aud")
+	RegisterSystemWiringRoutes(NewAPIGroup(app, idp, audit.NoopLedger{}), SystemWiringDeps{DecisionClient: cli})
+	tok, _ := idp.Issue(auth.Principal{ID: "usr_admin", Kind: auth.KindHuman, Flags: []string{"agent.admin.console"}, ExpiresAt: time.Now().Add(time.Hour)})
+
+	for _, tc := range []struct {
+		query string
+		code  int
+		want  string // evaluator names, comma-joined in sorted order
+	}{
+		{"", http.StatusOK, "eval_judge,foreman_route"},
+		{"?evaluator=foreman_route", http.StatusOK, "foreman_route"},
+		{"?evaluator=unknown_eval", http.StatusOK, ""},
+		{"?evaluator=../bad", http.StatusBadRequest, ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/system/decision-stats"+tc.query, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatalf("%s: app.Test: %v", tc.query, err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		if cc := resp.Header.Get("Cache-Control"); cc != "no-store" || resp.StatusCode != tc.code {
+			t.Fatalf("%s: expected no-store + %d, got %q + %d", tc.query, tc.code, cc, resp.StatusCode)
+		}
+		var body struct {
+			ByEvaluator []decision.EvaluatorStats `json:"by_evaluator"`
+			Error       string                    `json:"error"`
+		}
+		err = json.Unmarshal(raw, &body)
+		names := make([]string, 0, len(body.ByEvaluator))
+		for _, ev := range body.ByEvaluator {
+			names = append(names, ev.Evaluator)
+		}
+		if err != nil || tc.code == http.StatusBadRequest && body.Error != "invalid evaluator filter" ||
+			tc.code == http.StatusOK && (strings.Join(names, ",") != tc.want || !strings.Contains(string(raw), `"by_evaluator":[`)) {
+			t.Fatalf("%s: unexpected response %s (%v)", tc.query, raw, err)
+		}
 	}
 }
