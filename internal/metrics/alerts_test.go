@@ -16,6 +16,8 @@ func TestAlertsUseExportedMetrics(t *testing.T) {
 	r := NewRegistry()
 	r.ObserveLaneDuration("fast", 0)
 	r.BudgetConsumed.WithLabelValues("ws", "")
+	r.EngineQuotaErrors.WithLabelValues("claude")
+	r.OrphanContainersReaped.WithLabelValues("node_default")
 	known := map[string]bool{}
 	families, err := r.Reg.Gather()
 	if err != nil {
