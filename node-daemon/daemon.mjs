@@ -551,11 +551,11 @@ const initPromise = (async () => {
     models: initialModels,
     defaultModel: initialDefaultModel,
     getMachineMetrics: () => {
-      const m = sampleMachineMetrics();
+      const m = sampleMachineMetrics({ diskPath: hostWorkspaceRoot || process.cwd() });
       return {
         cpu_pct: m.load1m,
         ram_used_pct: m.ramUsedPct,
-        disk_free_bytes: m.freeBytes,
+        disk_free_bytes: m.diskFreeBytes,
         reaped_containers_total: reapedContainersTotal,
       };
     },
@@ -705,7 +705,7 @@ const initPromise = (async () => {
         const bp = evaluateDispatchBackpressure({
           activeRuns: activeRunsCount + activeAcpRuns.size,
           maxConcurrency: nodeCapacity.maxConcurrency,
-          metrics: sampleMachineMetrics(),
+          metrics: sampleMachineMetrics({ diskPath: hostWorkspaceRoot || process.cwd() }),
         });
         if (bp.refuse) {
           console.warn(`aegis-node: refusing dispatch (${bp.reason}) subject=${subject}`);

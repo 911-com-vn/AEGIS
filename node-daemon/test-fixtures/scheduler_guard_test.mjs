@@ -20,19 +20,19 @@ test('parseNodeCapacity clamps concurrency and weight safely', () => {
 
 test('evaluateDispatchBackpressure refuses overloaded, low-RAM, and low-disk nodes', () => {
   assert.deepEqual(
-    evaluateDispatchBackpressure({ activeRuns: 2, maxConcurrency: 2, metrics: { ramUsedPct: 40, freeBytes: 10e9 } }),
+    evaluateDispatchBackpressure({ activeRuns: 2, maxConcurrency: 2, metrics: { ramUsedPct: 40, diskFreeBytes: 10e9 } }),
     { refuse: true, reason: 'overloaded' },
   );
   assert.deepEqual(
-    evaluateDispatchBackpressure({ activeRuns: 0, maxConcurrency: 2, metrics: { ramUsedPct: 93.5, freeBytes: 10e9 } }),
+    evaluateDispatchBackpressure({ activeRuns: 0, maxConcurrency: 2, metrics: { ramUsedPct: 93.5, diskFreeBytes: 10e9 } }),
     { refuse: true, reason: 'low_ram' },
   );
   assert.deepEqual(
-    evaluateDispatchBackpressure({ activeRuns: 0, maxConcurrency: 2, metrics: { ramUsedPct: 45, freeBytes: DEFAULT_MIN_FREE_DISK_BYTES - 1 } }),
+    evaluateDispatchBackpressure({ activeRuns: 0, maxConcurrency: 2, metrics: { ramUsedPct: 45, diskFreeBytes: DEFAULT_MIN_FREE_DISK_BYTES - 1 } }),
     { refuse: true, reason: 'low_disk' },
   );
   assert.deepEqual(
-    evaluateDispatchBackpressure({ activeRuns: 1, maxConcurrency: 2, metrics: { ramUsedPct: 60, freeBytes: 20e9 } }),
+    evaluateDispatchBackpressure({ activeRuns: 1, maxConcurrency: 2, metrics: { ramUsedPct: 60, diskFreeBytes: 20e9 } }),
     { refuse: false, reason: '' },
   );
 });
