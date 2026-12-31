@@ -8,7 +8,11 @@ import { Input } from '~/components/ui/input';
  * F17-Δ22 #478: Live FIFO Follow-up queue panel backed by
  * GET/POST/DELETE /api/v1/runs/:id/followups.
  */
-export function FollowUpsPanel({ runId }: { runId: string }) {
+export function followUpsRefetchInterval(isTerminal?: boolean): number | false {
+  return isTerminal ? false : 10_000;
+}
+
+export function FollowUpsPanel({ runId, isTerminal = false }: { runId: string; isTerminal?: boolean }) {
   const qc = useQueryClient();
   const [text, setText] = useState('');
   const [busyMode, setBusyMode] = useState<'queue' | 'steer' | 'interrupt'>('queue');
@@ -16,7 +20,7 @@ export function FollowUpsPanel({ runId }: { runId: string }) {
     queryKey: ['followups', runId],
     queryFn: () => listFollowups(runId),
     enabled: Boolean(runId),
-    refetchInterval: 10_000,
+    refetchInterval: followUpsRefetchInterval(isTerminal),
     retry: false,
   });
   const add = useMutation({

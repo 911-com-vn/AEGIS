@@ -66,16 +66,25 @@ func (s *PostgresStore) Curate(ctx context.Context, now time.Time) (Curated, err
 		}); err != nil {
 			return err
 		}
-		for _, p := range pairs {
-			// The uses move, so that they are not added twice if a person
-			// restores the entry.
-			if _, err := tx.Exec(ctx, `
+		if len(pairs) > 0 {
+			var batch pgx.Batch
+			for _, p := range pairs {
+				// The uses move, so that they are not added twice if a person
+				// restores the entry.
+				batch.Queue(`
 				UPDATE memory_entries k SET use_count = k.use_count + d.use_count, last_used_at = GREATEST(k.last_used_at, d.last_used_at),
 					locked = k.locked OR d.locked, user_saved = k.user_saved OR d.user_saved, updated_at = NOW()
-				FROM memory_entries d WHERE k.id = $1 AND d.id = $2`, p[0], p[1]); err != nil {
-				return err
+				FROM memory_entries d WHERE k.id = $1 AND d.id = $2`, p[0], p[1])
+				batch.Queue(`UPDATE memory_entries SET archived = TRUE, use_count = 0, retire_proposed = '', merged_into = $1, updated_at = NOW() WHERE id = $2`, p[0], p[1])
 			}
-			if _, err := tx.Exec(ctx, `UPDATE memory_entries SET archived = TRUE, use_count = 0, retire_proposed = '', merged_into = $1, updated_at = NOW() WHERE id = $2`, p[0], p[1]); err != nil {
+			br := tx.SendBatch(ctx, &batch)
+			for i := 0; i < len(pairs)*2; i++ {
+				if _, err := br.Exec(); err != nil {
+					_ = br.Close()
+					return err
+				}
+			}
+			if err := br.Close(); err != nil {
 				return err
 			}
 		}

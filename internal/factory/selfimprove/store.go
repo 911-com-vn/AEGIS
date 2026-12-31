@@ -465,12 +465,22 @@ func (s *PostgresStore) CreateProposal(ctx context.Context, p Proposal, claim []
 	if err := insertProposal(ctx, tx, p); err != nil {
 		return err
 	}
-	for _, f := range claim {
-		_, err := tx.Exec(ctx, `INSERT INTO improvement_failures
+	if len(claim) > 0 {
+		var batch pgx.Batch
+		for _, f := range claim {
+			batch.Queue(`INSERT INTO improvement_failures
 			(proposal_id, scorer_result_id, work_item_id, run_id, worker_slug, scorer_slug)
 			VALUES ($1,$2,NULLIF($3,''),NULLIF($4,''),$5,$6)`,
-			p.ID, f.ScorerResultID, f.WorkItemID, f.RunID, WorkerKey(f.WorkerSlug), f.ScorerSlug)
-		if err != nil {
+				p.ID, f.ScorerResultID, f.WorkItemID, f.RunID, WorkerKey(f.WorkerSlug), f.ScorerSlug)
+		}
+		br := tx.SendBatch(ctx, &batch)
+		for range claim {
+			if _, err := br.Exec(); err != nil {
+				_ = br.Close()
+				return err
+			}
+		}
+		if err := br.Close(); err != nil {
 			return err
 		}
 	}

@@ -404,17 +404,27 @@ func (s *PostgresStore) UpsertBenchmarkSuite(ctx context.Context, suite Benchmar
 		suite.DefinitionSnapshotID, suite.SuiteSlug).Scan(&suiteID); err != nil {
 		return err
 	}
-	for _, t := range tasks {
-		_, err := tx.Exec(ctx, `INSERT INTO benchmark_tasks (
+	if len(tasks) > 0 {
+		var batch pgx.Batch
+		for _, t := range tasks {
+			batch.Queue(`INSERT INTO benchmark_tasks (
 			id, suite_id, task_slug, position, title, prompt, success_criteria, tags,
 			starting_repo_refs, task_sha256) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 			ON CONFLICT (suite_id, task_slug) DO UPDATE SET
 				position=EXCLUDED.position, title=EXCLUDED.title, prompt=EXCLUDED.prompt,
 				success_criteria=EXCLUDED.success_criteria, tags=EXCLUDED.tags,
 				starting_repo_refs=EXCLUDED.starting_repo_refs, task_sha256=EXCLUDED.task_sha256`,
-			t.ID, suiteID, t.TaskSlug, t.Position, t.Title, t.Prompt, t.SuccessCriteria,
-			jsonBytes(t.Tags), jsonBytes(t.StartingRepoRefs), t.TaskSHA256)
-		if err != nil {
+				t.ID, suiteID, t.TaskSlug, t.Position, t.Title, t.Prompt, t.SuccessCriteria,
+				jsonBytes(t.Tags), jsonBytes(t.StartingRepoRefs), t.TaskSHA256)
+		}
+		br := tx.SendBatch(ctx, &batch)
+		for range tasks {
+			if _, err := br.Exec(); err != nil {
+				_ = br.Close()
+				return err
+			}
+		}
+		if err := br.Close(); err != nil {
 			return err
 		}
 	}
@@ -525,18 +535,28 @@ func (s *PostgresStore) CreateBenchmarkRun(ctx context.Context, run BenchmarkRun
 	if err != nil {
 		return BenchmarkRun{}, nil, false, mapPGError(err)
 	}
-	for _, t := range trials {
-		_, err := tx.Exec(ctx, `INSERT INTO benchmark_trials (
+	if len(trials) > 0 {
+		var batch pgx.Batch
+		for _, t := range trials {
+			batch.Queue(`INSERT INTO benchmark_trials (
 			id, benchmark_run_id, suite_id, task_id, configuration_name, repetition, status,
 			run_id, work_item_id, task_budget_task_id, cost_tenths, judge_cost_tenths,
 			duration_ms, correctness_classification, correctness_passed, correctness_score,
 			error_code, created_at, started_at, completed_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,0,0,$11,$12,$13,$14,$15,$16,$17,$18)`,
-			t.ID, run.ID, t.SuiteID, t.TaskID, t.ConfigurationName, t.Repetition, t.Status,
-			nullStr(t.RunID), nullStr(t.WorkItemID), nullStr(t.TaskBudgetTaskID),
-			t.DurationMs, nullStr(t.CorrectnessClass), nullBool(t.CorrectnessPassed),
-			nullFloat(t.CorrectnessScore), nullStr(t.ErrorCode), t.CreatedAt, t.StartedAt, t.CompletedAt)
-		if err != nil {
+				t.ID, run.ID, t.SuiteID, t.TaskID, t.ConfigurationName, t.Repetition, t.Status,
+				nullStr(t.RunID), nullStr(t.WorkItemID), nullStr(t.TaskBudgetTaskID),
+				t.DurationMs, nullStr(t.CorrectnessClass), nullBool(t.CorrectnessPassed),
+				nullFloat(t.CorrectnessScore), nullStr(t.ErrorCode), t.CreatedAt, t.StartedAt, t.CompletedAt)
+		}
+		br := tx.SendBatch(ctx, &batch)
+		for range trials {
+			if _, err := br.Exec(); err != nil {
+				_ = br.Close()
+				return BenchmarkRun{}, nil, false, mapPGError(err)
+			}
+		}
+		if err := br.Close(); err != nil {
 			return BenchmarkRun{}, nil, false, mapPGError(err)
 		}
 	}
