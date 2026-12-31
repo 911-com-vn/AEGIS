@@ -78,11 +78,20 @@ import {
   normalizeIsolation,
   resolveContainerEnv,
   parseRunnerLabels,
+  runDockerCapture,
   spawnContainer,
   stopContainer,
   interruptContainer,
   warmPoolSize,
 } from './container.mjs';
+import {
+  DEFAULT_REAPER_INTERVAL_MS,
+  DEFAULT_WORKTREE_GC_INTERVAL_MS,
+  parseContainerMaxTtlMs,
+  parseWorktreeMaxBytes,
+  pruneWorkspaceWorktrees,
+  reapOrphanContainers,
+} from './container_reaper.mjs';
 import { engineEventType, parseClaudeStreamLine, runEnvelope, streamWrapperEvents, watchChild } from './interceptors/wrapper.mjs';
 import { createRunCancelRegistry } from './run_cancel.mjs';
 import { createLoopGuard, killProcessGroup } from './executors/acp_flavors.mjs';
@@ -207,6 +216,9 @@ console.log(`aegis-node starting
 // pre-warmed sandbox pool. AEGIS_SANDBOX_WARM_POOL_SIZE defaults to 0, which
 // keeps the existing per-run container path completely unchanged.
 const runnerLabels = parseRunnerLabels(process.env.AEGIS_RUNNER_LABELS);
+if (argv['node-id']) {
+  process.env.AEGIS_NODE_ID = argv['node-id'];
+}
 const warmPoolTarget = warmPoolSize(process.env);
 let warmPool = null;
 if (warmPoolTarget > 0) {
@@ -218,6 +230,7 @@ if (warmPoolTarget > 0) {
   }
   warmPool = createDockerWarmPool({
     size: warmPoolTarget,
+    nodeId: argv['node-id'],
     image: process.env.AEGIS_WORKER_IMAGE || DEFAULT_WORKER_IMAGE,
     workspaceMount: argv['workspace-mount'],
     agentSessionsMount: (process.env.AEGIS_AGENT_SESSIONS || '/var/data/agent_sessions') + ':/home/agent/.sessions',
@@ -308,6 +321,10 @@ const initPromise = (async () => {
   process.on('exit', () => outbox.persist());
   const workspaceRoot = process.env.AEGIS_WORKSPACE_SRC || process.cwd();
   let activeRunsCount = 0;
+  const activeRunIds = new Set();
+  let reapedContainersTotal = 0;
+  const containerMaxTtlMs = parseContainerMaxTtlMs(process.env);
+  const worktreeMaxBytes = parseWorktreeMaxBytes(process.env);
   let lastRunEndedAt = Date.now();
   let livePolicyFlags = {};
 
@@ -442,6 +459,62 @@ const initPromise = (async () => {
     if (typeof idleRestartTimer.unref === 'function') idleRestartTimer.unref();
     ownedResources.register('idle-restart-timer', () => clearInterval(idleRestartTimer));
   }
+  // WS1: Label-gated orphan Docker container reaper (startup + every 2m) and
+  // 2-level worktree garbage collector (every 15m). Only touches containers
+  // carrying BOTH aegis.managed=true AND aegis.node_id=<thisNodeId>.
+  const runContainerReap = async (phase) => {
+    try {
+      const res = await reapOrphanContainers({
+        nodeId: argv['node-id'],
+        activeRunIds,
+        activeWarmNames: warmPool?.activeNames?.() ?? [],
+        runDockerCapture,
+      });
+      if (res.reaped.length > 0) {
+        reapedContainersTotal += res.reaped.length;
+        console.warn(`aegis-node: [${phase}] reaped ${res.reaped.length} orphan/expired container(s): ${res.reaped.map((r) => `${r.name}(${r.reason})`).join(', ')}`);
+      }
+      if (res.errors.length > 0) {
+        console.warn(`aegis-node: [${phase}] container reaper error(s):`, res.errors.map((e) => e.error).join('; '));
+      }
+    } catch (err) {
+      console.warn(`aegis-node: [${phase}] container reaper failed:`, err?.message ?? err);
+    }
+  };
+  if (process.env.AEGIS_DISABLE_CONTAINER_REAPER !== '1') {
+    void runContainerReap('startup');
+    const reaperTimer = setInterval(() => void runContainerReap('periodic'), DEFAULT_REAPER_INTERVAL_MS);
+    if (typeof reaperTimer.unref === 'function') reaperTimer.unref();
+    ownedResources.register('container-reaper-timer', () => clearInterval(reaperTimer));
+  }
+  const hostWorkspaceRoot = String(argv['workspace-mount'] || '').split(':')[0] || '';
+  if (hostWorkspaceRoot && process.env.AEGIS_DISABLE_WORKTREE_GC !== '1') {
+    const wtRoot = join(dirname(hostWorkspaceRoot), '.aegis-worktrees');
+    const runWorktreeGC = async () => {
+      try {
+        const res = await pruneWorkspaceWorktrees({
+          worktreeRoot: wtRoot,
+          maxBytes: worktreeMaxBytes,
+          activeKeys: [...activeRunIds],
+          repoDir: hostWorkspaceRoot,
+          runGit: async (gitArgs) => {
+            const { execFile } = await import('node:child_process');
+            return await new Promise((resolve) => {
+              execFile('git', gitArgs, { timeout: 30_000 }, (err) => resolve({ ok: !err, error: err?.message }));
+            });
+          },
+        });
+        if (res.removed.length > 0) {
+          console.log(`aegis-node: worktree GC pruned ${res.removed.length} stale worktree(s) (gitPruned=${res.gitPruned})`);
+        }
+      } catch (err) {
+        console.warn('aegis-node: worktree GC failed:', err?.message ?? err);
+      }
+    };
+    const wtGcTimer = setInterval(() => void runWorktreeGC(), DEFAULT_WORKTREE_GC_INTERVAL_MS);
+    if (typeof wtGcTimer.unref === 'function') wtGcTimer.unref();
+    ownedResources.register('worktree-gc-timer', () => clearInterval(wtGcTimer));
+  }
   process.on('uncaughtException', (err) => {
     breadcrumbs.add('crash', err?.message ?? String(err));
     console.error('aegis-node: uncaughtException breadcrumbs:', JSON.stringify(breadcrumbs.snapshot()));
@@ -483,6 +556,7 @@ const initPromise = (async () => {
         cpu_pct: m.load1m,
         ram_used_pct: m.ramUsedPct,
         disk_free_bytes: m.freeBytes,
+        reaped_containers_total: reapedContainersTotal,
       };
     },
     onEvent: (e) => {
@@ -1554,6 +1628,9 @@ const initPromise = (async () => {
                   claudeConfigMount,
                   network: 'bridge',
                   isolation,
+                  nodeId: argv['node-id'],
+                  runId: run_id,
+                  expiresAtMs: Date.now() + containerMaxTtlMs,
                   env: agentEnv,
                 });
                 child = await spawnContainer(agentArgs);
@@ -1602,32 +1679,40 @@ const initPromise = (async () => {
               }
             }
           };
-          const result = await runWithRecovery({
-            attempt: runAttempt,
-            policy,
-            isCancelled: () => runCancel.cancelled || runCancel.interrupted,
-            onEvent: ({ type, ...rest }) => emitEnv(type, rest),
-          });
-          if (result.ok) {
-            const harness = await harnessResults();
-            emitEnv('completed', {
-              status: 'COMPLETED',
-              exit_code: 0,
-              attempts: result.attempts,
-              ...harness,
+          activeRunIds.add(run_id);
+          activeRunsCount += 1;
+          let result;
+          try {
+            result = await runWithRecovery({
+              attempt: runAttempt,
+              policy,
+              isCancelled: () => runCancel.cancelled || runCancel.interrupted,
+              onEvent: ({ type, ...rest }) => emitEnv(type, rest),
             });
-            console.log(`aegis-node: run ${run_id} completed (engine=${engine}, seq=${seq}, attempts=${result.attempts})`);
-          } else {
-            const quota = result.last?.dockerError ? null : quotaWatch.verdict(result.last?.stderrTail);
-            emitEnv('failed', {
-              status: 'FAILED',
-              error: result.last?.dockerError ? `container_start_failed: ${result.last.dockerError}`
-                : quota ? `${result.reason}: ${scrub(quota.text).slice(0, 500)}` : result.reason,
-              ...(quota ? { diagnostic: quota.diagnostic } : {}),
-              exit_code: result.last?.code ?? null,
-              attempts: result.attempts,
-            });
-            console.log(`aegis-node: run ${run_id} ${runCancel.cancelled ? 'cancelled' : 'failed'} (engine=${engine}, reason=${result.reason}, attempts=${result.attempts})`);
+            if (result.ok) {
+              const harness = await harnessResults();
+              emitEnv('completed', {
+                status: 'COMPLETED',
+                exit_code: 0,
+                attempts: result.attempts,
+                ...harness,
+              });
+              console.log(`aegis-node: run ${run_id} completed (engine=${engine}, seq=${seq}, attempts=${result.attempts})`);
+            } else {
+              const quota = result.last?.dockerError ? null : quotaWatch.verdict(result.last?.stderrTail);
+              emitEnv('failed', {
+                status: 'FAILED',
+                error: result.last?.dockerError ? `container_start_failed: ${result.last.dockerError}`
+                  : quota ? `${result.reason}: ${scrub(quota.text).slice(0, 500)}` : result.reason,
+                ...(quota ? { diagnostic: quota.diagnostic } : {}),
+                exit_code: result.last?.code ?? null,
+                attempts: result.attempts,
+              });
+              console.log(`aegis-node: run ${run_id} ${runCancel.cancelled ? 'cancelled' : 'failed'} (engine=${engine}, reason=${result.reason}, attempts=${result.attempts})`);
+            }
+          } finally {
+            activeRunIds.delete(run_id);
+            activeRunsCount = Math.max(0, activeRunsCount - 1);
           }
         }
       },

@@ -36,6 +36,9 @@ type Registry struct {
 	DecisionRequests    *prometheus.CounterVec
 	DecisionLatency     *prometheus.HistogramVec
 	DecisionInputTokens *prometheus.CounterVec
+
+	// Self-protection & garbage collection telemetry (WS1-WS4).
+	OrphanContainersReaped *prometheus.CounterVec
 }
 
 // Default is the registry the gateway records into and serves on /metrics.
@@ -102,6 +105,13 @@ func NewRegistry() *Registry {
 			},
 			[]string{"evaluator"},
 		),
+		OrphanContainersReaped: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "aegis_orphan_containers_reaped_total",
+				Help: "Total orphaned, dead, or TTL-expired containers reaped by node daemons.",
+			},
+			[]string{"node_id"},
+		),
 	}
 	r.MustRegister(
 		reg.DispatchTotal,
@@ -113,6 +123,7 @@ func NewRegistry() *Registry {
 		reg.DecisionRequests,
 		reg.DecisionLatency,
 		reg.DecisionInputTokens,
+		reg.OrphanContainersReaped,
 	)
 	r.MustRegister(reg.Ops.collectors()...)
 	return reg

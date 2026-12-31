@@ -163,8 +163,9 @@ export async function runInSandbox({ dir, cache, cacheVolume, commands, env, ima
   const name = `aegis-verify-${randomBytes(8).toString('hex')}`;
   // Each command is one argument, so none of them is parsed twice.
   const script = 'for c in "$@"; do echo "\\$ $c"; sh -c "$c" || exit $?; done';
+  const nodeId = process.env.AEGIS_NODE_ID || '';
   const invoke = (omitCpus) => exec(
-    buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolume, omitCpus, env, command: ['sh', '-c', script, 'verify', ...commands] }),
+    buildVerifyArgs({ name, image, isolation, dir, cache, cacheVolume, omitCpus, env, nodeId, expiresAtMs: Date.now() + timeoutMs + 120_000, command: ['sh', '-c', script, 'verify', ...commands] }),
     {
       timeoutMs,
       onTimeout: () => exec(['kill', name], { timeoutMs: 20_000 }),
@@ -220,8 +221,9 @@ export function wantsVerify(spec) {
  */
 export async function startVerifySession({ image, isolation, cache, cacheVolume, cpus, holdSec, timeoutMs, exec = docker }) {
   const name = `aegis-verify-${randomBytes(8).toString('hex')}`;
+  const nodeId = process.env.AEGIS_NODE_ID || '';
   const startOnce = (omitCpus) => exec(
-    buildVerifySessionArgs({ name, image, isolation, cache, cacheVolume, cpus, omitCpus, holdSec }),
+    buildVerifySessionArgs({ name, image, isolation, cache, cacheVolume, cpus, omitCpus, holdSec, nodeId, expiresAtMs: Date.now() + (holdSec + 120) * 1000 }),
     { timeoutMs: Math.min(timeoutMs, 60_000) },
   );
   let start = await startOnce(false);
@@ -287,7 +289,7 @@ export async function runHarnessVerify({ repo, dir, spec, image, isolation, tmp 
   const maxAdded = Math.max(0, Math.trunc(Number(spec.max_added_lines) || 0));
 
   const asContainerUser = (where, command) => exec(buildVerifyArgs({
-    name: `aegis-files-${randomBytes(8).toString('hex')}`, image, isolation, dir: where, command: ['sh', '-c', command],
+    name: `aegis-files-${randomBytes(8).toString('hex')}`, image, isolation, dir: where, nodeId: process.env.AEGIS_NODE_ID || '', expiresAtMs: Date.now() + 180_000, command: ['sh', '-c', command],
   }), { timeoutMs: 60_000 });
   // The agent may have made files that only its own user can read.
   const snap = await snapshot({ repo, dir }).catch(async () => {
