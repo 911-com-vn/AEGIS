@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aegis/aegis/internal/decision"
 	"github.com/aegis/aegis/internal/redact"
 )
 
@@ -202,6 +203,65 @@ func (r *HTTPReranker) Rerank(ctx context.Context, query string, docs []ScoredSn
 	if len(out) == 0 {
 		return docs, nil
 	}
+	if topN > 0 && len(out) > topN {
+		out = out[:topN]
+	}
+	return out, nil
+}
+
+// Decision2Reranker uses Google Gemini Decision 2 (~170ms, zero output tokens)
+// to semantically rerank hybrid-retrieved snippets without an external rerank
+// microservice. Falls back cleanly to the input weighted order when disabled,
+// sovereign, or unavailable.
+type Decision2Reranker struct {
+	Client         *decision.Client
+	Sovereign      bool
+	DecisionWeight float64 // default 0.60 (blended with 0.40 hybrid score)
+}
+
+func (r *Decision2Reranker) Rerank(ctx context.Context, query string, docs []ScoredSnippet, topN int) ([]ScoredSnippet, error) {
+	if r == nil || r.Client == nil || !r.Client.Enabled() || r.Sovereign || len(docs) == 0 {
+		if topN > 0 && len(docs) > topN {
+			return docs[:topN], nil
+		}
+		return docs, nil
+	}
+	dw := r.DecisionWeight
+	if dw <= 0 || dw > 1 {
+		dw = 0.60
+	}
+	cands := make([]decision.RerankCandidate, len(docs))
+	for i, d := range docs {
+		cands[i] = decision.RerankCandidate{
+			ID:     fmt.Sprintf("%d", i),
+			Source: d.Source,
+			Text:   d.Text,
+		}
+	}
+	scores, ok := r.Client.RerankSnippets(ctx, r.Sovereign, query, cands)
+	if !ok {
+		if topN > 0 && len(docs) > topN {
+			return docs[:topN], nil
+		}
+		return docs, nil
+	}
+	byIdx := make(map[string]float64, len(scores))
+	for _, s := range scores {
+		byIdx[s.ID] = s.Score
+	}
+	out := make([]ScoredSnippet, len(docs))
+	for i, d := range docs {
+		if ds, found := byIdx[fmt.Sprintf("%d", i)]; found {
+			d.Score = dw*ds + (1.0-dw)*clamp01(d.Score)
+		}
+		out[i] = d
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Score != out[j].Score {
+			return out[i].Score > out[j].Score
+		}
+		return out[i].Confidence > out[j].Confidence
+	})
 	if topN > 0 && len(out) > topN {
 		out = out[:topN]
 	}

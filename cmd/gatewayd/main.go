@@ -790,6 +790,7 @@ func main() {
 		}
 
 		decisionCli := initDecisionClientFromEnv()
+		workerSvc.PromptClassifier = initPromptClassifier(decisionCli)
 		prs = newPullRequests(pool, runStore)
 		prs.ledger = auditLedger
 		prs.decision = decisionCli
