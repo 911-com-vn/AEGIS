@@ -8,6 +8,7 @@ import {
   extractExplicitPaths,
   extractFileSnippet,
   extractSearchTerms,
+  extractTaskFocus,
   isContextSlicerEnabled,
   sliceRelevantContext,
   triageVerifyFailureResult,
@@ -61,6 +62,53 @@ test('extractFileSnippet matches in-process with line numbers, caps at 6 lines/m
     rmSync(dir, { recursive: true, force: true });
     rmSync(outside, { force: true });
   }
+});
+
+test('extractTaskFocus isolates Work Item body from long factory preamble and forbidden-path trailers', async () => {
+  const longPreamble = `${'You work on AEGIS. '.repeat(110)}\n## Persona (SOUL.md)\nRead scripts/self-verify.sh\n`;
+  const workItem = [
+    '## Work Item ID: wi_TEST123',
+    'Title: [PERF] Speed up DecisionProxyNATSSubject lookup',
+    '# Order: Optimize internal/router/decision_proxy.go',
+    '- **Want:** Cache subject formatting in internal/router/decision_proxy.go.',
+  ].join('\n');
+  const trailer = '\nFocus strictly on the Work Item above.\n## Execution Budget & Boundaries\n- Never touch internal/auth/**, node-daemon/container.mjs.\n';
+  const fullPrompt = `${longPreamble}\n${workItem}${trailer}`;
+
+  const focus = extractTaskFocus(fullPrompt);
+  assert.ok(focus.startsWith('## Work Item ID: wi_TEST123'), 'must start at Work Item section');
+  assert.ok(focus.includes('DecisionProxyNATSSubject'), 'must retain Work Item symbol');
+  assert.ok(!focus.includes('node-daemon/container.mjs'), 'must strip trailing forbidden paths');
+  assert.ok(!focus.includes('scripts/self-verify.sh'), 'must strip preamble paths');
+
+  let seenQuery = '';
+  let seenCollectPrompt = '';
+  const res = await sliceRelevantContext({
+    cwd: '/tmp/repo',
+    prompt: fullPrompt,
+    enabled: true,
+    decisionClient: {
+      enabled: true,
+      rankCandidates: async (req) => {
+        seenQuery = req.query;
+        return {
+          items: [{ id: 'internal/router/decision_proxy.go', score: 0.96 }],
+          latency_ms: 190,
+        };
+      },
+    },
+    collectFn: ({ prompt }) => {
+      seenCollectPrompt = prompt;
+      return [
+        { id: 'internal/router/decision_proxy.go', text: 'func DecisionProxyNATSSubject() {}' },
+        { id: 'internal/router/other.go', text: 'func Other() {}' },
+      ];
+    },
+  });
+  assert.equal(res.sliced, true);
+  assert.deepEqual(res.files, ['internal/router/decision_proxy.go']);
+  assert.ok(seenQuery.includes('DecisionProxyNATSSubject'), 'query sent to Decision 2 must not be truncated by preamble');
+  assert.ok(!seenCollectPrompt.includes('node-daemon/container.mjs'), 'collector must not see forbidden-path trailer');
 });
 
 test('sliceRelevantContext injects bounded <aegis_suggested_files> header and is idempotent', async () => {
