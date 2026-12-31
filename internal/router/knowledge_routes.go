@@ -14,6 +14,7 @@ import (
 	"github.com/aegis/aegis/internal/authz"
 	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/gofiber/fiber/v3"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -195,20 +196,31 @@ RETURNING id, authz_revision`, docID, body.WorkspaceID, body.Vault, body.Title, 
 				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 			}
 		}
-		ordToID := map[int]string{}
-		for _, ch := range chunks {
-			cid := kbRandID("kchk")
-			ordToID[ch.Ordinal] = cid
-			var parentID *string
-			if ch.ParentOrdinal >= 0 {
-				if pid, ok := ordToID[ch.ParentOrdinal]; ok {
-					parentID = &pid
+		if len(chunks) > 0 {
+			ordToID := make(map[int]string, len(chunks))
+			var batch pgx.Batch
+			for _, ch := range chunks {
+				cid := kbRandID("kchk")
+				ordToID[ch.Ordinal] = cid
+				var parentID *string
+				if ch.ParentOrdinal >= 0 {
+					if pid, ok := ordToID[ch.ParentOrdinal]; ok {
+						parentID = &pid
+					}
 				}
-			}
-			if _, err := tx.Exec(c.Context(), `
+				batch.Queue(`
 INSERT INTO knowledge_chunks (id, workspace_id, document_id, parent_chunk_id, chunk_kind, ordinal, heading_path, body, token_count)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-				cid, body.WorkspaceID, docID, parentID, ch.Kind, ch.Ordinal, ch.HeadingPath, ch.Body, ch.TokenCount); err != nil {
+					cid, body.WorkspaceID, docID, parentID, ch.Kind, ch.Ordinal, ch.HeadingPath, ch.Body, ch.TokenCount)
+			}
+			br := tx.SendBatch(c.Context(), &batch)
+			for range chunks {
+				if _, err := br.Exec(); err != nil {
+					_ = br.Close()
+					return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
+				}
+			}
+			if err := br.Close(); err != nil {
 				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": err.Error()})
 			}
 		}

@@ -374,7 +374,7 @@ export default function RunDetail() {
       ) : null}
       {formattedSteerError ? <p role="alert" className="text-xs text-destructive">{formattedSteerError}</p> : null}
       {steerStatus ? <p className="text-xs text-muted-foreground">{steerStatus}</p> : null}
-      <FollowUpsPanel runId={id} />
+      <FollowUpsPanel runId={id} isTerminal={isTerminalRunStatus(data?.status)} />
       <TasksPanel steps={taskSteps} />
       {stageOutput ? (
         <div>
