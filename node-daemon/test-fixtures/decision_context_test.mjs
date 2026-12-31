@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import {
   MAX_CONTEXT_BLOCK_CHARS,
   extractExplicitPaths,
+  extractFileSnippet,
   extractSearchTerms,
   isContextSlicerEnabled,
   sliceRelevantContext,
@@ -24,6 +28,39 @@ test('extractExplicitPaths and extractSearchTerms prioritize symbols/paths and f
 test('isContextSlicerEnabled defaults on and honors off flags', () => {
   assert.equal(isContextSlicerEnabled({}), true);
   assert.equal(isContextSlicerEnabled({ AEGIS_NODE_CONTEXT_SLICER: '0' }), false);
+});
+
+test('extractFileSnippet matches in-process with line numbers, caps at 6 lines/maxChars, and rejects traversal', () => {
+  // Not a git repo: a subprocess-based snippet lookup can only fall back to the
+  // head of the file here, so `<lineNo>:<line>` hits prove the in-process read.
+  const dir = mkdtempSync(join(tmpdir(), 'aegis-snippet-'));
+  const outside = join(dir, '..', `aegis-outside-${process.pid}.txt`);
+  mkdirSync(join(dir, 'src'));
+  writeFileSync(join(dir, 'src/sample.go'), [
+    'package main', 'func AlphaHandler() {}', 'const betaValue = 1',
+    'func Gamma() { AlphaHandler() }', '// alphahandler appears again',
+    'func Delta() { AlphaHandler() }', 'func Eps() { AlphaHandler() }',
+    'func Zeta() { AlphaHandler() }', 'trailing noise',
+  ].join('\n'));
+  writeFileSync(join(dir, 'src/blob.bin'), Buffer.from(`alphaHandler${String.fromCharCode(0)}betaValue`));
+  writeFileSync(outside, 'alphaHandler outside the repo\n');
+  try {
+    const hits = extractFileSnippet(dir, 'src/sample.go', ['alphaHandler', 'betaValue']);
+    assert.deepEqual(hits.split('\n'), [
+      '2:func AlphaHandler() {}', '3:const betaValue = 1',
+      '4:func Gamma() { AlphaHandler() }', '5:// alphahandler appears again',
+      '6:func Delta() { AlphaHandler() }', '7:func Eps() { AlphaHandler() }',
+    ]);
+    const capped = extractFileSnippet(dir, 'src/sample.go', ['betaValue'], 12);
+    assert.equal(capped, '3:const beta');
+    assert.ok(extractFileSnippet(dir, 'src/sample.go', ['noSuchSymbol']).startsWith('package main'));
+    assert.equal(extractFileSnippet(dir, 'src/blob.bin', ['alphaHandler']), '');
+    assert.equal(extractFileSnippet(dir, `../${basename(outside)}`, ['alphaHandler']), '');
+    assert.equal(extractFileSnippet(dir, 'src/missing.go', ['alphaHandler']), '');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(outside, { force: true });
+  }
 });
 
 test('sliceRelevantContext injects bounded <aegis_suggested_files> header and is idempotent', async () => {
