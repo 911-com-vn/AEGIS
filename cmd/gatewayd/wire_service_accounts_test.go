@@ -32,6 +32,7 @@ import (
 	"github.com/aegis/aegis/internal/queue"
 	"github.com/aegis/aegis/internal/router"
 	"github.com/aegis/aegis/internal/serviceaccount"
+	"github.com/aegis/aegis/internal/testutil"
 )
 
 type accountsFixture struct {
@@ -49,6 +50,7 @@ func newAccountsFixture(t *testing.T) *accountsFixture {
 	if dsn == "" {
 		t.Skip("set AEGIS_TEST_PG to run")
 	}
+	testutil.RequireSafeTestDSN(t, dsn)
 	pool, err := pgxpool.New(context.Background(), dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +223,10 @@ func TestAWorkspaceAutomationRunsAsItsAccount(t *testing.T) {
 	ctx := t.Context()
 	store := automation.NewPostgresAutomationStoreWithPool(f.pool)
 	acc, _ := f.account(serviceaccount.CreateRequest{Name: "cron"})
-	f.exec(`UPDATE automations SET enabled = FALSE`)
+	f.exec(`UPDATE automations SET enabled = FALSE WHERE workspace_id LIKE 'ws_sa_%'`)
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(context.Background(), `DELETE FROM automations WHERE workspace_id = $1`, f.ws)
+	})
 	for _, id := range []string{"a1" + f.ws, "a2" + f.ws} {
 		if err := store.Create(ctx, automation.Automation{ID: id, WorkspaceID: f.ws, Enabled: true, CreatedAt: time.Now(),
 			Trigger:  automation.Trigger{Kind: automation.TriggerInterval, IntervalSeconds: 1},

@@ -1585,25 +1585,7 @@ func main() {
 				_ = opsDB.RecordAuthEvent(context.Background(), bootEv)
 				retCtx, retCancel := context.WithCancel(context.Background())
 				defer retCancel()
-				go func() {
-					t := time.NewTicker(1 * time.Hour)
-					defer t.Stop()
-					if del, rerr := opsDB.RunRetentionPrune(retCtx, time.Now().UTC()); rerr == nil {
-						log.Printf("aegis-gateway: initial retention prune complete: %v", del)
-					}
-					curate(retCtx, opsPool, time.Now().UTC())
-					for {
-						select {
-						case <-retCtx.Done():
-							return
-						case now := <-t.C:
-							if del, rerr := opsDB.RunRetentionPrune(retCtx, now); rerr == nil {
-								log.Printf("aegis-gateway: scheduled retention prune complete: %v", del)
-							}
-							curate(retCtx, opsPool, now)
-						}
-					}
-				}()
+				startRetentionSweeper(retCtx, opsPool, opsDB, curate)
 			}
 			router.RegisterSystemWiringRoutes(app.API, router.SystemWiringDeps{
 				Followups:         followups,
