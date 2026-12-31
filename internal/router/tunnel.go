@@ -167,7 +167,9 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 					Labels         []string            `json:"labels,omitempty"`
 					Models         []cluster.NodeModel `json:"models,omitempty"`
 					DefaultModel   string              `json:"default_model,omitempty"`
-				Confirms       bool                `json:"confirms_dispatch,omitempty"`
+					Confirms       bool                `json:"confirms_dispatch,omitempty"`
+					MaxConcurrency int                 `json:"max_concurrency,omitempty"`
+					Weight         int                 `json:"weight,omitempty"`
 					MachineMetrics *NodeMetricRecord   `json:"machine_metrics,omitempty"`
 				}
 				if err := json.Unmarshal(data, &msg); err != nil {
@@ -191,6 +193,9 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 					// F17 §8.1 / W13: runner labels (incl. isolation:*) are
 					// sanitized by the registry before PickNodeFor sees them.
 					reg.RegisterNode(nodeID, time.Now(), msg.Labels, msg.Confirms)
+					if msg.MaxConcurrency > 0 || msg.Weight > 0 {
+						reg.SetCapacity(nodeID, msg.MaxConcurrency, msg.Weight)
+					}
 					if len(msg.Models) > 0 || msg.DefaultModel != "" {
 						reg.SetModels(nodeID, msg.Models, msg.DefaultModel)
 					}
@@ -199,23 +204,29 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 						TunnelOpsHooks.OnIdentity(hctx, nodeID)
 						hcancel()
 					}
-					if msg.MachineMetrics != nil && TunnelOpsHooks != nil && TunnelOpsHooks.OnMetrics != nil {
-						rec := *msg.MachineMetrics
-						rec.NodeID = nodeID
-						mctx, mcancel := context.WithTimeout(context.Background(), 5*time.Second)
-						TunnelOpsHooks.OnMetrics(mctx, rec)
-						mcancel()
-					}
-					log.Printf("aegis-gateway: node %s registered via tunnel (%d labels, %d models)", nodeID, len(cluster.SanitizeLabels(msg.Labels)), len(cluster.SanitizeModels(msg.Models)))
-				case "heartbeat":
-					if nodeID != "" {
-						reg.TouchHeartbeat(nodeID, time.Now())
-						if msg.MachineMetrics != nil && TunnelOpsHooks != nil && TunnelOpsHooks.OnMetrics != nil {
+					if msg.MachineMetrics != nil {
+						reg.UpdateMetrics(nodeID, msg.MachineMetrics.CPUPct, msg.MachineMetrics.RAMUsedPct, msg.MachineMetrics.DiskFreeBytes)
+						if TunnelOpsHooks != nil && TunnelOpsHooks.OnMetrics != nil {
 							rec := *msg.MachineMetrics
 							rec.NodeID = nodeID
 							mctx, mcancel := context.WithTimeout(context.Background(), 5*time.Second)
 							TunnelOpsHooks.OnMetrics(mctx, rec)
 							mcancel()
+						}
+					}
+					log.Printf("aegis-gateway: node %s registered via tunnel (%d labels, %d models, cap=%d, weight=%d)", nodeID, len(cluster.SanitizeLabels(msg.Labels)), len(cluster.SanitizeModels(msg.Models)), msg.MaxConcurrency, msg.Weight)
+				case "heartbeat":
+					if nodeID != "" {
+						reg.TouchHeartbeat(nodeID, time.Now())
+						if msg.MachineMetrics != nil {
+							reg.UpdateMetrics(nodeID, msg.MachineMetrics.CPUPct, msg.MachineMetrics.RAMUsedPct, msg.MachineMetrics.DiskFreeBytes)
+							if TunnelOpsHooks != nil && TunnelOpsHooks.OnMetrics != nil {
+								rec := *msg.MachineMetrics
+								rec.NodeID = nodeID
+								mctx, mcancel := context.WithTimeout(context.Background(), 5*time.Second)
+								TunnelOpsHooks.OnMetrics(mctx, rec)
+								mcancel()
+							}
 						}
 					}
 				}

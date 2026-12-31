@@ -88,7 +88,38 @@ type NodeStatus struct {
 	// ConfirmsDispatch is set for nodes that ask for a run before starting it
 	// (internal/queue/confirm.go).
 	ConfirmsDispatch bool `json:"-"`
+
+	// Smart multi-node scheduling capacity & live health telemetry:
+	// MaxConcurrency caps simultaneous runs (0 = legacy unbounded).
+	// Weight breaks load-ratio ties in favor of faster/preferred nodes (e.g. Linux native = 100, Windows WSL2 = 50).
+	MaxConcurrency int     `json:"max_concurrency,omitempty"`
+	Weight         int     `json:"weight,omitempty"`
+	CPUPct         float64 `json:"cpu_pct,omitempty"`
+	RAMUsedPct     float64 `json:"ram_used_pct,omitempty"`
+	DiskFreeBytes  int64   `json:"disk_free_bytes,omitempty"`
+
+	// Per-node infra circuit breaker (OpenBot pattern): consecutive infra failures
+	// place a degraded node in temporary cooldown so it cannot blackhole work items.
+	ConsecutiveInfraFailures int       `json:"consecutive_infra_failures,omitempty"`
+	CooldownUntil            time.Time `json:"cooldown_until,omitempty"`
 }
+
+const (
+	// MaxNodeConcurrency bounds advertised per-node concurrency caps.
+	MaxNodeConcurrency = 64
+	// MaxNodeWeight bounds advertised per-node scheduling priority weights.
+	MaxNodeWeight = 1000
+	// DefaultNodeRAMHardLimitPct skips dispatching to nodes at or above 92% RAM used.
+	DefaultNodeRAMHardLimitPct = 92.0
+	// DefaultNodeRAMSoftLimitPct starts penalizing nodes above 75% RAM used.
+	DefaultNodeRAMSoftLimitPct = 75.0
+	// DefaultNodeMinFreeDiskBytes skips dispatching to nodes with < 2 GiB free disk.
+	DefaultNodeMinFreeDiskBytes int64 = 2 * 1024 * 1024 * 1024
+	// DefaultInfraCircuitThreshold trips a node's cooldown after 3 consecutive infra failures.
+	DefaultInfraCircuitThreshold = 3
+	// DefaultInfraCooldown is the temporary isolation window for a tripping node.
+	DefaultInfraCooldown = 2 * time.Minute
+)
 
 // SanitizeLabels trims, lowercases, dedupes and bounds runner labels. Invalid
 // tokens are dropped rather than trusted, because labels come off the tunnel.
@@ -252,6 +283,81 @@ func (r *Registry) awayNodeFits(labels []string, engine string) bool {
 		}
 	}
 	return false
+}
+
+// SetCapacity records a node's clamped concurrency cap and scheduling weight.
+func (r *Registry) SetCapacity(nodeID string, maxConcurrency, weight int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.nodes[nodeID]
+	if !ok {
+		return
+	}
+	if maxConcurrency < 0 {
+		maxConcurrency = 0
+	}
+	if maxConcurrency > MaxNodeConcurrency {
+		maxConcurrency = MaxNodeConcurrency
+	}
+	if weight < 0 {
+		weight = 0
+	}
+	if weight > MaxNodeWeight {
+		weight = MaxNodeWeight
+	}
+	s.MaxConcurrency = maxConcurrency
+	s.Weight = weight
+	r.nodes[nodeID] = s
+}
+
+// UpdateMetrics records the latest host CPU/RAM/disk sample from a node's
+// identity or heartbeat frame so the dispatcher can avoid overloaded hosts.
+func (r *Registry) UpdateMetrics(nodeID string, cpuPct, ramUsedPct float64, diskFreeBytes int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.nodes[nodeID]
+	if !ok {
+		return
+	}
+	if cpuPct >= 0 {
+		s.CPUPct = cpuPct
+	}
+	if ramUsedPct >= 0 {
+		s.RAMUsedPct = ramUsedPct
+	}
+	if diskFreeBytes >= 0 {
+		s.DiskFreeBytes = diskFreeBytes
+	}
+	r.nodes[nodeID] = s
+}
+
+// RecordInfraFailure increments a node's consecutive infrastructure failure
+// counter and opens a temporary cooldown once DefaultInfraCircuitThreshold is reached.
+func (r *Registry) RecordInfraFailure(nodeID string, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.nodes[nodeID]
+	if !ok {
+		return
+	}
+	s.ConsecutiveInfraFailures++
+	if s.ConsecutiveInfraFailures >= DefaultInfraCircuitThreshold {
+		s.CooldownUntil = now.Add(DefaultInfraCooldown)
+	}
+	r.nodes[nodeID] = s
+}
+
+// RecordRunSuccess resets a node's infra failure counter and clears cooldown.
+func (r *Registry) RecordRunSuccess(nodeID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.nodes[nodeID]
+	if !ok {
+		return
+	}
+	s.ConsecutiveInfraFailures = 0
+	s.CooldownUntil = time.Time{}
+	r.nodes[nodeID] = s
 }
 
 // SetActive is the only production writer of Active. Unknown nodes are a no-op.
@@ -432,17 +538,57 @@ func (d *Dispatcher) PickNodeForEngine(ctx context.Context, labels []string, eng
 	return d.PickNodeExcept(ctx, labels, engine, nil)
 }
 
+// nodeDispatchScore computes a lower-is-better scheduling score for an eligible
+// node. Legacy nodes with MaxConcurrency==0, Weight==0, RAMUsedPct==0 reduce to
+// exact ActiveLoad ordering, preserving deterministic backward compatibility.
+func nodeDispatchScore(s NodeStatus) float64 {
+	var loadRatio float64
+	if s.MaxConcurrency > 0 {
+		loadRatio = float64(s.ActiveLoad) / float64(s.MaxConcurrency)
+	} else {
+		loadRatio = float64(s.ActiveLoad)
+	}
+	var ramPenalty float64
+	if s.RAMUsedPct > DefaultNodeRAMSoftLimitPct {
+		ramPenalty = (s.RAMUsedPct - DefaultNodeRAMSoftLimitPct) / 100.0
+	}
+	weightBonus := float64(s.Weight) / 10000.0
+	return loadRatio + ramPenalty - weightBonus
+}
+
+func nodeResourceHealthy(s NodeStatus) bool {
+	if s.MaxConcurrency > 0 && s.ActiveLoad >= s.MaxConcurrency {
+		return false
+	}
+	if s.RAMUsedPct >= DefaultNodeRAMHardLimitPct {
+		return false
+	}
+	if s.DiskFreeBytes > 0 && s.DiskFreeBytes < DefaultNodeMinFreeDiskBytes {
+		return false
+	}
+	return true
+}
+
 // PickNodeExcept is PickNodeForEngine without the nodes in except.
 func (d *Dispatcher) PickNodeExcept(_ context.Context, labels []string, engine string, except map[string]bool) (string, error) {
 	wanted := SanitizeLabels(labels)
 	eng := strings.ToLower(strings.TrimSpace(engine))
 	nodes := d.reg.Online()
-	// Deterministic least-loaded selection: node_id breaks ties instead of
-	// map iteration order.
+	now := time.Now()
+	// Deterministic selection: node_id breaks equal-score ties instead of map order.
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].NodeID < nodes[j].NodeID })
+
 	best := ""
-	bestLoad := -1
+	bestScore := 0.0
+	hasBest := false
+	// Half-open fallback: if every matching healthy node is currently in infra
+	// cooldown, still allow the best cooldown node to take a probe run rather
+	// than permanently stalling the queue.
+	fallback := ""
+	fallbackScore := 0.0
+	hasFallback := false
 	activeSeen := false
+
 	for _, s := range nodes {
 		if !s.Active || except[s.NodeID] {
 			continue
@@ -461,10 +607,26 @@ func (d *Dispatcher) PickNodeExcept(_ context.Context, labels []string, engine s
 			}
 			continue
 		}
-		if bestLoad < 0 || s.ActiveLoad < bestLoad {
-			bestLoad = s.ActiveLoad
-			best = s.NodeID
+		if !nodeResourceHealthy(s) {
+			continue
 		}
+		score := nodeDispatchScore(s)
+		if !s.CooldownUntil.IsZero() && now.Before(s.CooldownUntil) {
+			if !hasFallback || score < fallbackScore {
+				fallbackScore = score
+				fallback = s.NodeID
+				hasFallback = true
+			}
+			continue
+		}
+		if !hasBest || score < bestScore {
+			bestScore = score
+			best = s.NodeID
+			hasBest = true
+		}
+	}
+	if best == "" && fallback != "" {
+		best = fallback
 	}
 	if best == "" {
 		if !activeSeen {

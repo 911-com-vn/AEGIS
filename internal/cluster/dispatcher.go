@@ -16,20 +16,10 @@ func NewDispatcher(reg *Registry) *Dispatcher { return &Dispatcher{reg: reg} }
 // Returns ErrNoNodesAvailable if none qualify.
 var ErrNoNodesAvailable = errors.New("no online nodes")
 
-func (d *Dispatcher) PickNode(_ context.Context) (string, error) {
-	best := ""
-	bestLoad := -1
-	for _, s := range d.reg.Online() {
-		if !s.Active {
-			continue
-		}
-		if bestLoad < 0 || s.ActiveLoad < bestLoad {
-			bestLoad = s.ActiveLoad
-			best = s.NodeID
-		}
-	}
-	if best == "" {
+func (d *Dispatcher) PickNode(ctx context.Context) (string, error) {
+	id, err := d.PickNodeExcept(ctx, nil, "", nil)
+	if err != nil {
 		return "", ErrNoNodesAvailable
 	}
-	return best, nil
+	return id, nil
 }
