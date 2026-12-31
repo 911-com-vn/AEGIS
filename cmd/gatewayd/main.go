@@ -777,8 +777,9 @@ func main() {
 
 		var workItemGrounding func(ctx context.Context, workspaceID, query string) string
 		if kp := knowledge.NewFromEnv(); kp != nil {
+			sovereignMode := strings.EqualFold(strings.TrimSpace(os.Getenv("AEGIS_WORKSPACE_MODE")), "sovereign")
 			workItemGrounding = func(ctx context.Context, workspaceID, query string) string {
-				if !knowledge.NeedsGrounding(query, "slow", true) {
+				if !knowledge.NeedsGroundingSemantic(ctx, decisionCli, sovereignMode, query, "slow", true) {
 					return ""
 				}
 				snips, _ := kp.Retrieve(ctx, knowledge.RetrieveQuery{
@@ -852,7 +853,7 @@ func main() {
 		evalDeps, webhookDeps, integrationDeps, f20Deps, f21Deps, cronStore = wireFactoryPhases(
 			pool, defStore, wiStore, workItemSvc, workerSvc, auditLedger, taskBudget, accounts.enqueuer(wiEnq),
 		)
-		wireDecisionFactoryHooks(decisionCli, f20Deps)
+		wireDecisionFactoryHooks(decisionCli, evalDeps, f20Deps)
 		if evalDeps != nil {
 			log.Printf("gatewayd: F18 eval routes wired -> postgres")
 		}
@@ -1239,7 +1240,7 @@ func main() {
 	if pgProv := knowledge.NewFromPoolEnv(opsPool); pgProv != nil {
 		kbProv = pgProv
 	}
-	registerKnowledgeMCP(app.MCPRegistry, opsPool, kbProv)
+	registerKnowledgeMCP(app.MCPRegistry, opsPool, kbProv, decisionCli)
 	_ = registerExternalAgents(app.API, opsPool)
 	registerSandboxOps(app.API)
 	registerDifyOps(app.API, opsPool)
@@ -1271,6 +1272,7 @@ func main() {
 	pendingPrompts := registerStage4Governance(app, factoryStore, runStore, auditLedger, sessionSerializer)
 	wireAuthz(context.Background(), app, opsPool, runStore)
 	wireNodeDecisionProxy(context.Background(), decisionCli, runStore, app.MCPRegistry, cfg.NATSURL)
+	wireDecisionPolicyGate(decisionCli, app.PolicyGate)
 
 	// Admin Console /api/v1/nodes, /api/v1/nodes/revocations & /api/v1/factories/snapshots/gc
 	// mounted on app.API so every request passes through audit.RecordMiddlewareFor (R1/R3).

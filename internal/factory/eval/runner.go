@@ -120,6 +120,14 @@ func NewService(cfg Config) *Service {
 	return &Service{cfg: cfg}
 }
 
+// SetJudge replaces the configured JudgeCaller (used at startup to wrap
+// HTTPJudgeCaller with Decision2JudgeCaller).
+func (s *Service) SetJudge(j JudgeCaller) {
+	if s != nil && j != nil {
+		s.cfg.Judge = j
+	}
+}
+
 func environ() []string { return os.Environ() }
 
 func (s *Service) logf(format string, args ...any) {

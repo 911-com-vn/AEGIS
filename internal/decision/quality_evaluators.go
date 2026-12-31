@@ -19,6 +19,7 @@ type JudgeChoiceResult struct {
 // in ONE Gemini Decision 2 call (~170ms, zero output tokens, guaranteed valid label).
 func (c *Client) JudgeRubric(ctx context.Context, sovereign bool, rubric, transcript string, labels map[string]string) (JudgeChoiceResult, error) {
 	if sovereign {
+		c.recordEvalFallback("eval_judge", "sovereign", 0)
 		return JudgeChoiceResult{}, ErrSovereignBlocked
 	}
 	if !c.Enabled() {
@@ -75,7 +76,11 @@ type SelfImprovePreScreenResult struct {
 // RegressionGate still runs.
 func (c *Client) PreScreenSelfImprove(ctx context.Context, sovereign bool, title, summary, failuresSection, diffPatch string) SelfImprovePreScreenResult {
 	fallback := SelfImprovePreScreenResult{Reject: false, Source: "fallback"}
-	if !c.Enabled() || sovereign {
+	if sovereign {
+		c.recordEvalFallback("selfimprove_prescreen", "sovereign", 0)
+		return fallback
+	}
+	if !c.Enabled() {
 		return fallback
 	}
 	input := fmt.Sprintf("PROPOSAL_TITLE: %s\nSUMMARY:\n%s\n\nRECORDED_FAILURES:\n%s\n\nDIFF_PATCH:\n%s",
@@ -132,7 +137,11 @@ type AnomalyAttribution struct {
 // false-positive rollbacks during unrelated external outages.
 func (c *Client) AttributePostMergeAnomaly(ctx context.Context, sovereign bool, repo, anomalySummary string, touchedPaths []string, diffSummary string) AnomalyAttribution {
 	fallback := AnomalyAttribution{LikelyCausedByPR: 0, CauseCategory: "unknown", Source: "fallback"}
-	if !c.Enabled() || sovereign || strings.TrimSpace(anomalySummary) == "" {
+	if sovereign {
+		c.recordEvalFallback("watcher_attribution", "sovereign", 0)
+		return fallback
+	}
+	if !c.Enabled() || strings.TrimSpace(anomalySummary) == "" {
 		return fallback
 	}
 	input := fmt.Sprintf("REPO: %s\nANOMALY: %s\nTOUCHED_PATHS: %s\nDIFF_SUMMARY:\n%s",

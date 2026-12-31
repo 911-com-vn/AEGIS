@@ -28,7 +28,11 @@ type InjectionVerdict struct {
 // Decision 2 call (~150ms, zero output tokens). Returns (nil, false) when
 // disabled, sovereign, or unavailable so callers fall back safely.
 func (c *Client) ScreenUntrustedBatch(ctx context.Context, sovereign bool, items []UntrustedItem, minConfidence float64) ([]InjectionVerdict, bool) {
-	if len(items) == 0 || !c.Enabled() || sovereign {
+	if sovereign {
+		c.recordEvalFallback("injection_guard", "sovereign", 0)
+		return nil, false
+	}
+	if len(items) == 0 || !c.Enabled() {
 		return nil, false
 	}
 	if minConfidence <= 0 || minConfidence > 1 {
@@ -100,7 +104,11 @@ type ApprovalTriageResult struct {
 // and notification cards highlight security-critical and destructive actions.
 func (c *Client) TriageApprovalRisk(ctx context.Context, sovereign bool, action, tool, payload string) ApprovalTriageResult {
 	fallback := ApprovalTriageResult{Priority: "sensitive_write", Source: "fallback"}
-	if !c.Enabled() || sovereign {
+	if sovereign {
+		c.recordEvalFallback("approval_triage", "sovereign", 0)
+		return fallback
+	}
+	if !c.Enabled() {
 		return fallback
 	}
 	input := fmt.Sprintf("ACTION: %s\nTOOL: %s\nPAYLOAD:\n%s",

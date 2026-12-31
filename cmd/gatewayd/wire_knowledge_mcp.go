@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aegis/aegis/internal/decision"
 	"github.com/aegis/aegis/internal/knowledge"
 	"github.com/aegis/aegis/internal/router"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -16,13 +17,16 @@ import (
 
 // registerKnowledgeMCP mounts the 11 read-only DF-10 Knowledge MCP tools onto
 // the existing app.MCPRegistry without modifying RegisterMCPRoutes.
-func registerKnowledgeMCP(reg *router.MCPRegistry, pool *pgxpool.Pool, prov knowledge.Provider) {
+func registerKnowledgeMCP(reg *router.MCPRegistry, pool *pgxpool.Pool, prov knowledge.Provider, decisionCli *decision.Client) {
 	if reg == nil || pool == nil {
 		return
 	}
 	store := &pgKnowledgeMCPStore{pool: pool, prov: prov}
 	if ep := os.Getenv("AEGIS_RERANK_URL"); ep != "" {
 		store.reranker = knowledge.NewHTTPReranker(ep, os.Getenv("AEGIS_RERANK_API_KEY"), os.Getenv("AEGIS_RERANK_MODEL"))
+	} else if decisionCli != nil && decisionCli.Enabled() {
+		sov := strings.EqualFold(strings.TrimSpace(os.Getenv("AEGIS_WORKSPACE_MODE")), "sovereign")
+		store.reranker = &knowledge.Decision2Reranker{Client: decisionCli, Sovereign: sov}
 	}
 	router.RegisterKnowledgeMCPTools(reg, store)
 }
@@ -30,7 +34,7 @@ func registerKnowledgeMCP(reg *router.MCPRegistry, pool *pgxpool.Pool, prov know
 type pgKnowledgeMCPStore struct {
 	pool     *pgxpool.Pool
 	prov     knowledge.Provider
-	reranker *knowledge.HTTPReranker
+	reranker knowledge.SnippetReranker
 }
 
 func (s *pgKnowledgeMCPStore) ListVaults(ctx context.Context, workspaceID string) ([]string, error) {

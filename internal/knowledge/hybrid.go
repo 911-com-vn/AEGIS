@@ -3,7 +3,6 @@ package knowledge
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/pgvector/pgvector-go"
 )
@@ -18,7 +17,7 @@ type HybridQuery struct {
 	Filters  []MetadataCondition
 	Catalog  map[string]MetadataFieldType
 	Rerank   RerankConfig
-	Reranker *HTTPReranker
+	Reranker SnippetReranker
 }
 
 // HybridRetrieve runs semantic + full-text queries on Postgres, fuses them
@@ -100,7 +99,7 @@ FROM (SELECT * FROM sem UNION ALL SELECT * FROM lex) combined`
 		cfg.TopN = 20
 	}
 	ranked := WeightedRerank(candidates, cfg)
-	if q.Reranker != nil && strings.TrimSpace(q.Reranker.Endpoint) != "" && len(ranked) > 1 {
+	if q.Reranker != nil && len(ranked) > 1 {
 		if reranked, err := q.Reranker.Rerank(ctx, q.Query, ranked, cfg.TopN); err == nil && len(reranked) > 0 {
 			ranked = reranked
 		}

@@ -345,7 +345,11 @@ type ForemanRouteResult struct {
 // disabled, sovereign, ambiguous, or below minConfidence (default 0.90).
 func (c *Client) RouteForemanTransition(ctx context.Context, sovereign bool, contextText string, candidates []ForemanEdgeCandidate, minConfidence float64) ForemanRouteResult {
 	fallback := ForemanRouteResult{Matched: false, EdgeIndex: -1, Source: "fallback"}
-	if !c.Enabled() || sovereign || len(candidates) == 0 {
+	if sovereign {
+		c.recordEvalFallback("foreman_route", "sovereign", 0)
+		return fallback
+	}
+	if !c.Enabled() || len(candidates) == 0 {
 		return fallback
 	}
 	if minConfidence <= 0 || minConfidence > 1 {
@@ -396,7 +400,8 @@ func (c *Client) RouteForemanTransition(ctx context.Context, sovereign bool, con
 			LatencyMS:  resp.LatencyMS,
 		}
 	}
-	matched := edgeAns.Confidence >= minConfidence && clearAns.Noul >= 0.80
+	matched := (edgeAns.Confidence >= minConfidence && clearAns.Noul >= 0.65) ||
+		(edgeAns.Confidence >= 0.97 && clearAns.Noul >= 0.55)
 	return ForemanRouteResult{
 		Matched:    matched,
 		EdgeIndex:  cand.Index,
@@ -425,7 +430,11 @@ type GateWhenResult struct {
 // or fall back to Foreman.
 func (c *Client) EvaluateGateWhen(ctx context.Context, sovereign bool, stageContext, gateName, gateWhen string, minSkipConfidence float64) GateWhenResult {
 	fallback := GateWhenResult{Decided: false, ShouldOpen: true, Source: "fallback"}
-	if !c.Enabled() || sovereign || strings.TrimSpace(gateWhen) == "" {
+	if sovereign {
+		c.recordEvalFallback("gate_when", "sovereign", 0)
+		return fallback
+	}
+	if !c.Enabled() || strings.TrimSpace(gateWhen) == "" {
 		return fallback
 	}
 	if minSkipConfidence <= 0 || minSkipConfidence > 1 {

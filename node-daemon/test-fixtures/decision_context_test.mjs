@@ -2,16 +2,22 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   MAX_CONTEXT_BLOCK_CHARS,
+  extractExplicitPaths,
   extractSearchTerms,
   isContextSlicerEnabled,
   sliceRelevantContext,
   triageVerifyFailureResult,
 } from '../executors/decision_context.mjs';
 
-test('extractSearchTerms prioritizes technical symbols and file paths', () => {
-  const terms = extractSearchTerms('Fix UTF-8 rune boundary bug in sanitizeInput inside internal/decision/client.go');
+test('extractExplicitPaths and extractSearchTerms prioritize symbols/paths and filter generic stopwords', () => {
+  const prompt = 'Fix UTF-8 HTTP Security bug in sanitizeInput inside internal/decision/client.go';
+  assert.deepEqual(extractExplicitPaths(prompt), ['internal/decision/client.go']);
+  const terms = extractSearchTerms(prompt);
   assert.ok(terms.includes('internal/decision/client.go'));
   assert.ok(terms.includes('sanitizeInput'));
+  assert.ok(!terms.includes('UTF-8'));
+  assert.ok(!terms.includes('HTTP'));
+  assert.ok(!terms.includes('Security'));
   assert.ok(terms.length <= 6);
 });
 
