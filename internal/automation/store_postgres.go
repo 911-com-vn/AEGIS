@@ -52,6 +52,10 @@ func scanAutomation(row interface{ Scan(dest ...any) error }) (Automation, error
 	var intervalSeconds sql.NullInt64
 	var lastRunID, lastOccurrence sql.NullString
 	var lastFiredAt, createdAt sql.NullTime
+	var consecutiveFailures sql.NullInt64
+	var autoPausedReason sql.NullString
+	var autoPausedAt sql.NullTime
+	var maxFiresPerHour sql.NullInt64
 	if err := row.Scan(
 		&a.ID,
 		&a.WorkspaceID,
@@ -64,8 +68,24 @@ func scanAutomation(row interface{ Scan(dest ...any) error }) (Automation, error
 		&lastFiredAt,
 		&createdAt,
 		&spec,
+		&consecutiveFailures,
+		&autoPausedReason,
+		&autoPausedAt,
+		&maxFiresPerHour,
 	); err != nil {
 		return a, err
+	}
+	if consecutiveFailures.Valid {
+		a.ConsecutiveFailures = int(consecutiveFailures.Int64)
+	}
+	if autoPausedReason.Valid {
+		a.AutoPausedReason = autoPausedReason.String
+	}
+	if autoPausedAt.Valid {
+		a.AutoPausedAt = autoPausedAt.Time
+	}
+	if maxFiresPerHour.Valid {
+		a.MaxFiresPerHour = int(maxFiresPerHour.Int64)
 	}
 	if intervalSeconds.Valid {
 		a.Trigger.IntervalSeconds = int(intervalSeconds.Int64)
@@ -134,8 +154,10 @@ func (s *PostgresAutomationStore) Create(ctx context.Context, a Automation) erro
 	return nil
 }
 
+const pgAutomationSelectCols = "id, workspace_id, enabled, trigger_kind, interval_seconds, task_template, last_run_id, last_occurrence, last_fired_at, created_at, trigger_spec, consecutive_failures, auto_paused_reason, auto_paused_at, max_fires_per_hour"
+
 func (s *PostgresAutomationStore) List(ctx context.Context) ([]Automation, error) {
-	rows, err := s.db.Query(ctx, "SELECT id, workspace_id, enabled, trigger_kind, interval_seconds, task_template, last_run_id, last_occurrence, last_fired_at, created_at, trigger_spec FROM automations ORDER BY created_at")
+	rows, err := s.db.Query(ctx, "SELECT "+pgAutomationSelectCols+" FROM automations ORDER BY created_at")
 	if err != nil {
 		return nil, fmt.Errorf("automation/pg: list: %w", err)
 	}
@@ -152,7 +174,13 @@ func (s *PostgresAutomationStore) List(ctx context.Context) ([]Automation, error
 }
 
 func (s *PostgresAutomationStore) SetEnabled(ctx context.Context, id string, enabled bool) error {
-	ct, err := s.db.Exec(ctx, "UPDATE automations SET enabled = $2, updated_at = NOW() WHERE id = $1", id, enabled)
+	var q string
+	if enabled {
+		q = "UPDATE automations SET enabled = TRUE, consecutive_failures = 0, auto_paused_reason = '', auto_paused_at = NULL, updated_at = NOW() WHERE id = $1"
+	} else {
+		q = "UPDATE automations SET enabled = FALSE, updated_at = NOW() WHERE id = $1"
+	}
+	ct, err := s.db.Exec(ctx, q, id)
 	if err != nil {
 		return fmt.Errorf("automation/pg: set enabled %s: %w", id, err)
 	}
@@ -160,6 +188,61 @@ func (s *PostgresAutomationStore) SetEnabled(ctx context.Context, id string, ena
 		return fmt.Errorf("automation %s not found", id)
 	}
 	return nil
+}
+
+// RecordRunOutcome updates consecutive_failures and auto-pauses the automation
+// (updating both auto_paused_* and legacy last_status/last_error columns) once
+// the failure or quota threshold is reached.
+func (s *PostgresAutomationStore) RecordRunOutcome(ctx context.Context, id string, succeeded bool, isQuota bool, maxFailures, maxQuotaFailures int, reason string, now time.Time) (bool, error) {
+	if succeeded {
+		_, err := s.db.Exec(ctx,
+			"UPDATE automations SET consecutive_failures = 0, last_status = 'completed', last_error = '', updated_at = NOW() WHERE id = $1",
+			id,
+		)
+		return false, err
+	}
+	threshold := maxFailures
+	if isQuota && maxQuotaFailures > 0 && (threshold <= 0 || maxQuotaFailures < threshold) {
+		threshold = maxQuotaFailures
+	}
+	if threshold <= 0 {
+		threshold = DefaultMaxConsecutiveFailures
+	}
+	var paused bool
+	err := s.db.QueryRow(ctx, `
+		UPDATE automations
+		   SET consecutive_failures = consecutive_failures + 1,
+		       enabled = CASE WHEN enabled AND (consecutive_failures + 1) >= $2 THEN FALSE ELSE enabled END,
+		       auto_paused_reason = CASE WHEN enabled AND (consecutive_failures + 1) >= $2 THEN $3 ELSE auto_paused_reason END,
+		       auto_paused_at = CASE WHEN enabled AND (consecutive_failures + 1) >= $2 THEN $4 ELSE auto_paused_at END,
+		       last_status = CASE WHEN enabled AND (consecutive_failures + 1) >= $2 THEN 'auto_paused' ELSE 'failed' END,
+		       last_error = CASE WHEN enabled AND (consecutive_failures + 1) >= $2 THEN $3 ELSE last_error END,
+		       updated_at = NOW()
+		 WHERE id = $1
+		 RETURNING (NOT enabled AND auto_paused_at = $4)
+	`, id, threshold, reason, now.UTC()).Scan(&paused)
+	if err != nil {
+		return false, fmt.Errorf("automation/pg: record outcome %s: %w", id, err)
+	}
+	return paused, nil
+}
+
+// ListAutoPaused returns automations currently marked with a non-empty auto_paused_reason.
+func (s *PostgresAutomationStore) ListAutoPaused(ctx context.Context) ([]Automation, error) {
+	rows, err := s.db.Query(ctx, "SELECT "+pgAutomationSelectCols+" FROM automations WHERE auto_paused_reason <> '' ORDER BY auto_paused_at DESC LIMIT 50")
+	if err != nil {
+		return nil, fmt.Errorf("automation/pg: list auto_paused: %w", err)
+	}
+	defer rows.Close()
+	var out []Automation
+	for rows.Next() {
+		a, err := scanAutomation(rows)
+		if err != nil {
+			return nil, fmt.Errorf("automation/pg: scan auto_paused: %w", err)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
 }
 
 func (s *PostgresAutomationStore) MarkFired(ctx context.Context, id, runID, occurrence string, at time.Time) error {
@@ -174,6 +257,6 @@ func (s *PostgresAutomationStore) MarkFired(ctx context.Context, id, runID, occu
 }
 
 func (s *PostgresAutomationStore) Get(ctx context.Context, id string) (Automation, error) {
-	row := s.db.QueryRow(ctx, "SELECT id, workspace_id, enabled, trigger_kind, interval_seconds, task_template, last_run_id, last_occurrence, last_fired_at, created_at, trigger_spec FROM automations WHERE id = $1", id)
+	row := s.db.QueryRow(ctx, "SELECT "+pgAutomationSelectCols+" FROM automations WHERE id = $1", id)
 	return scanAutomation(row)
 }

@@ -72,6 +72,13 @@ func RegisterAutomationRoutes(g fiber.Router, ledger audit.Ledger, store automat
 			if req.IntervalSeconds <= 0 {
 				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "interval_seconds must be positive (v1 trigger)"})
 			}
+			minInterval := automation.MinIntervalSecondsFromEnv()
+			if req.IntervalSeconds < minInterval {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+					"error":               "interval_below_minimum",
+					"min_interval_seconds": minInterval,
+				})
+			}
 			trig = automation.Trigger{Kind: automation.TriggerInterval, IntervalSeconds: req.IntervalSeconds}
 		case automation.TriggerDBChange:
 			if req.TableSlug == "" {

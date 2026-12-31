@@ -44,11 +44,14 @@ func TenthsFromUSD(usd float64) int {
 // It is defined here rather than in cmd/gateway so the observer interface and
 // its implementation share one type without an import cycle.
 type RunEvent struct {
-	RunID      string
-	TaskID     string
-	Type       string
-	CostUSD    float64
-	OccurredAt time.Time
+	RunID              string
+	TaskID             string
+	Type               string
+	CostUSD            float64
+	OccurredAt         time.Time
+	Engine             string
+	DiagnosticCategory string
+	ResetsAt           string
 }
 
 // RunObserver receives every run event the gateway consumes. A nil observer is
