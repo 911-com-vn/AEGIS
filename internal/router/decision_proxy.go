@@ -23,8 +23,10 @@ const (
 	// DefaultDecisionMaxTokensPerRun bounds total Decision 2 input tokens per run (<$0.05).
 	DefaultDecisionMaxTokensPerRun int64 = 500_000
 	// DecisionProxyNATSSubject is the universal request-reply subject used by node-daemon.
-	// Format: aegis.v1.<workspace_id>.run.<run_id>.decision.eval
-	DecisionProxyNATSSubject = "aegis.v1.*.run.*.decision.eval"
+	// Deliberately uses ".decision." (outside JetStream AEGIS_RUN_EVENTS "aegis.v1.*.run.>")
+	// so JetStream PubAck never intercepts synchronous NATS request-reply RPCs.
+	// Format: aegis.v1.<workspace_id>.decision.<run_id>.eval
+	DecisionProxyNATSSubject = "aegis.v1.*.decision.*.eval"
 	// DecisionProxyNATSQueue balances requests across multi-gateway deployments.
 	DecisionProxyNATSQueue = "aegis-decision-proxy"
 
@@ -231,10 +233,10 @@ func (p *DecisionProxy) HandleOp(ctx context.Context, workspaceID, runID, op str
 }
 
 // parseDecisionProxySubject extracts (workspaceID, runID) from
-// "aegis.v1.<ws>.run.<run_id>.decision.eval".
+// "aegis.v1.<ws>.decision.<run_id>.eval".
 func parseDecisionProxySubject(subject string) (workspaceID, runID string, ok bool) {
 	parts := strings.Split(subject, ".")
-	if len(parts) != 7 || parts[0] != "aegis" || parts[1] != "v1" || parts[3] != "run" || parts[5] != "decision" || parts[6] != "eval" {
+	if len(parts) != 6 || parts[0] != "aegis" || parts[1] != "v1" || parts[3] != "decision" || parts[5] != "eval" {
 		return "", "", false
 	}
 	if parts[2] == "" || parts[4] == "" {

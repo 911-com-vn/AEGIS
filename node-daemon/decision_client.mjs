@@ -1,5 +1,5 @@
 // node-daemon/decision_client.mjs — Zero-secrets NATS RPC client for the
-// Gateway Decision Proxy (`aegis.v1.<ws>.run.<run_id>.decision.eval`).
+// Gateway Decision Proxy (`aegis.v1.<ws>.decision.<run_id>.eval`).
 //
 // Always fails open (returns null) when disabled, disconnected, sovereign,
 // quota-exhausted, or timed out so it NEVER blocks or breaks any agent run.
@@ -18,7 +18,7 @@ export function buildDecisionSubject(workspaceId, runId) {
   const ws = String(workspaceId ?? '').trim();
   const rid = String(runId ?? '').trim();
   if (!ws || !rid) return '';
-  return `aegis.v1.${ws}.run.${rid}.decision.eval`;
+  return `aegis.v1.${ws}.decision.${rid}.eval`;
 }
 
 /**
