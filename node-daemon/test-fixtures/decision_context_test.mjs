@@ -6,7 +6,7 @@ import {
   isContextSlicerEnabled,
   sliceRelevantContext,
   triageVerifyFailureResult,
-} from '../decision_context.mjs';
+} from '../executors/decision_context.mjs';
 
 test('extractSearchTerms prioritizes technical symbols and file paths', () => {
   const terms = extractSearchTerms('Fix UTF-8 rune boundary bug in sanitizeInput inside internal/decision/client.go');

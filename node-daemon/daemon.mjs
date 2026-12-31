@@ -89,7 +89,7 @@ import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } 
 import { syncCodexStaging } from './codex_staging.mjs';
 import { formatAcpMcpServers, gatewayMcpServer, RUN_TOKEN_ENV } from './mcp_adapter.mjs';
 import { createNodeDecisionClient } from './decision_client.mjs';
-import { sliceRelevantContext, triageVerifyFailureResult } from './decision_context.mjs';
+import { sliceRelevantContext, triageVerifyFailureResult } from './executors/decision_context.mjs';
 import { prepareWorkspace, temporaryHarness, workItemsDir } from './executors/workitem_workspace.mjs';
 import { changeSubject, createChangeExport } from './change_export.mjs';
 import { runHarnessVerify, wantsVerify } from './executors/verify_commands.mjs';
