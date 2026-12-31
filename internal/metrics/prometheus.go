@@ -40,6 +40,9 @@ type Registry struct {
 	// Self-protection & garbage collection telemetry (WS1-WS4).
 	OrphanContainersReaped *prometheus.CounterVec
 	AutomationAutoPaused   prometheus.Counter
+	EngineQuotaErrors      *prometheus.CounterVec
+	EngineQuotaBreakerOpen *prometheus.GaugeVec
+	BurnRateRejected       *prometheus.CounterVec
 }
 
 // Default is the registry the gateway records into and serves on /metrics.
@@ -117,6 +120,27 @@ func NewRegistry() *Registry {
 			Name: "aegis_automation_auto_paused_total",
 			Help: "Total automations automatically paused after consecutive failures or quota exhaustion.",
 		}),
+		EngineQuotaErrors: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "aegis_engine_quota_errors_total",
+				Help: "Total provider HTTP 429 / quota-exhausted run failures by engine.",
+			},
+			[]string{"engine"},
+		),
+		EngineQuotaBreakerOpen: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Name: "aegis_engine_quota_breaker_open",
+				Help: "Whether the provider quota circuit breaker is currently open (1) or closed (0) by engine.",
+			},
+			[]string{"engine"},
+		),
+		BurnRateRejected: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "aegis_burn_rate_rejected_total",
+				Help: "Total dispatches rejected by rolling burn-rate or engine quota guards.",
+			},
+			[]string{"scope"},
+		),
 	}
 	r.MustRegister(
 		reg.DispatchTotal,
@@ -130,6 +154,9 @@ func NewRegistry() *Registry {
 		reg.DecisionInputTokens,
 		reg.OrphanContainersReaped,
 		reg.AutomationAutoPaused,
+		reg.EngineQuotaErrors,
+		reg.EngineQuotaBreakerOpen,
+		reg.BurnRateRejected,
 	)
 	r.MustRegister(reg.Ops.collectors()...)
 	return reg
