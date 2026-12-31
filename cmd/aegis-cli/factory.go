@@ -16,8 +16,9 @@ const factoryUsage = `usage: aegis factory <subcommand> [args]
 
 subcommands:
   validate <path>   validate a factory definition tree offline (Open Factory Spec v0.2.0)
+  submit [flags]    create a work item via Gateway API (Bearer token or OIDC client_credentials)
 
-run "aegis factory validate --help" for the validate flags.`
+run "aegis factory <subcommand> --help" for subcommand flags.`
 
 const factoryValidateUsage = `usage: aegis factory validate <path> [flags]
 
@@ -48,6 +49,8 @@ func factoryMain(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "validate":
 		return factoryValidate(args[1:], stdout, stderr)
+	case "submit":
+		return factorySubmit(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, factoryUsage)
 		return 0
