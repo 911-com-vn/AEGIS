@@ -1270,6 +1270,7 @@ func main() {
 	}
 	pendingPrompts := registerStage4Governance(app, factoryStore, runStore, auditLedger, sessionSerializer)
 	wireAuthz(context.Background(), app, opsPool, runStore)
+	wireNodeDecisionProxy(context.Background(), decisionCli, runStore, app.MCPRegistry, cfg.NATSURL)
 
 	// Admin Console /api/v1/nodes, /api/v1/nodes/revocations & /api/v1/factories/snapshots/gc
 	// mounted on app.API so every request passes through audit.RecordMiddlewareFor (R1/R3).
