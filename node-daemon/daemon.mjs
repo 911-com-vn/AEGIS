@@ -88,6 +88,7 @@ import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './ru
 import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { syncCodexStaging } from './codex_staging.mjs';
 import { formatAcpMcpServers, gatewayMcpServer, RUN_TOKEN_ENV } from './mcp_adapter.mjs';
+import { createNodeDecisionClient } from './decision_client.mjs';
 import { prepareWorkspace, temporaryHarness, workItemsDir } from './executors/workitem_workspace.mjs';
 import { changeSubject, createChangeExport } from './change_export.mjs';
 import { runHarnessVerify, wantsVerify } from './executors/verify_commands.mjs';
@@ -1163,12 +1164,18 @@ const initPromise = (async () => {
             ...(acpPreset === 'opencode' ? buildOpenCodeConfigEnv({ readonly: toolProfile === 'readonly' }) : {}),
             ...runTmp.env,
           };
+          const acpDecisionClient = createNodeDecisionClient({
+            nats,
+            workspaceId: workspace_id,
+            runId: run_id,
+          });
           const onPermission = createNatsPermissionRequester({
             nats,
             workspaceId: workspace_id,
             runId: run_id,
             nodeId,
             principalId: d.principal_id || '',
+            decisionClient: acpDecisionClient,
             log: (m) => console.warn(m),
             scrub: (v) => scrubDeep(v, scrub),
           });
@@ -1213,6 +1220,9 @@ const initPromise = (async () => {
             },
             onPhaseEvent: (ev) => emitEnv('run.note', { kind: 'phase', ...ev }),
             onPermission,
+            decisionClient: acpDecisionClient,
+            decisionStage: d.context?.stage || '',
+            decisionTaskSummary: d.context?.work_item_title || String(prompt ?? '').slice(0, 1200),
             onToolHook: (u) => handleHookEventLine(JSON.stringify({ name: 'ACPUpdate', payload: u }), {
               engine, runId: run_id, taskId, workspaceId: workspace_id, emitTurn: () => {},
             }),

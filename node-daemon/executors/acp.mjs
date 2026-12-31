@@ -36,6 +36,13 @@ import { createCapabilityProbeCache } from '../concurrency_wave_i.mjs';
 import { warnIfCursorHeadlessMcpDisabled } from '../system_wave_e.mjs';
 import { withReplay } from '../session_replay.mjs';
 import { createRunResourceLedger, emitPhaseEvent } from './acp_lifecycle.mjs';
+import {
+  createACPToolFailureAdvisor,
+  evaluateACPProofGate,
+  readGitDiffStatSafe,
+  selectDynamicACPConfig,
+  triageACPPermissionRisk,
+} from './acp_decision_middleware.mjs';
 
 export {
   ACP_AGENT_PRESETS,
@@ -114,6 +121,7 @@ export function createNatsPermissionRequester({
   runId,
   nodeId,
   principalId = '',
+  decisionClient = null,
   timeoutMs = Number(process.env.AEGIS_ACP_PERMISSION_TIMEOUT_MS) || DEFAULT_ACP_PERMISSION_TIMEOUT_MS,
   makeId = () => randomBytes(12).toString('hex'),
   log = () => {},
@@ -132,6 +140,25 @@ export function createNatsPermissionRequester({
     const requestId = `perm_${makeId()}`;
     const replySubject = `aegis.v1.${workspaceId}.run.${runId}.permission.reply.${requestId}`;
     const requestSubject = `aegis.v1.${workspaceId}.run.${runId}.permission.request`;
+
+    let riskClass = permissionRiskClass(params);
+    let decisionTriage = null;
+    if (decisionClient?.enabled) {
+      try {
+        const tri = await triageACPPermissionRisk({ decisionClient, params });
+        if (tri) {
+          decisionTriage = tri;
+          // Additive escalation only: Decision 2 can raise risk to destructive, never lower it.
+          if (tri.riskLevel === 'destructive') {
+            riskClass = 'destructive';
+          } else if (tri.riskLevel === 'high' && riskClass === 'read') {
+            riskClass = 'write.shared';
+          }
+        }
+      } catch {
+        // Fail-open on triage error; deterministic riskClass still holds.
+      }
+    }
 
     return await new Promise((resolve) => {
       let settled = false;
@@ -184,7 +211,8 @@ export function createNatsPermissionRequester({
         principal_id: principalId || '',
         tool_title: scrub(String(params?.toolCall?.title ?? 'tool')),
         tool_kind: scrub(String(params?.toolCall?.kind ?? 'other')),
-        risk_class: permissionRiskClass(params),
+        risk_class: riskClass,
+        ...(decisionTriage ? { decision_triage: decisionTriage } : {}),
         question: scrub(question ?? null),
         options: scrub(Array.isArray(params?.options) ? params.options : []),
         reply_subject: replySubject,
@@ -361,6 +389,9 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
   let showedPlanOrCompaction = false;
   let answerText = '';
   let stallTimer = null;
+  const toolFailureAdvisor = opts.decisionClient?.enabled
+    ? createACPToolFailureAdvisor({ decisionClient: opts.decisionClient })
+    : null;
 
   const clearStall = () => {
     if (stallTimer) {
@@ -529,6 +560,32 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
               fail(`acp: ${check.reason}`);
               return;
             }
+          }
+          if (toolFailureAdvisor) {
+            void toolFailureAdvisor.onToolUpdate(update).then(async (advice) => {
+              if (!advice || settled) return;
+              onAgentEvent({
+                kind: 'stdout',
+                event: {
+                  type: 'run.note',
+                  kind: 'decision2',
+                  op: 'node_triage_failure',
+                  action: advice.action,
+                  category: advice.category,
+                  confidence: advice.confidence,
+                  detail: advice.action === 'abort' ? advice.reason : advice.message,
+                },
+              });
+              if (advice.action === 'abort') {
+                fail(`acp: ${advice.reason}`);
+              } else if (advice.action === 'steer' && steeringSupported && sessionId) {
+                try {
+                  await child.steer(advice.message);
+                } catch {
+                  // Ignore steering race if turn already finished.
+                }
+              }
+            }).catch(() => {});
           }
         }
         if (flavor.extractPlan?.(update)) showedPlanOrCompaction = true;
@@ -736,6 +793,49 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
         const updatedOpts = Array.isArray(setRes?.configOptions) ? setRes.configOptions : [];
         const updatedModel = updatedOpts.find((c) => c?.id === (modelOpt?.id || modelConfigId) || c?.category === 'model');
         activeModel = typeof updatedModel?.currentValue === 'string' ? updatedModel.currentValue : requestedModel;
+      } else if (opts.decisionClient?.enabled) {
+        const dyn = await selectDynamicACPConfig({
+          decisionClient: opts.decisionClient,
+          prompt: opts.promptText ?? String(prompt ?? ''),
+          sessionSetup,
+          requestedModel: '',
+          flavorModelConfigId: modelConfigId,
+          ...(opts.dynamicTier !== undefined ? { enabled: Boolean(opts.dynamicTier) } : {}),
+        });
+        if (dyn) {
+          if (dyn.modelValue) {
+            try {
+              const setRes = await request('session/set_config_option', {
+                sessionId,
+                configId: dyn.modelConfigId,
+                value: dyn.modelValue,
+              });
+              const updatedOpts = Array.isArray(setRes?.configOptions) ? setRes.configOptions : [];
+              const updatedModel = updatedOpts.find((c) => c?.id === dyn.modelConfigId || c?.category === 'model');
+              activeModel = typeof updatedModel?.currentValue === 'string' ? updatedModel.currentValue : dyn.modelValue;
+            } catch {}
+          }
+          if (dyn.effortValue && dyn.effortConfigId) {
+            try {
+              await request('session/set_config_option', {
+                sessionId,
+                configId: dyn.effortConfigId,
+                value: dyn.effortValue,
+              });
+            } catch {}
+          }
+          onAgentEvent({
+            kind: 'stdout',
+            event: {
+              type: 'run.note',
+              kind: 'decision2',
+              op: 'acp_model_tier',
+              tier: dyn.tier,
+              confidence: dyn.confidence,
+              detail: `ACP dynamic tier=${dyn.tier} (conf=${dyn.confidence.toFixed(2)}${dyn.modelValue ? ', model=' + dyn.modelValue : ''}${dyn.effortValue ? ', effort=' + dyn.effortValue : ''})`,
+            },
+          });
+        }
       }
 
       bootstrapStage = 'ready';
@@ -775,12 +875,47 @@ export function runACPAgent(prompt, onAgentEvent, opts = {}) {
         outcome: 'ok',
       });
       turnStartedAt = Date.now();
-      armStallWatchdog();
-      const result = await request('session/prompt', {
-        sessionId,
-        prompt: [{ type: 'text', text }],
-      });
-      clearStall();
+      let proofRetriesUsed = 0;
+      let nextPromptText = text;
+      let result = null;
+      while (true) {
+        armStallWatchdog();
+        result = await request('session/prompt', {
+          sessionId,
+          prompt: [{ type: 'text', text: nextPromptText }],
+        });
+        clearStall();
+        if (result?.stopReason !== 'end_turn' || !opts.decisionClient?.enabled) {
+          break;
+        }
+        const diffStat = typeof opts.getDiffStat === 'function'
+          ? await opts.getDiffStat(cwd)
+          : readGitDiffStatSafe(cwd);
+        const gate = await evaluateACPProofGate({
+          decisionClient: opts.decisionClient,
+          ...(opts.proofGate !== undefined ? { enabled: Boolean(opts.proofGate) } : {}),
+          stage: opts.decisionStage || '',
+          taskSummary: opts.decisionTaskSummary || '',
+          diffStat,
+          answerText,
+          retriesUsed: proofRetriesUsed,
+        });
+        if (!gate) break;
+        proofRetriesUsed += 1;
+        onAgentEvent({
+          kind: 'stdout',
+          event: {
+            type: 'run.note',
+            kind: 'decision2',
+            op: 'node_proof_gate',
+            reason: gate.reason,
+            confidence: gate.confidence,
+            detail: `Hot-cache proof gate triggered follow-up (${gate.reason}, conf=${gate.confidence.toFixed(2)})`,
+          },
+        });
+        answerText = '';
+        nextPromptText = gate.followupPrompt;
+      }
 
       const stopReason = result?.stopReason;
       if (stopReason === 'end_turn') {
