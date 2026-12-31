@@ -117,6 +117,9 @@ type Client struct {
 	inputTokens      atomic.Int64
 	totalMS          atomic.Int64
 	byEval           sync.Map // map[string]*evalCounters
+	// trackedEvaluators counts the distinct keys stored in byEval, excluding
+	// the overflow bucket, so getEvalCounters can cap cardinality lock-free.
+	trackedEvaluators atomic.Int64
 
 	obsMu    sync.RWMutex
 	observer Observer

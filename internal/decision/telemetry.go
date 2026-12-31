@@ -34,12 +34,51 @@ type evalCounters struct {
 	totalMS          atomic.Int64
 }
 
+const (
+	// maxTrackedEvaluators bounds the distinct keys stored in Client.byEval so
+	// caller-supplied evaluator names cannot grow memory or metric cardinality
+	// without limit.
+	maxTrackedEvaluators = 64
+	// overflowEvaluatorName aggregates evaluator names first seen after the cap.
+	overflowEvaluatorName = "other"
+)
+
 func normalizeEvaluatorName(name string) string {
+	// Fast path: already-normalized ASCII names are returned as-is, so the two
+	// calls per evaluation (getEvalCounters + emitObserver) do not allocate.
+	if isNormalizedASCII(name) {
+		return name
+	}
 	n := strings.TrimSpace(strings.ToLower(name))
 	if n == "" {
 		return "generic"
 	}
 	return n
+}
+
+// isNormalizedASCII reports whether name is non-empty, pure ASCII, has no
+// leading/trailing ASCII whitespace and no uppercase ASCII letters, i.e. it is
+// already equal to strings.TrimSpace(strings.ToLower(name)). Non-ASCII names
+// take the slow path so Unicode casing and whitespace keep their old behavior.
+func isNormalizedASCII(name string) bool {
+	if name == "" || isASCIISpace(name[0]) || isASCIISpace(name[len(name)-1]) {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c >= 0x80 || ('A' <= c && c <= 'Z') {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIISpace(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', '\v', '\f', '\r':
+		return true
+	}
+	return false
 }
 
 func (c *Client) getEvalCounters(evaluator string) *evalCounters {
@@ -48,7 +87,25 @@ func (c *Client) getEvalCounters(evaluator string) *evalCounters {
 		return v.(*evalCounters)
 	}
 	nc := &evalCounters{}
-	actual, _ := c.byEval.LoadOrStore(name, nc)
+	if name != overflowEvaluatorName {
+		// Reserve a slot before inserting so concurrent callers can never
+		// push the map past maxTrackedEvaluators distinct keys.
+		for {
+			n := c.trackedEvaluators.Load()
+			if n >= maxTrackedEvaluators {
+				name = overflowEvaluatorName
+				break
+			}
+			if c.trackedEvaluators.CompareAndSwap(n, n+1) {
+				break
+			}
+		}
+	}
+	actual, loaded := c.byEval.LoadOrStore(name, nc)
+	if loaded && name != overflowEvaluatorName {
+		// Another goroutine stored the same name first; release the slot.
+		c.trackedEvaluators.Add(-1)
+	}
 	return actual.(*evalCounters)
 }
 

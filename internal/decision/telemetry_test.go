@@ -3,8 +3,10 @@ package decision
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -80,5 +82,69 @@ func TestTelemetryPerEvaluatorAndObserver(t *testing.T) {
 	defer mu.Unlock()
 	if len(events) != 3 || events[0].evaluator != "foreman_route" || events[0].outcome != "ok" || events[0].tokens != 20_000 || events[1].outcome != "sovereign" || events[2].evaluator != "eval_judge" || events[2].outcome != "sovereign" {
 		t.Fatalf("unexpected observer events: %+v", events)
+	}
+}
+
+func TestNormalizeEvaluatorNameZeroAlloc(t *testing.T) {
+	allocs := testing.AllocsPerRun(100, func() {
+		_ = normalizeEvaluatorName("foreman_route")
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs for already-normalized name, got %v", allocs)
+	}
+}
+
+func TestNormalizeEvaluatorNameNormalizesWhitespaceAndCase(t *testing.T) {
+	cases := map[string]string{
+		"":                    "generic",
+		"   ":                 "generic",
+		"foreman_route":       "foreman_route",
+		"  Foreman_Route\t\n": "foreman_route",
+		"INJECTION_GUARD":     "injection_guard",
+		"\tEval Judge\r\n":    "eval judge",
+	}
+	for in, want := range cases {
+		if got := normalizeEvaluatorName(in); got != want {
+			t.Fatalf("normalizeEvaluatorName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	// The fast path must never diverge from TrimSpace(ToLower(name)).
+	for _, in := range []string{"ÉVAL", " x ", "KELVIN", "Ω", "ß", " mixed Case "} {
+		want := strings.TrimSpace(strings.ToLower(in))
+		if want == "" {
+			want = "generic"
+		}
+		if got := normalizeEvaluatorName(in); got != want {
+			t.Fatalf("normalizeEvaluatorName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestEvalCountersCardinalityCap(t *testing.T) {
+	cli := NewClient(Config{})
+	const total = 2 * maxTrackedEvaluators
+	for i := 0; i < total; i++ {
+		cli.getEvalCounters(fmt.Sprintf("eval_%03d", i)).requests.Add(1)
+	}
+	cli.getEvalCounters("eval_000").succeeded.Add(1)  // already tracked: keeps its own bucket
+	cli.getEvalCounters("eval_late").succeeded.Add(1) // unseen after the cap: overflow bucket
+
+	rows := cli.SnapshotStats().ByEvaluator
+	if len(rows) != maxTrackedEvaluators+1 {
+		t.Fatalf("expected %d evaluator rows (%d tracked + overflow), got %d", maxTrackedEvaluators+1, maxTrackedEvaluators, len(rows))
+	}
+	got := make(map[string]EvaluatorStats, len(rows))
+	for _, row := range rows {
+		got[row.Evaluator] = row
+	}
+	if _, ok := got["eval_late"]; ok {
+		t.Fatalf("unseen evaluator created a new bucket past the cap: %+v", rows)
+	}
+	if got["eval_000"].Requests != 1 || got["eval_000"].Succeeded != 1 {
+		t.Fatalf("tracked evaluator lost its own bucket: %+v", got["eval_000"])
+	}
+	other, ok := got["other"]
+	if !ok || other.Requests != int64(total-maxTrackedEvaluators) || other.Succeeded != 1 {
+		t.Fatalf("expected overflow bucket to aggregate %d requests and 1 success, got %+v", total-maxTrackedEvaluators, other)
 	}
 }
