@@ -104,6 +104,8 @@ export function createTunnel(opts) {
       labels,
       // Without it the gateway sends runs and does not wait for claimDispatch.
       confirms_dispatch: true,
+      ...(opts.maxConcurrency > 0 ? { max_concurrency: opts.maxConcurrency } : {}),
+      ...(opts.weight > 0 ? { weight: opts.weight } : {}),
       ...(models.length > 0 ? { models } : {}),
       ...(defaultModel ? { default_model: defaultModel } : {}),
       ...(machine_metrics ? { machine_metrics } : {}),

@@ -45,6 +45,7 @@ import { attachTransportMarker } from './relay_markers.mjs';
 import { acquireInstanceLock } from './instance_lock.mjs';
 import { createLifecycleGate } from './lifecycle_gate.mjs';
 import { sampleMachineMetrics } from './machine_metrics.mjs';
+import { evaluateDispatchBackpressure, parseNodeCapacity } from './scheduler_guard.mjs';
 import { createDaemonAsyncIoProbe } from './async_io_probe.mjs';
 import { createBoundedLogWriter } from './bounded_log_writer.mjs';
 import { createAckBatcher } from './ack_batch.mjs';
@@ -464,12 +465,15 @@ const initPromise = (async () => {
     }
   });
 
+  const nodeCapacity = parseNodeCapacity(process.env);
   tunnel = createTunnel({
     url: argv['gateway-url'],
     nodeId: argv['node-id'],
     nodeToken,
     tls: tunnelTLSFromEnv(),
     labels: runnerLabels,
+    maxConcurrency: nodeCapacity.maxConcurrency,
+    weight: nodeCapacity.weight,
     models: initialModels,
     defaultModel: initialDefaultModel,
     getMachineMetrics: () => {
@@ -621,6 +625,16 @@ const initPromise = (async () => {
         if (!shouldSpawn(active)) {
           console.warn('aegis-node: dropping dispatch (standby) subject=' + subject);
           refuseDispatch({ nc, reply, reason: 'standby' });
+          return;
+        }
+        const bp = evaluateDispatchBackpressure({
+          activeRuns: activeRunsCount + activeAcpRuns.size,
+          maxConcurrency: nodeCapacity.maxConcurrency,
+          metrics: sampleMachineMetrics(),
+        });
+        if (bp.refuse) {
+          console.warn(`aegis-node: refusing dispatch (${bp.reason}) subject=${subject}`);
+          refuseDispatch({ nc, reply, reason: bp.reason });
           return;
         }
         const d = JSON.parse(payload.toString());
