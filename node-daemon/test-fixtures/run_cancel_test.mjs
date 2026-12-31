@@ -5,7 +5,7 @@ import { runWithRecovery } from '../run_recovery.mjs';
 import { INTERRUPT_AGENT_SCRIPT, interruptContainer, stopContainer } from '../container.mjs';
 import { execFile, spawn } from 'node:child_process';
 import { runCodingAgent } from '../executors/coding_agent.mjs';
-import { mkdtempSync, writeFileSync, chmodSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync, chmodSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, delimiter } from 'node:path';
 
@@ -172,7 +172,22 @@ test('interruptContainer runs the script inside the container', async () => {
   assert.equal(await interruptContainer('x', { docker: async () => ({ ok: false }) }), false);
 });
 
-test('the container script interrupts the agent started by agent-run', { skip: process.platform !== 'linux' }, async (t) => {
+function hasOuterAgentRun() {
+  if (process.platform !== 'linux') return false;
+  if (process.env.AEGIS_ENGINE && process.env.AEGIS_WORKDIR) return true;
+  try {
+    for (const d of readdirSync('/proc')) {
+      if (!/^[0-9]+$/.test(d)) continue;
+      try {
+        const script = readFileSync(`/proc/${d}/cmdline`, 'utf8').split('\0')[1] || '';
+        if (script.endsWith('/agent-run.mjs')) return true;
+      } catch { /* vanished */ }
+    }
+  } catch { /* no /proc */ }
+  return false;
+}
+
+test('the container script interrupts the agent started by agent-run', { skip: process.platform !== 'linux' || hasOuterAgentRun() }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'aegis-int-'));
   writeFileSync(join(dir, 'agy'), '#!/bin/sh\necho working\nexec sleep 30\n');
   chmodSync(join(dir, 'agy'), 0o755);

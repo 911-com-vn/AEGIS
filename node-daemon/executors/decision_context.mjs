@@ -41,6 +41,43 @@ export function isContextSlicerEnabled(env = process.env) {
 }
 
 /**
+ * Isolate the actual task / Work Item section from a long factory dispatch
+ * prompt so system preambles (SOUL.md, MEMORY.md, rules) and trailing
+ * execution-boundary boilerplate (forbidden path lists) neither push the real
+ * task past the 1,500-char query window nor pollute explicit-path extraction.
+ */
+export function extractTaskFocus(prompt) {
+  const raw = String(prompt ?? '').trim();
+  if (!raw) return '';
+  let body = raw;
+  const startMarkers = [
+    /^##\s+Work Item ID:/im,
+    /^##\s+Work Item\b/im,
+    /^#\s+Order:/im,
+  ];
+  for (const re of startMarkers) {
+    const m = re.exec(body);
+    if (m && m.index >= 0) {
+      body = body.slice(m.index);
+      break;
+    }
+  }
+  const endMarkers = [
+    /^##\s+Execution Budget\s*&\s*Boundaries/im,
+    /^##\s+What You Read\b/im,
+    /^##\s+Asking a Person\b/im,
+    /^Focus strictly on the Work Item above\./im,
+  ];
+  let cut = body.length;
+  for (const re of endMarkers) {
+    const m = re.exec(body);
+    if (m && m.index > 0 && m.index < cut) cut = m.index;
+  }
+  const focused = body.slice(0, cut).trim();
+  return focused.length >= 24 ? focused : raw;
+}
+
+/**
  * Extract explicit repository-relative file paths mentioned in a prompt.
  */
 export function extractExplicitPaths(prompt, maxPaths = 6) {
@@ -269,14 +306,15 @@ export async function sliceRelevantContext({
   if (!enabled || !decisionClient?.enabled || !cwd) return unchanged;
   if (original.trim().length < 24 || original.includes('<aegis_suggested_files')) return unchanged;
 
-  const terms = extractSearchTerms(original);
+  const focus = extractTaskFocus(original);
+  const terms = extractSearchTerms(focus);
   if (terms.length === 0) return unchanged;
 
-  const candidates = collectFn({ cwd, terms, prompt: original, maxCandidates: DEFAULT_MAX_CANDIDATES });
+  const candidates = collectFn({ cwd, terms, prompt: focus, maxCandidates: DEFAULT_MAX_CANDIDATES });
   if (!Array.isArray(candidates) || candidates.length < 2) return unchanged;
 
   const ranked = await decisionClient.rankCandidates({
-    query: original.slice(0, 1_500),
+    query: focus.slice(0, 1_500),
     candidates,
     top_k: topK,
   });

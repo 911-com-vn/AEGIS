@@ -107,7 +107,7 @@ go_build() {
 
 node_checks() {
   deps node-daemon
-  local -a extra=()
+  local -a extra=(--test-timeout=30000)
   if node --help 2>&1 | grep -q -- '--test-concurrency'; then
     extra+=(--test-concurrency="$CPUS")
   fi

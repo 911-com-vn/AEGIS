@@ -222,7 +222,7 @@ func runNodeTests(cfg verifyConfig, files []string) ([]byte, error) {
 		}
 		files = globbed
 	}
-	args := []string{"--test", fmt.Sprintf("--test-concurrency=%d", cfg.CPUs)}
+	args := []string{"--test", fmt.Sprintf("--test-concurrency=%d", cfg.CPUs), "--test-timeout=30000"}
 	args = append(args, files...)
 	return execCmd("", nil, "node", args...)
 }
