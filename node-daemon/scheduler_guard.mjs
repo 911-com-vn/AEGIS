@@ -42,7 +42,7 @@ export function evaluateDispatchBackpressure({
   if (Number.isFinite(ramPct) && ramPct >= maxRamUsedPct) {
     return { refuse: true, reason: 'low_ram' };
   }
-  const freeDisk = Number(metrics?.freeBytes ?? metrics?.disk_free_bytes ?? 0);
+  const freeDisk = Number(metrics?.diskFreeBytes ?? metrics?.disk_free_bytes ?? 0);
   if (Number.isFinite(freeDisk) && freeDisk > 0 && freeDisk < minFreeDiskBytes) {
     return { refuse: true, reason: 'low_disk' };
   }
