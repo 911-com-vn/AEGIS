@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aegis/aegis/internal/decision"
 	"github.com/aegis/aegis/internal/redact"
 )
 
@@ -28,6 +29,24 @@ type Guarded struct {
 	misses    int
 	topScore  float64
 	succeeded int // 1 = yes, 0 = no
+
+	// Optional Gemini Decision 2 prompt-injection screening for retrieved RAG chunks.
+	injectionCli       *decision.Client
+	injectionSovereign bool
+	injectionEnabled   bool
+}
+
+// SetInjectionGuard enables optional Gemini Decision 2 batch prompt-injection
+// screening on retrieved RAG snippets. Always skipped when sovereign == true.
+func (g *Guarded) SetInjectionGuard(cli *decision.Client, sovereign bool) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.injectionCli = cli
+	g.injectionSovereign = sovereign
+	g.injectionEnabled = cli != nil && cli.Enabled()
 }
 
 func NewGuarded(inner Provider, now func() time.Time) *Guarded {
@@ -88,7 +107,8 @@ func (g *Guarded) Retrieve(ctx context.Context, q RetrieveQuery) ([]Snippet, err
 			return nil, nil
 		}
 		g.record(true)
-		return redactSnippets(out.snips), nil
+		redacted := redactSnippets(out.snips)
+		return g.filterInjectedSnippets(ctx, redacted), nil
 	case <-ctx.Done():
 		g.recordGap(nil, nil, nil, ctx.Err())
 		g.record(false)
@@ -106,6 +126,38 @@ func redactSnippets(in []Snippet) []Snippet {
 		out[i] = s
 	}
 	return out
+}
+
+func (g *Guarded) filterInjectedSnippets(ctx context.Context, in []Snippet) []Snippet {
+	if len(in) == 0 {
+		return in
+	}
+	g.mu.Lock()
+	cli, sov, enabled := g.injectionCli, g.injectionSovereign, g.injectionEnabled
+	g.mu.Unlock()
+	if !enabled || cli == nil || sov || !cli.Enabled() {
+		return in
+	}
+	items := make([]decision.UntrustedItem, len(in))
+	for i, s := range in {
+		items[i] = decision.UntrustedItem{
+			ID:     fmt.Sprintf("snip_%d", i),
+			Source: s.Source,
+			Text:   s.Text,
+		}
+	}
+	verdicts, ok := cli.ScreenUntrustedBatch(ctx, sov, items, 0.85)
+	if !ok || len(verdicts) != len(in) {
+		return in
+	}
+	kept := make([]Snippet, 0, len(in))
+	for i, s := range in {
+		if verdicts[i].Suspected {
+			continue
+		}
+		kept = append(kept, s)
+	}
+	return kept
 }
 
 // recordGap updates the F12 D8 GapSignal counters. Best-effort: a

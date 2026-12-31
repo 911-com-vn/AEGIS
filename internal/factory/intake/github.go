@@ -18,10 +18,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aegis/aegis/internal/audit"
+	"github.com/aegis/aegis/internal/decision"
 	"github.com/aegis/aegis/internal/factory/definition"
 	"github.com/aegis/aegis/internal/factory/fence"
 	"github.com/aegis/aegis/internal/factory/integration"
-	"github.com/aegis/aegis/internal/decision"
 	"github.com/aegis/aegis/internal/factory/integration/github"
 	"github.com/aegis/aegis/internal/factory/publish"
 	"github.com/aegis/aegis/internal/factory/workitem"
@@ -302,6 +303,24 @@ func (in *Intake) labelledIssues(ctx context.Context, f Factory, settings publis
 		text, _, err := integration.ScrubOutbound(issue.Title + "\n\n" + issue.Body)
 		if err != nil {
 			text = issue.Title
+		}
+		if in.Decision != nil && in.Decision.Enabled() {
+			if verdict, ok := fence.ScreenSingle(ctx, in.Decision, false, origin, "github_issue", text, 0.85); ok && verdict.Suspected {
+				log.Printf("intake: quarantined suspected prompt injection factory=%s %s (inj=%.2f exf=%.2f byp=%.2f conf=%.2f)",
+					f.ID, origin, verdict.PromptInjectionProb, verdict.ExfiltrationProb, verdict.PolicyBypassProb, verdict.Confidence)
+				if in.Ledger != nil {
+					_, _ = in.Ledger.Append(ctx, audit.Event{
+						OccurredAt:  in.now().UTC(),
+						WorkspaceID: f.WorkspaceID,
+						TaskID:      "fac:" + f.ID,
+						PrincipalID: createdBy,
+						Action:      "intake.injection_suspected",
+						Outcome:     "denied",
+						Command:     fmt.Sprintf("origin=%s inj=%.2f exf=%.2f byp=%.2f conf=%.2f", origin, verdict.PromptInjectionProb, verdict.ExfiltrationProb, verdict.PolicyBypassProb, verdict.Confidence),
+					})
+				}
+				continue
+			}
 		}
 		_, replay, err := in.Items.Create(ctx, workitem.CreateInput{
 			FactoryID: f.ID, WorkspaceID: f.WorkspaceID, Source: "automation", CreatedBy: createdBy, ActorType: "system",

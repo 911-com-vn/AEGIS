@@ -11,6 +11,7 @@ import (
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/capability"
+	"github.com/aegis/aegis/internal/decision"
 )
 
 // PolicyGate sits BEFORE the MCP tool dispatch (arch 10.5): it resolves a
@@ -29,11 +30,43 @@ import (
 // inline. The approval - not this policy - remains the system of record for
 // what a human actually decided.
 type PolicyGate struct {
-	cfg      *approval.PolicyConfig
-	store    ApprovalStore
-	ledger   audit.Ledger
-	notifier approval.Notifier
-	now      func() time.Time
+	cfg                *approval.PolicyConfig
+	store              ApprovalStore
+	ledger             audit.Ledger
+	notifier           approval.Notifier
+	now                func() time.Time
+	semanticCli        *decision.Client
+	semanticSovereign  bool
+	semanticRules      map[string]string
+	semanticCritical   map[string]bool
+	semanticFailClosed bool
+	triageCli          *decision.Client
+	triageSovereign    bool
+}
+
+// SetSemanticPolicy attaches an optional additive Google Gemini Decision 2
+// policy overlay. Static PolicyConfig.Evaluate ALWAYS runs first; the semantic
+// overlay may ONLY escalate DecisionAllow -> DecisionAsk (and raise RiskClass),
+// never downgrade deterministic deny or ask decisions.
+func (g *PolicyGate) SetSemanticPolicy(cli *decision.Client, sovereign bool, rules map[string]string, criticalRules map[string]bool, failClosedToAsk bool) {
+	if g == nil {
+		return
+	}
+	g.semanticCli = cli
+	g.semanticSovereign = sovereign
+	g.semanticRules = rules
+	g.semanticCritical = criticalRules
+	g.semanticFailClosed = failClosedToAsk
+}
+
+// SetApprovalTriage attaches optional Decision 2 approval risk triage to enrich
+// pending approvals and raise RiskClass on security_critical/destructive_data.
+func (g *PolicyGate) SetApprovalTriage(cli *decision.Client, sovereign bool) {
+	if g == nil {
+		return
+	}
+	g.triageCli = cli
+	g.triageSovereign = sovereign
 }
 
 // ApprovalIDHeader names the approval that lets a repeated tool call run.
@@ -57,17 +90,42 @@ func NewPolicyGate(cfg *approval.PolicyConfig, store ApprovalStore, ledger audit
 // approvalID is the caller's ApprovalIDHeader, or "". allowed=false carries the
 // HTTP status and body that RegisterMCPToolRoutesWithPolicy returns.
 func (g *PolicyGate) Wrap(ctx context.Context, p auth.Principal, tool string, args json.RawMessage, approvalID string) (bool, int, any) {
+	var semanticViolations []decision.PolicyRuleResult
+	semanticCriticalHit := false
 	switch g.cfg.Evaluate(tool, string(args)) {
 	case approval.DecisionAllow:
-		return true, 0, nil
+		if g.semanticCli != nil && g.semanticCli.Enabled() && len(g.semanticRules) > 0 && !g.semanticSovereign {
+			payload := fmt.Sprintf("principal=%s tool=%s args=%s", p.ID, tool, string(args))
+			results, err := g.semanticCli.EvaluatePolicies(ctx, g.semanticSovereign, payload, g.semanticRules, 0.50)
+			if err != nil {
+				if !g.semanticFailClosed {
+					return true, 0, nil
+				}
+				// Fail-closed escalation: require human approval when semantic policy fails.
+			} else {
+				for _, r := range results {
+					if r.Violated && r.Confidence >= 0.85 {
+						semanticViolations = append(semanticViolations, r)
+						if g.semanticCritical[r.RuleID] {
+							semanticCriticalHit = true
+						}
+					}
+				}
+				if len(semanticViolations) == 0 {
+					return true, 0, nil
+				}
+			}
+		} else {
+			return true, 0, nil
+		}
 	case approval.DecisionDeny:
 		return false, 403, map[string]any{"error": "policy_deny", "tool": tool}
 	}
-	// DecisionAsk - the fail-closed default for unmatched tools.
+	// DecisionAsk - the fail-closed default for unmatched tools or semantic escalations.
 	if approvalID != "" {
 		return g.redeem(ctx, p, tool, args, approvalID)
 	}
-	a, err := g.createApproval(ctx, p, tool, args)
+	a, err := g.createApproval(ctx, p, tool, args, semanticViolations, semanticCriticalHit)
 	if err != nil {
 		// Fail closed: the policy says a human must decide and we cannot
 		// even record the request. Refusing loudly beats running unasked.
@@ -120,7 +178,7 @@ func (g *PolicyGate) redeem(ctx context.Context, p auth.Principal, tool string, 
 }
 
 // createApproval records the pending human decision through the F5 broker.
-func (g *PolicyGate) createApproval(ctx context.Context, p auth.Principal, tool string, args json.RawMessage) (capability.Approval, error) {
+func (g *PolicyGate) createApproval(ctx context.Context, p auth.Principal, tool string, args json.RawMessage, semanticViolations []decision.PolicyRuleResult, semanticCriticalHit bool) (capability.Approval, error) {
 	var parsed struct {
 		WorkspaceID string               `json:"workspace_id"`
 		RiskClass   capability.RiskClass `json:"risk_class"`
@@ -131,6 +189,24 @@ func (g *PolicyGate) createApproval(ctx context.Context, p auth.Principal, tool 
 	risk := capability.RiskWriteShared
 	if parsed.RiskClass.Valid() && RiskRank(parsed.RiskClass) > RiskRank(risk) {
 		risk = parsed.RiskClass
+	}
+	if semanticCriticalHit && RiskRank(capability.RiskDestructive) > RiskRank(risk) {
+		risk = capability.RiskDestructive
+	}
+	payloadMap := map[string]any{"tool": tool, "args": string(args)}
+	if len(semanticViolations) > 0 {
+		payloadMap["semantic_policy_violations"] = semanticViolations
+	}
+	if g.triageCli != nil && g.triageCli.Enabled() && !g.triageSovereign {
+		tr := g.triageCli.TriageApprovalRisk(ctx, g.triageSovereign, actionMCPTool, tool, string(args))
+		if tr.Source != "fallback" {
+			payloadMap["semantic_triage"] = tr
+			if (tr.Priority == "security_critical" || tr.Priority == "destructive_data") && tr.Confidence >= 0.85 {
+				if RiskRank(capability.RiskDestructive) > RiskRank(risk) {
+					risk = capability.RiskDestructive
+				}
+			}
+		}
 	}
 	ws := parsed.WorkspaceID // already checked against p by sanitizeMCPArgs
 	if ws == "" && len(p.Workspaces) > 0 {
@@ -156,7 +232,7 @@ func (g *PolicyGate) createApproval(ctx context.Context, p auth.Principal, tool 
 		WorkspaceID: ws,
 		Action:      actionMCPTool,
 		RiskClass:   risk,
-		Payload:     map[string]any{"tool": tool, "args": string(args)},
+		Payload:     payloadMap,
 		State:       capability.ApprovalPending,
 		CreatedAt:   now,
 		ExpiresAt:   now.Add(time.Hour),
