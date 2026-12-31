@@ -71,6 +71,7 @@ export default function RunDetail() {
   const [rollingCostUsd, setRollingCostUsd] = useState<number | null>(null);
   const [injectedMcp, setInjectedMcp] = useState<string[]>([]);
   const [injectedSkills, setInjectedSkills] = useState<string[]>([]);
+  const [decisionNotes, setDecisionNotes] = useState<Array<{ op: string; detail: string }>>([]);
   const [pendingQuestion, setPendingQuestion] = useState<PendingQuestion | null>(null);
   const [stageOutput, setStageOutput] = useState<{ stage: string; payload: unknown } | null>(null);
   const [diffFile, setDiffFile] = useState('');
@@ -142,6 +143,14 @@ export default function RunDetail() {
       if (Array.isArray(ev.skills)) {
         setInjectedSkills(ev.skills.map(String).filter(Boolean));
       }
+    }
+    if (ev.type === 'run.note' && ev.kind === 'decision2') {
+      const op = typeof ev.op === 'string' && ev.op ? ev.op : 'decision2';
+      const detail = typeof ev.detail === 'string' ? ev.detail : op;
+      setDecisionNotes((prev) => {
+        if (prev.some((n) => n.op === op && n.detail === detail)) return prev;
+        return [...prev.slice(-9), { op, detail }];
+      });
     }
     if (ev.type === 'run.question.asked' && typeof ev.question === 'string') {
       const opts = Array.isArray(ev.options)
@@ -244,6 +253,16 @@ export default function RunDetail() {
               ))}
               {injectedSkills.map((sk) => (
                 <Badge key={`sk-${sk}`} variant="outline">skill:{sk}</Badge>
+              ))}
+            </div>
+          ) : null}
+          {decisionNotes.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-muted-foreground text-xs">Decision 2:</span>
+              {decisionNotes.map((n, idx) => (
+                <Badge key={`d2-${n.op}-${idx}`} variant="outline" title={n.detail}>
+                  {n.op}: {n.detail.length > 56 ? `${n.detail.slice(0, 56)}…` : n.detail}
+                </Badge>
               ))}
             </div>
           ) : null}
