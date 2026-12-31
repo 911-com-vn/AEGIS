@@ -10,6 +10,7 @@ import (
 	"github.com/aegis/aegis/internal/audit"
 	"github.com/aegis/aegis/internal/auth"
 	"github.com/aegis/aegis/internal/budget"
+	"github.com/aegis/aegis/internal/decision"
 	"github.com/aegis/aegis/internal/queue"
 )
 
@@ -46,6 +47,11 @@ type Engine struct {
 	DailyProposalCap int
 	DailyBudgetUSD   float64
 	ManualRateLimit  time.Duration
+
+	// Decision, when enabled and not Sovereign, runs a fast (~170ms)
+	// Gemini Decision 2 pre-screen before reserving RegressionGate eval budget.
+	Decision  *decision.Client
+	Sovereign bool
 }
 
 func (e *Engine) now() time.Time {

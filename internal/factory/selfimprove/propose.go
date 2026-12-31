@@ -82,6 +82,15 @@ func (e *Engine) ProcessResult(ctx context.Context, in ProcessResultInput) (Prop
 	p.DiffPatch = diff
 	p.BaseSHA = in.Result.HeadSHA
 
+	// Fast Gemini Decision 2 pre-screen (~170ms, ~$0.0005) rejects obviously
+	// unsafe or completely unrelated proposals before reserving $18+ eval budget.
+	if e.Decision != nil && e.Decision.Enabled() && !e.Sovereign {
+		pre := e.Decision.PreScreenSelfImprove(ctx, e.Sovereign, p.Title, p.SummaryMD, p.RegressionSection, p.DiffPatch)
+		if pre.Reject {
+			return e.failProposal(ctx, p, in.PrincipalID, fmt.Sprintf("prescreen_rejected: %s (conf=%.2f)", pre.Reason, pre.Confidence))
+		}
+	}
+
 	evalComparison := ""
 	if in.Config.RegressionGate.Enabled {
 		if !CanTransition(p.Status, StatusEvaluating) {

@@ -57,6 +57,8 @@ func ScrubTranscript(s string) (string, int) {
 type JudgePrompt struct {
 	System    string
 	User      string
+	Rubric    string
+	Labels    map[string]string
 	Truncated bool
 	Scrubbed  int
 }
@@ -71,12 +73,14 @@ func BuildJudgePrompt(sc *CompiledScorer, transcript string) JudgePrompt {
 	}
 	clean, scrubbed := ScrubTranscript(transcript)
 	labels := make([]string, 0, len(sc.Labels))
+	labelMap := make(map[string]string, len(sc.Labels))
 	for _, l := range sc.Labels {
 		desc := ""
 		if l.Description != "" {
 			desc = " — " + l.Description
 		}
 		labels = append(labels, fmt.Sprintf("- %q (score %.3f)%s", l.Value, l.Score, desc))
+		labelMap[l.Value] = fmt.Sprintf("Score %.3f%s", l.Score, desc)
 	}
 	sort.Strings(labels)
 	marks := fence.New()
@@ -89,7 +93,7 @@ func BuildJudgePrompt(sc *CompiledScorer, transcript string) JudgePrompt {
 		fmt.Sprintf("Passing score: %.3f", sc.PassingScore),
 	}, "\n\n")
 	user := marks.Around(clean)
-	return JudgePrompt{System: system, User: user, Truncated: truncated, Scrubbed: scrubbed}
+	return JudgePrompt{System: system, User: user, Rubric: sc.Rubric, Labels: labelMap, Truncated: truncated, Scrubbed: scrubbed}
 }
 
 // JudgeOutput is a provider response plus token usage; RawContent is validated
