@@ -7,13 +7,16 @@
 // Always fails open with zero prompt mutation when disabled, sovereign, or timed out.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 
 export const MAX_CONTEXT_BLOCK_CHARS = 1_500;
 export const DEFAULT_MIN_RANK_SCORE = 0.65;
 export const DEFAULT_MAX_CANDIDATES = 25;
 export const DEFAULT_TOP_K = 5;
+
+const MAX_SNIPPET_FILE_BYTES = 256 * 1024;
+const MAX_SNIPPET_LINES = 6;
 
 const STOPWORDS = new Set([
   'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'when', 'where',
@@ -139,25 +142,41 @@ function gitGrepFilesForTerm(cwd, term, timeoutMs = 350) {
   }
 }
 
-function gitGrepSnippetsForFile(cwd, file, terms, maxChars = 450) {
-  const safeTerms = terms.slice(0, 4);
-  if (safeTerms.length === 0) return readSafeLocalSnippet(cwd, file, maxChars) || '';
-  const args = ['grep', '-n', '-I', '-i', '-F', '--max-count=3'];
-  for (const t of safeTerms) args.push('-e', t);
-  args.push('--', file);
+/**
+ * In-process replacement for the per-file `git grep -n` spawn: reads at most
+ * 256 KiB of `file` (strictly contained in `cwd`), skips binary/NUL content and
+ * returns up to 6 `<lineNo>:<line>` matches for `terms` (case-insensitive,
+ * fixed-string), capped at `maxChars`. Falls back to the top of the file when
+ * no term matches. Never spawns a subprocess.
+ */
+export function extractFileSnippet(cwd, file, terms, maxChars = 450) {
   try {
-    const raw = execFileSync('git', args, {
-      cwd,
-      encoding: 'utf8',
-      timeout: 250,
-      maxBuffer: 64 * 1024,
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
-    });
-    const text = raw.split(/\r?\n/).filter(Boolean).slice(0, 6).join('\n').trim();
-    if (text) return text.slice(0, maxChars);
-  } catch {}
-  return readSafeLocalSnippet(cwd, file, maxChars) || '';
+    const base = resolve(cwd);
+    const full = resolve(base, file);
+    if (!full.startsWith(base + sep) || !statSync(full).isFile()) return '';
+    const fd = openSync(full, 'r');
+    const raw = Buffer.alloc(MAX_SNIPPET_FILE_BYTES);
+    let buf;
+    try {
+      buf = raw.subarray(0, readSync(fd, raw, 0, raw.length, 0));
+    } finally {
+      closeSync(fd);
+    }
+    if (buf.includes(0)) return '';
+    const text = buf.toString('utf8');
+    const needles = (Array.isArray(terms) ? terms : []).slice(0, 4)
+      .map((t) => String(t).toLowerCase())
+      .filter(Boolean);
+    const lines = text.split(/\r?\n/);
+    const hits = [];
+    for (let i = 0; i < lines.length && hits.length < MAX_SNIPPET_LINES; i += 1) {
+      const low = lines[i].toLowerCase();
+      if (needles.some((n) => low.includes(n))) hits.push(`${i + 1}:${lines[i]}`);
+    }
+    return (hits.length > 0 ? hits.join('\n') : text.slice(0, maxChars)).trim().slice(0, maxChars);
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -221,7 +240,7 @@ export function collectRepoCandidates({
 
   const out = [];
   for (const [file, meta] of rankedFiles) {
-    const snippet = gitGrepSnippetsForFile(cwd, file, meta.matchedTerms, maxSnippetChars);
+    const snippet = extractFileSnippet(cwd, file, meta.matchedTerms, maxSnippetChars);
     if (snippet) {
       out.push({ id: file, source: 'repo', text: snippet });
     }
