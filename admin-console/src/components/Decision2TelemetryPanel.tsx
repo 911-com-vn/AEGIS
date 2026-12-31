@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { getDecisionStats } from '~/api/system';
 import { Badge } from '~/components/ui/badge';
@@ -37,7 +38,10 @@ export function evaluatorPlane(name: string): string {
   }
 }
 
+const PLANE_FILTERS = ['All', 'Node / ACP', 'Security', 'Knowledge', 'Eval / Watcher', 'Orchestration'];
+
 export function Decision2TelemetryPanel() {
+  const [plane, setPlane] = useState('All');
   const q = useQuery({
     queryKey: ['system', 'decision-stats'],
     queryFn: getDecisionStats,
@@ -75,6 +79,7 @@ export function Decision2TelemetryPanel() {
   const totalAttempts = d.succeeded + d.fallbacks;
   const fallbackPct = totalAttempts > 0 ? Math.round((d.fallbacks / totalAttempts) * 100) : 0;
   const rows = d.by_evaluator ?? [];
+  const visibleRows = plane === 'All' ? rows : rows.filter((row) => evaluatorPlane(row.evaluator) === plane);
 
   return (
     <section
@@ -138,6 +143,23 @@ export function Decision2TelemetryPanel() {
       </div>
 
       {rows.length > 0 ? (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter evaluators by plane">
+          {PLANE_FILTERS.map((p) => (
+            <Button
+              key={p}
+              type="button"
+              size="sm"
+              variant={plane === p ? 'default' : 'outline'}
+              aria-pressed={plane === p}
+              onClick={() => setPlane(p)}
+            >
+              {`${p} (${p === 'All' ? rows.length : rows.filter((row) => evaluatorPlane(row.evaluator) === p).length})`}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+
+      {rows.length > 0 ? (
         <div className="overflow-x-auto">
           <table className="w-full text-xs border-collapse">
             <thead>
@@ -153,7 +175,7 @@ export function Decision2TelemetryPanel() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {visibleRows.map((row) => (
                 <tr key={row.evaluator} className="border-b border-border/50 last:border-b-0">
                   <td className="py-1.5 pr-3 font-mono text-[11px]">{row.evaluator}</td>
                   <td className="py-1.5 px-2">
@@ -171,6 +193,13 @@ export function Decision2TelemetryPanel() {
                   <td className="py-1.5 pl-2 text-right tabular-nums">{formatUSD(row.estimated_usd)}</td>
                 </tr>
               ))}
+              {visibleRows.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-3 text-center text-muted-foreground">
+                    No evaluators recorded for this plane yet.
+                  </td>
+                </tr>
+              ) : null}
             </tbody>
           </table>
         </div>

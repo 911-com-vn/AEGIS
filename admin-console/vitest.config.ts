@@ -9,7 +9,7 @@ export default defineConfig({
     globals: true,
     testTimeout: 15000,
     setupFiles: ['./tests/unit/setup.ts'],
-    include: ['tests/unit/**/*.{test,spec}.{ts,tsx}'],
+    include: ['tests/unit/**/*.{test,spec}.{ts,tsx}', 'src/**/*.{test,spec}.{ts,tsx}'],
   },
   resolve: {
     alias: { '~': path.resolve(__dirname, 'src') },
