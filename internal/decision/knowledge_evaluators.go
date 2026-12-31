@@ -52,7 +52,7 @@ func (c *Client) RerankSnippets(ctx context.Context, sovereign bool, query strin
 			levels,
 		)
 	}
-	resp, err := c.Evaluate(ctx, sovereign, sb.String(), qs)
+	resp, err := c.EvaluateNamed(ctx, "rag_rerank", sovereign, sb.String(), qs)
 	if err != nil || resp == nil {
 		return nil, false
 	}
@@ -94,7 +94,7 @@ func (c *Client) NeedsGroundingSemantic(ctx context.Context, sovereign bool, pro
 			"Does answering or executing this prompt benefit from workspace-specific internal documentation, architecture notes, past decisions, or repository conventions?",
 		),
 	}
-	resp, err := c.Evaluate(ctx, sovereign, input, qs)
+	resp, err := c.EvaluateNamed(ctx, "grounding_gate", sovereign, input, qs)
 	if err != nil || resp == nil {
 		return true, false
 	}
@@ -149,7 +149,7 @@ func (c *Client) CompareSemanticPairs(ctx context.Context, sovereign bool, pairs
 		qs[fmt.Sprintf("dup_%d", i)] = NewNoulQuestion(fmt.Sprintf("In Pair #%d, do EXISTING and CANDIDATE state the same rule, fact, or lesson (semantic duplicate)?", i))
 		qs[fmt.Sprintf("con_%d", i)] = NewNoulQuestion(fmt.Sprintf("In Pair #%d, does CANDIDATE directly contradict EXISTING?", i))
 	}
-	resp, err := c.Evaluate(ctx, sovereign, sb.String(), qs)
+	resp, err := c.EvaluateNamed(ctx, "memory_curate", sovereign, sb.String(), qs)
 	if err != nil || resp == nil {
 		return nil, false
 	}

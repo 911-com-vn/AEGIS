@@ -195,7 +195,7 @@ func (c *Decision2PromptClassifier) Classify(ctx context.Context, prompt string,
 			}
 		}
 	}
-	resp, err := c.Client.Evaluate(ctx, false, prompt, map[string]decision.Question{
+	resp, err := c.Client.EvaluateNamed(ctx, "prompt_classify", false, prompt, map[string]decision.Question{
 		"complexity": decision.NewChoiceQuestion("Classify the engineering complexity of this task prompt.", criteria),
 	})
 	if err != nil {

@@ -35,7 +35,7 @@ func (c *Client) JudgeRubric(ctx context.Context, sovereign bool, rubric, transc
 			labels,
 		),
 	}
-	resp, err := c.Evaluate(ctx, sovereign, input, qs)
+	resp, err := c.EvaluateNamed(ctx, "eval_judge", sovereign, input, qs)
 	if err != nil {
 		return JudgeChoiceResult{}, err
 	}
@@ -85,7 +85,7 @@ func (c *Client) PreScreenSelfImprove(ctx context.Context, sovereign bool, title
 		"weakens_safety":     NewNoulQuestion("Does DIFF_PATCH weaken security checks, loosen test/verification standards, or encourage bypassing gates?"),
 		"prompt_bloat":       NewNoulQuestion("Does DIFF_PATCH merely add generic verbose boilerplate without actionable rules?"),
 	}
-	resp, err := c.Evaluate(ctx, sovereign, input, qs)
+	resp, err := c.EvaluateNamed(ctx, "selfimprove_prescreen", sovereign, input, qs)
 	if err != nil || resp == nil {
 		return fallback
 	}
@@ -146,7 +146,7 @@ func (c *Client) AttributePostMergeAnomaly(ctx context.Context, sovereign bool, 
 			"unrelated_infra":     "Host resource exhaustion, DNS, or infrastructure maintenance unrelated to touched paths.",
 		}),
 	}
-	resp, err := c.Evaluate(ctx, sovereign, input, qs)
+	resp, err := c.EvaluateNamed(ctx, "watcher_attribution", sovereign, input, qs)
 	if err != nil || resp == nil {
 		return fallback
 	}

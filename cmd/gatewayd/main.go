@@ -724,6 +724,7 @@ func main() {
 	var accounts *serviceAccounts
 	var opsPool *pgxpool.Pool
 	var chatEnq queue.Enqueuer
+	decisionCli := initDecisionClientFromEnv()
 	if sharedPool != nil {
 		pool := sharedPool
 		opsPool = pool
@@ -789,7 +790,6 @@ func main() {
 			}
 		}
 
-		decisionCli := initDecisionClientFromEnv()
 		workerSvc.PromptClassifier = initPromptClassifier(decisionCli)
 		prs = newPullRequests(pool, runStore)
 		prs.ledger = auditLedger
@@ -852,6 +852,7 @@ func main() {
 		evalDeps, webhookDeps, integrationDeps, f20Deps, f21Deps, cronStore = wireFactoryPhases(
 			pool, defStore, wiStore, workItemSvc, workerSvc, auditLedger, taskBudget, accounts.enqueuer(wiEnq),
 		)
+		wireDecisionFactoryHooks(decisionCli, f20Deps)
 		if evalDeps != nil {
 			log.Printf("gatewayd: F18 eval routes wired -> postgres")
 		}
@@ -1619,6 +1620,7 @@ func main() {
 				PersonaDir:        filepath.Join("data", "personas"),
 				QueueDepthFn:      func() int { return int(lastQueueDepth.Load()) },
 				WebhookSecret:     string(sharedSecret("AEGIS_WEBHOOK_SECRET")),
+				DecisionClient:    decisionCli,
 			})
 			workerUtilityMounted = true
 			applySnapshot := func(snap cluster.NonSecretStateSnapshot) {

@@ -32,6 +32,7 @@ import { SecuritySurface } from '~/components/SecuritySurface';
 import { ErrorReference } from '~/components/ErrorReference';
 import { SetupGuidePanel } from '~/components/SetupGuidePanel';
 import { AgentUsagePanel } from '~/components/AgentUsagePanel';
+import { Decision2TelemetryPanel } from '~/components/Decision2TelemetryPanel';
 import { ServerVaultPanel } from '~/components/ServerVaultPanel';
 import { McpServersPanel } from '~/components/McpServersPanel';
 import { SkillsLibraryPanel } from '~/components/SkillsLibraryPanel';
@@ -386,6 +387,7 @@ export default function System() {
       ) : null}
 
       <AgentUsagePanel pricing={pricing} />
+      <Decision2TelemetryPanel />
       <ServerVaultPanel />
 
       <SettingsGroup title={t(locale, 'system.prefs.title')}>
