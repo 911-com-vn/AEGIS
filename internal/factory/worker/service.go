@@ -193,6 +193,13 @@ func (s *Service) route(ctx context.Context, req workitem.StageRequest) (routed,
 		if slug == "" {
 			slug = strings.TrimPrefix(eff.Model, "router:")
 		}
+		if strings.TrimSpace(eff.Complexity) == "" && s.PromptClassifier != nil {
+			promptText := strings.TrimSpace(req.WorkItem.Title + "\n" + req.WorkItem.Body)
+			if promptText != "" {
+				clfRes := ClassifyPromptComplexity(ctx, promptText, sovereign, s.PromptClassifier)
+				eff.Complexity = clfRes.Label
+			}
+		}
 		rd, err = ResolveRouter(snap, RouterInput{
 			RouterSlug: slug, Stage: req.StageName, TaskClass: eff.TaskClass,
 			Complexity: eff.Complexity, WorkerRole: eff.WorkerRole,

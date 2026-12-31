@@ -183,7 +183,11 @@ type Service struct {
 	MaxPromptTokens int // default 12000 (AEGIS_FACTORY_PROMPT_MAX_TOKENS)
 	// WorkloadTokenIssuer mints the short-lived JWT when egressBroker.enabled (W14).
 	WorkloadTokenIssuer func(runID, workspaceID, principalID, worker string) (token, jti string, err error)
-	Now                 func() time.Time
+	// PromptClassifier optionally classifies prompt complexity (easy|medium|hard)
+	// when a router or stage has no explicit complexity label. Never invoked on
+	// sovereign workspaces.
+	PromptClassifier PromptClassifier
+	Now              func() time.Time
 }
 
 // Config is a convenience alias used by gateway wiring.

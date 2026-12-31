@@ -181,9 +181,18 @@ func (c *Client) ScorePRCardAndRisk(ctx context.Context, sovereign bool, workIte
 	if riskAns.Confidence < minConf {
 		minConf = riskAns.Confidence
 	}
+	// Separate calibrated confidence checks: 5-level score naturally splits
+	// probability across adjacent levels (e.g. 4/5 vs 5/5 -> conf ~0.68), while
+	// choice/noul questions carry crisp >=0.90 calibration.
+	guardConfMin := 0.90
+	guardsConfident := resp.Answers["weakens_auth_or_tenant_guard"].Confidence >= guardConfMin &&
+		resp.Answers["weakens_or_deletes_tests"].Confidence >= guardConfMin &&
+		resp.Answers["unrelated_scope_creep"].Confidence >= guardConfMin &&
+		resp.Answers["proof_matches_bug"].Confidence >= guardConfMin
 	fastTrack := semRisk == "low" &&
-		score1to5 >= 4.8 &&
-		minConf >= minFastTrackConfidence &&
+		riskAns.Confidence >= minFastTrackConfidence &&
+		score1to5 >= 4.3 &&
+		guardsConfident &&
 		!flags["weakens_auth_or_tenant_guard"] &&
 		!flags["weakens_or_deletes_tests"] &&
 		!flags["unrelated_scope_creep"] &&
@@ -309,4 +318,143 @@ func (c *Client) EvaluatePolicies(ctx context.Context, sovereign bool, actionPay
 		})
 	}
 	return out, nil
+}
+
+// ForemanEdgeCandidate describes one candidate outgoing blueprint edge for
+// fast-path Foreman transition routing via Gemini Decision 2.
+type ForemanEdgeCandidate struct {
+	Index  int    `json:"index"`
+	Target string `json:"target"`
+	When   string `json:"when"`
+}
+
+// ForemanRouteResult is the calibrated routing decision for Foreman transitions.
+type ForemanRouteResult struct {
+	Matched    bool    `json:"matched"`
+	EdgeIndex  int     `json:"edge_index"`
+	Target     string  `json:"target,omitempty"`
+	Confidence float64 `json:"confidence"`
+	ClearProb  float64 `json:"clear_prob"`
+	Source     string  `json:"source"`
+	LatencyMS  int64   `json:"latency_ms,omitempty"`
+}
+
+// RouteForemanTransition evaluates open blueprint edges in ~170ms using
+// Gemini Decision 2 so clear transitions (e.g. approved review -> end) skip
+// spawning a 30s+ Foreman LLM container. Falls back (Matched=false) whenever
+// disabled, sovereign, ambiguous, or below minConfidence (default 0.90).
+func (c *Client) RouteForemanTransition(ctx context.Context, sovereign bool, contextText string, candidates []ForemanEdgeCandidate, minConfidence float64) ForemanRouteResult {
+	fallback := ForemanRouteResult{Matched: false, EdgeIndex: -1, Source: "fallback"}
+	if !c.Enabled() || sovereign || len(candidates) == 0 {
+		return fallback
+	}
+	if minConfidence <= 0 || minConfidence > 1 {
+		minConfidence = 0.90
+	}
+	criteria := make(map[string]string, len(candidates)+1)
+	byKey := make(map[string]ForemanEdgeCandidate, len(candidates))
+	for _, cand := range candidates {
+		key := fmt.Sprintf("edge_%d", cand.Index)
+		desc := strings.TrimSpace(cand.When)
+		if desc == "" {
+			desc = "Default unconditional transition to stage " + cand.Target
+		} else {
+			desc = fmt.Sprintf("Transition to %q when: %s", cand.Target, desc)
+		}
+		criteria[key] = desc
+		byKey[key] = cand
+	}
+	criteria["ask_human"] = "None of the candidate transitions clearly match the stage output, or human clarification is required."
+
+	qs := map[string]Question{
+		"next_edge": NewChoiceQuestion(
+			"Select the single outgoing workflow edge that best matches the completed stage outputs and summary.",
+			criteria,
+		),
+		"clear_decision": NewNoulQuestion(
+			"Is the selected transition unambiguously supported by the stage outputs without needing deeper multi-step reasoning?",
+		),
+	}
+	resp, err := c.Evaluate(ctx, sovereign, strings.TrimSpace(contextText), qs)
+	if err != nil || resp == nil {
+		return fallback
+	}
+	edgeAns, okE := resp.Answers["next_edge"]
+	clearAns, okC := resp.Answers["clear_decision"]
+	if !okE || !okC {
+		return fallback
+	}
+	choice := strings.TrimSpace(edgeAns.Choice)
+	cand, ok := byKey[choice]
+	if !ok || choice == "ask_human" {
+		return ForemanRouteResult{
+			Matched:    false,
+			EdgeIndex:  -1,
+			Confidence: edgeAns.Confidence,
+			ClearProb:  clearAns.Noul,
+			Source:     c.Model(),
+			LatencyMS:  resp.LatencyMS,
+		}
+	}
+	matched := edgeAns.Confidence >= minConfidence && clearAns.Noul >= 0.80
+	return ForemanRouteResult{
+		Matched:    matched,
+		EdgeIndex:  cand.Index,
+		Target:     cand.Target,
+		Confidence: edgeAns.Confidence,
+		ClearProb:  clearAns.Noul,
+		Source:     c.Model(),
+		LatencyMS:  resp.LatencyMS,
+	}
+}
+
+// GateWhenResult is the fail-closed evaluation of a blueprint gate's `when` clause.
+type GateWhenResult struct {
+	Decided       bool    `json:"decided"`
+	ShouldOpen    bool    `json:"should_open"`
+	ConfidentSkip bool    `json:"confident_skip"`
+	Probability   float64 `json:"probability"`
+	Confidence    float64 `json:"confidence"`
+	Source        string  `json:"source"`
+	LatencyMS     int64   `json:"latency_ms,omitempty"`
+}
+
+// EvaluateGateWhen checks whether a human approval gate's `when` condition holds.
+// Fail-closed: ConfidentSkip is ONLY true when trigger probability < 0.10 AND
+// confidence >= minSkipConfidence (default 0.95). Ambiguous cases open the gate
+// or fall back to Foreman.
+func (c *Client) EvaluateGateWhen(ctx context.Context, sovereign bool, stageContext, gateName, gateWhen string, minSkipConfidence float64) GateWhenResult {
+	fallback := GateWhenResult{Decided: false, ShouldOpen: true, Source: "fallback"}
+	if !c.Enabled() || sovereign || strings.TrimSpace(gateWhen) == "" {
+		return fallback
+	}
+	if minSkipConfidence <= 0 || minSkipConfidence > 1 {
+		minSkipConfidence = 0.95
+	}
+	input := fmt.Sprintf("GATE_NAME: %s\nGATE_WHEN_CONDITION: %s\n\nSTAGE_CONTEXT:\n%s",
+		strings.TrimSpace(gateName), strings.TrimSpace(gateWhen), strings.TrimSpace(stageContext))
+	qs := map[string]Question{
+		"open_gate": NewNoulQuestion(
+			"Does the stage output satisfy the GATE_WHEN_CONDITION so this human approval gate must be opened?",
+		),
+	}
+	resp, err := c.Evaluate(ctx, sovereign, input, qs)
+	if err != nil || resp == nil {
+		return fallback
+	}
+	ans, ok := resp.Answers["open_gate"]
+	if !ok {
+		return fallback
+	}
+	confidentSkip := ans.Noul < 0.10 && ans.Confidence >= minSkipConfidence
+	confidentOpen := ans.Noul >= 0.65 && ans.Confidence >= 0.85
+	return GateWhenResult{
+		Decided:       confidentSkip || confidentOpen,
+		ShouldOpen:    !confidentSkip,
+		ConfidentSkip: confidentSkip,
+		Probability:   ans.Noul,
+		Confidence:    ans.Confidence,
+		Source:        c.Model(),
+		LatencyMS:     resp.LatencyMS,
+	}
 }
