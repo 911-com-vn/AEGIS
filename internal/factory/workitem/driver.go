@@ -159,6 +159,9 @@ func (s *Service) svcEntry(ctx context.Context, wi *WorkItem, c *blueprint.Compi
 		}
 		return s.svcEnterTarget(ctx, wi, c, snap, sc.Start[0].Target, ev.ID, actorID)
 	}
+	if handled, err := s.svcTryDecision2Entry(ctx, wi, c, snap, sc.Start, actorID); handled {
+		return err
+	}
 	if err := s.svcDispatchForeman(ctx, wi, snap, "entry", sc.Worker, PurposeEntry, sc.Start, "", "", actorID, 1); err != nil {
 		return err
 	}
@@ -490,6 +493,15 @@ func (s *Service) svcAfterStage(ctx context.Context, wi *WorkItem, sr *StageRun,
 				}
 				return s.svcOpenGate(ctx, wi, sr, *gspec, 1, ev.ID, actorID)
 			}
+			if handled, skipped, err := s.svcTryDecision2GateWhen(ctx, wi, sr, *gspec, actorID); handled {
+				if err != nil {
+					return err
+				}
+				if skipped {
+					continue
+				}
+				return nil
+			}
 			if err := s.svcDispatchForeman(ctx, wi, snap, sr.Stage, sc.Worker, PurposeGateWhen, nil, gateName, sr.ID, actorID, 1); err != nil {
 				return err
 			}
@@ -608,6 +620,9 @@ func (s *Service) svcTransitionEval(ctx context.Context, wi *WorkItem, sr *Stage
 	}
 	if len(open) == 0 {
 		return s.svcAskHuman(ctx, wi, "The stage outputs rule out every transition; please advise.", sr.Stage, actorID)
+	}
+	if handled, err := s.svcTryDecision2Transition(ctx, wi, sr, c, snap, open, actorID); handled {
+		return err
 	}
 	return s.svcDispatchForeman(ctx, wi, snap, sr.Stage, sc.Worker, PurposeTransition, open, "", sr.ID, actorID, 1)
 }
