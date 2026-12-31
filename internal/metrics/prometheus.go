@@ -43,6 +43,7 @@ type Registry struct {
 	EngineQuotaErrors      *prometheus.CounterVec
 	EngineQuotaBreakerOpen *prometheus.GaugeVec
 	BurnRateRejected       *prometheus.CounterVec
+	RetentionPrunedRows    *prometheus.CounterVec
 }
 
 // Default is the registry the gateway records into and serves on /metrics.
@@ -141,6 +142,13 @@ func NewRegistry() *Registry {
 			},
 			[]string{"scope"},
 		),
+		RetentionPrunedRows: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "aegis_retention_pruned_rows_total",
+				Help: "Total expired rows pruned by the scheduled PostgreSQL retention sweeper.",
+			},
+			[]string{"table"},
+		),
 	}
 	r.MustRegister(
 		reg.DispatchTotal,
@@ -157,6 +165,7 @@ func NewRegistry() *Registry {
 		reg.EngineQuotaErrors,
 		reg.EngineQuotaBreakerOpen,
 		reg.BurnRateRejected,
+		reg.RetentionPrunedRows,
 	)
 	r.MustRegister(reg.Ops.collectors()...)
 	return reg
