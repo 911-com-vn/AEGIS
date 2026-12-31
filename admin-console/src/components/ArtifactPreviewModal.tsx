@@ -9,6 +9,7 @@ import {
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
+import { useFocusTrap } from '~/hooks/useFocusTrap';
 
 export interface PreviewTicketResponse {
   ticket: string;
@@ -96,6 +97,8 @@ export function ArtifactPreviewModal({
     void loadComments(artifactId);
   }, [open, artifactId]);
 
+  const trapRef = useFocusTrap<HTMLDivElement>(open && Boolean(artifactId), onClose);
+
   if (!open || !artifactId) return null;
 
   return (
@@ -107,7 +110,9 @@ export function ArtifactPreviewModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-5xl h-[80vh] rounded-xl border border-border bg-background flex flex-col overflow-hidden shadow-xl"
+        ref={trapRef}
+        tabIndex={-1}
+        className="w-full max-w-5xl h-[80vh] rounded-xl border border-border bg-card text-card-foreground flex flex-col overflow-hidden shadow-xl focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-4 py-2.5 border-b border-border flex items-center justify-between gap-2 flex-wrap">

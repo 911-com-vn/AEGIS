@@ -13,6 +13,7 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
+import { useFocusTrap } from '~/hooks/useFocusTrap';
 import { WorkspaceMembersTeamsPanel } from '~/components/WorkspaceMembersTeamsPanel';
 import { WorkspaceInvitesPanel } from '~/components/WorkspaceInvitesPanel';
 import { emitToast } from '~/components/ToastHost';
@@ -114,6 +115,8 @@ export function WorkspaceDetailDrawer({
     onError: (err: unknown) => emitToast(err instanceof Error ? err.message : String(err), 'error'),
   });
 
+  const trapRef = useFocusTrap<HTMLDivElement>(Boolean(workspace), onClose);
+
   if (!workspace) return null;
 
   const leases = leasesQuery.data?.items ?? [];
@@ -127,7 +130,9 @@ export function WorkspaceDetailDrawer({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl h-full overflow-y-auto bg-background border-l border-border p-5 space-y-5 shadow-xl"
+        ref={trapRef}
+        tabIndex={-1}
+        className="w-full max-w-xl h-full overflow-y-auto bg-card text-card-foreground border-l border-border p-5 space-y-5 shadow-xl focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-2">

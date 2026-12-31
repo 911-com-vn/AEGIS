@@ -21,13 +21,13 @@ export function DynamicIsland({
     top?.priority === 'error'
       ? 'bg-destructive text-destructive-foreground'
       : top?.priority === 'approval'
-        ? 'bg-amber-600 text-white'
+        ? 'bg-amber-500 text-slate-950 font-medium'
         : 'bg-primary text-primary-foreground';
   const dotClass =
     top?.priority === 'error'
       ? 'bg-destructive-foreground'
       : top?.priority === 'approval'
-        ? 'bg-amber-200'
+        ? 'bg-slate-950'
         : 'bg-emerald-400';
   const text = label || top?.label || `${activeRuns} run(s) active`;
 
