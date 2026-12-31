@@ -62,6 +62,17 @@ describe('Decision2TelemetryPanel', () => {
           avg_latency_ms: 213.3,
           estimated_usd: 0.005,
         },
+        {
+          evaluator: 'acp_model_tier',
+          requests: 8,
+          succeeded: 8,
+          fallbacks: 0,
+          sovereign_blocked: 0,
+          input_tokens: 12_000,
+          total_ms: 1_200,
+          avg_latency_ms: 150,
+          estimated_usd: 0.0012,
+        },
       ],
     });
 
@@ -75,6 +86,8 @@ describe('Decision2TelemetryPanel', () => {
     expect(screen.getByText('125.0k')).toBeInTheDocument();
     expect(screen.getByText('foreman_route')).toBeInTheDocument();
     expect(screen.getByText('pr_rubric')).toBeInTheDocument();
+    expect(screen.getByText('acp_model_tier')).toBeInTheDocument();
+    expect(screen.getByText('Node / ACP')).toBeInTheDocument();
     expect(screen.getByText('sovereign blocked: 1')).toBeInTheDocument();
   });
 

@@ -10,6 +10,33 @@ function formatTokens(n: number): string {
   return String(n);
 }
 
+export function evaluatorPlane(name: string): string {
+  switch (name) {
+    case 'node_rank_candidates':
+    case 'node_triage_failure':
+    case 'node_permission_triage':
+    case 'node_proof_gate':
+    case 'acp_model_tier':
+      return 'Node / ACP';
+    case 'injection_guard':
+    case 'approval_triage':
+    case 'policy_eval':
+    case 'finding_triage':
+      return 'Security';
+    case 'rag_rerank':
+    case 'grounding_gate':
+    case 'memory_curate':
+    case 'lesson_select':
+      return 'Knowledge';
+    case 'eval_judge':
+    case 'selfimprove_prescreen':
+    case 'watcher_attribution':
+      return 'Eval / Watcher';
+    default:
+      return 'Orchestration';
+  }
+}
+
 export function Decision2TelemetryPanel() {
   const q = useQuery({
     queryKey: ['system', 'decision-stats'],
@@ -116,6 +143,7 @@ export function Decision2TelemetryPanel() {
             <thead>
               <tr className="border-b border-border text-left text-muted-foreground">
                 <th className="py-1.5 pr-3 font-medium">Evaluator</th>
+                <th className="py-1.5 px-2 font-medium">Plane</th>
                 <th className="py-1.5 px-2 font-medium text-right">Requests</th>
                 <th className="py-1.5 px-2 font-medium text-right">Succeeded</th>
                 <th className="py-1.5 px-2 font-medium text-right">Fallbacks</th>
@@ -128,6 +156,11 @@ export function Decision2TelemetryPanel() {
               {rows.map((row) => (
                 <tr key={row.evaluator} className="border-b border-border/50 last:border-b-0">
                   <td className="py-1.5 pr-3 font-mono text-[11px]">{row.evaluator}</td>
+                  <td className="py-1.5 px-2">
+                    <Badge variant={evaluatorPlane(row.evaluator) === 'Node / ACP' ? 'secondary' : 'outline'}>
+                      {evaluatorPlane(row.evaluator)}
+                    </Badge>
+                  </td>
                   <td className="py-1.5 px-2 text-right tabular-nums">{row.requests.toLocaleString()}</td>
                   <td className="py-1.5 px-2 text-right tabular-nums">{row.succeeded.toLocaleString()}</td>
                   <td className="py-1.5 px-2 text-right tabular-nums">{row.fallbacks.toLocaleString()}</td>
@@ -143,7 +176,7 @@ export function Decision2TelemetryPanel() {
         </div>
       ) : (
         <p className="text-[11px] text-muted-foreground">
-          Per-evaluator breakdown populates automatically as Foreman, PR rubric, Security guard, RAG reranker, Eval judge, and Watcher evaluators run.
+          Per-evaluator breakdown populates automatically as Gateway (Foreman, PR rubric, Security guard, RAG reranker, Eval judge, Watcher) and Universal Node / ACP (Claude, Codex, OpenCode, Antigravity/AGY) evaluators run.
         </p>
       )}
     </section>
