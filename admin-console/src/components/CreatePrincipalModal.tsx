@@ -4,6 +4,7 @@ import { createPrincipal } from '~/api/principals';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { emitToast } from '~/components/ToastHost';
+import { useFocusTrap } from '~/hooks/useFocusTrap';
 import { FLAG_CATALOG, getFlagWarning } from '~/lib/flag_catalog';
 import { t, type Locale } from '~/i18n/messages';
 import type { PrincipalKind } from '~/api/types';
@@ -67,6 +68,8 @@ export function CreatePrincipalModal({
     },
   });
 
+  const trapRef = useFocusTrap<HTMLDivElement>(open, onClose);
+
   if (!open) return null;
 
   const trimmedId = id.trim();
@@ -86,7 +89,9 @@ export function CreatePrincipalModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-lg rounded-xl border border-border bg-background p-5 shadow-lg space-y-3"
+        ref={trapRef}
+        tabIndex={-1}
+        className="w-full max-w-lg rounded-xl border border-border bg-card text-card-foreground p-5 shadow-lg space-y-3 focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <h2 className="text-base font-semibold">{t(locale, 'principals.new')}</h2>

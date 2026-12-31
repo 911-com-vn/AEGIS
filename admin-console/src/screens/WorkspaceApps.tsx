@@ -289,12 +289,12 @@ export default function WorkspaceApps() {
 
       {tab === 'Connections' && (
         <div className="space-y-4">
-          <div className="rounded-md border border-border overflow-hidden">
-            <table className="w-full text-sm">
-              <thead className="bg-muted/50"><tr><th className="text-left p-2">Org connection</th><th className="text-left p-2">Provider</th><th className="text-left p-2">Status</th></tr></thead>
+          <div className="rounded-lg border border-border bg-card overflow-x-auto">
+            <table className="w-full text-sm border-collapse">
+              <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground"><tr><th scope="col" className="text-left px-3 py-2.5 font-medium">Org connection</th><th scope="col" className="text-left px-3 py-2.5 font-medium">Provider</th><th scope="col" className="text-left px-3 py-2.5 font-medium">Status</th></tr></thead>
               <tbody>
                 {(connections.data?.items ?? []).map((c) => (
-                  <tr key={c.id} className="border-t border-border">
+                  <tr key={c.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
                     <td className="p-2">{c.display_name}</td>
                     <td className="p-2">{c.provider}</td>
                     <td className="p-2"><Badge variant="secondary">{c.status}</Badge></td>
@@ -428,19 +428,19 @@ export default function WorkspaceApps() {
               </div>
               <p className="text-sm">{records.data?.items.length ?? 0} records</p>
               {(records.data?.items ?? []).length > 0 && (
-                <div className="rounded-md border border-border overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead className="bg-muted/50">
+                <div className="rounded-lg border border-border bg-card overflow-x-auto">
+                  <table className="w-full text-xs border-collapse">
+                    <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
                       <tr>
-                        <th className="text-left p-2">ID</th>
-                        <th className="text-left p-2">Data</th>
-                        <th className="text-left p-2">Ver</th>
-                        <th className="text-right p-2">Actions</th>
+                        <th scope="col" className="text-left px-3 py-2.5 font-medium">ID</th>
+                        <th scope="col" className="text-left px-3 py-2.5 font-medium">Data</th>
+                        <th scope="col" className="text-left px-3 py-2.5 font-medium">Ver</th>
+                        <th scope="col" className="text-right px-3 py-2.5 font-medium">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
                       {(records.data?.items ?? []).map((r) => (
-                        <tr key={r.id} className="border-t border-border">
+                        <tr key={r.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
                           <td className="p-2 font-mono">{r.id}</td>
                           <td className="p-2 font-mono">
                             {editingRecordId === r.id ? (
@@ -542,21 +542,23 @@ export default function WorkspaceApps() {
             <input aria-label="Snapshot name" className="rounded border border-border p-1 text-sm" value={snapshotName} onChange={(e) => setSnapshotName(e.target.value)} />
             <button type="button" className="rounded-md border border-border px-3 py-1 text-sm" disabled={createSnapshot.isPending} onClick={() => createSnapshot.mutate()}>Create snapshot</button>
           </div>
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50"><tr><th className="text-left p-2">Snapshot</th><th className="text-left p-2">Kind</th><th className="text-left p-2">Actions</th></tr></thead>
-            <tbody>
-              {(snapshots.data?.items ?? []).map((s) => (
-                <tr key={s.id} className="border-t border-border">
-                  <td className="p-2">{s.name}</td>
-                  <td className="p-2">{s.kind}</td>
-                  <td className="p-2 flex gap-2">
-                    <button type="button" className="underline" onClick={() => restore.mutate({ snapshotId: s.id, preview: true })}>Preview restore</button>
-                    <button type="button" className="underline" onClick={() => restore.mutate({ snapshotId: s.id, preview: false })}>Restore</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="rounded-lg border border-border bg-card overflow-x-auto">
+            <table className="w-full text-sm border-collapse">
+              <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground"><tr><th scope="col" className="text-left px-3 py-2.5 font-medium">Snapshot</th><th scope="col" className="text-left px-3 py-2.5 font-medium">Kind</th><th scope="col" className="text-left px-3 py-2.5 font-medium">Actions</th></tr></thead>
+              <tbody>
+                {(snapshots.data?.items ?? []).map((s) => (
+                  <tr key={s.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
+                    <td className="px-3 py-2">{s.name}</td>
+                    <td className="px-3 py-2">{s.kind}</td>
+                    <td className="px-3 py-2 flex gap-2">
+                      <button type="button" className="underline" onClick={() => restore.mutate({ snapshotId: s.id, preview: true })}>Preview restore</button>
+                      <button type="button" className="underline" onClick={() => restore.mutate({ snapshotId: s.id, preview: false })}>Restore</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <input
               aria-label="Target workspace ID"
@@ -579,18 +581,20 @@ export default function WorkspaceApps() {
             <input aria-label="Event types" className="rounded border border-border p-1 text-sm" value={eventTypes} onChange={(e) => setEventTypes(e.target.value)} />
             <button type="button" className="rounded-md border border-border px-3 py-1 text-sm" disabled={addWebhook.isPending} onClick={() => addWebhook.mutate()}>Add webhook</button>
           </div>
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50"><tr><th className="text-left p-2">Target</th><th className="text-left p-2">Events</th><th className="text-left p-2">Actions</th></tr></thead>
-            <tbody>
-              {(webhooks.data?.items ?? []).map((w) => (
-                <tr key={w.id} className="border-t border-border">
-                  <td className="p-2">{w.target_url}</td>
-                  <td className="p-2">{w.event_types.join(', ')}</td>
-                  <td className="p-2"><button type="button" className="underline" onClick={() => removeWebhook.mutate(w.id)}>Delete</button></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <div className="rounded-lg border border-border bg-card overflow-x-auto">
+            <table className="w-full text-sm border-collapse">
+              <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground"><tr><th scope="col" className="text-left px-3 py-2.5 font-medium">Target</th><th scope="col" className="text-left px-3 py-2.5 font-medium">Events</th><th scope="col" className="text-left px-3 py-2.5 font-medium">Actions</th></tr></thead>
+              <tbody>
+                {(webhooks.data?.items ?? []).map((w) => (
+                  <tr key={w.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
+                    <td className="px-3 py-2">{w.target_url}</td>
+                    <td className="px-3 py-2">{w.event_types.join(', ')}</td>
+                    <td className="px-3 py-2"><button type="button" className="underline" onClick={() => removeWebhook.mutate(w.id)}>Delete</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -613,39 +617,41 @@ export default function WorkspaceApps() {
               onChange={(e) => setLatestScanId(e.target.value)}
             />
           </div>
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50">
-              <tr><th className="text-left p-2">Severity</th><th className="text-left p-2">Finding</th><th className="text-left p-2">Status</th><th className="text-left p-2">Actions</th></tr>
-            </thead>
-            <tbody>
-              {findings.map((f) => (
-                <tr key={f.id} className="border-t border-border">
-                  <td className="p-2"><Badge variant="secondary">{f.severity}</Badge></td>
-                  <td className="p-2">{f.title} <span className="text-muted-foreground">({f.rule_id}{f.file_path ? ` @ ${f.file_path}` : ''})</span></td>
-                  <td className="p-2">{f.status}</td>
-                  <td className="p-2 space-y-1">
-                    <div className="flex gap-2">
-                      <button type="button" className="underline" disabled={fix.isPending} onClick={() => fix.mutate(f.id)}>Fix</button>
-                      <button type="button" className="underline" disabled={ignore.isPending} onClick={() => requestIgnore(f.id)}>Ignore</button>
-                      {f.status === 'ignored' && (
-                        <button type="button" className="underline" disabled={reopen.isPending} onClick={() => reopen.mutate(f.id)}>Reopen</button>
-                      )}
-                    </div>
-                    <input
-                      aria-label={`Ignore reason for ${f.id}`}
-                      className="rounded border border-border p-1 text-sm w-full"
-                      placeholder="Reason required for Ignore"
-                      value={reasons[f.id] ?? ''}
-                      onChange={(e) => setReasons((prev) => ({ ...prev, [f.id]: e.target.value }))}
-                    />
-                  </td>
-                </tr>
-              ))}
-              {findings.length === 0 && (
-                <tr><td colSpan={4} className="p-4 text-center text-muted-foreground">No findings.</td></tr>
-              )}
-            </tbody>
-          </table>
+          <div className="rounded-lg border border-border bg-card overflow-x-auto">
+            <table className="w-full text-sm border-collapse">
+              <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
+                <tr><th scope="col" className="text-left px-3 py-2.5 font-medium">Severity</th><th scope="col" className="text-left px-3 py-2.5 font-medium">Finding</th><th scope="col" className="text-left px-3 py-2.5 font-medium">Status</th><th scope="col" className="text-left px-3 py-2.5 font-medium">Actions</th></tr>
+              </thead>
+              <tbody>
+                {findings.map((f) => (
+                  <tr key={f.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
+                    <td className="px-3 py-2"><Badge variant="secondary" className="whitespace-nowrap">{f.severity}</Badge></td>
+                    <td className="px-3 py-2">{f.title} <span className="text-muted-foreground">({f.rule_id}{f.file_path ? ` @ ${f.file_path}` : ''})</span></td>
+                    <td className="px-3 py-2">{f.status}</td>
+                    <td className="px-3 py-2 space-y-1">
+                      <div className="flex gap-2">
+                        <button type="button" className="underline" disabled={fix.isPending} onClick={() => fix.mutate(f.id)}>Fix</button>
+                        <button type="button" className="underline" disabled={ignore.isPending} onClick={() => requestIgnore(f.id)}>Ignore</button>
+                        {f.status === 'ignored' && (
+                          <button type="button" className="underline" disabled={reopen.isPending} onClick={() => reopen.mutate(f.id)}>Reopen</button>
+                        )}
+                      </div>
+                      <input
+                        aria-label={`Ignore reason for ${f.id}`}
+                        className="rounded border border-input bg-background p-1 text-sm w-full"
+                        placeholder="Reason required for Ignore"
+                        value={reasons[f.id] ?? ''}
+                        onChange={(e) => setReasons((prev) => ({ ...prev, [f.id]: e.target.value }))}
+                      />
+                    </td>
+                  </tr>
+                ))}
+                {findings.length === 0 && (
+                  <tr className="border-t border-border/45"><td colSpan={4} className="p-4 text-center text-muted-foreground">No findings.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
     </>

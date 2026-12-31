@@ -13,6 +13,7 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
+import { useFocusTrap } from '~/hooks/useFocusTrap';
 import { PrincipalPermissionsPanel } from '~/components/PrincipalPermissionsPanel';
 import { emitToast } from '~/components/ToastHost';
 import { describeFlag } from '~/lib/flag_catalog';
@@ -160,6 +161,8 @@ export function PrincipalDetailDrawer({
     },
   });
 
+  const trapRef = useFocusTrap<HTMLDivElement>(Boolean(principal), onClose);
+
   if (!principal) return null;
 
   const grantMap = new Map<string, boolean>();
@@ -178,7 +181,9 @@ export function PrincipalDetailDrawer({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl h-full overflow-y-auto bg-background border-l border-border p-5 space-y-5 shadow-xl"
+        ref={trapRef}
+        tabIndex={-1}
+        className="w-full max-w-2xl h-full overflow-y-auto bg-card text-card-foreground border-l border-border p-5 space-y-5 shadow-xl focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-2">

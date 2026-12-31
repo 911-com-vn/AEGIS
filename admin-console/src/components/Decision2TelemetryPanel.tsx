@@ -114,29 +114,29 @@ export function Decision2TelemetryPanel() {
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="rounded-md border border-border bg-muted/20 px-3 py-2.5">
-          <div className="text-[11px] text-muted-foreground">Requests</div>
+        <div className="rounded-lg border border-border bg-muted/20 px-3 py-2.5">
+          <div className="text-xs text-muted-foreground">Requests</div>
           <div className="text-xl font-semibold tabular-nums">{d.requests.toLocaleString()}</div>
-          <div className="text-[11px] text-muted-foreground tabular-nums">
+          <div className="text-xs text-muted-foreground tabular-nums">
             {d.succeeded.toLocaleString()} ok · {d.fallbacks.toLocaleString()} fallback
           </div>
         </div>
-        <div className="rounded-md border border-border bg-muted/20 px-3 py-2.5">
-          <div className="text-[11px] text-muted-foreground">Fallback Rate</div>
+        <div className="rounded-lg border border-border bg-muted/20 px-3 py-2.5">
+          <div className="text-xs text-muted-foreground">Fallback Rate</div>
           <div className="text-xl font-semibold tabular-nums">{fallbackPct}%</div>
-          <div className="text-[11px] text-muted-foreground">fail-closed deterministic</div>
+          <div className="text-xs text-muted-foreground">fail-closed deterministic</div>
         </div>
-        <div className="rounded-md border border-border bg-muted/20 px-3 py-2.5">
-          <div className="text-[11px] text-muted-foreground">Avg Latency</div>
+        <div className="rounded-lg border border-border bg-muted/20 px-3 py-2.5">
+          <div className="text-xs text-muted-foreground">Avg Latency</div>
           <div className="text-xl font-semibold tabular-nums">
             {d.succeeded > 0 ? `${Math.round(d.avg_latency_ms)} ms` : '—'}
           </div>
-          <div className="text-[11px] text-muted-foreground">target &lt; 350 ms</div>
+          <div className="text-xs text-muted-foreground">target &lt; 350 ms</div>
         </div>
-        <div className="rounded-md border border-border bg-muted/20 px-3 py-2.5">
-          <div className="text-[11px] text-muted-foreground">Input Tokens / Cost</div>
+        <div className="rounded-lg border border-border bg-muted/20 px-3 py-2.5">
+          <div className="text-xs text-muted-foreground">Input Tokens / Cost</div>
           <div className="text-xl font-semibold tabular-nums">{formatTokens(d.input_tokens)}</div>
-          <div className="text-[11px] text-muted-foreground tabular-nums">
+          <div className="text-xs text-muted-foreground tabular-nums">
             {formatUSD(d.estimated_usd)}
           </div>
         </div>
@@ -160,41 +160,41 @@ export function Decision2TelemetryPanel() {
       ) : null}
 
       {rows.length > 0 ? (
-        <div className="overflow-x-auto">
+        <div className="rounded-lg border border-border bg-card overflow-x-auto">
           <table className="w-full text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-border text-left text-muted-foreground">
-                <th className="py-1.5 pr-3 font-medium">Evaluator</th>
-                <th className="py-1.5 px-2 font-medium">Plane</th>
-                <th className="py-1.5 px-2 font-medium text-right">Requests</th>
-                <th className="py-1.5 px-2 font-medium text-right">Succeeded</th>
-                <th className="py-1.5 px-2 font-medium text-right">Fallbacks</th>
-                <th className="py-1.5 px-2 font-medium text-right">Avg ms</th>
-                <th className="py-1.5 px-2 font-medium text-right">Tokens</th>
-                <th className="py-1.5 pl-2 font-medium text-right">Est. Cost</th>
+            <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
+              <tr>
+                <th scope="col" className="px-3 py-2.5 font-medium">Evaluator</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">Plane</th>
+                <th scope="col" className="px-3 py-2.5 font-medium text-right">Requests</th>
+                <th scope="col" className="px-3 py-2.5 font-medium text-right">Succeeded</th>
+                <th scope="col" className="px-3 py-2.5 font-medium text-right">Fallbacks</th>
+                <th scope="col" className="px-3 py-2.5 font-medium text-right">Avg ms</th>
+                <th scope="col" className="px-3 py-2.5 font-medium text-right">Tokens</th>
+                <th scope="col" className="px-3 py-2.5 font-medium text-right">Est. Cost</th>
               </tr>
             </thead>
             <tbody>
               {visibleRows.map((row) => (
-                <tr key={row.evaluator} className="border-b border-border/50 last:border-b-0">
-                  <td className="py-1.5 pr-3 font-mono text-[11px]">{row.evaluator}</td>
-                  <td className="py-1.5 px-2">
-                    <Badge variant={evaluatorPlane(row.evaluator) === 'Node / ACP' ? 'secondary' : 'outline'}>
+                <tr key={row.evaluator} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
+                  <td className="px-3 py-2 font-mono text-xs">{row.evaluator}</td>
+                  <td className="px-3 py-2">
+                    <Badge variant={evaluatorPlane(row.evaluator) === 'Node / ACP' ? 'secondary' : 'outline'} className="whitespace-nowrap">
                       {evaluatorPlane(row.evaluator)}
                     </Badge>
                   </td>
-                  <td className="py-1.5 px-2 text-right tabular-nums">{row.requests.toLocaleString()}</td>
-                  <td className="py-1.5 px-2 text-right tabular-nums">{row.succeeded.toLocaleString()}</td>
-                  <td className="py-1.5 px-2 text-right tabular-nums">{row.fallbacks.toLocaleString()}</td>
-                  <td className="py-1.5 px-2 text-right tabular-nums">
+                  <td className="px-3 py-2 text-right tabular-nums">{row.requests.toLocaleString()}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{row.succeeded.toLocaleString()}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{row.fallbacks.toLocaleString()}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">
                     {row.succeeded > 0 ? Math.round(row.avg_latency_ms) : '—'}
                   </td>
-                  <td className="py-1.5 px-2 text-right tabular-nums">{formatTokens(row.input_tokens)}</td>
-                  <td className="py-1.5 pl-2 text-right tabular-nums">{formatUSD(row.estimated_usd)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{formatTokens(row.input_tokens)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{formatUSD(row.estimated_usd)}</td>
                 </tr>
               ))}
               {visibleRows.length === 0 ? (
-                <tr>
+                <tr className="border-t border-border/45">
                   <td colSpan={8} className="py-3 text-center text-muted-foreground">
                     No evaluators recorded for this plane yet.
                   </td>
@@ -204,7 +204,7 @@ export function Decision2TelemetryPanel() {
           </table>
         </div>
       ) : (
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Per-evaluator breakdown populates automatically as Gateway (Foreman, PR rubric, Security guard, RAG reranker, Eval judge, Watcher) and Universal Node / ACP (Claude, Codex, OpenCode, Antigravity/AGY) evaluators run.
         </p>
       )}
