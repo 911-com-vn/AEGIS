@@ -80,3 +80,36 @@ groups:
           summary: "audit events have not been written for 5m"
           description: "The last written event is {{ $value | humanizeDuration }} older than the last attempt."
           runbook_url: "https://github.com/aegis/aegis/blob/main/docs/runbooks/audit_ledger.md"
+
+      - alert: AEGISEngineQuotaStorm
+        expr: increase(aegis_engine_quota_errors_total[10m]) >= 3
+        for: 2m
+        labels:
+          severity: page
+          team: platform
+        annotations:
+          summary: "Provider HTTP 429 / quota storm detected on engine {{ $labels.engine }}"
+          description: "Engine {{ $labels.engine }} hit {{ $value }} quota errors in 10m; quota circuit breaker engaged."
+          runbook_url: "https://github.com/aegis/aegis/blob/main/docs/runbooks/engine_quota_storm.md"
+
+      - alert: AEGISAutomationAutoPaused
+        expr: increase(aegis_automation_auto_paused_total[15m]) >= 1
+        for: 1m
+        labels:
+          severity: warn
+          team: platform
+        annotations:
+          summary: "One or more automations were automatically paused after consecutive failures"
+          description: "{{ $value }} automation(s) auto-paused in the last 15m. Inspect /admin/automations."
+          runbook_url: "https://github.com/aegis/aegis/blob/main/docs/runbooks/automation_auto_paused.md"
+
+      - alert: AEGISOrphanContainersReaped
+        expr: increase(aegis_orphan_containers_reaped_total[30m]) >= 3
+        for: 5m
+        labels:
+          severity: warn
+          team: platform
+        annotations:
+          summary: "Node {{ $labels.node_id }} reaped {{ $value }} orphan or TTL-expired containers in 30m"
+          description: "Repeated container reaping indicates stuck runs, daemon restarts, or runaway workloads on {{ $labels.node_id }}."
+          runbook_url: "https://github.com/aegis/aegis/blob/main/docs/runbooks/orphan_containers_reaped.md"

@@ -1630,6 +1630,9 @@ func main() {
 				WebhookSecret:     string(sharedSecret("AEGIS_WEBHOOK_SECRET")),
 				DecisionClient:    decisionCli,
 			})
+			anomCtx, anomCancel := context.WithCancel(context.Background())
+			defer anomCancel()
+			registerAnomalySurface(anomCtx, app.API, reg, selfProt, automationStore, runStore)
 			workerUtilityMounted = true
 			applySnapshot := func(snap cluster.NonSecretStateSnapshot) {
 				for _, sid := range snap.RevokedSessions {

@@ -15,6 +15,7 @@ import { DynamicIsland } from '~/components/DynamicIsland';
 import { ToastHost, subscribeToasts, type ToastItem } from '~/components/ToastHost';
 import { MobileBottomNav } from '~/components/MobileBottomNav';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
+import { AnomalyBanner } from '~/components/AnomalyBanner';
 import { useStatusAnnouncement } from '~/hooks/useStatusAnnouncement';
 import { useSidebarResize } from '~/hooks/useSidebarResize';
 import { nextVimIndex } from '~/lib/wave_g_ui';
@@ -609,6 +610,7 @@ function AuthenticatedShell({ token }: { token: string }) {
             style={{ borderRadius: 'var(--shell-card-radius)' }}
           >
             <ErrorBoundary fallbackTitle={t(locale, 'shell.error_fallback')}>
+              <AnomalyBanner />
               <Outlet />
             </ErrorBoundary>
           </div>
