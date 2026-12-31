@@ -46,15 +46,19 @@ type Trigger struct {
 }
 
 type Automation struct {
-	ID             string
-	WorkspaceID    string
-	Enabled        bool
-	Trigger        Trigger
-	Template       TaskTemplate
-	LastRunID      string
-	LastOccurrence string
-	LastFiredAt    time.Time
-	CreatedAt      time.Time
+	ID                  string
+	WorkspaceID         string
+	Enabled             bool
+	Trigger             Trigger
+	Template            TaskTemplate
+	LastRunID           string
+	LastOccurrence      string
+	LastFiredAt         time.Time
+	CreatedAt           time.Time
+	ConsecutiveFailures int
+	AutoPausedReason    string
+	AutoPausedAt        time.Time
+	MaxFiresPerHour     int
 }
 
 // OccurrenceID buckets time into the trigger's interval so one tick can
@@ -129,8 +133,53 @@ func (s *InMemoryAutomationStore) SetEnabled(_ context.Context, id string, enabl
 		return fmt.Errorf("automation %s not found", id)
 	}
 	a.Enabled = enabled
+	if enabled {
+		a.ConsecutiveFailures = 0
+		a.AutoPausedReason = ""
+		a.AutoPausedAt = time.Time{}
+	}
 	s.items[id] = a
 	return nil
+}
+
+func (s *InMemoryAutomationStore) RecordRunOutcome(_ context.Context, id string, succeeded bool, isQuota bool, maxFailures, maxQuotaFailures int, reason string, now time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, ok := s.items[id]
+	if !ok {
+		return false, fmt.Errorf("automation %s not found", id)
+	}
+	if succeeded {
+		a.ConsecutiveFailures = 0
+		s.items[id] = a
+		return false, nil
+	}
+	a.ConsecutiveFailures++
+	threshold := maxFailures
+	if isQuota && maxQuotaFailures > 0 && (threshold <= 0 || maxQuotaFailures < threshold) {
+		threshold = maxQuotaFailures
+	}
+	paused := false
+	if threshold > 0 && a.ConsecutiveFailures >= threshold && a.Enabled {
+		a.Enabled = false
+		a.AutoPausedReason = reason
+		a.AutoPausedAt = now
+		paused = true
+	}
+	s.items[id] = a
+	return paused, nil
+}
+
+func (s *InMemoryAutomationStore) ListAutoPaused(_ context.Context) ([]Automation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Automation
+	for _, a := range s.items {
+		if a.AutoPausedReason != "" {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 func (s *InMemoryAutomationStore) MarkFired(_ context.Context, id, runID, occurrence string, at time.Time) error {
@@ -168,10 +217,53 @@ func acquireOccurrence(ctx context.Context, locker OccurrenceLocker, occ string,
 	return ok, nil
 }
 
+// TickOption customizes scheduled automation tick safety guards (WS2).
+type TickOption func(*tickConfig)
+
+type tickConfig struct {
+	isRunActive  func(ctx context.Context, runID string) bool
+	fireLimiter  *SlidingWindowLimiter
+	defaultCapHr int
+	quotaHold    func(ctx context.Context, engine string) string
+}
+
+// WithRunActiveChecker prevents overlapping runs: if an automation's LastRunID
+// is still QUEUED or RUNNING, the new tick is skipped instead of stacking containers.
+func WithRunActiveChecker(fn func(ctx context.Context, runID string) bool) TickOption {
+	return func(c *tickConfig) { c.isRunActive = fn }
+}
+
+// WithHourlyFireLimiter caps how many times each automation may fire per hour
+// using a distributed sliding-window limiter (Redis with in-memory fallback).
+func WithHourlyFireLimiter(limiter *SlidingWindowLimiter, defaultCapPerHour int) TickOption {
+	return func(c *tickConfig) {
+		c.fireLimiter = limiter
+		c.defaultCapHr = defaultCapPerHour
+	}
+}
+
+// WithEngineQuotaHold skips firing automations whose target engine is currently
+// in provider quota/429 cooldown.
+func WithEngineQuotaHold(fn func(ctx context.Context, engine string) string) TickOption {
+	return func(c *tickConfig) { c.quotaHold = fn }
+}
+
 // Tick fires every due automation exactly once per occurrence. Returns the
-// number of runs enqueued. Enqueue errors abort the tick loudly - a queue
-// that refuses work is a real fault, not something to skip silently.
+// number of runs enqueued.
 func Tick(ctx context.Context, store AutomationStore, enq queue.Enqueuer, locker OccurrenceLocker, newRunID func() string, now time.Time) (int, error) {
+	return TickWithOptions(ctx, store, enq, locker, newRunID, now)
+}
+
+// TickWithOptions fires due automations while enforcing overlap prevention,
+// per-automation hourly fire caps, engine quota holds, and cross-tenant error
+// isolation (a throttled tenant never aborts other workspaces' ticks).
+func TickWithOptions(ctx context.Context, store AutomationStore, enq queue.Enqueuer, locker OccurrenceLocker, newRunID func() string, now time.Time, opts ...TickOption) (int, error) {
+	var cfg tickConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	autos, err := store.List(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("list automations: %w", err)
@@ -180,6 +272,14 @@ func Tick(ctx context.Context, store AutomationStore, enq queue.Enqueuer, locker
 	for _, a := range autos {
 		if !DueForFire(a, now) {
 			continue
+		}
+		if cfg.isRunActive != nil && a.LastRunID != "" && cfg.isRunActive(ctx, a.LastRunID) {
+			continue // prevent_overlap: previous run still active
+		}
+		if cfg.quotaHold != nil {
+			if why := cfg.quotaHold(ctx, a.Template.Engine); why != "" {
+				continue // engine in quota cooldown
+			}
 		}
 		occ := OccurrenceID(a, now)
 		if occ == a.LastOccurrence {
@@ -192,8 +292,20 @@ func Tick(ctx context.Context, store AutomationStore, enq queue.Enqueuer, locker
 		if !ok {
 			continue // another instance owns this occurrence
 		}
-		if err := fireAutomation(ctx, store, enq, a, occ, newRunID, now); errors.Is(err, queue.ErrPrincipalSuspended) {
-			continue // its account may not run; the others may
+		if cfg.fireLimiter != nil {
+			capHr := a.MaxFiresPerHour
+			if capHr <= 0 {
+				capHr = cfg.defaultCapHr
+			}
+			if capHr > 0 {
+				allowed, _, lerr := cfg.fireLimiter.Allow(ctx, "auto:"+a.ID, capHr, time.Hour, now)
+				if lerr == nil && !allowed {
+					continue // hourly fire ceiling reached for this automation
+				}
+			}
+		}
+		if err := fireAutomation(ctx, store, enq, a, occ, newRunID, now); errors.Is(err, queue.ErrPrincipalSuspended) || errors.Is(err, queue.ErrBurnRateExceeded) || errors.Is(err, queue.ErrEngineQuotaCooldown) {
+			continue // isolated per-tenant / per-engine guard: never starve other workspaces
 		} else if err != nil {
 			return fired, err
 		}

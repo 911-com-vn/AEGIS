@@ -20,6 +20,14 @@ import (
 // suspended before the task started executing (F17-Δ4 #2).
 var ErrPrincipalSuspended = errors.New("principal suspended")
 
+// ErrBurnRateExceeded is returned when a workspace or the global fleet exceeds
+// its sliding-window runs/hour or USD/hour safety ceiling (WS3).
+var ErrBurnRateExceeded = errors.New("burn rate ceiling exceeded")
+
+// ErrEngineQuotaCooldown is returned when an engine/provider is temporarily in
+// quota cooldown following consecutive HTTP 429 / quota-exhausted errors (WS3).
+var ErrEngineQuotaCooldown = errors.New("engine in quota cooldown")
+
 // ErrPrincipalUnchecked is returned by a PrincipalGuard that could not find out.
 // The run stays queued.
 var ErrPrincipalUnchecked = errors.New("principal could not be checked")

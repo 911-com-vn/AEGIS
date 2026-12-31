@@ -1153,6 +1153,7 @@ func main() {
 		}
 	}
 
+	runObserver = wireAutomationSafetyObserver(runObserver, automationStore, auditLedger)
 	sessionSerializer := queue.NewSessionSerializer()
 	watch := newRunWatch(wrapRunObserverWithSessions(runObserver, sessionSerializer))
 	runEvents := keepRunEvents(opsPool)
@@ -1323,6 +1324,8 @@ func main() {
 	// tick rides the same enqueue choke point as every other dispatch.
 	if autoQ, qerr := queue.New(cfg.RedisAddr); qerr == nil {
 		var autoTickGuard automation.TickGuard
+		autoTickOpts, closeAutoTickLimiter := buildAutomationTickOptions(cfg.RedisAddr, runStore)
+		defer closeAutoTickLimiter()
 		go func() {
 			t := time.NewTicker(time.Minute)
 			defer t.Stop()
@@ -1330,7 +1333,7 @@ func main() {
 			rid := func() string { return time.Now().UTC().Format("20060102150405000000000") }
 			for now := range t.C {
 				autoTickGuard.Run(func() {
-					if _, terr := automation.Tick(context.Background(), automationStore, accounts.enqueuer(autoQ), automationLocker, rid, now); terr != nil {
+					if _, terr := automation.TickWithOptions(context.Background(), automationStore, accounts.enqueuer(autoQ), automationLocker, rid, now, autoTickOpts...); terr != nil {
 						log.Printf("gatewayd: automation tick: %v", terr)
 					}
 					if cronStore != nil && workItemSvc != nil {

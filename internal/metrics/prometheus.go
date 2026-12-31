@@ -39,6 +39,7 @@ type Registry struct {
 
 	// Self-protection & garbage collection telemetry (WS1-WS4).
 	OrphanContainersReaped *prometheus.CounterVec
+	AutomationAutoPaused   prometheus.Counter
 }
 
 // Default is the registry the gateway records into and serves on /metrics.
@@ -112,6 +113,10 @@ func NewRegistry() *Registry {
 			},
 			[]string{"node_id"},
 		),
+		AutomationAutoPaused: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "aegis_automation_auto_paused_total",
+			Help: "Total automations automatically paused after consecutive failures or quota exhaustion.",
+		}),
 	}
 	r.MustRegister(
 		reg.DispatchTotal,
@@ -124,6 +129,7 @@ func NewRegistry() *Registry {
 		reg.DecisionLatency,
 		reg.DecisionInputTokens,
 		reg.OrphanContainersReaped,
+		reg.AutomationAutoPaused,
 	)
 	r.MustRegister(reg.Ops.collectors()...)
 	return reg

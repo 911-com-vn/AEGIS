@@ -712,13 +712,28 @@ func (c *NatsConsumer) publishToHub(data []byte) {
 	// hub publish so a slow subscriber cannot delay a charge, and Observe
 	// swallows its own errors: a NATS callback must not fail on accounting.
 	if c.observer != nil {
-		c.observer.Observe(budget.RunEvent{
+		obsEv := budget.RunEvent{
 			RunID:      ev.RunID,
 			TaskID:     ev.TaskID,
 			Type:       ev.Type,
 			CostUSD:    ev.CostUSD,
 			OccurredAt: ev.OccurredAt,
-		})
+		}
+		if cluster.Terminal(status) && len(data) > 0 {
+			var diag struct {
+				Engine     string `json:"engine"`
+				Diagnostic struct {
+					Category string `json:"category"`
+					ResetsAt string `json:"resets_at"`
+				} `json:"diagnostic"`
+			}
+			if json.Unmarshal(data, &diag) == nil {
+				obsEv.Engine = diag.Engine
+				obsEv.DiagnosticCategory = diag.Diagnostic.Category
+				obsEv.ResetsAt = diag.Diagnostic.ResetsAt
+			}
+		}
+		c.observer.Observe(obsEv)
 	}
 	// F16 tap rides next to the observer. It only receives events from a
 	// trusted (TLS + credentials) bus and is nil unless registered.
