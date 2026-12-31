@@ -1,6 +1,11 @@
 package knowledge
 
-import "strings"
+import (
+	"context"
+	"strings"
+
+	"github.com/aegis/aegis/internal/decision"
+)
 
 // GroundingMinLen is the minimum trimmed prompt length before Step-0
 // grounding retrieval is attempted. Configurable via env
@@ -23,4 +28,22 @@ func NeedsGrounding(prompt, lane string, wsHasKnowledge bool) bool {
 		return false
 	}
 	return true
+}
+
+// NeedsGroundingSemantic applies deterministic NeedsGrounding first, then
+// optionally consults Google Gemini Decision 2 (~150ms) to skip vector queries
+// on generic prompts that need no workspace-specific knowledge. Never calls
+// external APIs on sovereign workspaces and fails open to true on error.
+func NeedsGroundingSemantic(ctx context.Context, cli *decision.Client, sovereign bool, prompt, lane string, wsHasKnowledge bool) bool {
+	if !NeedsGrounding(prompt, lane, wsHasKnowledge) {
+		return false
+	}
+	if cli == nil || !cli.Enabled() || sovereign {
+		return true
+	}
+	needed, decided := cli.NeedsGroundingSemantic(ctx, sovereign, prompt, lane)
+	if !decided {
+		return true
+	}
+	return needed
 }
