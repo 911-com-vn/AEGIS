@@ -249,3 +249,34 @@ export const getInterventions = (workspaceId?: string) => {
   const qs = workspaceId ? `?workspace_id=${encodeURIComponent(workspaceId)}` : '';
   return apiFetch<InterventionsResponse>(api(`/system/interventions${qs}`));
 };
+
+export interface DecisionEvaluatorStats {
+  evaluator: string;
+  requests: number;
+  succeeded: number;
+  fallbacks: number;
+  sovereign_blocked: number;
+  input_tokens: number;
+  total_ms: number;
+  avg_latency_ms: number;
+  estimated_usd: number;
+}
+
+export interface DecisionStats {
+  enabled: boolean;
+  provider: string;
+  model: string;
+  requests: number;
+  succeeded: number;
+  fallbacks: number;
+  sovereign_blocked: number;
+  input_tokens: number;
+  total_ms: number;
+  avg_latency_ms: number;
+  estimated_usd: number;
+  by_evaluator: DecisionEvaluatorStats[];
+  gathered_at?: string;
+}
+
+export const getDecisionStats = () =>
+  apiFetch<DecisionStats>(api('/system/decision-stats'));

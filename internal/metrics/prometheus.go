@@ -30,6 +30,12 @@ type Registry struct {
 	// F12 D8: knowledge-plane retrieval hit/miss, by workspace.
 	// `run_id` deliberately NOT a label (same cardinality reasoning).
 	KnowledgeRetrieval *prometheus.CounterVec
+
+	// Google Gemini Decision 2 calibrated decision telemetry.
+	// Low-cardinality labels only: evaluator (fixed enum) and outcome.
+	DecisionRequests    *prometheus.CounterVec
+	DecisionLatency     *prometheus.HistogramVec
+	DecisionInputTokens *prometheus.CounterVec
 }
 
 // Default is the registry the gateway records into and serves on /metrics.
@@ -74,6 +80,28 @@ func NewRegistry() *Registry {
 			},
 			[]string{"workspace_id", "result"},
 		),
+		DecisionRequests: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "aegis_decision_requests_total",
+				Help: "Google Gemini Decision 2 evaluations by evaluator and outcome.",
+			},
+			[]string{"evaluator", "outcome"},
+		),
+		DecisionLatency: prometheus.NewHistogramVec(
+			prometheus.HistogramOpts{
+				Name:    "aegis_decision_latency_seconds",
+				Help:    "Google Gemini Decision 2 round-trip latency by evaluator.",
+				Buckets: []float64{0.025, 0.05, 0.1, 0.15, 0.25, 0.4, 0.75, 1.5, 3.0},
+			},
+			[]string{"evaluator"},
+		),
+		DecisionInputTokens: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "aegis_decision_input_tokens_total",
+				Help: "Total Google Gemini Decision 2 input tokens consumed by evaluator.",
+			},
+			[]string{"evaluator"},
+		),
 	}
 	r.MustRegister(
 		reg.DispatchTotal,
@@ -82,6 +110,9 @@ func NewRegistry() *Registry {
 		reg.LaneDuration,
 		reg.Interventions,
 		reg.KnowledgeRetrieval,
+		reg.DecisionRequests,
+		reg.DecisionLatency,
+		reg.DecisionInputTokens,
 	)
 	r.MustRegister(reg.Ops.collectors()...)
 	return reg
@@ -129,4 +160,26 @@ func (r *Registry) IncKnowledgeRetrieval(workspaceID, result string) {
 		return
 	}
 	r.KnowledgeRetrieval.WithLabelValues(workspaceID, result).Inc()
+}
+
+// RecordDecision records a single Google Gemini Decision 2 evaluation.
+func (r *Registry) RecordDecision(evaluator, outcome string, latency time.Duration, inputTokens int) {
+	if r == nil {
+		return
+	}
+	if evaluator == "" {
+		evaluator = "generic"
+	}
+	if outcome == "" {
+		outcome = "unknown"
+	}
+	if r.DecisionRequests != nil {
+		r.DecisionRequests.WithLabelValues(evaluator, outcome).Inc()
+	}
+	if r.DecisionLatency != nil && latency > 0 {
+		r.DecisionLatency.WithLabelValues(evaluator).Observe(latency.Seconds())
+	}
+	if r.DecisionInputTokens != nil && inputTokens > 0 {
+		r.DecisionInputTokens.WithLabelValues(evaluator).Add(float64(inputTokens))
+	}
 }

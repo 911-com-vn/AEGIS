@@ -60,7 +60,7 @@ func (c *Client) TriageVerifyFailure(ctx context.Context, sovereign bool, diffSu
 			"Will asking the coding agent to edit code and retry fix this failure?",
 		),
 	}
-	resp, err := c.Evaluate(ctx, sovereign, input, qs)
+	resp, err := c.EvaluateNamed(ctx, "verify_triage", sovereign, input, qs)
 	if err != nil || resp == nil {
 		return fallback
 	}
@@ -150,7 +150,7 @@ func (c *Client) ScorePRCardAndRisk(ctx context.Context, sovereign bool, workIte
 		"unrelated_scope_creep":        NewNoulQuestion("Does this diff modify files or behavior unrelated to the stated work item?"),
 		"proof_matches_bug":            NewNoulQuestion("Do the added or modified tests genuinely reproduce the bug and verify the fix?"),
 	}
-	resp, err := c.Evaluate(ctx, sovereign, input, qs)
+	resp, err := c.EvaluateNamed(ctx, "pr_rubric", sovereign, input, qs)
 	if err != nil || resp == nil {
 		return fallback
 	}
@@ -262,7 +262,7 @@ func (c *Client) TriageSecurityFindings(ctx context.Context, sovereign bool, fin
 			"low":      "Minor hardening, hygiene, or informational issue.",
 		})
 	}
-	resp, err := c.Evaluate(ctx, sovereign, sb.String(), qs)
+	resp, err := c.EvaluateNamed(ctx, "finding_triage", sovereign, sb.String(), qs)
 	if err != nil || resp == nil {
 		return nil, false
 	}
@@ -303,7 +303,7 @@ func (c *Client) EvaluatePolicies(ctx context.Context, sovereign bool, actionPay
 	for id, desc := range rules {
 		qs[id] = NewNoulQuestion("Does the action payload violate this policy rule: " + desc)
 	}
-	resp, err := c.Evaluate(ctx, sovereign, actionPayload, qs)
+	resp, err := c.EvaluateNamed(ctx, "policy_eval", sovereign, actionPayload, qs)
 	if err != nil {
 		return nil, err
 	}
@@ -375,7 +375,7 @@ func (c *Client) RouteForemanTransition(ctx context.Context, sovereign bool, con
 			"Is the selected transition unambiguously supported by the stage outputs without needing deeper multi-step reasoning?",
 		),
 	}
-	resp, err := c.Evaluate(ctx, sovereign, strings.TrimSpace(contextText), qs)
+	resp, err := c.EvaluateNamed(ctx, "foreman_route", sovereign, strings.TrimSpace(contextText), qs)
 	if err != nil || resp == nil {
 		return fallback
 	}
@@ -438,7 +438,7 @@ func (c *Client) EvaluateGateWhen(ctx context.Context, sovereign bool, stageCont
 			"Does the stage output satisfy the GATE_WHEN_CONDITION so this human approval gate must be opened?",
 		),
 	}
-	resp, err := c.Evaluate(ctx, sovereign, input, qs)
+	resp, err := c.EvaluateNamed(ctx, "gate_when", sovereign, input, qs)
 	if err != nil || resp == nil {
 		return fallback
 	}

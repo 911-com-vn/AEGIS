@@ -22,6 +22,7 @@ import (
 	"github.com/aegis/aegis/internal/budget"
 	"github.com/aegis/aegis/internal/cluster"
 	"github.com/aegis/aegis/internal/config"
+	"github.com/aegis/aegis/internal/decision"
 	"github.com/aegis/aegis/internal/factory/worker"
 	"github.com/aegis/aegis/internal/factory/workitem"
 	"github.com/aegis/aegis/internal/knowledge"
@@ -59,6 +60,7 @@ type SystemWiringDeps struct {
 	QueueDepthFn      func() int
 	WebhookSecret     string
 	WorkflowEdges     map[string][]string
+	DecisionClient    *decision.Client
 }
 
 // requireAutoPolicyEditor guards the auto-approve policy on top of the admin
@@ -1292,4 +1294,7 @@ func RegisterSystemWiringRoutes(api fiber.Router, d SystemWiringDeps) {
 			return c.JSON(fiber.Map{"allowed": true})
 		})
 	}
+
+	// Google Gemini Decision 2 live telemetry (admin-only).
+	registerDecisionStatsRoute(api, d.DecisionClient)
 }

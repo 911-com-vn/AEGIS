@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -91,20 +92,34 @@ func ConfigFromEnv() Config {
 
 // Stats holds lock-free atomic telemetry counters for observability.
 type Stats struct {
-	Requests  int64 `json:"requests"`
-	Succeeded int64 `json:"succeeded"`
-	Fallbacks int64 `json:"fallbacks"`
-	TotalMS   int64 `json:"total_ms"`
+	Enabled          bool             `json:"enabled"`
+	Provider         string           `json:"provider"`
+	Model            string           `json:"model"`
+	Requests         int64            `json:"requests"`
+	Succeeded        int64            `json:"succeeded"`
+	Fallbacks        int64            `json:"fallbacks"`
+	SovereignBlocked int64            `json:"sovereign_blocked"`
+	InputTokens      int64            `json:"input_tokens"`
+	TotalMS          int64            `json:"total_ms"`
+	AvgLatencyMS     float64          `json:"avg_latency_ms"`
+	EstimatedUSD     float64          `json:"estimated_usd"`
+	ByEvaluator      []EvaluatorStats `json:"by_evaluator"`
 }
 
 // Client is a stateless, SSRF-hardened client for Google Gemini Decision 2.
 type Client struct {
 	cfg Config
 
-	requests  atomic.Int64
-	succeeded atomic.Int64
-	fallbacks atomic.Int64
-	totalMS   atomic.Int64
+	requests         atomic.Int64
+	succeeded        atomic.Int64
+	fallbacks        atomic.Int64
+	sovereignBlocked atomic.Int64
+	inputTokens      atomic.Int64
+	totalMS          atomic.Int64
+	byEval           sync.Map // map[string]*evalCounters
+
+	obsMu    sync.RWMutex
+	observer Observer
 }
 
 // NewClient constructs a Client; returns a valid client even when cfg.Enabled=false
@@ -138,22 +153,31 @@ func (c *Client) Model() string {
 	return c.cfg.Model
 }
 
-// SnapshotStats returns atomic telemetry counters.
+// SnapshotStats returns atomic telemetry counters including per-evaluator breakdown.
 func (c *Client) SnapshotStats() Stats {
 	if c == nil {
-		return Stats{}
+		return Stats{Model: DefaultModel, Provider: "gemini", ByEvaluator: []EvaluatorStats{}}
+	}
+	succ := c.succeeded.Load()
+	totMS := c.totalMS.Load()
+	toks := c.inputTokens.Load()
+	avg := 0.0
+	if succ > 0 {
+		avg = float64(totMS) / float64(succ)
 	}
 	return Stats{
-		Requests:  c.requests.Load(),
-		Succeeded: c.succeeded.Load(),
-		Fallbacks: c.fallbacks.Load(),
-		TotalMS:   c.totalMS.Load(),
-	}
-}
-
-func (c *Client) recordFallback() {
-	if c != nil {
-		c.fallbacks.Add(1)
+		Enabled:          c.Enabled(),
+		Provider:         c.cfg.Provider,
+		Model:            c.Model(),
+		Requests:         c.requests.Load(),
+		Succeeded:        succ,
+		Fallbacks:        c.fallbacks.Load(),
+		SovereignBlocked: c.sovereignBlocked.Load(),
+		InputTokens:      toks,
+		TotalMS:          totMS,
+		AvgLatencyMS:     avg,
+		EstimatedUSD:     float64(toks) * geminiDecision2USDPerToken,
+		ByEvaluator:      c.snapshotEvaluators(),
 	}
 }
 
@@ -208,12 +232,19 @@ func sanitizeInput(input any) any {
 // Evaluate executes a single batch of structured questions against Gemini Decision 2.
 // Enforces sovereign workspace isolation, secret redaction, SSRF protection, and hard timeout.
 func (c *Client) Evaluate(ctx context.Context, sovereign bool, input any, questions map[string]Question) (*CreateDecisionResponse, error) {
+	return c.EvaluateNamed(ctx, "generic", sovereign, input, questions)
+}
+
+// EvaluateNamed executes Evaluate tagged with a low-cardinality evaluator name
+// for Prometheus metrics and Admin Console telemetry breakdowns.
+func (c *Client) EvaluateNamed(ctx context.Context, evaluator string, sovereign bool, input any, questions map[string]Question) (*CreateDecisionResponse, error) {
+	evalName := normalizeEvaluatorName(evaluator)
 	if sovereign {
-		c.recordFallback()
+		c.recordEvalFallback(evalName, "sovereign", 0)
 		return nil, ErrSovereignBlocked
 	}
 	if !c.Enabled() {
-		c.recordFallback()
+		c.recordEvalFallback(evalName, "disabled", 0)
 		return nil, ErrDisabled
 	}
 	if len(questions) == 0 {
@@ -224,6 +255,7 @@ func (c *Client) Evaluate(ctx context.Context, sovereign bool, input any, questi
 	}
 
 	c.requests.Add(1)
+	c.getEvalCounters(evalName).requests.Add(1)
 	started := time.Now()
 
 	reqBody := CreateDecisionRequest{
@@ -233,7 +265,7 @@ func (c *Client) Evaluate(ctx context.Context, sovereign bool, input any, questi
 	}
 	payload, err := json.Marshal(reqBody)
 	if err != nil {
-		c.recordFallback()
+		c.recordEvalFallback(evalName, "error", time.Since(started))
 		return nil, err
 	}
 
@@ -242,13 +274,13 @@ func (c *Client) Evaluate(ctx context.Context, sovereign bool, input any, questi
 
 	hc, err := c.httpClientForEndpoint(c.cfg.Endpoint, c.cfg.Timeout)
 	if err != nil {
-		c.recordFallback()
+		c.recordEvalFallback(evalName, "error", time.Since(started))
 		return nil, err
 	}
 
 	req, err := http.NewRequestWithContext(cctx, http.MethodPost, c.cfg.Endpoint, bytes.NewReader(payload))
 	if err != nil {
-		c.recordFallback()
+		c.recordEvalFallback(evalName, "error", time.Since(started))
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -265,39 +297,40 @@ func (c *Client) Evaluate(ctx context.Context, sovereign bool, input any, questi
 		resp, err = redact.DoSensitiveHTTP(hc, req)
 	}
 	if err != nil {
-		c.recordFallback()
+		c.recordEvalFallback(evalName, "error", time.Since(started))
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	bodyBytes, err := redact.ReadBounded(resp.Body, maxResponseBodyBytes)
 	if err != nil {
-		c.recordFallback()
+		c.recordEvalFallback(evalName, "error", time.Since(started))
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		c.recordFallback()
+		c.recordEvalFallback(evalName, "error", time.Since(started))
 		return nil, fmt.Errorf("decision api http %d", resp.StatusCode)
 	}
 
 	var out CreateDecisionResponse
 	if err := json.Unmarshal(bodyBytes, &out); err != nil {
-		c.recordFallback()
+		c.recordEvalFallback(evalName, "error", time.Since(started))
 		return nil, fmt.Errorf("decode decision response: %w", err)
 	}
 	if out.PromptFeedback != nil && strings.TrimSpace(out.PromptFeedback.BlockReason) != "" {
-		c.recordFallback()
+		c.recordEvalFallback(evalName, "fallback", time.Since(started))
 		return nil, fmt.Errorf("%w: %s", ErrPromptBlocked, out.PromptFeedback.BlockReason)
 	}
 
-	latMS := time.Since(started).Milliseconds()
+	elapsed := time.Since(started)
+	latMS := elapsed.Milliseconds()
 	out.Model = c.Model()
 	out.LatencyMS = latMS
-	if toks := out.Usage.EffectiveInputTokens(); toks > 0 {
+	toks := out.Usage.EffectiveInputTokens()
+	if toks > 0 {
 		out.EstimatedCostUS = float64(toks) * geminiDecision2USDPerToken
 	}
 
-	c.succeeded.Add(1)
-	c.totalMS.Add(latMS)
+	c.recordEvalSuccess(evalName, elapsed, toks)
 	return &out, nil
 }
