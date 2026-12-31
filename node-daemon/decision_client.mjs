@@ -6,6 +6,8 @@
 // Zero external dependencies.
 
 const DEFAULT_TIMEOUT_MS = 2_000;
+const MIN_TIMEOUT_MS = 100;
+const MAX_TIMEOUT_MS = 15_000;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -19,6 +21,15 @@ export function buildDecisionSubject(workspaceId, runId) {
   const rid = String(runId ?? '').trim();
   if (!ws || !rid) return '';
   return `aegis.v1.${ws}.decision.${rid}.eval`;
+}
+
+// Clamp a Decision 2 RPC timeout to [100, 15000] ms so a misconfigured
+// AEGIS_NODE_DECISION_TIMEOUT_MS cannot stall or spuriously time out the RPC.
+// Non-finite or non-positive inputs fall back to DEFAULT_TIMEOUT_MS.
+export function clampDecisionTimeoutMs(raw) {
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) return DEFAULT_TIMEOUT_MS;
+  return Math.min(MAX_TIMEOUT_MS, Math.max(MIN_TIMEOUT_MS, value));
 }
 
 /**
@@ -38,9 +49,7 @@ export function createNodeDecisionClient({
   enabled = isNodeDecisionEnabled(),
 } = {}) {
   const subject = buildDecisionSubject(workspaceId, runId);
-  const effectiveTimeout = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0
-    ? Number(timeoutMs)
-    : DEFAULT_TIMEOUT_MS;
+  const effectiveTimeout = clampDecisionTimeoutMs(timeoutMs);
 
   const canCall = Boolean(enabled && subject && typeof nats?.nc?.request === 'function');
 
