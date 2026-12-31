@@ -87,11 +87,11 @@ func TestDecisionProxySovereignQuotaRunBindingAndAllowlist(t *testing.T) {
 }
 
 func TestParseDecisionProxySubject(t *testing.T) {
-	ws, rid, ok := parseDecisionProxySubject("aegis.v1.ws_abc.run.run_123.decision.eval")
+	ws, rid, ok := parseDecisionProxySubject("aegis.v1.ws_abc.decision.run_123.eval")
 	if !ok || ws != "ws_abc" || rid != "run_123" {
 		t.Fatalf("unexpected parse: ws=%q rid=%q ok=%v", ws, rid, ok)
 	}
-	if _, _, ok := parseDecisionProxySubject("aegis.v1.ws_abc.other"); ok {
-		t.Fatalf("expected invalid subject to fail")
+	if _, _, ok := parseDecisionProxySubject("aegis.v1.ws_abc.run.run_123.decision.eval"); ok {
+		t.Fatalf("expected JetStream-overlapping subject to fail")
 	}
 }

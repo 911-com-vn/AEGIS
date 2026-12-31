@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildDecisionSubject, createNodeDecisionClient, isNodeDecisionEnabled } from '../decision_client.mjs';
 
 test('buildDecisionSubject formats canonical workspace/run subject', () => {
-  assert.equal(buildDecisionSubject('ws_1', 'run_abc'), 'aegis.v1.ws_1.run.run_abc.decision.eval');
+  assert.equal(buildDecisionSubject('ws_1', 'run_abc'), 'aegis.v1.ws_1.decision.run_abc.eval');
   assert.equal(buildDecisionSubject('', 'run_abc'), '');
 });
 
@@ -36,7 +36,7 @@ test('createNodeDecisionClient decodes ok response and fails open on fallback/er
   assert.equal(cli.enabled, true);
 
   const tier = await cli.classifyTier({ prompt: 'fix typo' });
-  assert.equal(lastSubject, 'aegis.v1.ws_1.run.run_9.decision.eval');
+  assert.equal(lastSubject, 'aegis.v1.ws_1.decision.run_9.eval');
   assert.equal(tier.tier, 'easy');
   assert.equal(tier.confident_downgrade, true);
 
