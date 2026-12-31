@@ -89,6 +89,7 @@ import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } 
 import { syncCodexStaging } from './codex_staging.mjs';
 import { formatAcpMcpServers, gatewayMcpServer, RUN_TOKEN_ENV } from './mcp_adapter.mjs';
 import { createNodeDecisionClient } from './decision_client.mjs';
+import { sliceRelevantContext, triageVerifyFailureResult } from './executors/decision_context.mjs';
 import { prepareWorkspace, temporaryHarness, workItemsDir } from './executors/workitem_workspace.mjs';
 import { changeSubject, createChangeExport } from './change_export.mjs';
 import { runHarnessVerify, wantsVerify } from './executors/verify_commands.mjs';
@@ -1094,6 +1095,11 @@ const initPromise = (async () => {
           answer = createAnswer();
           harnessRepo = checkout.harness;
         }
+        const nodeDecisionClient = createNodeDecisionClient({
+          nats,
+          workspaceId: workspace_id,
+          runId: run_id,
+        });
         // Set up before the agent starts: afterwards its checkout, and the
         // configuration in it, are its own.
         if (wantsVerify(d.context?.verify)) {
@@ -1110,16 +1116,55 @@ const initPromise = (async () => {
           verify = async () => {
             if (setupError) return failed(setupError);
             try {
-              return await runHarnessVerify({
+              const vres = await runHarnessVerify({
                 repo: harness.repo, dir: runCwd, spec: d.context.verify, isolation,
                 image: process.env.AEGIS_VERIFY_IMAGE || process.env.AEGIS_WORKER_IMAGE || DEFAULT_WORKER_IMAGE,
                 // Beside the checkout, which is known to be mountable.
                 ...(own ? { tmp: dirname(checkout.harness) } : {}),
               });
+              if (vres && vres.passed === false && nodeDecisionClient.enabled) {
+                const triaged = await triageVerifyFailureResult({
+                  result: vres,
+                  command: Array.isArray(d.context?.verify?.commands) ? d.context.verify.commands.join(' && ') : 'harness.verify',
+                  decisionClient: nodeDecisionClient,
+                });
+                if (triaged?.decision_triage) {
+                  emitEnv('run.note', {
+                    kind: 'decision2',
+                    op: 'node_triage_failure',
+                    category: triaged.decision_triage.category,
+                    confidence: triaged.decision_triage.confidence,
+                    detail: `Verify triage: ${triaged.decision_triage.category} (conf=${triaged.decision_triage.confidence.toFixed(2)}) — ${triaged.decision_triage.hint}`,
+                  });
+                }
+                return triaged;
+              }
+              return vres;
             } catch (err) {
               return failed(err);
             }
           };
+        }
+        // Pre-Dispatch Context Slicer (engine-agnostic: ACP, Claude, Codex, OpenCode, AGY, DeepSeek).
+        if (engine !== 'mock' && nodeDecisionClient.enabled && runCwd) {
+          try {
+            const sliced = await sliceRelevantContext({
+              cwd: runCwd,
+              prompt,
+              decisionClient: nodeDecisionClient,
+            });
+            if (sliced.sliced) {
+              prompt = sliced.prompt;
+              emitEnv('run.note', {
+                kind: 'decision2',
+                op: 'node_rank_candidates',
+                files: sliced.files,
+                detail: `Context slicer ranked Top ${sliced.files.length} files (${sliced.files.join(', ')})`,
+              });
+            }
+          } catch {
+            // Fail-open: keep original prompt unmodified.
+          }
         }
         // Last point before anything is started for this run.
         if (runCancel.cancelled) {
@@ -1164,18 +1209,13 @@ const initPromise = (async () => {
             ...(acpPreset === 'opencode' ? buildOpenCodeConfigEnv({ readonly: toolProfile === 'readonly' }) : {}),
             ...runTmp.env,
           };
-          const acpDecisionClient = createNodeDecisionClient({
-            nats,
-            workspaceId: workspace_id,
-            runId: run_id,
-          });
           const onPermission = createNatsPermissionRequester({
             nats,
             workspaceId: workspace_id,
             runId: run_id,
             nodeId,
             principalId: d.principal_id || '',
-            decisionClient: acpDecisionClient,
+            decisionClient: nodeDecisionClient,
             log: (m) => console.warn(m),
             scrub: (v) => scrubDeep(v, scrub),
           });
@@ -1220,7 +1260,7 @@ const initPromise = (async () => {
             },
             onPhaseEvent: (ev) => emitEnv('run.note', { kind: 'phase', ...ev }),
             onPermission,
-            decisionClient: acpDecisionClient,
+            decisionClient: nodeDecisionClient,
             decisionStage: d.context?.stage || '',
             decisionTaskSummary: d.context?.work_item_title || String(prompt ?? '').slice(0, 1200),
             onToolHook: (u) => handleHookEventLine(JSON.stringify({ name: 'ACPUpdate', payload: u }), {
