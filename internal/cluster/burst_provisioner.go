@@ -126,6 +126,7 @@ type BurstStatus struct {
 	ReapedTotal    int64           `json:"reaped_total"`
 	LastError      string          `json:"last_error,omitempty"`
 	Instances      []BurstInstance `json:"instances"`
+	LastPlan       *BurstOpPlan    `json:"last_plan,omitempty"`
 	EvaluatedAt    time.Time       `json:"evaluated_at"`
 }
 
@@ -142,6 +143,7 @@ type BurstController struct {
 	spawnedTotal int64
 	reapedTotal  int64
 	lastError    string
+	lastPlan     *BurstOpPlan
 }
 
 // NewBurstController constructs a BurstController. If provider is nil, the
@@ -214,35 +216,48 @@ func (c *BurstController) Evaluate(ctx context.Context, queueDepth int, nodes []
 		return nil, nil
 	}
 	active := len(c.instances)
-	room := c.cfg.MaxMachines - active
-	if room <= 0 {
+	slotsPerMachine := c.cfg.CPUs
+	if slotsPerMachine <= 0 || slotsPerMachine > 4 {
+		slotsPerMachine = 4
+	}
+	need := ComputeScaleUpWave(queueDepth, slotsPerMachine, active, c.cfg.MaxMachines)
+	if need <= 0 {
 		c.mu.Unlock()
 		return nil, nil
 	}
-	// Spawn conservatively: 1 machine per 4 queued runs, capped at room and at most 2 per tick.
-	need := (queueDepth + 3) / 4
-	if need > room {
-		need = room
-	}
-	if need > 2 {
-		need = 2
-	}
+	plan := ComputeBurstOpPlan(need)
 	c.lastSpawnAt = now
+	c.lastPlan = &plan
 	c.mu.Unlock()
 
-	var spawned []BurstInstance
+	specs := make([]BurstSpec, need)
 	for i := 0; i < need; i++ {
-		spec := c.buildSpec()
-		inst, err := c.provider.Spawn(ctx, spec)
-		if err != nil {
+		specs[i] = c.buildSpec()
+	}
+
+	results := RunBurstPool(ctx, specs, plan, func(pCtx context.Context, spec BurstSpec) (BurstInstance, error) {
+		return c.provider.Spawn(pCtx, spec)
+	})
+
+	var (
+		spawned  []BurstInstance
+		firstErr error
+	)
+	for _, res := range results {
+		spec := res.Item
+		if res.Err != nil {
+			if firstErr == nil {
+				firstErr = res.Err
+			}
 			c.mu.Lock()
-			c.lastError = err.Error()
+			c.lastError = res.Err.Error()
 			c.mu.Unlock()
 			if c.onAudit != nil {
-				c.onAudit("cluster.burst.spawn", spec.NodeID, "error: "+err.Error())
+				c.onAudit("cluster.burst.spawn", spec.NodeID, "error: "+res.Err.Error())
 			}
-			return spawned, err
+			continue
 		}
+		inst := res.Value
 		if inst.NodeID == "" {
 			inst.NodeID = spec.NodeID
 		}
@@ -255,15 +270,18 @@ func (c *BurstController) Evaluate(ctx context.Context, queueDepth int, nodes []
 		c.mu.Lock()
 		c.instances[inst.ID] = inst
 		c.spawnedTotal++
-		c.lastError = ""
+		if firstErr == nil {
+			c.lastError = ""
+		}
 		c.mu.Unlock()
 		if c.onAudit != nil {
 			c.onAudit("cluster.burst.spawn", inst.NodeID, "ok")
 		}
-		log.Printf("aegis-burst: spawned %s machine id=%s node=%s region=%s", inst.Provider, inst.ID, inst.NodeID, inst.Region)
+		log.Printf("aegis-burst: spawned %s machine id=%s node=%s region=%s (tier=%s workers=%d)",
+			inst.Provider, inst.ID, inst.NodeID, inst.Region, plan.Tier, plan.Workers)
 		spawned = append(spawned, inst)
 	}
-	return spawned, nil
+	return spawned, firstErr
 }
 
 // ReapOrphans reconciles cloud provider instances against live registry nodes
@@ -291,9 +309,13 @@ func (c *BurstController) ReapOrphans(ctx context.Context, nodes []NodeStatus, n
 		}
 	}
 
-	// Sync local map with provider ground truth.
+	// Sync local map with provider ground truth and collect candidates to reap in parallel.
+	type reapCandidate struct {
+		inst   BurstInstance
+		reason string
+	}
 	alive := make(map[string]BurstInstance, len(listed))
-	reaped := 0
+	var toReap []reapCandidate
 	for _, inst := range listed {
 		if strings.EqualFold(inst.State, "destroyed") || strings.EqualFold(inst.State, "stopped") {
 			continue
@@ -303,29 +325,39 @@ func (c *BurstController) ReapOrphans(ctx context.Context, nodes []NodeStatus, n
 			age = now.Sub(inst.CreatedAt)
 		}
 		regNode, isOnline := onlineByNode[inst.NodeID]
-		shouldReap := false
-		reason := ""
 		if !isOnline && age >= c.cfg.OrphanGrace {
-			shouldReap = true
-			reason = "offline_orphan"
-		} else if age >= c.cfg.MaxLifetime && (!isOnline || regNode.ActiveLoad == 0) {
-			shouldReap = true
-			reason = "max_lifetime"
+			toReap = append(toReap, reapCandidate{inst: inst, reason: "offline_orphan"})
+			continue
 		}
-		if shouldReap {
-			if derr := c.provider.Destroy(ctx, inst.ID); derr != nil {
-				log.Printf("aegis-burst: failed to reap %s (%s): %v", inst.ID, reason, derr)
-				alive[inst.ID] = inst
+		if age >= c.cfg.MaxLifetime && (!isOnline || regNode.ActiveLoad == 0) {
+			toReap = append(toReap, reapCandidate{inst: inst, reason: "max_lifetime"})
+			continue
+		}
+		alive[inst.ID] = inst
+	}
+
+	reaped := 0
+	if len(toReap) > 0 {
+		plan := ComputeBurstOpPlan(len(toReap))
+		c.mu.Lock()
+		c.lastPlan = &plan
+		c.mu.Unlock()
+		results := RunBurstPool(ctx, toReap, plan, func(pCtx context.Context, cand reapCandidate) (struct{}, error) {
+			return struct{}{}, c.provider.Destroy(pCtx, cand.inst.ID)
+		})
+		for _, res := range results {
+			cand := res.Item
+			if res.Err != nil {
+				log.Printf("aegis-burst: failed to reap %s (%s): %v", cand.inst.ID, cand.reason, res.Err)
+				alive[cand.inst.ID] = cand.inst
 				continue
 			}
 			reaped++
 			if c.onAudit != nil {
-				c.onAudit("cluster.burst.reap", inst.NodeID, reason)
+				c.onAudit("cluster.burst.reap", cand.inst.NodeID, cand.reason)
 			}
-			log.Printf("aegis-burst: reaped %s machine id=%s node=%s reason=%s", inst.Provider, inst.ID, inst.NodeID, reason)
-			continue
+			log.Printf("aegis-burst: reaped %s machine id=%s node=%s reason=%s", cand.inst.Provider, cand.inst.ID, cand.inst.NodeID, cand.reason)
 		}
-		alive[inst.ID] = inst
 	}
 
 	c.mu.Lock()
@@ -335,7 +367,8 @@ func (c *BurstController) ReapOrphans(ctx context.Context, nodes []NodeStatus, n
 	return reaped, nil
 }
 
-// DrainAll immediately destroys all active burst machines (emergency kill switch).
+// DrainAll immediately destroys all active burst machines using an
+// auto-calculated parallel worker pool (handles 1..1000+ machines safely).
 func (c *BurstController) DrainAll(ctx context.Context) (int, error) {
 	if !c.Enabled() {
 		return 0, nil
@@ -344,16 +377,39 @@ func (c *BurstController) DrainAll(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	destroyed := 0
-	var firstErr error
+	toDestroy := make([]BurstInstance, 0, len(listed))
 	for _, inst := range listed {
 		if strings.EqualFold(inst.State, "destroyed") {
 			continue
 		}
-		if derr := c.provider.Destroy(ctx, inst.ID); derr != nil {
+		toDestroy = append(toDestroy, inst)
+	}
+	if len(toDestroy) == 0 {
+		c.mu.Lock()
+		c.instances = map[string]BurstInstance{}
+		c.mu.Unlock()
+		return 0, nil
+	}
+
+	plan := ComputeBurstOpPlan(len(toDestroy))
+	c.mu.Lock()
+	c.lastPlan = &plan
+	c.mu.Unlock()
+
+	results := RunBurstPool(ctx, toDestroy, plan, func(pCtx context.Context, inst BurstInstance) (struct{}, error) {
+		return struct{}{}, c.provider.Destroy(pCtx, inst.ID)
+	})
+
+	destroyed := 0
+	var firstErr error
+	remaining := map[string]BurstInstance{}
+	for _, res := range results {
+		inst := res.Item
+		if res.Err != nil {
 			if firstErr == nil {
-				firstErr = derr
+				firstErr = res.Err
 			}
+			remaining[inst.ID] = inst
 			continue
 		}
 		destroyed++
@@ -362,7 +418,7 @@ func (c *BurstController) DrainAll(ctx context.Context) (int, error) {
 		}
 	}
 	c.mu.Lock()
-	c.instances = map[string]BurstInstance{}
+	c.instances = remaining
 	c.reapedTotal += int64(destroyed)
 	c.mu.Unlock()
 	return destroyed, firstErr
@@ -395,6 +451,7 @@ func (c *BurstController) Snapshot(_ context.Context) BurstStatus {
 		ReapedTotal:    c.reapedTotal,
 		LastError:      c.lastError,
 		Instances:      list,
+		LastPlan:       c.lastPlan,
 		EvaluatedAt:    now,
 	}
 	c.mu.Unlock()

@@ -1,0 +1,231 @@
+package cluster
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestComputeBurstOpPlan_Tiers(t *testing.T) {
+	cases := []struct {
+		count       int
+		wantTier    string
+		wantWorkers int
+		wantBatch   int
+	}{
+		{0, "none", 0, 0},
+		{1, "single", 1, 1},
+		{5, "small", 5, 5},
+		{10, "small", 8, 10},
+		{50, "medium", 16, 25},
+		{100, "medium", 16, 25},
+		{500, "large", 24, 50},
+		{1000, "large", 24, 50},
+	}
+	for _, tc := range cases {
+		p := ComputeBurstOpPlan(tc.count)
+		if p.Tier != tc.wantTier || p.Workers != tc.wantWorkers || p.BatchSize != tc.wantBatch {
+			t.Errorf("count=%d: got tier=%s workers=%d batch=%d; want tier=%s workers=%d batch=%d",
+				tc.count, p.Tier, p.Workers, p.BatchSize, tc.wantTier, tc.wantWorkers, tc.wantBatch)
+		}
+		if p.Workers > 24 {
+			t.Errorf("count=%d: workers=%d exceeded hard safety cap 24", tc.count, p.Workers)
+		}
+	}
+}
+
+func TestComputeScaleUpWave_ProgressiveScaling(t *testing.T) {
+	// Small burst: queue=6, 4 slots/machine -> need=2 -> wave=2
+	if got := ComputeScaleUpWave(6, 4, 0, 10); got != 2 {
+		t.Fatalf("small burst: got %d, want 2", got)
+	}
+	// Medium burst: queue=40, 2 slots/machine -> need=20 -> wave=10
+	if got := ComputeScaleUpWave(40, 2, 0, 100); got != 10 {
+		t.Fatalf("medium burst: got %d, want 10", got)
+	}
+	// 100-machine burst: queue=400, 4 slots/machine -> need=100 -> wave=25
+	if got := ComputeScaleUpWave(400, 4, 0, 100); got != 25 {
+		t.Fatalf("100-machine burst: got %d, want 25", got)
+	}
+	// 1000-machine burst: queue=4000, 4 slots/machine -> need=1000 -> wave=50
+	if got := ComputeScaleUpWave(4000, 4, 0, 1000); got != 50 {
+		t.Fatalf("1000-machine burst: got %d, want 50", got)
+	}
+	// Respects remaining room
+	if got := ComputeScaleUpWave(4000, 4, 995, 1000); got != 5 {
+		t.Fatalf("room cap: got %d, want 5", got)
+	}
+}
+
+func TestRunBurstPool_Scale1000BoundedConcurrency(t *testing.T) {
+	const total = 1000
+	items := make([]int, total)
+	for i := range items {
+		items[i] = i
+	}
+	plan := ComputeBurstOpPlan(total)
+	plan.PaceInterval = 0 // disable wall-clock sleep in unit test
+
+	var inFlight atomic.Int64
+	var peak atomic.Int64
+
+	results := RunBurstPool(context.Background(), items, plan, func(_ context.Context, v int) (int, error) {
+		cur := inFlight.Add(1)
+		for {
+			old := peak.Load()
+			if cur <= old || peak.CompareAndSwap(old, cur) {
+				break
+			}
+		}
+		time.Sleep(100 * time.Microsecond)
+		inFlight.Add(-1)
+		return v * 2, nil
+	})
+
+	if len(results) != total {
+		t.Fatalf("got %d results, want %d", len(results), total)
+	}
+	for i, r := range results {
+		if r.Err != nil || r.Value != i*2 {
+			t.Fatalf("item %d: got val=%d err=%v", i, r.Value, r.Err)
+		}
+	}
+	if peak.Load() > int64(plan.Workers) {
+		t.Fatalf("peak concurrency %d exceeded plan.Workers=%d", peak.Load(), plan.Workers)
+	}
+	if peak.Load() < 2 {
+		t.Fatalf("expected parallel execution, got peak=%d", peak.Load())
+	}
+}
+
+func TestRunBurstPool_AIMDRateLimitRetry(t *testing.T) {
+	items := make([]int, 20)
+	for i := range items {
+		items[i] = i
+	}
+	plan := BurstOpPlan{
+		Count:      20,
+		Tier:       "medium",
+		Workers:    8,
+		BatchSize:  20,
+		MaxRetries: 3,
+	}
+
+	var attempts [20]atomic.Int32
+	results := RunBurstPool(context.Background(), items, plan, func(_ context.Context, id int) (int, error) {
+		n := attempts[id].Add(1)
+		if id%4 == 0 && n == 1 {
+			return 0, &BurstRateLimitError{
+				StatusCode: http.StatusTooManyRequests,
+				RetryAfter: 5 * time.Millisecond,
+				Msg:        "rate limited",
+			}
+		}
+		return id, nil
+	})
+
+	for i, r := range results {
+		if r.Err != nil {
+			t.Fatalf("item %d failed after retry: %v", i, r.Err)
+		}
+		if i%4 == 0 && r.Attempts < 2 {
+			t.Fatalf("item %d expected >=2 attempts, got %d", i, r.Attempts)
+		}
+	}
+}
+
+func TestFlyMachinesProvider_ParallelDrainWith412And429(t *testing.T) {
+	const numMachines = 12
+	var (
+		mu          sync.Mutex
+		machines    = make(map[string]flyMachineResponse, numMachines)
+		rateLimited = map[string]bool{}
+		inFlight    atomic.Int64
+		peak        atomic.Int64
+	)
+	for i := 0; i < numMachines; i++ {
+		id := fmt.Sprintf("m_%02d", i)
+		m := flyMachineResponse{ID: id, Name: "aegis-burst-" + id, State: "started", Region: "sin"}
+		m.Config.Metadata = map[string]string{"aegis_managed": "true", "aegis_node_id": "node_" + id}
+		machines[id] = m
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/machines"):
+			mu.Lock()
+			list := make([]flyMachineResponse, 0, len(machines))
+			for _, m := range machines {
+				list = append(list, m)
+			}
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(list)
+		case r.Method == http.MethodDelete:
+			cur := inFlight.Add(1)
+			for {
+				old := peak.Load()
+				if cur <= old || peak.CompareAndSwap(old, cur) {
+					break
+				}
+			}
+			defer inFlight.Add(-1)
+			// Realistic API latency (>60ms pace interval) so workers genuinely overlap.
+			time.Sleep(140 * time.Millisecond)
+
+			parts := strings.Split(r.URL.Path, "/")
+			id := parts[len(parts)-1]
+
+			mu.Lock()
+			defer mu.Unlock()
+			// Simulate 429 once on m_00, 412 (already destroying) on m_01
+			if id == "m_00" && !rateLimited[id] {
+				rateLimited[id] = true
+				w.Header().Set("Retry-After", "0")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":"rate limit"}`))
+				return
+			}
+			if id == "m_01" {
+				delete(machines, id)
+				w.WriteHeader(http.StatusPreconditionFailed)
+				_, _ = w.Write([]byte(`{"error":"failed_precondition: unable to destroy machine"}`))
+				return
+			}
+			delete(machines, id)
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	prov := &FlyMachinesProvider{
+		AppName: "aegis-burst-workers",
+		Token:   "tok",
+		BaseURL: srv.URL,
+		Client:  srv.Client(),
+	}
+	ctrl := NewBurstController(prov, BurstConfig{Provider: "fly", MaxMachines: 100})
+
+	destroyed, err := ctrl.DrainAll(context.Background())
+	if err != nil {
+		t.Fatalf("DrainAll failed: %v", err)
+	}
+	if destroyed != numMachines {
+		t.Fatalf("got destroyed=%d, want %d", destroyed, numMachines)
+	}
+	if peak.Load() < 2 {
+		t.Fatalf("expected parallel drain, got peak concurrency=%d", peak.Load())
+	}
+	snap := ctrl.Snapshot(context.Background())
+	if snap.LastPlan == nil || snap.LastPlan.Tier != "medium" || snap.LastPlan.Workers != 16 {
+		t.Fatalf("unexpected LastPlan: %+v", snap.LastPlan)
+	}
+}

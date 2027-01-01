@@ -8,11 +8,55 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const defaultFlyMachinesBaseURL = "https://api.machines.dev/v1"
+
+// newBurstHTTPClient returns an HTTP client tuned for 10..1000+ parallel burst
+// API calls (Go's default MaxIdleConnsPerHost=2 forces constant TLS handshakes).
+func newBurstHTTPClient(timeout time.Duration) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConns = 64
+	tr.MaxIdleConnsPerHost = 32
+	tr.IdleConnTimeout = 90 * time.Second
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: tr,
+	}
+}
+
+func parseRetryAfter(hdr string) time.Duration {
+	hdr = strings.TrimSpace(hdr)
+	if hdr == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(hdr); err == nil && secs > 0 {
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(hdr); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 0
+}
+
+func flyHTTPStatusErr(op string, resp *http.Response, body []byte) error {
+	msg := strings.TrimSpace(string(body))
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return &BurstRateLimitError{
+			StatusCode: resp.StatusCode,
+			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
+			Msg:        fmt.Sprintf("fly %s: %s", op, msg),
+		}
+	default:
+		return fmt.Errorf("fly %s HTTP %d: %s", op, resp.StatusCode, msg)
+	}
+}
 
 // FlyMachinesProvider implements BurstProvider using the Fly.io Machines REST
 // API (Firecracker microVMs with auto_destroy: true for true scale-to-zero).
@@ -45,7 +89,7 @@ func NewFlyMachinesProviderFromEnv() (*FlyMachinesProvider, error) {
 		Token:   tok,
 		BaseURL: baseURL,
 		CPUKind: cpuKind,
-		Client:  &http.Client{Timeout: 20 * time.Second},
+		Client:  newBurstHTTPClient(25 * time.Second),
 	}, nil
 }
 
@@ -55,7 +99,7 @@ func (p *FlyMachinesProvider) httpClient() *http.Client {
 	if p.Client != nil {
 		return p.Client
 	}
-	return &http.Client{Timeout: 20 * time.Second}
+	return newBurstHTTPClient(25 * time.Second)
 }
 
 func (p *FlyMachinesProvider) base() string {
@@ -123,7 +167,7 @@ func (p *FlyMachinesProvider) Spawn(ctx context.Context, spec BurstSpec) (BurstI
 	defer resp.Body.Close()
 	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return BurstInstance{}, fmt.Errorf("fly spawn HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		return BurstInstance{}, flyHTTPStatusErr("spawn", resp, respBytes)
 	}
 	var out flyMachineResponse
 	if err := json.Unmarshal(respBytes, &out); err != nil {
@@ -156,12 +200,14 @@ func (p *FlyMachinesProvider) Destroy(ctx context.Context, instanceID string) er
 		return fmt.Errorf("fly destroy request: %w", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
+	// 404 (not found) and 412 (failed_precondition: already destroying/destroyed)
+	// are idempotent successes for Destroy.
+	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusPreconditionFailed {
 		return nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("fly destroy HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
+		return flyHTTPStatusErr("destroy", resp, b)
 	}
 	return nil
 }
@@ -180,7 +226,7 @@ func (p *FlyMachinesProvider) List(ctx context.Context) ([]BurstInstance, error)
 	defer resp.Body.Close()
 	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("fly list HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
+		return nil, flyHTTPStatusErr("list", resp, respBytes)
 	}
 	var machines []flyMachineResponse
 	if err := json.Unmarshal(respBytes, &machines); err != nil {
