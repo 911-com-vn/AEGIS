@@ -30,10 +30,12 @@ if [ -n "${TS_AUTHKEY:-}" ]; then
     i=$((i + 1))
   done
 
-  echo "[burst-entrypoint] joining tailnet as ${NODE_ID}..."
+  TS_HOST="$(printf '%s' "${NODE_ID}" | tr '_' '-' | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g; s/^-*//; s/-*$//')"
+  if [ -z "${TS_HOST}" ]; then TS_HOST="aegis-burst"; fi
+  echo "[burst-entrypoint] joining tailnet as ${TS_HOST} (node=${NODE_ID})..."
   tailscale up \
     --authkey="${TS_AUTHKEY}" \
-    --hostname="${NODE_ID}" \
+    --hostname="${TS_HOST}" \
     --accept-dns=true \
     --accept-routes=false
 
