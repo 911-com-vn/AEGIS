@@ -30,7 +30,9 @@ COPY node-daemon/ /app/
 COPY docker/burst-entrypoint.sh /usr/local/bin/burst-entrypoint.sh
 RUN sed -i 's/\r$//' /usr/local/bin/burst-entrypoint.sh \
  && chmod +x /usr/local/bin/burst-entrypoint.sh \
- && mkdir -p /var/data/workspaces /var/data/agent_sessions /var/run/tailscale
+ && useradd -u 10001 -m -s /bin/bash agent \
+ && mkdir -p /var/data/workspaces /var/data/agent_sessions /var/run/tailscale /home/agent/.claude \
+ && chown -R agent:agent /var/data/workspaces /var/data/agent_sessions /home/agent
 
 ENV AEGIS_NODE_AUTO_SIZING=1 \
     AEGIS_MICROVM_HOST_EXEC=1 \
