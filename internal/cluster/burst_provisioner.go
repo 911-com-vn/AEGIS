@@ -1,0 +1,447 @@
+package cluster
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"log"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	DefaultBurstMaxMachines    = 5
+	DefaultBurstQueueThreshold = 2
+	DefaultBurstRegion         = "sin" // Singapore (~30ms from Vietnam)
+	DefaultBurstCPUs           = 4
+	DefaultBurstMemoryMB       = 8192
+	DefaultBurstIdleExitMS     = 180_000 // 3 minutes idle -> self-exit -> auto_destroy
+	DefaultBurstMaxLifetime    = 120 * time.Minute
+	DefaultBurstOrphanGrace    = 5 * time.Minute
+	DefaultBurstSpawnCooldown  = 30 * time.Second
+	DefaultBurstNodeWeight     = 20 // Lower than Linux VPS (100) and Windows (52) -> local-first
+)
+
+// BurstSpec describes one ephemeral cloud worker machine to spawn.
+type BurstSpec struct {
+	NodeID   string            `json:"node_id"`
+	Name     string            `json:"name"`
+	Region   string            `json:"region"`
+	CPUs     int               `json:"cpus"`
+	MemoryMB int               `json:"memory_mb"`
+	Image    string            `json:"image"`
+	Labels   []string          `json:"labels"`
+	Env      map[string]string `json:"env"`
+}
+
+// BurstInstance represents a cloud burst machine managed by a BurstProvider.
+type BurstInstance struct {
+	ID        string    `json:"id"`
+	NodeID    string    `json:"node_id"`
+	Name      string    `json:"name,omitempty"`
+	Provider  string    `json:"provider"`
+	Region    string    `json:"region"`
+	State     string    `json:"state"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// BurstProvider abstracts cloud sandbox/microVM backends (Fly.io Machines, Daytona, etc.).
+type BurstProvider interface {
+	Name() string
+	Spawn(ctx context.Context, spec BurstSpec) (BurstInstance, error)
+	Destroy(ctx context.Context, instanceID string) error
+	List(ctx context.Context) ([]BurstInstance, error)
+}
+
+// BurstConfig controls scale-up thresholds, hard caps, and safety timeouts.
+type BurstConfig struct {
+	Provider       string // "fly" | "daytona" | "" (disabled)
+	Region         string
+	Image          string
+	GatewayURL     string
+	NATSURL        string
+	NodeToken      string
+	TailscaleKey   string // optional ephemeral single-use TS_AUTHKEY
+	CPUs           int
+	MemoryMB       int
+	MaxMachines    int
+	QueueThreshold int
+	IdleExitMS     int
+	MaxLifetime    time.Duration
+	OrphanGrace    time.Duration
+	SpawnCooldown  time.Duration
+}
+
+// BurstConfigFromEnv loads BurstConfig from AEGIS_BURST_* environment variables.
+func BurstConfigFromEnv() BurstConfig {
+	return BurstConfig{
+		Provider:       strings.ToLower(strings.TrimSpace(os.Getenv("AEGIS_BURST_PROVIDER"))),
+		Region:         envStrDefault("AEGIS_BURST_REGION", DefaultBurstRegion),
+		Image:          strings.TrimSpace(os.Getenv("AEGIS_BURST_IMAGE")),
+		GatewayURL:     strings.TrimSpace(os.Getenv("AEGIS_BURST_GATEWAY_URL")),
+		NATSURL:        strings.TrimSpace(os.Getenv("AEGIS_BURST_NATS_URL")),
+		NodeToken:      strings.TrimSpace(os.Getenv("AEGIS_NODE_TOKEN")),
+		TailscaleKey:   strings.TrimSpace(os.Getenv("AEGIS_BURST_TS_AUTHKEY")),
+		CPUs:           envIntDefault("AEGIS_BURST_CPUS", DefaultBurstCPUs),
+		MemoryMB:       envIntDefault("AEGIS_BURST_MEMORY_MB", DefaultBurstMemoryMB),
+		MaxMachines:    envIntDefault("AEGIS_BURST_MAX_MACHINES", DefaultBurstMaxMachines),
+		QueueThreshold: envIntDefault("AEGIS_BURST_QUEUE_THRESHOLD", DefaultBurstQueueThreshold),
+		IdleExitMS:     envIntDefault("AEGIS_BURST_IDLE_EXIT_MS", DefaultBurstIdleExitMS),
+		MaxLifetime:    time.Duration(envIntDefault("AEGIS_BURST_MAX_LIFETIME_MIN", int(DefaultBurstMaxLifetime.Minutes()))) * time.Minute,
+		OrphanGrace:    DefaultBurstOrphanGrace,
+		SpawnCooldown:  time.Duration(envIntDefault("AEGIS_BURST_SPAWN_COOLDOWN_SEC", int(DefaultBurstSpawnCooldown.Seconds()))) * time.Second,
+	}
+}
+
+func envStrDefault(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+func envIntDefault(key string, def int) int {
+	if raw := strings.TrimSpace(os.Getenv(key)); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	return def
+}
+
+// BurstStatus is the JSON snapshot returned by GET /api/v1/system/burst.
+type BurstStatus struct {
+	Enabled        bool            `json:"enabled"`
+	Provider       string          `json:"provider"`
+	Region         string          `json:"region,omitempty"`
+	MaxMachines    int             `json:"max_machines"`
+	QueueThreshold int             `json:"queue_threshold"`
+	ActiveCount    int             `json:"active_count"`
+	SpawnedTotal   int64           `json:"spawned_total"`
+	ReapedTotal    int64           `json:"reaped_total"`
+	LastError      string          `json:"last_error,omitempty"`
+	Instances      []BurstInstance `json:"instances"`
+	EvaluatedAt    time.Time       `json:"evaluated_at"`
+}
+
+// BurstController orchestrates local-first scale-up and orphan reaping for
+// cloud burst worker machines.
+type BurstController struct {
+	provider BurstProvider
+	cfg      BurstConfig
+	onAudit  func(action, nodeID, outcome string)
+
+	mu           sync.Mutex
+	instances    map[string]BurstInstance // instanceID -> BurstInstance
+	lastSpawnAt  time.Time
+	spawnedTotal int64
+	reapedTotal  int64
+	lastError    string
+}
+
+// NewBurstController constructs a BurstController. If provider is nil, the
+// controller operates in disabled/read-only mode safely.
+func NewBurstController(provider BurstProvider, cfg BurstConfig) *BurstController {
+	if cfg.MaxMachines <= 0 {
+		cfg.MaxMachines = DefaultBurstMaxMachines
+	}
+	if cfg.QueueThreshold <= 0 {
+		cfg.QueueThreshold = DefaultBurstQueueThreshold
+	}
+	if cfg.Region == "" {
+		cfg.Region = DefaultBurstRegion
+	}
+	if cfg.CPUs <= 0 {
+		cfg.CPUs = DefaultBurstCPUs
+	}
+	if cfg.MemoryMB <= 0 {
+		cfg.MemoryMB = DefaultBurstMemoryMB
+	}
+	if cfg.IdleExitMS <= 0 {
+		cfg.IdleExitMS = DefaultBurstIdleExitMS
+	}
+	if cfg.MaxLifetime <= 0 {
+		cfg.MaxLifetime = DefaultBurstMaxLifetime
+	}
+	if cfg.OrphanGrace <= 0 {
+		cfg.OrphanGrace = DefaultBurstOrphanGrace
+	}
+	if cfg.SpawnCooldown <= 0 {
+		cfg.SpawnCooldown = DefaultBurstSpawnCooldown
+	}
+	return &BurstController{
+		provider:  provider,
+		cfg:       cfg,
+		instances: map[string]BurstInstance{},
+	}
+}
+
+// WithAuditHook attaches an optional audit callback invoked on spawn/reap/drain.
+func (c *BurstController) WithAuditHook(fn func(action, nodeID, outcome string)) *BurstController {
+	if c != nil {
+		c.onAudit = fn
+	}
+	return c
+}
+
+// Enabled reports whether a live burst provider is configured.
+func (c *BurstController) Enabled() bool {
+	return c != nil && c.provider != nil
+}
+
+// Evaluate checks current queue depth against online fleet capacity and spawns
+// ephemeral cloud burst workers ONLY when local/fixed nodes have 0 free slots.
+func (c *BurstController) Evaluate(ctx context.Context, queueDepth int, nodes []NodeStatus, now time.Time) ([]BurstInstance, error) {
+	if !c.Enabled() {
+		return nil, nil
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	_, freeSlots := FleetCapacity(nodes)
+	if freeSlots > 0 || queueDepth < c.cfg.QueueThreshold {
+		return nil, nil
+	}
+
+	c.mu.Lock()
+	if !c.lastSpawnAt.IsZero() && now.Sub(c.lastSpawnAt) < c.cfg.SpawnCooldown {
+		c.mu.Unlock()
+		return nil, nil
+	}
+	active := len(c.instances)
+	room := c.cfg.MaxMachines - active
+	if room <= 0 {
+		c.mu.Unlock()
+		return nil, nil
+	}
+	// Spawn conservatively: 1 machine per 4 queued runs, capped at room and at most 2 per tick.
+	need := (queueDepth + 3) / 4
+	if need > room {
+		need = room
+	}
+	if need > 2 {
+		need = 2
+	}
+	c.lastSpawnAt = now
+	c.mu.Unlock()
+
+	var spawned []BurstInstance
+	for i := 0; i < need; i++ {
+		spec := c.buildSpec()
+		inst, err := c.provider.Spawn(ctx, spec)
+		if err != nil {
+			c.mu.Lock()
+			c.lastError = err.Error()
+			c.mu.Unlock()
+			if c.onAudit != nil {
+				c.onAudit("cluster.burst.spawn", spec.NodeID, "error: "+err.Error())
+			}
+			return spawned, err
+		}
+		if inst.NodeID == "" {
+			inst.NodeID = spec.NodeID
+		}
+		if inst.Provider == "" {
+			inst.Provider = c.provider.Name()
+		}
+		if inst.CreatedAt.IsZero() {
+			inst.CreatedAt = now
+		}
+		c.mu.Lock()
+		c.instances[inst.ID] = inst
+		c.spawnedTotal++
+		c.lastError = ""
+		c.mu.Unlock()
+		if c.onAudit != nil {
+			c.onAudit("cluster.burst.spawn", inst.NodeID, "ok")
+		}
+		log.Printf("aegis-burst: spawned %s machine id=%s node=%s region=%s", inst.Provider, inst.ID, inst.NodeID, inst.Region)
+		spawned = append(spawned, inst)
+	}
+	return spawned, nil
+}
+
+// ReapOrphans reconciles cloud provider instances against live registry nodes
+// and destroys any machine that failed to register past OrphanGrace or exceeded
+// MaxLifetime while idle (cost-protection invariant).
+func (c *BurstController) ReapOrphans(ctx context.Context, nodes []NodeStatus, now time.Time) (int, error) {
+	if !c.Enabled() {
+		return 0, nil
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	listed, err := c.provider.List(ctx)
+	if err != nil {
+		c.mu.Lock()
+		c.lastError = err.Error()
+		c.mu.Unlock()
+		return 0, err
+	}
+
+	onlineByNode := make(map[string]NodeStatus, len(nodes))
+	for _, n := range nodes {
+		if n.Online {
+			onlineByNode[n.NodeID] = n
+		}
+	}
+
+	// Sync local map with provider ground truth.
+	alive := make(map[string]BurstInstance, len(listed))
+	reaped := 0
+	for _, inst := range listed {
+		if strings.EqualFold(inst.State, "destroyed") || strings.EqualFold(inst.State, "stopped") {
+			continue
+		}
+		age := time.Duration(0)
+		if !inst.CreatedAt.IsZero() {
+			age = now.Sub(inst.CreatedAt)
+		}
+		regNode, isOnline := onlineByNode[inst.NodeID]
+		shouldReap := false
+		reason := ""
+		if !isOnline && age >= c.cfg.OrphanGrace {
+			shouldReap = true
+			reason = "offline_orphan"
+		} else if age >= c.cfg.MaxLifetime && (!isOnline || regNode.ActiveLoad == 0) {
+			shouldReap = true
+			reason = "max_lifetime"
+		}
+		if shouldReap {
+			if derr := c.provider.Destroy(ctx, inst.ID); derr != nil {
+				log.Printf("aegis-burst: failed to reap %s (%s): %v", inst.ID, reason, derr)
+				alive[inst.ID] = inst
+				continue
+			}
+			reaped++
+			if c.onAudit != nil {
+				c.onAudit("cluster.burst.reap", inst.NodeID, reason)
+			}
+			log.Printf("aegis-burst: reaped %s machine id=%s node=%s reason=%s", inst.Provider, inst.ID, inst.NodeID, reason)
+			continue
+		}
+		alive[inst.ID] = inst
+	}
+
+	c.mu.Lock()
+	c.instances = alive
+	c.reapedTotal += int64(reaped)
+	c.mu.Unlock()
+	return reaped, nil
+}
+
+// DrainAll immediately destroys all active burst machines (emergency kill switch).
+func (c *BurstController) DrainAll(ctx context.Context) (int, error) {
+	if !c.Enabled() {
+		return 0, nil
+	}
+	listed, err := c.provider.List(ctx)
+	if err != nil {
+		return 0, err
+	}
+	destroyed := 0
+	var firstErr error
+	for _, inst := range listed {
+		if strings.EqualFold(inst.State, "destroyed") {
+			continue
+		}
+		if derr := c.provider.Destroy(ctx, inst.ID); derr != nil {
+			if firstErr == nil {
+				firstErr = derr
+			}
+			continue
+		}
+		destroyed++
+		if c.onAudit != nil {
+			c.onAudit("cluster.burst.drain", inst.NodeID, "ok")
+		}
+	}
+	c.mu.Lock()
+	c.instances = map[string]BurstInstance{}
+	c.reapedTotal += int64(destroyed)
+	c.mu.Unlock()
+	return destroyed, firstErr
+}
+
+// Snapshot returns the current burst controller status for /api/v1/system/burst.
+func (c *BurstController) Snapshot(_ context.Context) BurstStatus {
+	now := time.Now().UTC()
+	if !c.Enabled() {
+		return BurstStatus{
+			Enabled:     false,
+			Provider:    "none",
+			Instances:   []BurstInstance{},
+			EvaluatedAt: now,
+		}
+	}
+	c.mu.Lock()
+	list := make([]BurstInstance, 0, len(c.instances))
+	for _, inst := range c.instances {
+		list = append(list, inst)
+	}
+	status := BurstStatus{
+		Enabled:        true,
+		Provider:       c.provider.Name(),
+		Region:         c.cfg.Region,
+		MaxMachines:    c.cfg.MaxMachines,
+		QueueThreshold: c.cfg.QueueThreshold,
+		ActiveCount:    len(list),
+		SpawnedTotal:   c.spawnedTotal,
+		ReapedTotal:    c.reapedTotal,
+		LastError:      c.lastError,
+		Instances:      list,
+		EvaluatedAt:    now,
+	}
+	c.mu.Unlock()
+	sort.Slice(status.Instances, func(i, j int) bool { return status.Instances[i].ID < status.Instances[j].ID })
+	return status
+}
+
+func (c *BurstController) buildSpec() BurstSpec {
+	short := shortRandHex(4)
+	prov := c.provider.Name()
+	nodeID := fmt.Sprintf("node_burst_%s_%s", prov, short)
+	labels := []string{"os:linux", "engine:claude", "engine:acp", "cloud:burst", "provider:" + prov}
+	env := map[string]string{
+		"AEGIS_NODE_ID":            nodeID,
+		"AEGIS_NODE_AUTO_SIZING":   "1",
+		"AEGIS_NODE_WEIGHT":        strconv.Itoa(DefaultBurstNodeWeight),
+		"AEGIS_BURST_IDLE_EXIT_MS": strconv.Itoa(c.cfg.IdleExitMS),
+		"AEGIS_RUNNER_LABELS":      strings.Join(labels, ","),
+	}
+	if c.cfg.GatewayURL != "" {
+		env["AEGIS_GATEWAY_URL"] = c.cfg.GatewayURL
+	}
+	if c.cfg.NATSURL != "" {
+		env["AEGIS_NATS_URL"] = c.cfg.NATSURL
+	}
+	if c.cfg.NodeToken != "" {
+		env["AEGIS_NODE_TOKEN"] = c.cfg.NodeToken
+	}
+	if c.cfg.TailscaleKey != "" {
+		env["TS_AUTHKEY"] = c.cfg.TailscaleKey
+	}
+	return BurstSpec{
+		NodeID:   nodeID,
+		Name:     "aegis-burst-" + short,
+		Region:   c.cfg.Region,
+		CPUs:     c.cfg.CPUs,
+		MemoryMB: c.cfg.MemoryMB,
+		Image:    c.cfg.Image,
+		Labels:   labels,
+		Env:      env,
+	}
+}
+
+func shortRandHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprintf("%x", time.Now().UnixNano()&0xffffffff)
+	}
+	return hex.EncodeToString(b)
+}
