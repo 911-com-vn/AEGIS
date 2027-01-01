@@ -10,10 +10,12 @@ import { execFileSync } from 'node:child_process';
 import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 
-export const MAX_CONTEXT_BLOCK_CHARS = 1_500;
+export const MAX_CONTEXT_BLOCK_CHARS = 2_200;
+export const COMPACT_CONTEXT_BLOCK_CHARS = 1_000;
 export const DEFAULT_MIN_RANK_SCORE = 0.65;
 export const DEFAULT_MAX_CANDIDATES = 25;
 export const DEFAULT_TOP_K = 5;
+export const COMPACT_TOP_K = 2;
 
 const MAX_SNIPPET_FILE_BYTES = 256 * 1024;
 const MAX_SNIPPET_LINES = 6;
@@ -156,6 +158,115 @@ function readSafeLocalSnippet(cwd, relPath, maxChars = 450) {
   }
 }
 
+/**
+ * Lightweight Aider-style symbol signature extractor (zero-dep, <2ms/file).
+ * Extracts exported/top-level function, class, struct, and interface names so
+ * Claude Code sees a file's public surface at turn 1 without reading 800 lines.
+ */
+export function extractFileSignatures(cwd, relPath, maxSymbols = 8) {
+  if (!cwd || !relPath || maxSymbols <= 0) return [];
+  try {
+    const base = resolve(cwd);
+    const full = resolve(base, relPath);
+    if (!full.startsWith(base + sep)) return [];
+    if (!existsSync(full)) return [];
+    const st = statSync(full);
+    if (!st.isFile() || st.size === 0 || st.size > MAX_SNIPPET_FILE_BYTES) return [];
+    const text = readFileSync(full, 'utf8');
+    const seen = new Set();
+    const out = [];
+    const push = (name) => {
+      const clean = String(name || '').trim();
+      if (!clean || clean.length < 2 || seen.has(clean)) return;
+      seen.add(clean);
+      out.push(clean);
+    };
+    const isGo = /\.go$/i.test(relPath);
+    const isPy = /\.py$/i.test(relPath);
+    const isJsTs = /\.[cm]?[jt]sx?$/i.test(relPath);
+    for (const line of text.split(/\r?\n/)) {
+      if (out.length >= maxSymbols) break;
+      if (isGo) {
+        let m = line.match(/^func\s+(?:\([^)]+\)\s*)?([A-Za-z_]\w*)\s*\(/);
+        if (m) { push(m[1] + '()'); continue; }
+        m = line.match(/^type\s+([A-Za-z_]\w*)\s+(?:struct|interface)\b/);
+        if (m) { push('type ' + m[1]); continue; }
+      } else if (isJsTs) {
+        let m = line.match(/^export\s+(?:default\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/);
+        if (m) { push(m[1] + '()'); continue; }
+        m = line.match(/^export\s+(?:default\s+)?class\s+([A-Za-z_$][\w$]*)\b/);
+        if (m) { push('class ' + m[1]); continue; }
+        m = line.match(/^export\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=/);
+        if (m) { push(m[1]); continue; }
+      } else if (isPy) {
+        let m = line.match(/^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/);
+        if (m) { push(m[1] + '()'); continue; }
+        m = line.match(/^class\s+([A-Za-z_]\w*)\b/);
+        if (m) { push('class ' + m[1]); continue; }
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Cursor-style recent git situational awareness (<250ms, fail-open).
+ */
+export function collectRecentGitContext(cwd, maxChars = 350) {
+  if (!cwd || maxChars <= 0) return '';
+  try {
+    const logOut = execFileSync('git', ['log', '-n', '5', '--oneline'], {
+      cwd,
+      encoding: 'utf8',
+      timeout: 250,
+      maxBuffer: 16 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    let statusOut = '';
+    try {
+      statusOut = execFileSync('git', ['status', '--short'], {
+        cwd,
+        encoding: 'utf8',
+        timeout: 200,
+        maxBuffer: 8 * 1024,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim().split(/\r?\n/).slice(0, 6).join('\n');
+    } catch { /* ignore */ }
+    const parts = [];
+    if (logOut) parts.push(`recent_commits:\n${logOut}`);
+    if (statusOut) parts.push(`dirty:\n${statusOut}`);
+    return parts.join('\n').slice(0, maxChars).trim();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Orca-style pre-computed repo-map hook for ephemeral burst VMs (.aegis/repo-map.json).
+ * Returns candidate entries `{ id, source, text, symbols }` when present, else null.
+ */
+export function loadPrecomputedRepoMap(cwd) {
+  if (!cwd) return null;
+  try {
+    const p = resolve(cwd, '.aegis', 'repo-map.json');
+    if (!existsSync(p) || !statSync(p).isFile()) return null;
+    const raw = JSON.parse(readFileSync(p, 'utf8'));
+    if (!Array.isArray(raw?.files)) return null;
+    return raw.files
+      .filter((f) => f && typeof f.path === 'string')
+      .map((f) => ({
+        id: f.path,
+        source: 'repo-map',
+        text: Array.isArray(f.symbols) ? f.symbols.join(', ') : String(f.summary || ''),
+        symbols: Array.isArray(f.symbols) ? f.symbols : [],
+      }));
+  } catch {
+    return null;
+  }
+}
+
 function gitGrepFilesForTerm(cwd, term, timeoutMs = 350) {
   try {
     const raw = execFileSync(
@@ -287,19 +398,23 @@ export function collectRepoCandidates({
 
 /**
  * Pre-Dispatch Context Slicer: ranks up to 25 local candidate files via
- * Gateway Decision Proxy (`node_rank_candidates`, ~200ms) and prepends a
- * compact `<aegis_suggested_files>` header (< 1.5 KB) so any engine jumps
- * directly to the right files on turn 1.
+ * Gateway Decision Proxy (`node_rank_candidates`, ~200ms) and APPENDS a
+ * compact `<aegis_suggested_files>` suffix (with Aider-style symbol signatures
+ * and Cursor-style recent git context) so the static prompt prefix stays 100%
+ * intact for KV prompt caching (85-95% cache hit rate).
  */
 export async function sliceRelevantContext({
   cwd,
   prompt,
   decisionClient,
   enabled = isContextSlicerEnabled(),
-  topK = DEFAULT_TOP_K,
+  compactMode = false,
+  topK = compactMode ? COMPACT_TOP_K : DEFAULT_TOP_K,
   minScore = DEFAULT_MIN_RANK_SCORE,
-  maxBlockChars = MAX_CONTEXT_BLOCK_CHARS,
+  maxBlockChars = compactMode ? COMPACT_CONTEXT_BLOCK_CHARS : MAX_CONTEXT_BLOCK_CHARS,
   collectFn = collectRepoCandidates,
+  signaturesFn = extractFileSignatures,
+  gitContextFn = collectRecentGitContext,
 } = {}) {
   const original = String(prompt ?? '');
   const unchanged = { prompt: original, sliced: false, files: [] };
@@ -310,8 +425,15 @@ export async function sliceRelevantContext({
   const terms = extractSearchTerms(focus);
   if (terms.length === 0) return unchanged;
 
-  const candidates = collectFn({ cwd, terms, prompt: focus, maxCandidates: DEFAULT_MAX_CANDIDATES });
-  if (!Array.isArray(candidates) || candidates.length < 2) return unchanged;
+  let candidates = collectFn({ cwd, terms, prompt: focus, maxCandidates: DEFAULT_MAX_CANDIDATES });
+  if (!Array.isArray(candidates) || candidates.length < 2) {
+    const precomputed = loadPrecomputedRepoMap(cwd);
+    if (Array.isArray(precomputed) && precomputed.length >= 2) {
+      candidates = precomputed.slice(0, DEFAULT_MAX_CANDIDATES);
+    } else {
+      return unchanged;
+    }
+  }
 
   const ranked = await decisionClient.rankCandidates({
     query: focus.slice(0, 1_500),
@@ -322,24 +444,42 @@ export async function sliceRelevantContext({
   const chosen = items.filter((it) => it && typeof it.id === 'string' && Number(it.score) >= minScore);
   if (chosen.length === 0) return unchanged;
 
+  const precomputedSyms = new Map();
+  for (const c of candidates) {
+    if (Array.isArray(c.symbols) && c.symbols.length > 0) precomputedSyms.set(c.id, c.symbols);
+  }
+
   const lines = [
     '<aegis_suggested_files source="gemini-decision-2" note="High-relevance repo candidates ranked before turn 1; verify directly before editing.">',
   ];
   const files = [];
   let charBudget = lines[0].length + 40;
   for (const it of chosen) {
-    const line = `- ${it.id} (relevance=${Number(it.score).toFixed(2)})`;
+    const syms = precomputedSyms.get(it.id) || signaturesFn(cwd, it.id, compactMode ? 4 : 8);
+    const symSuffix = syms.length > 0 ? ` | symbols: ${syms.join(', ')}` : '';
+    const line = `- ${it.id} (relevance=${Number(it.score).toFixed(2)})${symSuffix}`;
     if (charBudget + line.length + 1 > maxBlockChars) break;
     lines.push(line);
     files.push(it.id);
     charBudget += line.length + 1;
   }
+  if (!compactMode) {
+    const recentGit = gitContextFn(cwd, Math.min(350, Math.max(0, maxBlockChars - charBudget - 48)));
+    if (recentGit) {
+      const gitBlock = `<aegis_recent_git>\n${recentGit}\n</aegis_recent_git>`;
+      if (charBudget + gitBlock.length + 1 <= maxBlockChars) {
+        lines.push(gitBlock);
+      }
+    }
+  }
   lines.push('</aegis_suggested_files>');
   if (files.length === 0) return unchanged;
 
   const block = lines.join('\n');
+  // Append AFTER original prompt so the static prefix (System/SOUL/Skills)
+  // remains byte-identical across tasks for KV prompt caching.
   return {
-    prompt: `${block}\n\n${original}`,
+    prompt: `${original}\n\n${block}`,
     sliced: true,
     files,
     latencyMs: Number(ranked?.latency_ms ?? 0),

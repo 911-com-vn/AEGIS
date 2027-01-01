@@ -4,12 +4,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import {
+  COMPACT_CONTEXT_BLOCK_CHARS,
   MAX_CONTEXT_BLOCK_CHARS,
   extractExplicitPaths,
+  extractFileSignatures,
   extractFileSnippet,
   extractSearchTerms,
   extractTaskFocus,
   isContextSlicerEnabled,
+  loadPrecomputedRepoMap,
   sliceRelevantContext,
   triageVerifyFailureResult,
 } from '../executors/decision_context.mjs';
@@ -141,9 +144,11 @@ test('sliceRelevantContext injects bounded <aegis_suggested_files> header and is
   });
   assert.equal(res.sliced, true);
   assert.deepEqual(res.files, ['internal/decision/client.go', 'internal/decision/client_test.go']);
-  assert.ok(res.prompt.startsWith('<aegis_suggested_files'));
-  const blockLen = res.prompt.indexOf('</aegis_suggested_files>') + '</aegis_suggested_files>'.length;
-  assert.ok(blockLen <= MAX_CONTEXT_BLOCK_CHARS);
+  // Append-only prefix caching: static prefix stays byte-identical at the start!
+  assert.ok(res.prompt.startsWith(basePrompt), 'must preserve static prompt prefix for KV caching');
+  const blockStart = res.prompt.indexOf('<aegis_suggested_files');
+  const blockEnd = res.prompt.indexOf('</aegis_suggested_files>') + '</aegis_suggested_files>'.length;
+  assert.ok(blockStart > 0 && blockEnd - blockStart <= MAX_CONTEXT_BLOCK_CHARS);
 
   // Idempotent: second call must not double-inject.
   const again = await sliceRelevantContext({
@@ -155,6 +160,49 @@ test('sliceRelevantContext injects bounded <aegis_suggested_files> header and is
   });
   assert.equal(again.sliced, false);
   assert.equal(again.prompt, res.prompt);
+});
+
+test('extractFileSignatures + loadPrecomputedRepoMap + compactMode support Aider/Orca/PaperClip patterns', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aegis-sigs-'));
+  mkdirSync(join(dir, 'pkg'), { recursive: true });
+  mkdirSync(join(dir, '.aegis'), { recursive: true });
+  writeFileSync(join(dir, 'pkg/worker.go'), 'package pkg\ntype BurstPool struct{}\nfunc (b *BurstPool) Spawn() {}\nfunc Helper() {}\n');
+  writeFileSync(join(dir, 'pkg/util.mjs'), 'export async function sliceContext() {}\nexport class CacheBox {}\nexport const MAX_N = 5;\n');
+  writeFileSync(join(dir, '.aegis/repo-map.json'), JSON.stringify({
+    files: [
+      { path: 'pkg/worker.go', symbols: ['type BurstPool', 'Spawn()'] },
+      { path: 'pkg/util.mjs', symbols: ['sliceContext()', 'class CacheBox'] },
+    ],
+  }));
+  try {
+    assert.deepEqual(extractFileSignatures(dir, 'pkg/worker.go'), ['type BurstPool', 'Spawn()', 'Helper()']);
+    assert.deepEqual(extractFileSignatures(dir, 'pkg/util.mjs'), ['sliceContext()', 'class CacheBox', 'MAX_N']);
+    const pre = loadPrecomputedRepoMap(dir);
+    assert.equal(pre.length, 2);
+    assert.equal(pre[0].id, 'pkg/worker.go');
+
+    // Compact mode caps topK=2 and block chars <= COMPACT_CONTEXT_BLOCK_CHARS, using precomputed map fallback
+    const res = await sliceRelevantContext({
+      cwd: dir,
+      prompt: 'Optimize BurstPool Spawn and sliceContext inside pkg/worker.go',
+      enabled: true,
+      compactMode: true,
+      collectFn: () => [], // force fallback to .aegis/repo-map.json
+      decisionClient: {
+        enabled: true,
+        rankCandidates: async ({ candidates, top_k }) => {
+          assert.equal(top_k, 2);
+          return { items: candidates.map((c) => ({ id: c.id, score: 0.91 })), latency_ms: 50 };
+        },
+      },
+    });
+    assert.equal(res.sliced, true);
+    assert.ok(res.prompt.includes('symbols: type BurstPool, Spawn()'));
+    const blkLen = res.prompt.length - res.prompt.indexOf('<aegis_suggested_files');
+    assert.ok(blkLen <= COMPACT_CONTEXT_BLOCK_CHARS);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('triageVerifyFailureResult enriches failing verify output and skips passing verify', async () => {

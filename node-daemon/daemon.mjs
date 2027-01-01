@@ -64,7 +64,7 @@ import { buildStallStackReport } from './stall_stack.mjs';
 import { shouldBurstIdleExit, shouldIdleRestart } from './idle_restart.mjs';
 import { checkCliUpdateAvailable } from './cli_update_check.mjs';
 import { createCoalescedPass } from './coalesced_passes.mjs';
-import { buildHandoffPacket } from './handoff.mjs';
+import { appendDynamicSection, buildHandoffPacket } from './handoff.mjs';
 import { appendWorkStep } from './work_steps.mjs';
 import { clipOutput, replayOf, runWithReplay, sessionIsHere, withReplay } from './session_replay.mjs';
 import { writeAtomicJson } from './atomic_json.mjs';
@@ -789,6 +789,7 @@ const initPromise = (async () => {
             })
           : d.prompt || '';
         const engine = d.engine || process.env.AEGIS_ENGINE || 'claude';
+        const compactContext = d.context?.compact_context === true;
         let prompt = basePrompt;
         if (Array.isArray(d.context?.previous_messages) && d.context.previous_messages.length > 0) {
           const handoff = buildHandoffPacket({
@@ -797,17 +798,21 @@ const initPromise = (async () => {
             sessionId: d.session_id,
             messages: d.context.previous_messages,
             workSteps: d.context?.work_steps,
+            failedAttempts: d.context?.failed_attempts,
             instructions: d.context?.handoff_instructions,
             references: d.context?.references,
+            compactMode: compactContext,
           });
-          if (handoff.text) prompt = `${handoff.text}\n\n${basePrompt}`;
+          if (handoff.text) prompt = appendDynamicSection(prompt, handoff.text);
         } else if (typeof d.context?.handoff === 'string' && d.context.handoff.trim()) {
           const handoff = buildHandoffPacket({
             toEngine: engine,
             sessionId: d.session_id,
+            failedAttempts: d.context?.failed_attempts,
             instructions: d.context.handoff,
+            compactMode: compactContext,
           });
-          if (handoff.text) prompt = `${handoff.text}\n\n${basePrompt}`;
+          if (handoff.text) prompt = appendDynamicSection(prompt, handoff.text);
         }
         const taskId = d.task_id || ('tsk_' + makeUlid());
         const tenantId = d.tenant_id || 'tnt_default';
@@ -1310,6 +1315,7 @@ const initPromise = (async () => {
               cwd: runCwd,
               prompt,
               decisionClient: nodeDecisionClient,
+              compactMode: compactContext,
             });
             if (sliced.sliced) {
               prompt = sliced.prompt;
