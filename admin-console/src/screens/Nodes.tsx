@@ -20,6 +20,7 @@ import { RailPage } from '~/components/RailPage';
 import { ConfirmDialog } from '~/components/ConfirmDialog';
 import { NodeCertRevocationsPanel } from '~/components/NodeCertRevocationsPanel';
 import { NodeProbesPanel } from '~/components/NodeProbesPanel';
+import { BurstStatusCard } from '~/components/BurstStatusCard';
 import { emitToast } from '~/components/ToastHost';
 import type { NodeInfo, NodeStatus } from '~/api/types';
 
@@ -556,6 +557,8 @@ export default function Nodes() {
           </section>
         </aside>
       ) : null}
+
+      <BurstStatusCard />
 
       <NodeProbesPanel />
 
