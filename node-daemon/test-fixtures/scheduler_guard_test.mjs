@@ -4,6 +4,7 @@ import {
   DEFAULT_MIN_FREE_DISK_BYTES,
   MAX_NODE_CONCURRENCY,
   MAX_NODE_WEIGHT,
+  createAdaptiveConcurrencyController,
   evaluateDispatchBackpressure,
   parseNodeCapacity,
 } from '../scheduler_guard.mjs';
@@ -35,4 +36,26 @@ test('evaluateDispatchBackpressure refuses overloaded, low-RAM, and low-disk nod
     evaluateDispatchBackpressure({ activeRuns: 1, maxConcurrency: 2, metrics: { ramUsedPct: 60, diskFreeBytes: 20e9 } }),
     { refuse: false, reason: '' },
   );
+  assert.deepEqual(
+    evaluateDispatchBackpressure({ activeRuns: 4, maxConcurrency: 8, effectiveCap: 4, metrics: { ramUsedPct: 78, diskFreeBytes: 20e9 } }),
+    { refuse: true, reason: 'adaptive_backpressure' },
+  );
+});
+
+test('createAdaptiveConcurrencyController halves on high RAM/load and recovers after 2 cool samples', () => {
+  const ctrl = createAdaptiveConcurrencyController({ maxConcurrency: 8, enabled: true });
+  assert.equal(ctrl.current(), 8);
+
+  // RAM >= 75% -> halve to 4
+  assert.equal(ctrl.sample({ ramUsedPct: 76, load1m: 2, cpuCount: 8 }), 4);
+  // High CPU load (>= 1.5 * 8 = 12) -> halve to 2
+  assert.equal(ctrl.sample({ ramUsedPct: 50, load1m: 13, cpuCount: 8 }), 2);
+  // Another hot sample -> halve to floor 1
+  assert.equal(ctrl.sample({ ramUsedPct: 80, load1m: 2, cpuCount: 8 }), 1);
+  assert.equal(ctrl.sample({ ramUsedPct: 80, load1m: 2, cpuCount: 8 }), 1);
+
+  // 1st cool sample: hysteresis holds at 1
+  assert.equal(ctrl.sample({ ramUsedPct: 50, load1m: 2, cpuCount: 8 }), 1);
+  // 2nd cool sample: additive increase +1 -> 2
+  assert.equal(ctrl.sample({ ramUsedPct: 50, load1m: 2, cpuCount: 8 }), 2);
 });

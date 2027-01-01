@@ -2,7 +2,7 @@
 // Real host RAM/disk/load metrics + alert thresholds for /admin/nodes.
 
 import { statfsSync } from 'node:fs';
-import { freemem, loadavg, totalmem } from 'node:os';
+import { cpus, freemem, loadavg, totalmem } from 'node:os';
 
 export function sampleDiskFreeBytes(diskPath = process.cwd()) {
   try {
@@ -19,8 +19,9 @@ export function sampleMachineMetrics({ ramWarnPct = 90, diskPath = process.cwd()
   const free = freemem();
   const usedPct = Number((((total - free) / total) * 100).toFixed(1));
   const load1m = Number((loadavg()[0] ?? 0).toFixed(2));
+  const cpuCount = Math.max(1, cpus()?.length || 1);
   const diskFreeBytes = sampleDiskFreeBytes(diskPath);
   const alerts = [];
   if (usedPct >= ramWarnPct) alerts.push(`high_ram:${usedPct}%`);
-  return { totalBytes: total, freeBytes: free, diskFreeBytes, ramUsedPct: usedPct, load1m, alerts };
+  return { totalBytes: total, freeBytes: free, diskFreeBytes, ramUsedPct: usedPct, load1m, cpuCount, alerts };
 }
