@@ -49,7 +49,11 @@ func NewHTTPEmbedder(baseURL, model, apiKey string) (*HTTPEmbedder, error) {
 // distances unchanged.
 func (e *HTTPEmbedder) Embed(ctx context.Context, text string) ([]float32, error) {
 	clean, _ := redact.Redact(text)
-	body, err := json.Marshal(map[string]any{"model": e.model, "input": clean, "encoding_format": "float"})
+	payload := map[string]any{"model": e.model, "input": clean, "encoding_format": "float"}
+	if strings.Contains(e.url, "generativelanguage.googleapis.com") || strings.HasPrefix(e.model, "gemini-embedding") {
+		payload["dimensions"] = embedDim
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
