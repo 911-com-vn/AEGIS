@@ -229,3 +229,34 @@ func TestFlyMachinesProvider_ParallelDrainWith412And429(t *testing.T) {
 		t.Fatalf("unexpected LastPlan: %+v", snap.LastPlan)
 	}
 }
+
+func TestBurstController_BuildSpecForwardsAllowlistedKeysAndNeverLeaksInSnapshot(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "sk-test-openai-secret")
+	t.Setenv("AEGIS_GEMINI_API_KEY", "gm-test-gemini-secret")
+	t.Setenv("UNRELATED_ADMIN_SECRET", "must-not-forward")
+
+	prov := &FlyMachinesProvider{AppName: "aegis-burst-workers", Token: "tok"}
+	ctrl := NewBurstController(prov, BurstConfig{Provider: "fly", Region: "sin", MaxMachines: 5})
+
+	spec := ctrl.buildSpec()
+	if spec.Env["AEGIS_MICROVM_HOST_EXEC"] != "1" {
+		t.Fatalf("expected AEGIS_MICROVM_HOST_EXEC=1, got %q", spec.Env["AEGIS_MICROVM_HOST_EXEC"])
+	}
+	if spec.Env["OPENAI_API_KEY"] != "sk-test-openai-secret" {
+		t.Fatalf("expected OPENAI_API_KEY forwarded")
+	}
+	if spec.Env["AEGIS_GEMINI_API_KEY"] != "gm-test-gemini-secret" {
+		t.Fatalf("expected AEGIS_GEMINI_API_KEY forwarded")
+	}
+	if _, leaked := spec.Env["UNRELATED_ADMIN_SECRET"]; leaked {
+		t.Fatalf("non-allowlisted secret must NOT be forwarded into burst spec")
+	}
+
+	rawSnap, err := json.Marshal(ctrl.Snapshot(context.Background()))
+	if err != nil {
+		t.Fatalf("marshal snapshot: %v", err)
+	}
+	if strings.Contains(string(rawSnap), "sk-test-openai-secret") || strings.Contains(string(rawSnap), "gm-test-gemini-secret") {
+		t.Fatalf("API key leaked into BurstStatus Snapshot JSON")
+	}
+}

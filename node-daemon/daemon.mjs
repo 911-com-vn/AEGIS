@@ -108,7 +108,7 @@ import { changeSubject, createChangeExport } from './change_export.mjs';
 import { createVerifySemaphore } from './verify_semaphore.mjs';
 import { runHarnessVerify, wantsVerify } from './executors/verify_commands.mjs';
 import { checkFindings, createAnswer } from './executors/finding_evidence.mjs';
-import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
+import { runsInContainer, isMicroVMHostExec, shouldUseContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
 import { buildSafeChildEnv, pickEngineEnv } from './env_allowlist.mjs';
 import { planDispatch } from './interceptors/select.mjs';
 import { preflightDispatch, probeRepoToolRequirements, createCachedImageProbe } from './preflight.mjs';
@@ -218,7 +218,11 @@ console.log(`aegis-node starting
 // gateway's PickNodeFor can match runnerLabels + isolation:*) and the optional
 // pre-warmed sandbox pool. AEGIS_SANDBOX_WARM_POOL_SIZE defaults to 0, which
 // keeps the existing per-run container path completely unchanged.
+const microVMDirect = isMicroVMHostExec(process.env);
 const runnerLabels = parseRunnerLabels(process.env.AEGIS_RUNNER_LABELS);
+if (microVMDirect && !runnerLabels.includes('isolation:microvm')) {
+  runnerLabels.push('isolation:microvm');
+}
 if (argv['node-id']) {
   process.env.AEGIS_NODE_ID = argv['node-id'];
 }
@@ -252,7 +256,9 @@ if (runnerLabels.length) {
 // the file (host ~/.claude.json is 0600), and Docker silently creates an empty
 // directory when a mount source is missing. Both only surface later as "the
 // agent has no MCP" / "the workspace is empty" — so say it now, loudly.
-{
+if (microVMDirect) {
+  console.log('aegis-node: microVM direct execution enabled (AEGIS_MICROVM_HOST_EXEC=1); skipping Docker staging & reaper');
+} else {
   const pre = verifyStagingReadability();
   if (pre.ok) {
     console.log(`aegis-node: staging preflight OK (${pre.checked.length} paths readable by uid 10001)`);
@@ -521,7 +527,7 @@ const initPromise = (async () => {
       console.warn(`aegis-node: [${phase}] container reaper failed:`, err?.message ?? err);
     }
   };
-  if (process.env.AEGIS_DISABLE_CONTAINER_REAPER !== '1') {
+  if (process.env.AEGIS_DISABLE_CONTAINER_REAPER !== '1' && !microVMDirect) {
     void runContainerReap('startup');
     const reaperTimer = setInterval(() => void runContainerReap('periodic'), DEFAULT_REAPER_INTERVAL_MS);
     if (typeof reaperTimer.unref === 'function') reaperTimer.unref();
@@ -1490,11 +1496,11 @@ const initPromise = (async () => {
           });
           return;
         }
-        if (!runsInContainer(engine)) {
+        if (!shouldUseContainer(engine, process.env)) {
           const runTmp = acquireRunTemp();
           if (!runTmp) return;
           activeRunsCount += 1;
-          console.log(`aegis-node: run ${run_id} engine=${engine} (host CLI)`);
+          console.log(`aegis-node: run ${run_id} engine=${engine} (${microVMDirect ? 'microVM direct CLI' : 'host CLI'})`);
           const start = (text, onEvent, session) => {
             let child = null;
             child = runCodingAgent(engine, text, (e) => {
