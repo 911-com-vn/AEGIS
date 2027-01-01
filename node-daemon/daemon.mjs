@@ -95,6 +95,7 @@ import {
 import { engineEventType, parseClaudeStreamLine, runEnvelope, streamWrapperEvents, watchChild } from './interceptors/wrapper.mjs';
 import { createRunCancelRegistry } from './run_cancel.mjs';
 import { createLoopGuard, killProcessGroup } from './executors/acp_flavors.mjs';
+import { buildAcpPoolKey, createAcpProcessPool, parseAcpPoolConfig } from './executors/acp_pool.mjs';
 import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './run_recovery.mjs';
 import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { syncCodexStaging } from './codex_staging.mjs';
@@ -322,6 +323,14 @@ const initPromise = (async () => {
   const workspaceRoot = process.env.AEGIS_WORKSPACE_SRC || process.cwd();
   let activeRunsCount = 0;
   const activeRunIds = new Set();
+  const acpPoolCfg = parseAcpPoolConfig(process.env);
+  const acpPool = createAcpProcessPool({
+    ...acpPoolCfg,
+    destroy: (handle) => killProcessGroup(handle, 1_000),
+  });
+  if (acpPoolCfg.maxIdle > 0) {
+    console.log(`aegis-node: ACP warm pool enabled max_idle=${acpPoolCfg.maxIdle} idle_ttl_ms=${acpPoolCfg.idleTtlMs} max_rss_mb=${acpPoolCfg.maxRssMb}`);
+  }
   let reapedContainersTotal = 0;
   const containerMaxTtlMs = parseContainerMaxTtlMs(process.env);
   const worktreeMaxBytes = parseWorktreeMaxBytes(process.env);
@@ -421,6 +430,7 @@ const initPromise = (async () => {
       Promise.resolve(nats?.close?.()),
       Promise.resolve(buffer?.close?.()),
       Promise.resolve(warmPool?.close?.()),
+      Promise.resolve(acpPool?.closeAll?.()),
     ]).finally(() => process.exit(0));
   };
   process.once('SIGINT', () => gracefulShutdown('SIGINT'));
@@ -552,6 +562,7 @@ const initPromise = (async () => {
     defaultModel: initialDefaultModel,
     getMachineMetrics: () => {
       const m = sampleMachineMetrics({ diskPath: hostWorkspaceRoot || process.cwd() });
+      acpPool.evictUnderPressure(m.ramUsedPct);
       return {
         cpu_pct: m.load1m,
         ram_used_pct: m.ramUsedPct,
@@ -1350,6 +1361,8 @@ const initPromise = (async () => {
               staged_runtime: { cleanup: () => runTmp.cleanup() },
               ...(stagingLease ? { staging_lease: stagingLease } : {}),
             },
+            acpPool,
+            acpPoolKey: buildAcpPoolKey({ workspaceId: workspace_id, sessionId: d.session_id, preset: acpPreset, flavor: acpFlavor, model: acpModel, toolProfile }),
             onPhaseEvent: (ev) => emitEnv('run.note', { kind: 'phase', ...ev }),
             onPermission,
             decisionClient: nodeDecisionClient,
