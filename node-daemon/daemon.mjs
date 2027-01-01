@@ -45,7 +45,8 @@ import { attachTransportMarker } from './relay_markers.mjs';
 import { acquireInstanceLock } from './instance_lock.mjs';
 import { createLifecycleGate } from './lifecycle_gate.mjs';
 import { sampleMachineMetrics } from './machine_metrics.mjs';
-import { createAdaptiveConcurrencyController, evaluateDispatchBackpressure, parseNodeCapacity } from './scheduler_guard.mjs';
+import { createAdaptiveConcurrencyController, evaluateDispatchBackpressure } from './scheduler_guard.mjs';
+import { resolveNodeSizing } from './node_auto_sizing.mjs';
 import { createToolBudgetTracker, resolveEffectiveToolBudget } from './tool_budget.mjs';
 import { createDaemonAsyncIoProbe } from './async_io_probe.mjs';
 import { createBoundedLogWriter } from './bounded_log_writer.mjs';
@@ -95,7 +96,7 @@ import {
 import { engineEventType, parseClaudeStreamLine, runEnvelope, streamWrapperEvents, watchChild } from './interceptors/wrapper.mjs';
 import { createRunCancelRegistry } from './run_cancel.mjs';
 import { createLoopGuard, killProcessGroup } from './executors/acp_flavors.mjs';
-import { buildAcpPoolKey, createAcpProcessPool, parseAcpPoolConfig } from './executors/acp_pool.mjs';
+import { buildAcpPoolKey, createAcpProcessPool } from './executors/acp_pool.mjs';
 import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './run_recovery.mjs';
 import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { syncCodexStaging } from './codex_staging.mjs';
@@ -104,7 +105,7 @@ import { createNodeDecisionClient } from './decision_client.mjs';
 import { sliceRelevantContext, triageVerifyFailureResult } from './executors/decision_context.mjs';
 import { prepareWorkspace, temporaryHarness, workItemsDir } from './executors/workitem_workspace.mjs';
 import { changeSubject, createChangeExport } from './change_export.mjs';
-import { createVerifySemaphore, parseVerifyMaxConcurrency } from './verify_semaphore.mjs';
+import { createVerifySemaphore } from './verify_semaphore.mjs';
 import { runHarnessVerify, wantsVerify } from './executors/verify_commands.mjs';
 import { checkFindings, createAnswer } from './executors/finding_evidence.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
@@ -324,7 +325,14 @@ const initPromise = (async () => {
   const workspaceRoot = process.env.AEGIS_WORKSPACE_SRC || process.cwd();
   let activeRunsCount = 0;
   const activeRunIds = new Set();
-  const acpPoolCfg = parseAcpPoolConfig(process.env);
+  const nodeSizing = resolveNodeSizing(process.env);
+  if (nodeSizing.autoUsed && nodeSizing.profile) {
+    const p = nodeSizing.profile;
+    console.log(
+      `aegis-node: auto-sizing (${p.platform}, ${p.cpuCount} vCPU, ${p.totalGiB} GiB RAM, ${p.freeGiB} GiB free) -> cap=${nodeSizing.maxConcurrency}, verify=${nodeSizing.verifyMaxConcurrency}, acp_pool=${nodeSizing.acpPoolConfig.maxIdle}, weight=${nodeSizing.weight}`,
+    );
+  }
+  const acpPoolCfg = nodeSizing.acpPoolConfig;
   const acpPool = createAcpProcessPool({
     ...acpPoolCfg,
     destroy: (handle) => killProcessGroup(handle, 1_000),
@@ -335,7 +343,7 @@ const initPromise = (async () => {
   let reapedContainersTotal = 0;
   const containerMaxTtlMs = parseContainerMaxTtlMs(process.env);
   const worktreeMaxBytes = parseWorktreeMaxBytes(process.env);
-  const verifyMaxConcurrency = parseVerifyMaxConcurrency(process.env);
+  const verifyMaxConcurrency = nodeSizing.verifyMaxConcurrency;
   const verifySemaphore = createVerifySemaphore({ maxConcurrency: verifyMaxConcurrency });
   if (verifyMaxConcurrency > 0) {
     console.log(`aegis-node: verify semaphore enabled max_concurrency=${verifyMaxConcurrency}`);
@@ -555,7 +563,7 @@ const initPromise = (async () => {
     }
   });
 
-  const nodeCapacity = parseNodeCapacity(process.env);
+  const nodeCapacity = { maxConcurrency: nodeSizing.maxConcurrency, weight: nodeSizing.weight };
   const adaptiveConcurrency = createAdaptiveConcurrencyController({
     maxConcurrency: nodeCapacity.maxConcurrency,
     enabled: process.env.AEGIS_ADAPTIVE_CONCURRENCY !== '0',
