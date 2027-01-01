@@ -104,6 +104,7 @@ import { createNodeDecisionClient } from './decision_client.mjs';
 import { sliceRelevantContext, triageVerifyFailureResult } from './executors/decision_context.mjs';
 import { prepareWorkspace, temporaryHarness, workItemsDir } from './executors/workitem_workspace.mjs';
 import { changeSubject, createChangeExport } from './change_export.mjs';
+import { createVerifySemaphore, parseVerifyMaxConcurrency } from './verify_semaphore.mjs';
 import { runHarnessVerify, wantsVerify } from './executors/verify_commands.mjs';
 import { checkFindings, createAnswer } from './executors/finding_evidence.mjs';
 import { runsInContainer, supportsModel, supportsEffort, modelArgs, effortArgs } from './executors/engine_matrix.mjs';
@@ -334,6 +335,11 @@ const initPromise = (async () => {
   let reapedContainersTotal = 0;
   const containerMaxTtlMs = parseContainerMaxTtlMs(process.env);
   const worktreeMaxBytes = parseWorktreeMaxBytes(process.env);
+  const verifyMaxConcurrency = parseVerifyMaxConcurrency(process.env);
+  const verifySemaphore = createVerifySemaphore({ maxConcurrency: verifyMaxConcurrency });
+  if (verifyMaxConcurrency > 0) {
+    console.log(`aegis-node: verify semaphore enabled max_concurrency=${verifyMaxConcurrency}`);
+  }
   let lastRunEndedAt = Date.now();
   let livePolicyFlags = {};
 
@@ -1224,7 +1230,18 @@ const initPromise = (async () => {
           }
           verify = async () => {
             if (setupError) return failed(setupError);
+            let slot = null;
             try {
+              slot = await verifySemaphore.acquire({ signal: runCancel.signal });
+              if (slot.waitedMs > 50) {
+                emitEnv('run.note', {
+                  kind: 'verify_queue',
+                  waited_ms: slot.waitedMs,
+                  active: slot.active,
+                  queued: slot.queued,
+                  detail: `Waited ${slot.waitedMs}ms for verify container slot (active=${slot.active})`,
+                });
+              }
               const vres = await runHarnessVerify({
                 repo: harness.repo, dir: runCwd, spec: d.context.verify, isolation,
                 image: process.env.AEGIS_VERIFY_IMAGE || process.env.AEGIS_WORKER_IMAGE || DEFAULT_WORKER_IMAGE,
@@ -1251,6 +1268,8 @@ const initPromise = (async () => {
               return vres;
             } catch (err) {
               return failed(err);
+            } finally {
+              slot?.release?.();
             }
           };
         }
@@ -1647,6 +1666,7 @@ const initPromise = (async () => {
                   claudeConfigMount,
                   network: 'bridge',
                   isolation,
+                  toolProfile,
                   nodeId: argv['node-id'],
                   runId: run_id,
                   expiresAtMs: Date.now() + containerMaxTtlMs,
