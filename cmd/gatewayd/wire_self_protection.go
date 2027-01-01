@@ -15,23 +15,27 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// selfProtection bundles the fleet-wide Provider 429 Quota Circuit Breaker and
-// rolling 1-hour Burn-Rate Guard (WS3).
+// selfProtection bundles the fleet-wide Provider 429 Quota Circuit Breaker,
+// rolling 1-hour Burn-Rate Guard (WS3), and Workspace Fair-Share Guard (Phase 4).
 type selfProtection struct {
 	rdb          *redis.Client
+	reg          *cluster.Registry
 	quotaBreaker *cluster.QuotaBreaker
 	burnRate     *budget.BurnRateGuard
+	fairShare    *cluster.FairShareGuard
 }
 
-func newSelfProtection(redisAddr string) *selfProtection {
+func newSelfProtection(redisAddr string, reg *cluster.Registry) *selfProtection {
 	var rdb *redis.Client
 	if strings.TrimSpace(redisAddr) != "" {
 		rdb = redis.NewClient(&redis.Options{Addr: redisAddr})
 	}
 	return &selfProtection{
 		rdb:          rdb,
+		reg:          reg,
 		quotaBreaker: cluster.NewQuotaBreaker(rdb, cluster.QuotaBreakerConfigFromEnv()),
 		burnRate:     budget.NewBurnRateGuard(rdb, budget.BurnRateConfigFromEnv()),
+		fairShare:    cluster.NewFairShareGuard(rdb, cluster.FairShareConfigFromEnv()),
 	}
 }
 
@@ -63,6 +67,9 @@ func (o *selfProtectionObserver) Observe(ev budget.RunEvent) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	now := time.Now().UTC()
+	if kind == "completed" || kind == "finished" || kind == "done" || kind == "failed" || kind == "error" || kind == "cancelled" {
+		o.sp.fairShare.ReleaseRun(ctx, ev.RunID)
+	}
 	if (kind == "failed" || kind == "error") && strings.EqualFold(ev.DiagnosticCategory, "quota") && ev.Engine != "" {
 		metrics.Default.EngineQuotaErrors.WithLabelValues(ev.Engine).Inc()
 		opened, until := o.sp.quotaBreaker.RecordQuotaError(ctx, ev.Engine, ev.ResetsAt, now)
@@ -100,6 +107,16 @@ func (e *selfProtectionEnqueuer) Enqueue(ctx context.Context, t queue.DispatchTa
 	if err := e.sp.burnRate.CheckAndRecordRun(ctx, t.WorkspaceID, now); err != nil {
 		metrics.Default.BurnRateRejected.WithLabelValues("burn_rate").Inc()
 		return "", err
+	}
+	if e.sp.fairShare != nil {
+		var totalCap, freeSlots int
+		if e.sp.reg != nil {
+			totalCap, freeSlots = cluster.FleetCapacity(e.sp.reg.Online())
+		}
+		if err := e.sp.fairShare.Acquire(ctx, t.WorkspaceID, t.RunID, t.Lane, totalCap, freeSlots); err != nil {
+			metrics.Default.BurnRateRejected.WithLabelValues("fair_share").Inc()
+			return "", fmt.Errorf("%w: %v", queue.ErrBurnRateExceeded, err)
+		}
 	}
 	return e.inner.Enqueue(ctx, t)
 }

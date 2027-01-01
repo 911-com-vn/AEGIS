@@ -1153,7 +1153,7 @@ func main() {
 		}
 	}
 
-	selfProt := newSelfProtection(cfg.RedisAddr)
+	selfProt := newSelfProtection(cfg.RedisAddr, reg)
 	defer selfProt.close()
 	runObserver = selfProt.observe(wireAutomationSafetyObserver(runObserver, automationStore, auditLedger))
 	sessionSerializer := queue.NewSessionSerializer()
