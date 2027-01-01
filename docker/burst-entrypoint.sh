@@ -73,13 +73,22 @@ fi
 NATS_URL="${AEGIS_NATS_URL:-nats://127.0.0.1:4222}"
 WORKSPACE_MOUNT="${AEGIS_WORKSPACE_SRC:-/var/data/workspaces}:/app/workspaces"
 
-echo "[burst-entrypoint] launching aegis-node node-id=${NODE_ID} gateway=${GW_WSS} idle_exit_ms=${AEGIS_BURST_IDLE_EXIT_MS:-180000}"
+echo "[burst-entrypoint] launching aegis-node as non-root agent (uid=10001) node-id=${NODE_ID} gateway=${GW_WSS} idle_exit_ms=${AEGIS_BURST_IDLE_EXIT_MS:-180000}"
 
-node /app/daemon.mjs \
-  --node-id="${NODE_ID}" \
-  --gateway-url="${GW_WSS}" \
-  --nats-url="${NATS_URL}" \
-  --workspace-mount="${WORKSPACE_MOUNT}" &
+if id -u agent >/dev/null 2>&1 && command -v setpriv >/dev/null 2>&1; then
+  HOME=/home/agent USER=agent LOGNAME=agent setpriv --reuid=10001 --regid=10001 --init-groups \
+    node /app/daemon.mjs \
+      --node-id="${NODE_ID}" \
+      --gateway-url="${GW_WSS}" \
+      --nats-url="${NATS_URL}" \
+      --workspace-mount="${WORKSPACE_MOUNT}" &
+else
+  node /app/daemon.mjs \
+    --node-id="${NODE_ID}" \
+    --gateway-url="${GW_WSS}" \
+    --nats-url="${NATS_URL}" \
+    --workspace-mount="${WORKSPACE_MOUNT}" &
+fi
 CHILD_PID=$!
 
 wait "${CHILD_PID}"
