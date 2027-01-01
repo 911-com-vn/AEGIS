@@ -1615,6 +1615,7 @@ func main() {
 			anomCtx, anomCancel := context.WithCancel(context.Background())
 			defer anomCancel()
 			registerAnomalySurface(anomCtx, app.API, reg, selfProt, automationStore, runStore)
+			registerBurstProvisioner(anomCtx, app.API, reg, auditLedger, func() int { return int(lastQueueDepth.Load()) })
 			workerUtilityMounted = true
 			applySnapshot := func(snap cluster.NonSecretStateSnapshot) {
 				for _, sid := range snap.RevokedSessions {

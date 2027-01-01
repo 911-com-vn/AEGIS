@@ -61,7 +61,7 @@ import { formatDaemonProcessTitle } from './arch_p2_wave_n.mjs';
 import { detectSystemCaBundle, createBusyDbThrottle, createPhysicalExitTracker, shouldIgnoreWatchPath } from './concurrency_wave_h.mjs';
 import { shouldEnableCompileCache, timelineLanePriority } from './system_wave_j.mjs';
 import { buildStallStackReport } from './stall_stack.mjs';
-import { shouldIdleRestart } from './idle_restart.mjs';
+import { shouldBurstIdleExit, shouldIdleRestart } from './idle_restart.mjs';
 import { checkCliUpdateAvailable } from './cli_update_check.mjs';
 import { createCoalescedPass } from './coalesced_passes.mjs';
 import { buildHandoffPacket } from './handoff.mjs';
@@ -482,6 +482,22 @@ const initPromise = (async () => {
     }, 60_000);
     if (typeof idleRestartTimer.unref === 'function') idleRestartTimer.unref();
     ownedResources.register('idle-restart-timer', () => clearInterval(idleRestartTimer));
+  }
+  const burstIdleExitMs = Number(process.env.AEGIS_BURST_IDLE_EXIT_MS || 0);
+  if (Number.isFinite(burstIdleExitMs) && burstIdleExitMs > 0) {
+    console.log(`aegis-node: cloud burst idle self-exit enabled (${burstIdleExitMs}ms)`);
+    const burstIdleTimer = setInterval(() => {
+      if (shouldBurstIdleExit({
+        activeRuns: activeRunsCount + activeAcpRuns.size,
+        idleMs: Date.now() - lastRunEndedAt,
+        maxIdleMs: burstIdleExitMs,
+      })) {
+        console.log(`aegis-node: burst node idle >= ${burstIdleExitMs}ms, exiting cleanly for auto_destroy`);
+        gracefulShutdown('burst_idle_exit');
+      }
+    }, 30_000);
+    if (typeof burstIdleTimer.unref === 'function') burstIdleTimer.unref();
+    ownedResources.register('burst-idle-exit-timer', () => clearInterval(burstIdleTimer));
   }
   // WS1: Label-gated orphan Docker container reaper (startup + every 2m) and
   // 2-level worktree garbage collector (every 15m). Only touches containers
