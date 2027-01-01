@@ -260,3 +260,115 @@ func TestBurstController_BuildSpecForwardsAllowlistedKeysAndNeverLeaksInSnapshot
 		t.Fatalf("API key leaked into BurstStatus Snapshot JSON")
 	}
 }
+
+func TestFlyMachinesProvider_MultiCellSpawnListAndParallelDrain(t *testing.T) {
+	cells := ParseFlyCells("aegis-sin-1:sin:25,aegis-sin-2:sin:25,aegis-hkg-1:hkg:25,aegis-nrt-1:nrt:25", "sin")
+	if len(cells) != 4 || cells[2].Region != "hkg" || cells[3].Region != "nrt" {
+		t.Fatalf("unexpected parsed cells: %+v", cells)
+	}
+
+	var (
+		mu         sync.Mutex
+		byApp      = map[string]map[string]flyMachineResponse{}
+		spawnCount = map[string]int{}
+		seq        int
+	)
+	for _, c := range cells {
+		byApp[c.AppName] = map[string]flyMachineResponse{}
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		if len(parts) < 3 || parts[0] != "apps" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		app := parts[1]
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodPost && len(parts) == 3:
+			var req struct {
+				Name   string `json:"name"`
+				Region string `json:"region"`
+				Config struct {
+					Env      map[string]string `json:"env"`
+					Metadata map[string]string `json:"metadata"`
+				} `json:"config"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			seq++
+			id := fmt.Sprintf("m_%02d", seq)
+			m := flyMachineResponse{ID: id, Name: req.Name, State: "started", Region: req.Region}
+			m.Config.Env = req.Config.Env
+			m.Config.Metadata = req.Config.Metadata
+			byApp[app][id] = m
+			spawnCount[app]++
+			_ = json.NewEncoder(w).Encode(m)
+		case r.Method == http.MethodGet && len(parts) == 3:
+			list := make([]flyMachineResponse, 0, len(byApp[app]))
+			for _, m := range byApp[app] {
+				list = append(list, m)
+			}
+			_ = json.NewEncoder(w).Encode(list)
+		case r.Method == http.MethodDelete && len(parts) == 4:
+			delete(byApp[app], parts[3])
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	prov := &FlyMachinesProvider{
+		Cells:   cells,
+		Token:   "org-tok",
+		BaseURL: srv.URL,
+		Client:  srv.Client(),
+	}
+	ctrl := NewBurstController(prov, BurstConfig{
+		Provider:       "fly",
+		Region:         "sin",
+		Image:          "registry.fly.io/aegis-burst-workers:latest",
+		CPUs:           2,
+		MaxMachines:    100,
+		QueueThreshold: 2,
+	})
+
+	specs := make([]BurstSpec, 20)
+	for i := range specs {
+		specs[i] = ctrl.buildSpec()
+	}
+	plan := ComputeBurstOpPlan(len(specs))
+	plan.PaceInterval = 0
+	results := RunBurstPool(context.Background(), specs, plan, func(ctx context.Context, s BurstSpec) (BurstInstance, error) {
+		return prov.Spawn(ctx, s)
+	})
+	for i, r := range results {
+		if r.Err != nil {
+			t.Fatalf("spawn %d failed: %v", i, r.Err)
+		}
+		if !strings.Contains(r.Value.ID, "/") {
+			t.Fatalf("expected cell/id encoding, got %q", r.Value.ID)
+		}
+	}
+	for _, c := range cells {
+		if spawnCount[c.AppName] != 5 {
+			t.Fatalf("cell %s got %d spawns, want 5 (even distribution)", c.AppName, spawnCount[c.AppName])
+		}
+	}
+
+	listed, err := prov.List(context.Background())
+	if err != nil || len(listed) != 20 {
+		t.Fatalf("List across 4 cells: got %d err=%v, want 20", len(listed), err)
+	}
+
+	destroyed, err := ctrl.DrainAll(context.Background())
+	if err != nil || destroyed != 20 {
+		t.Fatalf("DrainAll across 4 cells: got %d err=%v, want 20", destroyed, err)
+	}
+	listedAfter, _ := prov.List(context.Background())
+	if len(listedAfter) != 0 {
+		t.Fatalf("expected 0 machines left across all 4 cells, got %d", len(listedAfter))
+	}
+}

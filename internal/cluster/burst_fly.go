@@ -10,6 +10,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -58,23 +60,80 @@ func flyHTTPStatusErr(op string, resp *http.Response, body []byte) error {
 	}
 }
 
-// FlyMachinesProvider implements BurstProvider using the Fly.io Machines REST
-// API (Firecracker microVMs with auto_destroy: true for true scale-to-zero).
-type FlyMachinesProvider struct {
-	AppName string
-	Token   string
-	BaseURL string
-	CPUKind string // "shared" | "performance"
-	Client  *http.Client
+// FlyCell defines one Fly.io App + Region shard for multi-cell scaling (50..1000+
+// machines without hitting single-app placement queues or regional limits).
+type FlyCell struct {
+	AppName     string
+	Region      string
+	MaxMachines int
 }
 
-// NewFlyMachinesProviderFromEnv builds a FlyMachinesProvider when AEGIS_FLY_APP
-// and AEGIS_FLY_API_TOKEN are set.
+// ParseFlyCells parses AEGIS_FLY_CELLS formatted as:
+//
+//	app1:region1:max1,app2:region2:max2,...
+//
+// Region and max are optional (e.g. "app1:sin,app2:hkg:25").
+func ParseFlyCells(raw, defaultRegion string) []FlyCell {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	cells := make([]FlyCell, 0, len(parts))
+	for _, entry := range parts {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		fields := strings.Split(entry, ":")
+		app := strings.TrimSpace(fields[0])
+		if app == "" {
+			continue
+		}
+		region := defaultRegion
+		if len(fields) >= 2 && strings.TrimSpace(fields[1]) != "" {
+			region = strings.TrimSpace(fields[1])
+		}
+		maxM := 25
+		if len(fields) >= 3 {
+			if n, err := strconv.Atoi(strings.TrimSpace(fields[2])); err == nil && n > 0 {
+				maxM = n
+			}
+		}
+		cells = append(cells, FlyCell{AppName: app, Region: region, MaxMachines: maxM})
+	}
+	return cells
+}
+
+// FlyMachinesProvider implements BurstProvider using the Fly.io Machines REST
+// API (Firecracker microVMs with auto_destroy: true for true scale-to-zero).
+// Supports both single-app (AEGIS_FLY_APP) and multi-cell/multi-region sharding
+// (AEGIS_FLY_CELLS) transparently.
+type FlyMachinesProvider struct {
+	AppName  string
+	Cells    []FlyCell
+	Token    string
+	BaseURL  string
+	CPUKind  string // "shared" | "performance"
+	Client   *http.Client
+	nextCell atomic.Uint64
+}
+
+// NewFlyMachinesProviderFromEnv builds a FlyMachinesProvider when AEGIS_FLY_API_TOKEN
+// and either AEGIS_FLY_CELLS or AEGIS_FLY_APP are set.
 func NewFlyMachinesProviderFromEnv() (*FlyMachinesProvider, error) {
-	app := strings.TrimSpace(os.Getenv("AEGIS_FLY_APP"))
 	tok := strings.TrimSpace(os.Getenv("AEGIS_FLY_API_TOKEN"))
-	if app == "" || tok == "" {
-		return nil, fmt.Errorf("fly burst provider requires AEGIS_FLY_APP and AEGIS_FLY_API_TOKEN")
+	if tok == "" {
+		return nil, fmt.Errorf("fly burst provider requires AEGIS_FLY_API_TOKEN")
+	}
+	defaultRegion := envStrDefault("AEGIS_BURST_REGION", DefaultBurstRegion)
+	cells := ParseFlyCells(os.Getenv("AEGIS_FLY_CELLS"), defaultRegion)
+	app := strings.TrimSpace(os.Getenv("AEGIS_FLY_APP"))
+	if len(cells) == 0 && app == "" {
+		return nil, fmt.Errorf("fly burst provider requires AEGIS_FLY_APP or AEGIS_FLY_CELLS")
+	}
+	if app == "" && len(cells) > 0 {
+		app = cells[0].AppName
 	}
 	baseURL := strings.TrimRight(strings.TrimSpace(os.Getenv("AEGIS_FLY_API_URL")), "/")
 	if baseURL == "" {
@@ -86,10 +145,11 @@ func NewFlyMachinesProviderFromEnv() (*FlyMachinesProvider, error) {
 	}
 	return &FlyMachinesProvider{
 		AppName: app,
+		Cells:   cells,
 		Token:   tok,
 		BaseURL: baseURL,
 		CPUKind: cpuKind,
-		Client:  newBurstHTTPClient(25 * time.Second),
+		Client:  newBurstHTTPClient(60 * time.Second),
 	}, nil
 }
 
@@ -99,7 +159,54 @@ func (p *FlyMachinesProvider) httpClient() *http.Client {
 	if p.Client != nil {
 		return p.Client
 	}
-	return newBurstHTTPClient(25 * time.Second)
+	return newBurstHTTPClient(60 * time.Second)
+}
+
+func (p *FlyMachinesProvider) effectiveCells() []FlyCell {
+	if len(p.Cells) > 0 {
+		return p.Cells
+	}
+	if p.AppName != "" {
+		return []FlyCell{{AppName: p.AppName}}
+	}
+	return nil
+}
+
+func (p *FlyMachinesProvider) isMultiCell() bool {
+	return len(p.Cells) > 1
+}
+
+func (p *FlyMachinesProvider) pickCell(defaultRegion string) FlyCell {
+	cells := p.effectiveCells()
+	if len(cells) == 0 {
+		return FlyCell{AppName: p.AppName, Region: defaultRegion}
+	}
+	idx := (p.nextCell.Add(1) - 1) % uint64(len(cells))
+	cell := cells[idx]
+	if cell.Region == "" {
+		cell.Region = defaultRegion
+	}
+	return cell
+}
+
+func (p *FlyMachinesProvider) encodeInstanceID(appName, machineID string) string {
+	if p.isMultiCell() && appName != "" {
+		return appName + "/" + machineID
+	}
+	return machineID
+}
+
+func (p *FlyMachinesProvider) decodeInstanceID(instanceID string) (appName, machineID string) {
+	if idx := strings.IndexByte(instanceID, '/'); idx > 0 {
+		return instanceID[:idx], instanceID[idx+1:]
+	}
+	if p.AppName != "" {
+		return p.AppName, instanceID
+	}
+	if len(p.Cells) > 0 {
+		return p.Cells[0].AppName, instanceID
+	}
+	return "", instanceID
 }
 
 func (p *FlyMachinesProvider) base() string {
@@ -129,9 +236,14 @@ func (p *FlyMachinesProvider) Spawn(ctx context.Context, spec BurstSpec) (BurstI
 	if cpuKind == "" {
 		cpuKind = "performance"
 	}
+	cell := p.pickCell(spec.Region)
+	region := cell.Region
+	if region == "" {
+		region = spec.Region
+	}
 	body := map[string]any{
 		"name":   spec.Name,
-		"region": spec.Region,
+		"region": region,
 		"config": map[string]any{
 			"image":        spec.Image,
 			"auto_destroy": true,
@@ -145,6 +257,7 @@ func (p *FlyMachinesProvider) Spawn(ctx context.Context, spec BurstSpec) (BurstI
 			"metadata": map[string]string{
 				"aegis_managed": "true",
 				"aegis_node_id": spec.NodeID,
+				"aegis_cell":    cell.AppName,
 			},
 		},
 	}
@@ -152,7 +265,7 @@ func (p *FlyMachinesProvider) Spawn(ctx context.Context, spec BurstSpec) (BurstI
 	if err != nil {
 		return BurstInstance{}, err
 	}
-	endpoint := fmt.Sprintf("%s/apps/%s/machines", p.base(), p.AppName)
+	endpoint := fmt.Sprintf("%s/apps/%s/machines", p.base(), cell.AppName)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return BurstInstance{}, err
@@ -178,7 +291,7 @@ func (p *FlyMachinesProvider) Spawn(ctx context.Context, spec BurstSpec) (BurstI
 		createdAt = time.Now().UTC()
 	}
 	return BurstInstance{
-		ID:        out.ID,
+		ID:        p.encodeInstanceID(cell.AppName, out.ID),
 		NodeID:    spec.NodeID,
 		Name:      out.Name,
 		Provider:  "fly",
@@ -189,7 +302,8 @@ func (p *FlyMachinesProvider) Spawn(ctx context.Context, spec BurstSpec) (BurstI
 }
 
 func (p *FlyMachinesProvider) Destroy(ctx context.Context, instanceID string) error {
-	endpoint := fmt.Sprintf("%s/apps/%s/machines/%s?force=true", p.base(), p.AppName, instanceID)
+	appName, machineID := p.decodeInstanceID(instanceID)
+	endpoint := fmt.Sprintf("%s/apps/%s/machines/%s?force=true", p.base(), appName, machineID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, endpoint, nil)
 	if err != nil {
 		return err
@@ -212,8 +326,8 @@ func (p *FlyMachinesProvider) Destroy(ctx context.Context, instanceID string) er
 	return nil
 }
 
-func (p *FlyMachinesProvider) List(ctx context.Context) ([]BurstInstance, error) {
-	endpoint := fmt.Sprintf("%s/apps/%s/machines", p.base(), p.AppName)
+func (p *FlyMachinesProvider) listCell(ctx context.Context, appName string) ([]BurstInstance, error) {
+	endpoint := fmt.Sprintf("%s/apps/%s/machines", p.base(), appName)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
@@ -221,16 +335,16 @@ func (p *FlyMachinesProvider) List(ctx context.Context) ([]BurstInstance, error)
 	req.Header.Set("Authorization", "Bearer "+p.Token)
 	resp, err := p.httpClient().Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("fly list request: %w", err)
+		return nil, fmt.Errorf("fly list(%s) request: %w", appName, err)
 	}
 	defer resp.Body.Close()
 	respBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, flyHTTPStatusErr("list", resp, respBytes)
+		return nil, flyHTTPStatusErr("list("+appName+")", resp, respBytes)
 	}
 	var machines []flyMachineResponse
 	if err := json.Unmarshal(respBytes, &machines); err != nil {
-		return nil, fmt.Errorf("fly list decode: %w", err)
+		return nil, fmt.Errorf("fly list(%s) decode: %w", appName, err)
 	}
 	out := make([]BurstInstance, 0, len(machines))
 	for _, m := range machines {
@@ -243,7 +357,7 @@ func (p *FlyMachinesProvider) List(ctx context.Context) ([]BurstInstance, error)
 		}
 		createdAt, _ := time.Parse(time.RFC3339Nano, m.CreatedAt)
 		out = append(out, BurstInstance{
-			ID:        m.ID,
+			ID:        p.encodeInstanceID(appName, m.ID),
 			NodeID:    nodeID,
 			Name:      m.Name,
 			Provider:  "fly",
@@ -253,4 +367,45 @@ func (p *FlyMachinesProvider) List(ctx context.Context) ([]BurstInstance, error)
 		})
 	}
 	return out, nil
+}
+
+func (p *FlyMachinesProvider) List(ctx context.Context) ([]BurstInstance, error) {
+	cells := p.effectiveCells()
+	if len(cells) <= 1 {
+		appName := p.AppName
+		if len(cells) == 1 {
+			appName = cells[0].AppName
+		}
+		return p.listCell(ctx, appName)
+	}
+
+	var (
+		mu       sync.Mutex
+		wg       sync.WaitGroup
+		merged   []BurstInstance
+		firstErr error
+		okCells  int
+	)
+	for _, cell := range cells {
+		wg.Add(1)
+		go func(app string) {
+			defer wg.Done()
+			items, err := p.listCell(ctx, app)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				return
+			}
+			okCells++
+			merged = append(merged, items...)
+		}(cell.AppName)
+	}
+	wg.Wait()
+	if okCells == 0 && firstErr != nil {
+		return nil, firstErr
+	}
+	return merged, nil
 }
