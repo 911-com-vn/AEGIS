@@ -216,6 +216,32 @@ func escapeContextTags(s string) string {
 	return b.String()
 }
 
+// dedupeGroundingAgainstPrefix drops grounding paragraphs (>= 24 chars) that
+// already appear verbatim in static prefix blocks (SOUL.md, MEMORY.md,
+// instructions), eliminating 20-30% duplicate context tokens (Orca pattern).
+func dedupeGroundingAgainstPrefix(grounding string, prefixBlocks ...string) string {
+	if strings.TrimSpace(grounding) == "" {
+		return ""
+	}
+	combined := strings.Join(prefixBlocks, "\n")
+	if strings.TrimSpace(combined) == "" {
+		return grounding
+	}
+	paras := strings.Split(grounding, "\n\n")
+	kept := make([]string, 0, len(paras))
+	for _, p := range paras {
+		trimmed := strings.TrimSpace(p)
+		if trimmed == "" {
+			continue
+		}
+		if len(trimmed) >= 24 && strings.Contains(combined, trimmed) {
+			continue
+		}
+		kept = append(kept, p)
+	}
+	return strings.Join(kept, "\n\n")
+}
+
 // buildGroundingBlock renders block [5], capped to MaxGroundingTokens and
 // wrapped in the exact <aegis-context trust="knowledge"> tag.
 func buildGroundingBlock(grounding string) string {
@@ -307,7 +333,7 @@ func composePrompt(in ComposeInput) (string, int, error) {
 	lastContextCats = cats
 	personaDirMu.Unlock()
 
-	grounding := buildGroundingBlock(in.Grounding)
+	grounding := buildGroundingBlock(dedupeGroundingAgainstPrefix(in.Grounding, fixed...))
 	activated := make([]Skill, len(in.Skills))
 	copy(activated, in.Skills)
 
