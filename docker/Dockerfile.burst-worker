@@ -19,8 +19,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Tailscale static binaries for private mesh connectivity to AEGIS Gateway & NATS
 COPY --from=tailscale /usr/local/bin/tailscale /usr/local/bin/tailscaled /usr/local/bin/
 
-# Headless coding agent CLI (API keys are injected at runtime, never baked in)
-RUN npm install -g --no-audit --no-fund @anthropic-ai/claude-code
+# Headless coding agent CLIs (API keys are injected at runtime, never baked in)
+RUN npm install -g --no-audit --no-fund \
+    @anthropic-ai/claude-code \
+    @openai/codex
 
 WORKDIR /app
 COPY --from=deps /build/node_modules /app/node_modules
@@ -31,6 +33,7 @@ RUN sed -i 's/\r$//' /usr/local/bin/burst-entrypoint.sh \
  && mkdir -p /var/data/workspaces /var/data/agent_sessions /var/run/tailscale
 
 ENV AEGIS_NODE_AUTO_SIZING=1 \
+    AEGIS_MICROVM_HOST_EXEC=1 \
     AEGIS_BURST_IDLE_EXIT_MS=180000 \
     AEGIS_WORKSPACE_SRC=/var/data/workspaces \
     AEGIS_AGENT_SESSIONS=/var/data/agent_sessions

@@ -287,6 +287,27 @@ export function runsInContainer(engine) {
 }
 
 /**
+ * True when the daemon is explicitly running inside a hardware-isolated
+ * microVM (e.g. Fly.io Firecracker) where nested Docker is unnecessary and
+ * coding agents execute directly inside the microVM boundary.
+ * @param {Record<string, string|undefined>} [env]
+ */
+export function isMicroVMHostExec(env = process.env) {
+  return String(env?.AEGIS_MICROVM_HOST_EXEC ?? '').trim() === '1';
+}
+
+/**
+ * Effective container placement check: preserves strict Docker isolation on
+ * regular hosts (fail-closed) while allowing direct microVM execution when
+ * AEGIS_MICROVM_HOST_EXEC=1 is explicitly set inside Firecracker burst VMs.
+ * @param {string} engine
+ * @param {Record<string, string|undefined>} [env]
+ */
+export function shouldUseContainer(engine, env = process.env) {
+  return runsInContainer(engine) && !isMicroVMHostExec(env);
+}
+
+/**
  * The credential environment this engine is allowed to receive.
  *
  * This is the ONLY sanctioned source for "which env vars cross into the agent

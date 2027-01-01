@@ -459,16 +459,33 @@ func (c *BurstController) Snapshot(_ context.Context) BurstStatus {
 	return status
 }
 
+// burstForwardEnvKeys is the strict allowlist of runtime LLM/Git credentials
+// forwarded into ephemeral Firecracker burst microVMs via spec.Env (never
+// stored in provider metadata, Snapshot responses, or audit logs).
+var burstForwardEnvKeys = []string{
+	"OPENAI_API_KEY",
+	"OPENAI_BASE_URL",
+	"ANTHROPIC_API_KEY",
+	"ANTHROPIC_AUTH_TOKEN",
+	"ANTHROPIC_BASE_URL",
+	"ANTHROPIC_MODEL",
+	"AEGIS_GEMINI_API_KEY",
+	"AEGIS_DECISION_ENABLED",
+	"AEGIS_DECISION_MODEL",
+	"GITHUB_TOKEN",
+}
+
 func (c *BurstController) buildSpec() BurstSpec {
 	short := shortRandHex(4)
 	prov := c.provider.Name()
 	nodeID := fmt.Sprintf("node_burst_%s_%s", prov, short)
-	labels := []string{"os:linux", "engine:claude", "engine:acp", "cloud:burst", "provider:" + prov}
+	labels := []string{"os:linux", "engine:claude", "engine:codex", "engine:acp", "isolation:microvm", "cloud:burst", "provider:" + prov}
 	env := map[string]string{
 		"AEGIS_NODE_ID":            nodeID,
 		"AEGIS_NODE_AUTO_SIZING":   "1",
 		"AEGIS_NODE_WEIGHT":        strconv.Itoa(DefaultBurstNodeWeight),
 		"AEGIS_BURST_IDLE_EXIT_MS": strconv.Itoa(c.cfg.IdleExitMS),
+		"AEGIS_MICROVM_HOST_EXEC":  "1",
 		"AEGIS_RUNNER_LABELS":      strings.Join(labels, ","),
 	}
 	if c.cfg.GatewayURL != "" {
@@ -482,6 +499,11 @@ func (c *BurstController) buildSpec() BurstSpec {
 	}
 	if c.cfg.TailscaleKey != "" {
 		env["TS_AUTHKEY"] = c.cfg.TailscaleKey
+	}
+	for _, k := range burstForwardEnvKeys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			env[k] = v
+		}
 	}
 	return BurstSpec{
 		NodeID:   nodeID,
