@@ -21,7 +21,7 @@
 
 import { existsSync, statSync } from 'node:fs';
 import { delimiter, extname, join } from 'node:path';
-import { ENGINES, DEFAULT_ENGINE } from './executors/engine_matrix.mjs';
+import { ENGINES, DEFAULT_ENGINE, shouldUseContainer } from './executors/engine_matrix.mjs';
 import { mergePathSegments } from './windows_path_merge.mjs';
 import { resolveAgentExecutable } from './managed_cli_registry.mjs';
 import { mapWithConcurrency } from './concurrency_wave_i.mjs';
@@ -140,7 +140,9 @@ function preflightContainer(image, imagePresent, checks) {
 export function preflightDispatch(engine, ctx = {}) {
   const env = ctx.env || process.env;
   const spec = ENGINES[engine] ?? ENGINES[DEFAULT_ENGINE];
-  const placement = spec.placement;
+  const placement = spec.placement === 'container' && !shouldUseContainer(engine, env)
+    ? 'host'
+    : spec.placement;
   const checks = [];
   if (on(env.AEGIS_PREFLIGHT_DISABLED)) {
     return { ok: true, skipped: true, placement, checks };

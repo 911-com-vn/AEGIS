@@ -1507,6 +1507,19 @@ const initPromise = (async () => {
           if (!runTmp) return;
           activeRunsCount += 1;
           console.log(`aegis-node: run ${run_id} engine=${engine} (${microVMDirect ? 'microVM direct CLI' : 'host CLI'})`);
+          const effectiveHostToolArgs = engine === 'claude'
+            ? [
+                '--output-format', 'stream-json',
+                '--verbose',
+                ...(!toolPolicy ? ['--permission-mode', 'bypassPermissions'] : []),
+                ...toolPlan.args,
+              ]
+            : toolPlan.args;
+          const isClaudeUuidHost = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          const hostSessionId =
+            engine === 'claude' && d.session_id && !isClaudeUuidHost.test(String(d.session_id))
+              ? ''
+              : (d.session_id || '');
           const start = (text, onEvent, session) => {
             let child = null;
             child = runCodingAgent(engine, text, (e) => {
@@ -1518,7 +1531,7 @@ const initPromise = (async () => {
             }, {
               cwd: runCwd,
               ...session,
-              toolArgs: toolPlan.args,
+              toolArgs: effectiveHostToolArgs,
               model, reasoningLevel,
               env: {
                 ...buildSafeChildEnv(engine, process.env),
@@ -1530,7 +1543,7 @@ const initPromise = (async () => {
             return child;
           };
           const host = runWithReplay({
-            start, prompt, sessionId: d.session_id, replay, here: sessionHere, onReplay: noteReplay,
+            start, prompt, sessionId: hostSessionId, replay, here: sessionHere, onReplay: noteReplay,
             stopped: () => runCancel.cancelled || runCancel.interrupted,
             onEvent: (e) => {
               onAgentEvent(e);

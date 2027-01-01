@@ -85,5 +85,8 @@ test('the daemon gates dispatch on the tool policy (source binding)', () => {
   assert.ok(src.includes('resolveEnginePolicy(engine, toolPolicy)'), 'the daemon does not resolve the policy for the engine');
   assert.ok(src.includes('tool_policy: { profile: toolProfile, engine }'), 'a failed policy is not reported as a run.failed event');
   assert.ok(src.includes('AEGIS_TOOL_ARGS'), 'the container path does not receive the tool policy');
-  assert.ok(src.includes('toolArgs: toolPlan.args'), 'the host path does not receive the tool policy');
+  assert.ok(
+    src.includes('toolArgs: toolPlan.args') || (src.includes('toolArgs: effectiveHostToolArgs') && src.includes('...toolPlan.args')),
+    'the host path does not receive the tool policy',
+  );
 });

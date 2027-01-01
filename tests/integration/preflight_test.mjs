@@ -108,3 +108,23 @@ test('createCachedImageProbe caches positive hits within TTL and never caches mi
   assert.equal(cached('company/aegis-worker:v2.0'), true);
   assert.equal(calls, 4);
 });
+
+test('preflightDispatch uses host binary check for container engines when AEGIS_MICROVM_HOST_EXEC=1', () => {
+  const okRes = preflightDispatch('claude', {
+    env: { AEGIS_MICROVM_HOST_EXEC: '1' },
+    resolveBin: (b) => (b === 'claude' ? '/usr/local/bin/claude' : null),
+    imagePresent: () => { throw new Error('must not probe Docker image in microVM host-exec mode'); },
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.placement, 'host');
+  assert.equal(okRes.checks[0].kind, 'host_binary');
+
+  const missRes = preflightDispatch('claude', {
+    env: { AEGIS_MICROVM_HOST_EXEC: '1' },
+    resolveBin: () => null,
+    imagePresent: () => true,
+  });
+  assert.equal(missRes.ok, false);
+  assert.equal(missRes.placement, 'host');
+  assert.match(missRes.error, /needs "claude" on PATH/);
+});
