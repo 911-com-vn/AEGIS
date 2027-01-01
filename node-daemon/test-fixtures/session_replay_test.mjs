@@ -46,12 +46,12 @@ test('the second stage on another node knows what the first one did', () => {
     assert.deepEqual([same.prompts, same.why], [['stage two'], []]);
 
     const other = go(nodeB, new Set());
-    assert.deepEqual(other.prompts, ['stage one wrote NOTES.md\n\nstage two']);
+    assert.deepEqual(other.prompts, ['stage two\n\nstage one wrote NOTES.md']);
     assert.equal(other.events.length, 1);
 
     // This node had it, but the engine has dropped it since.
     const expired = go(nodeA, new Set());
-    assert.deepEqual(expired.prompts, ['stage two', 'stage one wrote NOTES.md\n\nstage two']);
+    assert.deepEqual(expired.prompts, ['stage two', 'stage two\n\nstage one wrote NOTES.md']);
     assert.deepEqual(expired.events, [{ kind: 'eof', code: 0 }], 'the failed try is not the end of the run');
     assert.equal(expired.why.length, 1);
 

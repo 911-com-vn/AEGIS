@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildHandoffPacket, HANDOFF_BUDGET } from '../handoff.mjs';
+import { appendDynamicSection, buildHandoffPacket, COMPACT_HANDOFF_BUDGET, HANDOFF_BUDGET } from '../handoff.mjs';
 
 test('buildHandoffPacket enforces 32k total cap and preserves newest messages', () => {
   const messages = [];
@@ -46,4 +46,36 @@ test('buildHandoffPacket keeps small sessions intact without truncation', () => 
   assert.equal(packet.includedOlder, 0);
   assert.match(packet.text, /\[m1\] user: hi/);
   assert.match(packet.text, /\[m2\] assistant: hello/);
+});
+
+test('buildHandoffPacket renders Failed Attempts, masks older tool outputs, and respects compactMode', () => {
+  const verboseOldTool = 'Read(burst_fly.go): line 1\n' + 'a'.repeat(1200);
+  const verboseRecentTool = 'Read(burst_plan.go): line 1\n' + 'b'.repeat(800);
+  const packet = buildHandoffPacket({
+    fromEngine: 'claude',
+    toEngine: 'claude',
+    compactMode: true,
+    failedAttempts: [
+      { attempt: 1, category: 'agent_code_bug', command: 'go test', hint: 'Do not use undeclared symbol foo' },
+    ],
+    messages: [
+      { id: 'm0', role: 'tool', content: verboseOldTool },
+      { id: 'm1', role: 'assistant', content: 'tried fix 1' },
+      { id: 'm2', role: 'user', content: 'retry' },
+      { id: 'm3', role: 'tool', content: verboseRecentTool },
+    ],
+  });
+  assert.ok(packet.chars <= COMPACT_HANDOFF_BUDGET.TOTAL);
+  assert.match(packet.text, /### Failed Attempts \(DO NOT REPEAT\)/);
+  assert.match(packet.text, /Do not use undeclared symbol foo/);
+  // Older tool output (age=3 >= OBSERVATION_KEEP_RECENT=3) is masked!
+  assert.match(packet.text, /\[omitted older tool output:/);
+  // Newest tool output (age=0) stays intact!
+  assert.ok(packet.text.includes('b'.repeat(200)));
+
+  // Orca-style appendDynamicSection deduplication
+  const once = appendDynamicSection('STATIC PREFIX', packet.text);
+  assert.ok(once.startsWith('STATIC PREFIX'));
+  const twice = appendDynamicSection(once, packet.text);
+  assert.equal(twice, once);
 });

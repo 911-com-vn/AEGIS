@@ -34,7 +34,8 @@ export function clipOutput(text, head = 1600, tail = 400) {
 }
 
 export function withReplay(replay, prompt) {
-  return replay ? `${replay}\n\n${prompt}` : prompt;
+  // Append replay AFTER the prompt's static prefix so KV prompt cache stays hot.
+  return replay ? `${prompt}\n\n${replay}` : prompt;
 }
 
 export function saysSessionNotFound(text) {

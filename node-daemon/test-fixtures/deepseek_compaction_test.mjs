@@ -116,11 +116,11 @@ test('the replay goes in only when this node has no history, or an old one', asy
     const why = [];
     const opts = { replay: 'REPLAY', onReplay: (w) => why.push(w) };
     await run('one', opts);
-    assert.equal(chats[0][0].content, 'REPLAY\n\none');
+    assert.equal(chats[0][0].content, 'one\n\nREPLAY');
     await run('two', opts);
     assert.equal(chats[1].at(-1).content, 'two');
     await run('three', { ...opts, sessionStale: true });
-    assert.equal(chats[2].at(-1).content, 'REPLAY\n\nthree');
+    assert.equal(chats[2].at(-1).content, 'three\n\nREPLAY');
     assert.equal(why.length, 2);
     assert.ok(!existsSync(join(dir, 's.fold.json')));
   });
