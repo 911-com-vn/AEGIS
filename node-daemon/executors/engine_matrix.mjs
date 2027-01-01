@@ -64,7 +64,7 @@ export const ENGINES = Object.freeze({
     // The whole family is forwarded: a deployment may authenticate with
     // ANTHROPIC_API_KEY against Anthropic, or with ANTHROPIC_AUTH_TOKEN +
     // ANTHROPIC_BASE_URL against an Anthropic-compatible gateway.
-    authEnv: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL'],
+    authEnv: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'CLAUDE_CODE_OAUTH_TOKEN'],
     freshArgs: ['-p', '--continue'],
     resumePrefix: ['-p', '--resume'],
     resumeSuffix: [],

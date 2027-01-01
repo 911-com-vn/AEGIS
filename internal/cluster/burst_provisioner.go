@@ -464,6 +464,7 @@ func (c *BurstController) Snapshot(_ context.Context) BurstStatus {
 // stored in provider metadata, Snapshot responses, or audit logs).
 var burstForwardEnvKeys = []string{
 	"OPENAI_API_KEY",
+	"CODEX_API_KEY",
 	"OPENAI_BASE_URL",
 	"ANTHROPIC_API_KEY",
 	"ANTHROPIC_AUTH_TOKEN",
@@ -473,6 +474,7 @@ var burstForwardEnvKeys = []string{
 	"ANTHROPIC_DEFAULT_SONNET_MODEL",
 	"ANTHROPIC_DEFAULT_OPUS_MODEL",
 	"ANTHROPIC_DEFAULT_HAIKU_MODEL",
+	"CLAUDE_CODE_OAUTH_TOKEN",
 	"AEGIS_GEMINI_API_KEY",
 	"AEGIS_DECISION_ENABLED",
 	"AEGIS_DECISION_MODEL",
@@ -508,6 +510,10 @@ func (c *BurstController) buildSpec() BurstSpec {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 			env[k] = v
 		}
+	}
+	// codex-cli 0.180+ requires CODEX_API_KEY; mirror OPENAI_API_KEY when unset.
+	if env["CODEX_API_KEY"] == "" && env["OPENAI_API_KEY"] != "" {
+		env["CODEX_API_KEY"] = env["OPENAI_API_KEY"]
 	}
 	return BurstSpec{
 		NodeID:   nodeID,

@@ -18,7 +18,7 @@
 
 | engine | placement | provider | wire_api | provider_env |
 |---|---|---|---|---|
-| claude | container | anthropic-compatible | anthropic-messages | ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, ANTHROPIC_MODEL |
+| claude | container | anthropic-compatible | anthropic-messages | ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, ANTHROPIC_MODEL, CLAUDE_CODE_OAUTH_TOKEN |
 | codex | container | openai | responses | OPENAI_API_KEY, CODEX_API_KEY, OPENAI_BASE_URL |
 | agy | host | vendor-native | vendor-native | — |
 | qodercli | host | qoder-account | vendor-native | — |

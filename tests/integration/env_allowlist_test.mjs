@@ -39,6 +39,7 @@ const ENV = {
   ANTHROPIC_AUTH_TOKEN: 'tok-real-1234567890',
   ANTHROPIC_BASE_URL: 'https://api.example/anthropic',
   ANTHROPIC_MODEL: 'some-model',
+  CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-real-1234567890',
   // Same prefix, NOT declared: the regression case.
   ANTHROPIC_ADMIN_KEY: 'sk-ant-admin-MUST-NOT-LEAK',
   OPENAI_API_KEY: 'sk-openai-1234567890',
@@ -118,7 +119,7 @@ test('W14 THE EGRESS LEAK GUARD: broker mode gives the container no real credent
   assert.deepEqual(Object.keys(res.env).sort(), ['AEGIS_BROKER_URL', 'AEGIS_WORKLOAD_TOKEN']);
   assert.equal(res.env.AEGIS_BROKER_URL, 'http://127.0.0.1:8088');
   assert.equal(res.env.AEGIS_WORKLOAD_TOKEN, 'wt.jwt-1234567890');
-  for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_ADMIN_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY']) {
+  for (const key of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_ADMIN_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY']) {
     assert.equal(res.env[key], undefined, key + ' leaked into a broker container');
   }
   assert.ok(!JSON.stringify(res.env).includes(ENV.ANTHROPIC_API_KEY), 'raw API key value leaked');
