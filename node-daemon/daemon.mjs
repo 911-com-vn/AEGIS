@@ -45,7 +45,7 @@ import { attachTransportMarker } from './relay_markers.mjs';
 import { acquireInstanceLock } from './instance_lock.mjs';
 import { createLifecycleGate } from './lifecycle_gate.mjs';
 import { sampleMachineMetrics } from './machine_metrics.mjs';
-import { evaluateDispatchBackpressure, parseNodeCapacity } from './scheduler_guard.mjs';
+import { createAdaptiveConcurrencyController, evaluateDispatchBackpressure, parseNodeCapacity } from './scheduler_guard.mjs';
 import { createToolBudgetTracker, resolveEffectiveToolBudget } from './tool_budget.mjs';
 import { createDaemonAsyncIoProbe } from './async_io_probe.mjs';
 import { createBoundedLogWriter } from './bounded_log_writer.mjs';
@@ -540,6 +540,10 @@ const initPromise = (async () => {
   });
 
   const nodeCapacity = parseNodeCapacity(process.env);
+  const adaptiveConcurrency = createAdaptiveConcurrencyController({
+    maxConcurrency: nodeCapacity.maxConcurrency,
+    enabled: process.env.AEGIS_ADAPTIVE_CONCURRENCY !== '0',
+  });
   tunnel = createTunnel({
     url: argv['gateway-url'],
     nodeId: argv['node-id'],
@@ -702,10 +706,12 @@ const initPromise = (async () => {
           refuseDispatch({ nc, reply, reason: 'standby' });
           return;
         }
+        const liveMetrics = sampleMachineMetrics({ diskPath: hostWorkspaceRoot || process.cwd() });
         const bp = evaluateDispatchBackpressure({
           activeRuns: activeRunsCount + activeAcpRuns.size,
           maxConcurrency: nodeCapacity.maxConcurrency,
-          metrics: sampleMachineMetrics({ diskPath: hostWorkspaceRoot || process.cwd() }),
+          effectiveCap: adaptiveConcurrency.sample(liveMetrics),
+          metrics: liveMetrics,
         });
         if (bp.refuse) {
           console.warn(`aegis-node: refusing dispatch (${bp.reason}) subject=${subject}`);
