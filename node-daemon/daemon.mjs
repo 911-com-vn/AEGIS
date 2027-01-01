@@ -98,7 +98,7 @@ import { createRunCancelRegistry } from './run_cancel.mjs';
 import { createLoopGuard, killProcessGroup } from './executors/acp_flavors.mjs';
 import { buildAcpPoolKey, createAcpProcessPool } from './executors/acp_pool.mjs';
 import { runWithRecovery, retryPolicyFromEnv, runTransientWithRetry } from './run_recovery.mjs';
-import { containerOnlyMcpServers, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
+import { containerOnlyMcpServers, resolveMcpProfile, syncClaudeStaging, verifyStagingReadability } from './claude_staging.mjs';
 import { syncCodexStaging } from './codex_staging.mjs';
 import { formatAcpMcpServers, gatewayMcpServer, RUN_TOKEN_ENV } from './mcp_adapter.mjs';
 import { createNodeDecisionClient } from './decision_client.mjs';
@@ -1586,10 +1586,18 @@ const initPromise = (async () => {
               // strategy that needs them is the one being run.
               const wsMountSpec = String(argv['workspace-mount'] || '');
               const workspaceReadOnly = wsMountSpec.endsWith(':ro');
+              const mcpProfile = resolveMcpProfile({
+                mcpProfile: d.context?.mcp_profile,
+                profile: d.profile,
+                contextKind,
+                compactContext: d.context?.compact_context === true,
+              });
               const claudeSync = syncClaudeStaging({
                 engine,
                 plan,
                 workspaceReadOnly,
+                mcpProfile,
+                allowMcpServers: d.context?.allow_mcp_servers,
                 log: (m) => console.log(m),
                 ...(dispatchMcp ? { extraMcpServers: { ...containerOnlyMcpServers(process.env), ...dispatchMcp } } : {}),
               });
