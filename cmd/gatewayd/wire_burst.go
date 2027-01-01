@@ -31,6 +31,13 @@ func registerBurstProvisioner(
 		} else {
 			prov = p
 		}
+	case "daytona":
+		p, err := cluster.NewDaytonaProviderFromEnv()
+		if err != nil {
+			log.Printf("gatewayd: cloud burst provider=daytona disabled: %v", err)
+		} else {
+			prov = p
+		}
 	case "", "none":
 		// Opt-in disabled by default
 	default:
