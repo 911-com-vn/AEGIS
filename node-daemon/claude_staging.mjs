@@ -101,14 +101,61 @@ export function containerOnlyMcpServers(env = process.env) {
 }
 
 /**
+ * Agno/Orca-style Lazy MCP Profile Pruning: avoids injecting 15k-30k tokens of
+ * unused heavy MCP tool schemas (postgres, browser, graph) on quick/burst tasks.
+ * Defaults to 'full' for 100% backward compatibility.
+ *
+ * @param {{mcpProfile?: string, profile?: string, contextKind?: string, compactContext?: boolean}} [opts]
+ * @returns {'minimal'|'standard'|'full'}
+ */
+export function resolveMcpProfile(opts = {}) {
+  const explicit = String(opts?.mcpProfile || '').trim().toLowerCase();
+  if (explicit === 'minimal' || explicit === 'standard' || explicit === 'full') return explicit;
+  const prof = String(opts?.profile || '').trim().toLowerCase();
+  const kind = String(opts?.contextKind || '').trim().toLowerCase();
+  if (opts?.compactContext === true || prof === 'readonly_fast' || kind === 'quick_fix') {
+    return 'minimal';
+  }
+  return 'full';
+}
+
+const STANDARD_MCP_ALLOW = new Set(['aegis-gateway', 'gitnexus', 'codegraph']);
+
+/**
+ * Filter a merged mcpServers map according to the resolved Lazy MCP profile.
+ */
+export function pruneMcpServersByProfile(mcpServers, { profile = 'full', allowServers = [] } = {}) {
+  const all = mcpServers && typeof mcpServers === 'object' ? mcpServers : {};
+  if (profile === 'full') return { ...all };
+  const extraAllow = new Set((Array.isArray(allowServers) ? allowServers : []).map((s) => String(s).toLowerCase()));
+  const out = {};
+  for (const [name, cfg] of Object.entries(all)) {
+    const low = name.toLowerCase();
+    if (extraAllow.has(low) || low === 'aegis-gateway' || low.startsWith('aegis')) {
+      out[name] = cfg;
+      continue;
+    }
+    if (profile === 'standard' && STANDARD_MCP_ALLOW.has(low)) {
+      out[name] = cfg;
+    }
+  }
+  return out;
+}
+
+/**
  * Merge host MCP servers (containerized) with the deployment-supplied
- * container-only ones.
+ * container-only ones, optionally pruned by Lazy MCP profile.
  * @param {object} hostMcpServers
  * @param {object} [extra] deployment-supplied servers
- * @returns the full mcpServers map for the container.
+ * @param {{mcpProfile?: 'minimal'|'standard'|'full', allowMcpServers?: string[]}} [opts]
+ * @returns the mcpServers map for the container.
  */
-export function mergedMcpServers(hostMcpServers, extra = {}) {
-  return { ...containerizeMcpServers(hostMcpServers), ...containerizeMcpServers(extra) };
+export function mergedMcpServers(hostMcpServers, extra = {}, opts = {}) {
+  const merged = { ...containerizeMcpServers(hostMcpServers), ...containerizeMcpServers(extra) };
+  return pruneMcpServersByProfile(merged, {
+    profile: opts?.mcpProfile || 'full',
+    allowServers: opts?.allowMcpServers,
+  });
 }
 
 /**
@@ -157,13 +204,18 @@ export function syncClaudeStaging(opts = {}) {
     return out;
   };
 
+  const mcpOpts = {
+    mcpProfile: opts?.mcpProfile || 'full',
+    allowMcpServers: opts?.allowMcpServers,
+  };
+
   // 1. .claude.json — copy host doc, then containerize its MCP command paths.
   let mcpSource = {};
   // Written even without a host file: Claude Code reads MCP servers only here.
   {
     const doc = existsSync(claudeJsonPath) ? JSON.parse(readFileSync(claudeJsonPath, 'utf8')) : {};
     mcpSource = doc.mcpServers || {};
-    doc.mcpServers = filterReadOnly(mergedMcpServers(mcpSource, extra));
+    doc.mcpServers = filterReadOnly(mergedMcpServers(mcpSource, extra, mcpOpts));
     writeAtomicJson(join(stage, 'claude.json'), doc, { mode: 0o644 });
   }
 
@@ -185,7 +237,7 @@ export function syncClaudeStaging(opts = {}) {
     'Bash(git *)', 'Bash(go *)', 'Bash(node *)', 'Bash(npm *)', 'Bash(pnpm *)',
     'Bash(bash scripts/self-verify.sh *)',
   ];
-  const stagedMcp = filterReadOnly(mergedMcpServers(mcpSource, extra));
+  const stagedMcp = filterReadOnly(mergedMcpServers(mcpSource, extra, mcpOpts));
   let staged = {
     // OpenBot-inspired headless defaults (never override explicit user settings).
     disableRemoteControl: true,
