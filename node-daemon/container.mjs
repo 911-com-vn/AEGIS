@@ -370,6 +370,43 @@ export function buildDockerArgs(opts) {
  * @param {{name, image, workspaceMount, agentSessionsMount, claudeConfigMount, env, network, isolation}} opts
  * @returns {string[]}
  */
+const READONLY_MEM_RE = /^\d+[kmg]$/i;
+
+/**
+ * Resolve Docker CPU/RAM/PID/tmpfs resource flags for an agent container based
+ * on its `toolProfile` (Agno/Orca tiered sizing).
+ * - `readonly` (review, security scan, triage, chat): lightweight 1.5 CPU /
+ *   1536m RAM / 256 PIDs, no 3 GiB `/var/tmp` compiler scratch tmpfs.
+ * - `write` / default (`implement`): full DEFAULT_FLAGS + `/var/tmp` compiler tmpfs.
+ * @param {string|undefined|null} toolProfile
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {string[]}
+ */
+export function resolveAgentResourceFlags(toolProfile, env = process.env) {
+  if (String(toolProfile ?? '').trim().toLowerCase() === 'readonly') {
+    const cpuRaw = Number(env?.AEGIS_READONLY_CPUS);
+    const cpus = Number.isFinite(cpuRaw) && cpuRaw >= 0.5 && cpuRaw <= 16 ? cpuRaw : 1.5;
+    const memRaw = String(env?.AEGIS_READONLY_MEMORY ?? '').trim();
+    const mem = READONLY_MEM_RE.test(memRaw) ? memRaw : '1536m';
+    const securityFlags = DEFAULT_FLAGS.filter(
+      (f) => !f.startsWith('--cpus=') && !f.startsWith('--memory=') && !f.startsWith('--memory-swap=') && !f.startsWith('--pids-limit='),
+    );
+    return [
+      `--cpus=${cpus}`,
+      `--memory=${mem}`,
+      `--memory-swap=${mem}`,
+      '--pids-limit=256',
+      ...securityFlags,
+    ];
+  }
+  return [
+    ...DEFAULT_FLAGS,
+    // For compilers: they run the tests they build. The workspace already
+    // allows running programs, so this gives an agent nothing new.
+    '--tmpfs=/var/tmp:rw,exec,nosuid,size=3g',
+  ];
+}
+
 export function buildAgentRunArgs(opts) {
   const network = opts.network ?? 'bridge';
   const envArgs = opts.env
@@ -391,10 +428,7 @@ export function buildAgentRunArgs(opts) {
     'run', '--rm',
     `--name=${opts.name}`,
     ...buildManagementLabelArgs({ nodeId: opts.nodeId, runId: opts.runId, kind: 'agent', expiresAtMs: opts.expiresAtMs }),
-    ...DEFAULT_FLAGS,
-    // For compilers: they run the tests they build. The workspace already
-    // allows running programs, so this gives an agent nothing new.
-    '--tmpfs=/var/tmp:rw,exec,nosuid,size=3g',
+    ...resolveAgentResourceFlags(opts.toolProfile),
     ...isolationRuntimeArgs(opts.isolation),
     `--network=${network}`,
     `-v=${dockerMountSpec(opts.workspaceMount)}`,
