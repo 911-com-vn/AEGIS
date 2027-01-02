@@ -238,6 +238,40 @@ func TestCredentialThatWasThereBeforeIsNotNew(t *testing.T) {
 	}
 }
 
+func TestPublishAutoRevisesCredentialInTestFile(t *testing.T) {
+	dummy := "ghp_" + strings.Repeat("Ab12", 9)
+	f := file("node-daemon/test-fixtures/readonly_shell_policy_test.mjs", "const secret = '"+dummy+"';")
+	p, st, it, gh := newPublisher(row(), change(f), githubFor(f))
+	if err := p.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st.rows[0].State != StateRevising || st.rows[0].Revisions != 1 {
+		t.Fatalf("expected auto-revise on test-file credential, got row = %+v", st.rows[0])
+	}
+	if len(it.calls) != 1 || !strings.HasPrefix(it.calls[0], "revise ") {
+		t.Fatalf("expected revise call, got items = %v", it.calls)
+	}
+	from, said := Complaint(strings.TrimPrefix(it.calls[0], "revise "))
+	if from != "publisher DLP" || !strings.Contains(said, "readonly_shell_policy_test.mjs") {
+		t.Fatalf("Complaint = %q, %q", from, said)
+	}
+	for _, c := range gh.calls {
+		if c == "POST /git/refs" || c == "POST /pulls" {
+			t.Errorf("%s after DLP auto-revise", c)
+		}
+	}
+	// Once revisions are exhausted, fail closed into StateFailed.
+	r := row()
+	r.Revisions = maxRevisions
+	p2, st2, it2, _ := newPublisher(r, change(f), githubFor(f))
+	if err := p2.Tick(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if st2.rows[0].State != StateFailed || len(it2.calls) != 1 || !strings.HasPrefix(it2.calls[0], "failed") {
+		t.Fatalf("expected fail-closed after maxRevisions, got row = %+v, items = %v", st2.rows[0], it2.calls)
+	}
+}
+
 func TestPublishTriesAgainThenGivesUp(t *testing.T) {
 	f := file("a.go", "x")
 	answers := githubFor(f)

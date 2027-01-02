@@ -19,6 +19,7 @@ import (
 const (
 	reviewIntro = "A reviewer asked for changes on the pull request:\n\n"
 	ciIntro     = "CI failed on the pull request. Fix the cause; do not weaken or skip a test.\n\n"
+	secretIntro = "Publisher DLP rejected a test file before opening the pull request:\n\n"
 )
 
 var fenced = regexp.MustCompile(`(?s)<untrusted id="[0-9a-f]+">\n(.*)\n</untrusted id="[0-9a-f]+">`)
@@ -34,6 +35,9 @@ func Complaint(message string) (from, said string) {
 			rest = m[1]
 		}
 		return "CI", rest
+	}
+	if said, ok := strings.CutPrefix(message, secretIntro); ok {
+		return "publisher DLP", said
 	}
 	return "", ""
 }
@@ -148,6 +152,11 @@ func (p *Publisher) publish(ctx context.Context, r Row) error {
 		r.Attempts++
 		r.LastError = err.Error()
 		log.Printf("publish: %s, attempt %d: %v", r.WorkItemID, r.Attempts, err)
+		var sr secretRefusal
+		if errors.As(err, &sr) && isTestArtifactPath(sr.path) && r.Revisions < maxRevisions && (p.Hold == nil || p.Hold(ctx, r.FactoryID) == "") {
+			feedback := secretIntro + sr.msg + "\n\nReplace any literal credential-shaped test strings (e.g. ghp_..., sk-..., AKIA...) with synthetic non-secret markers (e.g. FAKE_SECRET_MARKER_...) or dynamic concatenation, then re-verify."
+			return p.revise(ctx, r, feedback, "system", "system:publisher")
+		}
 		var never refusal
 		if !errors.As(err, &never) && r.Attempts < maxAttempts {
 			return p.Store.Save(ctx, r, min(p.soon()<<r.Attempts, 30*time.Minute))
@@ -267,6 +276,38 @@ func (p *Publisher) createCommit(ctx context.Context, r *Row, parent string) (st
 	return p.GitHub.CreateCommit(ctx, r.Repo, title(*r)+"\n\nAEGIS-Work-Item: "+r.WorkItemID, tree, parent, r.WorkItemID)
 }
 
+type secretRefusal struct {
+	path string
+	msg  string
+}
+
+func (e secretRefusal) Error() string { return e.msg }
+func (e secretRefusal) Unwrap() error { return refuse("%s", e.msg) }
+
+func isTestArtifactPath(p string) bool {
+	low := strings.ToLower(strings.ReplaceAll(p, "\\", "/"))
+	base := low
+	if i := strings.LastIndex(low, "/"); i >= 0 {
+		base = low[i+1:]
+	}
+	if strings.HasSuffix(base, "_test.go") ||
+		strings.HasSuffix(base, "_test.mjs") ||
+		strings.HasSuffix(base, "_test.js") ||
+		strings.HasSuffix(base, ".test.mjs") ||
+		strings.HasSuffix(base, ".test.js") ||
+		strings.HasSuffix(base, ".test.ts") ||
+		strings.HasSuffix(base, ".test.tsx") ||
+		strings.HasSuffix(base, ".spec.ts") ||
+		strings.HasSuffix(base, ".spec.tsx") ||
+		strings.HasSuffix(base, ".spec.js") {
+		return true
+	}
+	return strings.Contains(low, "/test-fixtures/") ||
+		strings.HasPrefix(low, "test-fixtures/") ||
+		strings.Contains(low, "/testdata/") ||
+		strings.HasPrefix(low, "testdata/")
+}
+
 // checkSecrets refuses credentials that the change adds. Those that the file
 // already had, such as samples in a test, are not new.
 func (p *Publisher) checkSecrets(ctx context.Context, c Change, r Row) error {
@@ -284,7 +325,10 @@ func (p *Publisher) checkSecrets(ctx context.Context, c Change, r Row) error {
 		}
 		for _, secret := range found {
 			if !strings.Contains(string(old), secret) {
-				return refuse("%s contains what looks like a credential", f.Path)
+				return secretRefusal{
+					path: f.Path,
+					msg:  fmt.Sprintf("%s contains what looks like a credential", f.Path),
+				}
 			}
 		}
 	}

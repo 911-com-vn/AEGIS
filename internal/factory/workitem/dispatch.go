@@ -363,7 +363,9 @@ func (s *Service) svcPrepare(ctx context.Context, wi WorkItem, snap definition.S
 			if IsTrustedVerifyOutputKey(e.If.Output) {
 				if !harnessVerifyNoted {
 					spec.Prompt = strings.TrimRight(spec.Prompt, "\n") +
-						"\nHarness verification runs independently after your turn; outputs.verify.* are computed by the system and cannot be self-reported."
+						"\nHarness verification runs independently after your turn; outputs.verify.* are computed by the system and cannot be self-reported." +
+						"\nRun only targeted tests for the directories you modify (do not run scripts/self-verify.sh go when no Go files changed)." +
+						"\nIn test fixtures, never write literal credential-shaped tokens (e.g. ghp_..., sk-..., AKIA...); use synthetic markers (e.g. FAKE_SECRET_MARKER_...) or dynamic concatenation so publisher DLP does not reject the diff."
 					harnessVerifyNoted = true
 				}
 				continue
