@@ -455,7 +455,13 @@ const initPromise = (async () => {
   };
   process.once('SIGINT', () => gracefulShutdown('SIGINT'));
   process.once('SIGTERM', () => gracefulShutdown('SIGTERM'));
-  const metrics = sampleMachineMetrics();
+  const readDarwinVmStat = process.platform === 'darwin'
+    ? () => {
+        const res = spawnSync('/usr/bin/vm_stat', [], { encoding: 'utf8', timeout: 1500 });
+        return res.status === 0 ? res.stdout : '';
+      }
+    : null;
+  const metrics = sampleMachineMetrics({ readDarwinVmStat });
   if (metrics.alerts.length > 0) {
     console.warn(`aegis-node: machine alerts: ${metrics.alerts.join(', ')}`);
   }
@@ -601,7 +607,7 @@ const initPromise = (async () => {
     models: initialModels,
     defaultModel: initialDefaultModel,
     getMachineMetrics: () => {
-      const m = sampleMachineMetrics({ diskPath: hostWorkspaceRoot || process.cwd() });
+      const m = sampleMachineMetrics({ diskPath: hostWorkspaceRoot || process.cwd(), readDarwinVmStat });
       acpPool.evictUnderPressure(m.ramUsedPct);
       return {
         cpu_pct: m.load1m,
@@ -754,7 +760,7 @@ const initPromise = (async () => {
           refuseDispatch({ nc, reply, reason: 'standby' });
           return;
         }
-        const liveMetrics = sampleMachineMetrics({ diskPath: hostWorkspaceRoot || process.cwd() });
+        const liveMetrics = sampleMachineMetrics({ diskPath: hostWorkspaceRoot || process.cwd(), readDarwinVmStat });
         const bp = evaluateDispatchBackpressure({
           activeRuns: activeRunsCount + activeAcpRuns.size,
           maxConcurrency: nodeCapacity.maxConcurrency,

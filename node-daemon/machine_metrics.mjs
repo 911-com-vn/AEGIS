@@ -1,7 +1,6 @@
-// node-daemon/machine_metrics.mjs — host CPU/RAM/disk sampling for heartbeats
-// and self-protection backpressure.
+// node-daemon/machine_metrics.mjs — pure host CPU/RAM/disk sampling for
+// heartbeats and self-protection backpressure (R14: no child_process import).
 
-import { execFileSync } from 'node:child_process';
 import { statfsSync } from 'node:fs';
 import { cpus, freemem, loadavg, totalmem } from 'node:os';
 
@@ -31,10 +30,10 @@ export function parseDarwinVmStat(output, totalBytes) {
   return Number.isFinite(totalBytes) && totalBytes > 0 ? Math.min(totalBytes, bytes) : bytes;
 }
 
-export function sampleAvailableBytes(total = totalmem()) {
-  if (process.platform === 'darwin') {
+export function sampleAvailableBytes(total = totalmem(), readDarwinVmStat = null) {
+  if (process.platform === 'darwin' && typeof readDarwinVmStat === 'function') {
     try {
-      const out = execFileSync('/usr/bin/vm_stat', [], { encoding: 'utf8', timeout: 1500 });
+      const out = readDarwinVmStat();
       const parsed = parseDarwinVmStat(out, total);
       if (parsed !== null) return parsed;
     } catch { /* fall back to os.freemem() */ }
@@ -52,9 +51,9 @@ export function sampleDiskFreeBytes(diskPath = process.cwd()) {
   }
 }
 
-export function sampleMachineMetrics({ ramWarnPct = 90, diskPath = process.cwd() } = {}) {
+export function sampleMachineMetrics({ ramWarnPct = 90, diskPath = process.cwd(), readDarwinVmStat = null } = {}) {
   const total = totalmem() || 1;
-  const free = sampleAvailableBytes(total);
+  const free = sampleAvailableBytes(total, readDarwinVmStat);
   const usedPct = Number((((total - free) / total) * 100).toFixed(1));
   const load1m = Number((loadavg()[0] ?? 0).toFixed(2));
   const cpuCount = Math.max(1, cpus()?.length || 1);
