@@ -608,6 +608,7 @@ const initPromise = (async () => {
         ram_used_pct: m.ramUsedPct,
         disk_free_bytes: m.diskFreeBytes,
         reaped_containers_total: reapedContainersTotal,
+        active_runs: activeRunsCount,
       };
     },
     onEvent: (e) => {

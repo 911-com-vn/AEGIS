@@ -332,6 +332,23 @@ func (r *Registry) UpdateMetrics(nodeID string, cpuPct, ramUsedPct float64, disk
 	r.nodes[nodeID] = s
 }
 
+// SetActiveLoad records the node daemon's live active-run count from its
+// identity or heartbeat telemetry so /api/v1/nodes, load-ratio scoring, and
+// capacity checks reflect real concurrency instead of staying at 0.
+func (r *Registry) SetActiveLoad(nodeID string, activeLoad int) {
+	if activeLoad < 0 {
+		activeLoad = 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s, ok := r.nodes[nodeID]
+	if !ok {
+		return
+	}
+	s.ActiveLoad = activeLoad
+	r.nodes[nodeID] = s
+}
+
 // UpdateReapedContainers updates the monotonic orphan-container reap counter
 // reported by a node daemon and returns the positive delta since the previous
 // sample (0 on first sight or reset) so Prometheus counters increment cleanly.
