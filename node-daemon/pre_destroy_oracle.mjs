@@ -5,22 +5,12 @@
 // commits not reachable from any remote, or a dirty working tree. The oracle
 // is fail-closed: any git inspection error means "retain", never "destroy".
 
-import { execFile } from 'node:child_process';
-
-const GIT_TIMEOUT_MS = 30_000;
-const MAX_BUFFER = 8 * 1024 * 1024;
+// Git execution lives in worktree.mjs (the R14-allowlisted git home); this
+// module only classifies its output and stays importable without child_process.
+import { runGitAsync } from './worktree.mjs';
 
 export const STOP_AND_RETAIN = 'stop_and_retain';
 export const DESTROY = 'destroy';
-
-function defaultExecGit(args, cwd) {
-  return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd, timeout: GIT_TIMEOUT_MS, maxBuffer: MAX_BUFFER, windowsHide: true }, (err, stdout) => {
-      if (err) return reject(err);
-      resolve(String(stdout));
-    });
-  });
-}
 
 const splitLines = (out) => String(out).split('\n').map((l) => l.trim()).filter(Boolean);
 
@@ -42,7 +32,7 @@ const retain = (reason, unpushedCommits = [], dirtyFiles = []) => ({
  * opts.execGit(args, cwd) -> Promise<string> is injectable for deterministic tests.
  */
 export async function checkVmCommitsOnRemotes(repoDir, opts = {}) {
-  const execGit = typeof opts.execGit === 'function' ? opts.execGit : defaultExecGit;
+  const execGit = typeof opts.execGit === 'function' ? opts.execGit : runGitAsync;
   if (typeof repoDir !== 'string' || repoDir.length === 0) {
     return retain('git_error: repoDir is required');
   }

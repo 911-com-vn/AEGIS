@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { checkVmCommitsOnRemotes, classifyRunLiveness } from '../pre_destroy_oracle.mjs';
 import { shouldBurstIdleExit, evaluateBurstIdleExit } from '../idle_restart.mjs';
 
@@ -135,4 +136,10 @@ test('idle_restart wiring: commitOracle blocks destructive idle exit', async () 
   const busy = await evaluateBurstIdleExit({ ...base, activeRuns: 2, commitOracle: async () => { throw new Error('must not run'); } });
   assert.equal(busy.exit, false);
   assert.equal(busy.action, 'none');
+});
+
+test('R14 boundary lint: git execution stays in its allowlisted home', () => {
+  const lint = fileURLToPath(new URL('../../tests/lint/no_direct_broker_calls.mjs', import.meta.url));
+  const res = spawnSync(process.execPath, [lint], { encoding: 'utf8' });
+  assert.equal(res.status, 0, `R14 boundary lint failed:\n${res.stdout}${res.stderr}`);
 });
