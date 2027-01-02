@@ -1135,10 +1135,15 @@ const initPromise = (async () => {
         // error, not a transient condition - spawn anyway and it becomes a run
         // that starts, does nothing useful, and fails confusingly minutes later.
         // Fail fast with a clear run.failed event instead.
+        const needsVerifyImage = Array.isArray(d.context?.verify_commands) && d.context.verify_commands.length > 0;
         const preflight = preflightDispatch(engine, {
           env: process.env,
           image: process.env.AEGIS_WORKER_IMAGE || DEFAULT_WORKER_IMAGE,
+          verifyImage: needsVerifyImage
+            ? (process.env.AEGIS_VERIFY_IMAGE || process.env.AEGIS_WORKER_IMAGE || DEFAULT_WORKER_IMAGE)
+            : '',
           imagePresent: dockerImagePresent,
+          diskCheckPaths: [tmpdir(), workspaceRoot],
         });
         if (!preflight.ok) {
           emitEnv('failed', { status: 'FAILED', error: preflight.error, preflight: preflight.checks });

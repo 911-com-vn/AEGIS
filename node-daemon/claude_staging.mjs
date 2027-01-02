@@ -238,6 +238,7 @@ export function syncClaudeStaging(opts = {}) {
     'Bash(bash scripts/self-verify.sh *)',
   ];
   const stagedMcp = filterReadOnly(mergedMcpServers(mcpSource, extra, mcpOpts));
+  const keepPlugins = env.AEGIS_CLAUDE_KEEP_PLUGINS === '1' || env.AEGIS_CLAUDE_KEEP_PLUGINS === 'true';
   let staged = {
     // OpenBot-inspired headless defaults (never override explicit user settings).
     disableRemoteControl: true,
@@ -245,6 +246,9 @@ export function syncClaudeStaging(opts = {}) {
     ...(hasOwnAttribution ? {} : { attribution: { commit: '', pr: '' } }),
     ...(hasOwnPermissions ? {} : { permissions: { allow: headlessDefaultAllow } }),
     ...hostSettings,
+    // Isolate headless factory workers from personal interactive plugins/Stop-hooks
+    // (e.g. security-guidance) that add minutes of latency per turn unless opted in.
+    ...(keepPlugins ? {} : { enabledPlugins: {} }),
     mcpServers: stagedMcp,
   };
   if (stagedMcp.aegis?.headers?.Authorization === `Bearer \${${RUN_TOKEN_ENV}}`) {

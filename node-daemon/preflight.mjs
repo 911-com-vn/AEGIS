@@ -19,7 +19,7 @@
 //
 // Fail-open knob: AEGIS_PREFLIGHT_DISABLED=1 skips everything.
 
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, statSync, statfsSync } from 'node:fs';
 import { delimiter, extname, join } from 'node:path';
 import { ENGINES, DEFAULT_ENGINE, shouldUseContainer } from './executors/engine_matrix.mjs';
 import { mergePathSegments } from './windows_path_merge.mjs';
@@ -137,6 +137,37 @@ function preflightContainer(image, imagePresent, checks) {
  *          imagePresent?: (string)=>boolean}} [ctx]
  * @returns {{ok: boolean, skipped?: boolean, placement?: string, error?: string, checks: object[]}}
  */
+function checkDiskFree(paths, minFreeBytes, statfsFn, checks) {
+  if (!Array.isArray(paths) || paths.length === 0 || !Number.isFinite(minFreeBytes) || minFreeBytes <= 0) {
+    return { ok: true, checks };
+  }
+  const seen = new Set();
+  for (const p of paths) {
+    if (typeof p !== 'string' || !p.trim() || seen.has(p)) continue;
+    seen.add(p);
+    let st;
+    try {
+      st = statfsFn(p);
+    } catch {
+      continue;
+    }
+    if (!st || typeof st.bsize !== 'number' || typeof st.bavail !== 'number') continue;
+    const freeBytes = st.bsize * st.bavail;
+    const ok = freeBytes >= minFreeBytes;
+    checks.push({ kind: 'disk_free', path: p, freeBytes, minFreeBytes, ok });
+    if (!ok) {
+      const freeMb = Math.floor(freeBytes / (1024 * 1024));
+      const minMb = Math.ceil(minFreeBytes / (1024 * 1024));
+      return {
+        ok: false,
+        error: `preflight: low disk space on "${p}" (${freeMb} MiB free < ${minMb} MiB required)`,
+        checks,
+      };
+    }
+  }
+  return { ok: true, checks };
+}
+
 export function preflightDispatch(engine, ctx = {}) {
   const env = ctx.env || process.env;
   const spec = ENGINES[engine] ?? ENGINES[DEFAULT_ENGINE];
@@ -146,6 +177,18 @@ export function preflightDispatch(engine, ctx = {}) {
   const checks = [];
   if (on(env.AEGIS_PREFLIGHT_DISABLED)) {
     return { ok: true, skipped: true, placement, checks };
+  }
+  const minFreeMbRaw = ctx.minFreeMb ?? env.AEGIS_PREFLIGHT_MIN_FREE_MB;
+  const minFreeMb = minFreeMbRaw !== undefined && String(minFreeMbRaw).trim() !== ''
+    ? Number(minFreeMbRaw)
+    : 512;
+  const minFreeBytes = ctx.minFreeBytes ?? (Number.isFinite(minFreeMb) && minFreeMb > 0 ? minFreeMb * 1024 * 1024 : 0);
+  if (Array.isArray(ctx.diskCheckPaths) && ctx.diskCheckPaths.length > 0) {
+    const statfsFn = ctx.statfs || statfsSync;
+    const disk = checkDiskFree(ctx.diskCheckPaths, minFreeBytes, statfsFn, checks);
+    if (!disk.ok) {
+      return { ok: false, placement, error: disk.error, checks: disk.checks };
+    }
   }
   const version = ctx.version || env.AEGIS_AGENT_VERSION || '';
   if (version) {
@@ -160,6 +203,14 @@ export function preflightDispatch(engine, ctx = {}) {
     }
     checks.push({ kind: 'runtime_version', version, ok: true });
   }
+  const checkVerifyImage = () => {
+    if (!ctx.verifyImage || !ctx.imagePresent) return null;
+    const vr = preflightContainer(ctx.verifyImage, ctx.imagePresent, checks);
+    if (!vr.ok) {
+      return { ok: false, placement, error: `preflight: verify image "${ctx.verifyImage}" is not present locally and this dispatch requires trusted verification`, checks: vr.checks };
+    }
+    return null;
+  };
   switch (placement) {
     case 'host': {
       const resolve = ctx.resolveBin || hostBinaryResolver(env);
@@ -167,6 +218,8 @@ export function preflightDispatch(engine, ctx = {}) {
       if (!r.ok) {
         return { ok: false, placement, error: `preflight: engine "${engine}" needs "${spec.command}" on PATH but it could not be resolved`, checks: r.checks };
       }
+      const vErr = checkVerifyImage();
+      if (vErr) return vErr;
       return { ok: true, placement, checks: r.checks };
     }
     case 'container': {
@@ -177,6 +230,10 @@ export function preflightDispatch(engine, ctx = {}) {
       const r = preflightContainer(image, ctx.imagePresent, checks);
       if (!r.ok) {
         return { ok: false, placement, error: `preflight: worker image "${image}" is not present locally and engine "${engine}" needs it`, checks: r.checks };
+      }
+      if (ctx.verifyImage && ctx.verifyImage !== image) {
+        const vErr = checkVerifyImage();
+        if (vErr) return vErr;
       }
       return { ok: true, placement, checks: r.checks };
     }
