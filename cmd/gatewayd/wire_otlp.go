@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"log"
+	"net"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,6 +14,39 @@ import (
 	"github.com/aegis/aegis/internal/redact"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// otlpAllowedLoopback returns the normalized host:port allowlist entry when
+// the operator-configured AEGIS_OTLP_ENDPOINT explicitly targets a local
+// loopback collector (e.g. self-hosted Arize Phoenix on 127.0.0.1:6006 or
+// localhost:6006). Non-loopback private/metadata/CGNAT targets return nil so
+// SSRF protection remains fail-closed.
+func otlpAllowedLoopback(rawEndpoint string) []string {
+	u, err := url.Parse(strings.TrimSpace(rawEndpoint))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return nil
+	}
+	host := strings.TrimSpace(u.Hostname())
+	if host == "" {
+		return nil
+	}
+	isLoopbackHost := strings.EqualFold(host, "localhost")
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		host = ip.String()
+		isLoopbackHost = true
+	}
+	if !isLoopbackHost {
+		return nil
+	}
+	port := u.Port()
+	if port == "" {
+		if strings.EqualFold(u.Scheme, "https") {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	return []string{net.JoinHostPort(strings.ToLower(host), port)}
+}
 
 // registerOTLPExporter starts a background worker that exports completed runs
 // as OpenTelemetry GenAI (gen_ai.* + OpenInference) span trees to an OTLP/HTTP
@@ -24,7 +60,7 @@ func registerOTLPExporter(ctx context.Context, pgPool *pgxpool.Pool, runStore cl
 	if runStore == nil {
 		return
 	}
-	client := redact.NewSSRFSafeHTTPClientWithAllowedLoopback(cfg.Timeout, nil)
+	client := redact.NewSSRFSafeHTTPClientWithAllowedLoopback(cfg.Timeout, otlpAllowedLoopback(cfg.Endpoint))
 	exp := metrics.NewOTLPExporter(cfg, client)
 	log.Printf("gatewayd: OTLP GenAI trace exporter enabled (endpoint=%s, interval=%s, service=%s)", cfg.Endpoint, cfg.BatchInterval, cfg.ServiceName)
 
