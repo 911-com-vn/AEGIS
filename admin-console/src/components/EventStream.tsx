@@ -7,6 +7,7 @@ import { isSafeVisualCardHTML, sanitizeVisualCardHTML } from '~/lib/visual_card'
 import { groupEventsByDay } from '~/lib/wave_o_ui';
 import { detectTextDirection } from '~/lib/wave_g_ui';
 import { parseChatChartSpec } from '~/components/charts/WaveGCharts';
+import { buildDisplayBlocks, type BlockTone, type DisplayBlock } from '~/lib/stream_formatter';
 
 export interface SSEEvent {
   seq?: number;
@@ -34,14 +35,10 @@ interface EventStreamProps {
   onEvent?: (e: SSEEvent) => void;
 }
 
-// EventSource consumer with auto-reconnect (EventSource reconnects natively
-// per spec). Buffers up to MAX events for the parent to render.
 const MAX = 500;
 
 const EVENT_TYPES = [
-  // Catch-all for unnamed SSE messages
   'message',
-  // Native node-daemon envelope event types
   'auth_probe',
   'stdout',
   'stderr',
@@ -53,7 +50,6 @@ const EVENT_TYPES = [
   'retry',
   'retryUpdate',
   'recovery',
-  // Namespaced run.* event types
   'run.started',
   'run.output.delta',
   'run.tool.invoked',
@@ -67,12 +63,37 @@ const EVENT_TYPES = [
   'run.cancelled',
 ];
 
-function formatTime(e: SSEEvent): string {
-  const raw = e.ts || e.occurred_at;
+const TONE_CARD: Record<BlockTone, string> = {
+  violet: 'border-l-violet-400 bg-violet-500/10 border-violet-500/25',
+  sky: 'border-l-sky-400 bg-sky-500/10 border-sky-500/25',
+  emerald: 'border-l-emerald-400 bg-emerald-500/10 border-emerald-500/25',
+  amber: 'border-l-amber-400 bg-amber-500/10 border-amber-500/25',
+  red: 'border-l-red-400 bg-red-500/10 border-red-500/25',
+  indigo: 'border-l-indigo-400 bg-indigo-500/10 border-indigo-500/25',
+  slate: 'border-l-slate-400 bg-card/70 border-border/60',
+};
+
+const TONE_BADGE: Record<BlockTone, string> = {
+  violet: 'bg-violet-500/20 text-violet-300 border-violet-500/40',
+  sky: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+  emerald: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+  amber: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+  red: 'bg-red-500/20 text-red-300 border-red-500/40',
+  indigo: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40',
+  slate: 'bg-muted text-muted-foreground border-border',
+};
+
+function formatTime(raw?: string): string {
   if (!raw) return '—';
   const ms = Date.parse(raw);
   if (Number.isNaN(ms)) return '—';
   return new Date(ms).toLocaleTimeString();
+}
+
+function formatNum(n?: number): string {
+  if (n === undefined) return '0';
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
 }
 
 function renderEventBody(e: SSEEvent): string {
@@ -122,11 +143,9 @@ function renderEventBody(e: SSEEvent): string {
 
 export function EventStream({ url, onEvent }: EventStreamProps) {
   const [, setTick] = useState(0);
+  const [viewMode, setViewMode] = useState<'pretty' | 'raw'>('pretty');
   const eventsRef = useRef<SSEEvent[]>([]);
-  // F-learnings Task 6: a fresh dedup per stream - reconnect replays the
-  // hub tail (R2), so duplicate events must not render twice.
   const dedupRef = useRef(new EventDedup());
-
   const onEventRef = useRef(onEvent);
   onEventRef.current = onEvent;
 
@@ -146,9 +165,6 @@ export function EventStream({ url, onEvent }: EventStreamProps) {
     }, 16);
 
     const es = new EventSource(url);
-    // The gateway frames every event with an `event:` line (`auth_probe`,
-    // `stdout`, `completed`, `run.output.delta`, ...), and the browser
-    // dispatches NAMED events only to matching addEventListener handlers.
     const onEvt = (ev: MessageEvent) => {
       try {
         const parsed = JSON.parse(ev.data) as SSEEvent;
@@ -166,7 +182,6 @@ export function EventStream({ url, onEvent }: EventStreamProps) {
           return;
         }
         txQueue.push(normalized);
-        // Flush low-volume streams immediately; coalesce high-rate bursts over 16ms.
         if (eventsRef.current.length < 20) {
           txQueue.flush();
         }
@@ -175,155 +190,325 @@ export function EventStream({ url, onEvent }: EventStreamProps) {
       }
     };
     EVENT_TYPES.forEach((t) => es.addEventListener(t, onEvt as EventListener));
-    es.onerror = () => {
-      // EventSource auto-reconnects natively.
-    };
+    es.onerror = () => {};
     return () => {
       txQueue.flush();
       es.close();
     };
   }, [url]);
 
-// F17-Δ22 #474: Group consecutive same-type noisy events (activity-group-timeline).
-function groupConsecutiveEvents(events: SSEEvent[]): Array<{ kind: 'single'; event: SSEEvent; idx: number } | { kind: 'group'; type: string; events: SSEEvent[]; startIdx: number }> {
-  const out: Array<{ kind: 'single'; event: SSEEvent; idx: number } | { kind: 'group'; type: string; events: SSEEvent[]; startIdx: number }> = [];
-  for (let i = 0; i < events.length; i += 1) {
-    const ev = events[i];
-    const prev = out[out.length - 1];
-    if (prev && (ev.type === 'stdout' || ev.type === 'run.tool.invoked')) {
-      if (prev.kind === 'group' && prev.type === ev.type) {
-        prev.events.push(ev);
-        continue;
-      }
-      if (prev.kind === 'single' && prev.event.type === ev.type) {
-        out[out.length - 1] = { kind: 'group', type: ev.type, events: [prev.event, ev], startIdx: prev.idx };
-        continue;
-      }
-    }
-    out.push({ kind: 'single', event: ev, idx: i });
-  }
-  return out;
-}
-
-  const grouped = groupConsecutiveEvents(eventsRef.current);
-  const dayBuckets = groupEventsByDay(eventsRef.current);
+  const events = eventsRef.current;
+  const { blocks, totalThinkingTokens } = buildDisplayBlocks(events, renderEventBody);
+  const dayBuckets = groupEventsByDay(events);
   const multiDay = Object.keys(dayBuckets).length > 1;
   const polarity = paneSurfacePolarity(248, 250, 252);
 
-  return (
-    <div
-      data-polarity={polarity}
-      className="rounded-md border border-border bg-muted/30 p-3 text-xs font-mono h-[28rem] overflow-y-auto"
-    >
-      {grouped.length === 0 ? (
-        <p className="text-muted-foreground">Waiting for events…</p>
-      ) : (
-        grouped.map((g, gIdx) => {
-          if (g.kind === 'group' && g.events.length >= 3) {
-            return (
-              <details key={`grp-${g.startIdx}`} className="border-b border-border/40 py-1.5">
-                <summary className="cursor-pointer text-foreground font-semibold">
-                  {formatTime(g.events[0])} {g.type} ({g.events.length} events)
-                </summary>
-                {g.events.map((e, j) => (
-                  <pre
-                    key={e.seq ?? `${g.startIdx}-${j}`}
-                    dir={detectTextDirection(renderEventBody(e))}
-                    className="ml-4 whitespace-pre-wrap break-words text-muted-foreground"
-                  >
-                    {renderEventBody(e)}
-                  </pre>
-                ))}
-              </details>
-            );
-          }
-          const list = g.kind === 'single' ? [g.event] : g.events;
-          return list.map((e, j) => {
-            const flatIdx = g.kind === 'single' ? g.idx : g.startIdx + j;
-            const prevEv = flatIdx > 0 ? eventsRef.current[flatIdx - 1] : undefined;
-            const groupedTurn = isGroupedWithPrevious(
-              prevEv as { sender?: string; turn_id?: string } | undefined,
-              e as { sender?: string; turn_id?: string },
-            );
-            const curDay = e.ts ? e.ts.slice(0, 10) : '';
-            const prevDay = prevEv?.ts ? prevEv.ts.slice(0, 10) : '';
-            const showDayHeader = multiDay && curDay && curDay !== prevDay && curDay !== 'unknown';
-            const bodyText = renderEventBody(e);
-            const refs = extractLinkAndFileRefs(bodyText);
-            const chartSpec = parseChatChartSpec((e as { chart?: unknown }).chart);
-            const cardHtml = typeof (e as { visual_card_html?: unknown }).visual_card_html === 'string'
-              ? ((e as { visual_card_html?: string }).visual_card_html ?? '')
-              : '';
-            return (
-              <div
-                key={e.seq ?? `${gIdx}-${j}`}
-                className={groupedTurn ? 'py-1 pl-2 border-l-2 border-primary/30' : 'border-b border-border/40 py-1.5'}
-              >
-                {showDayHeader ? (
-                  <div className="text-xs uppercase tracking-wider text-muted-foreground py-1">
-                    {curDay}
-                  </div>
-                ) : null}
-                {!groupedTurn ? (
-                  <>
-                    <span className="text-muted-foreground">{formatTime(e)}</span>{' '}
-                    <span className="font-semibold text-foreground">{e.type}</span>
-                  </>
-                ) : null}
-                <pre
-                  dir={detectTextDirection(bodyText)}
-                  className="ml-4 whitespace-pre-wrap break-words text-muted-foreground"
-                >
-                  {bodyText}
-                </pre>
-                {cardHtml ? (
-                  isSafeVisualCardHTML(cardHtml) ? (
-                    <div
-                      data-slot="visual-card"
-                      className="ml-4 mt-1 rounded border border-border bg-background p-2 text-foreground"
-                      dangerouslySetInnerHTML={{ __html: sanitizeVisualCardHTML(cardHtml) }}
-                    />
-                  ) : (
-                    <span className="ml-4 text-xs text-destructive">Blocked unsafe visual card HTML</span>
-                  )
-                ) : null}
-                {chartSpec ? (
-                  <div data-slot="chat-chart" className="ml-4 mt-1 rounded border border-border bg-background p-2">
-                    {chartSpec.title ? <div className="text-xs font-semibold mb-1">{chartSpec.title}</div> : null}
-                    <div className="space-y-1">
-                      {chartSpec.labels.map((lbl, idx) => {
-                        const maxVal = Math.max(...chartSpec.values, 1);
-                        const pct = Math.max(2, Math.round((chartSpec.values[idx] / maxVal) * 100));
-                        return (
-                          <div key={`${lbl}-${idx}`} className="flex items-center gap-2 text-xs">
-                            <span className="w-20 truncate">{lbl}</span>
-                            <div className="flex-1 h-2 bg-muted rounded overflow-hidden">
-                              <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
-                            </div>
-                            <span>{chartSpec.values[idx]}</span>
-                          </div>
-                        );
-                      })}
+  const renderPrettyBlock = (b: DisplayBlock) => {
+    if (b.kind === 'thinking') {
+      return (
+        <div
+          key={b.key}
+          data-block="thinking"
+          className={`flex items-center justify-between gap-2 rounded-md border border-l-[3px] px-3 py-1.5 ${TONE_CARD.violet}`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className={`text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border ${TONE_BADGE.violet}`}>
+              Thinking
+            </span>
+            <span className="font-semibold text-violet-200 tabular-nums">
+              {b.tokens.toLocaleString()} tokens
+            </span>
+            <span className="text-[11px] text-violet-300/70 tabular-nums">
+              (+{b.lastDelta} · {b.ticks} updates)
+            </span>
+          </div>
+          <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+            {formatTime(b.lastTs)}
+          </span>
+        </div>
+      );
+    }
+
+    if (b.kind === 'notice') {
+      return (
+        <div
+          key={b.key}
+          data-block="notice"
+          className={`flex items-center justify-between gap-2 rounded-md border border-l-[3px] px-3 py-1 ${TONE_CARD.amber}`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <span className={`text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border ${TONE_BADGE.amber}`}>
+              {b.label}
+            </span>
+            <span className="text-amber-100/90 truncate">{b.detail}</span>
+          </div>
+          <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">{formatTime(b.ts)}</span>
+        </div>
+      );
+    }
+
+    if (b.kind === 'tool_use') {
+      return (
+        <details
+          key={b.key}
+          data-block="tool_use"
+          className={`rounded-md border border-l-[3px] px-3 py-2 ${TONE_CARD.sky}`}
+        >
+          <summary className="cursor-pointer flex items-center justify-between gap-2 list-none">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className={`text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border ${TONE_BADGE.sky}`}>
+                Tool · {b.toolName}
+              </span>
+              <span className="text-sky-100 truncate">{b.summary || 'View arguments'}</span>
+            </div>
+            <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">{formatTime(b.ts)}</span>
+          </summary>
+          <pre className="mt-2 rounded bg-background/60 p-2 text-[11px] text-muted-foreground overflow-x-auto whitespace-pre-wrap break-words">
+            {b.inputJson}
+          </pre>
+        </details>
+      );
+    }
+
+    if (b.kind === 'tool_result') {
+      const tone: BlockTone = b.isError ? 'red' : 'slate';
+      return (
+        <details
+          key={b.key}
+          data-block="tool_result"
+          className={`rounded-md border border-l-[3px] px-3 py-1.5 ${TONE_CARD[tone]}`}
+        >
+          <summary className="cursor-pointer flex items-center justify-between gap-2 list-none">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className={`text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border ${TONE_BADGE[tone]}`}>
+                {b.isError ? 'Tool Error' : 'Tool Output'}
+              </span>
+              <span className="text-muted-foreground truncate">
+                {b.preview.split('\n')[0] || '(empty output)'}
+              </span>
+              {b.lineCount > 1 ? (
+                <span className="text-[10px] text-muted-foreground shrink-0">({b.lineCount} lines)</span>
+              ) : null}
+            </div>
+            <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">{formatTime(b.ts)}</span>
+          </summary>
+          <pre className="mt-2 rounded bg-background/60 p-2 text-[11px] text-muted-foreground max-h-60 overflow-auto whitespace-pre-wrap break-words">
+            {b.fullText || '(empty)'}
+          </pre>
+        </details>
+      );
+    }
+
+    if (b.kind === 'assistant') {
+      return (
+        <div
+          key={b.key}
+          data-block="assistant"
+          className={`rounded-md border border-l-[3px] px-3 py-2 space-y-1 ${TONE_CARD.emerald}`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className={`text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border ${TONE_BADGE.emerald}`}>
+              Assistant
+            </span>
+            <span className="text-[11px] text-muted-foreground tabular-nums">{formatTime(b.ts)}</span>
+          </div>
+          <pre
+            dir={detectTextDirection(b.text)}
+            className="font-sans text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words"
+          >
+            {b.text}
+          </pre>
+        </div>
+      );
+    }
+
+    if (b.kind === 'result') {
+      const tone: BlockTone = b.isError ? 'red' : 'emerald';
+      return (
+        <div
+          key={b.key}
+          data-block="result"
+          className={`rounded-md border border-l-[3px] px-3 py-2.5 space-y-2 ${TONE_CARD[tone]}`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className={`text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded border ${TONE_BADGE[tone]}`}>
+                {b.isError ? 'Run Error' : 'Run Summary'}
+              </span>
+              {b.turns !== undefined ? (
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-background/60 border border-border tabular-nums">
+                  {b.turns} turns
+                </span>
+              ) : null}
+              {b.durationMs !== undefined ? (
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-background/60 border border-border tabular-nums">
+                  {(b.durationMs / 1000).toFixed(1)}s
+                </span>
+              ) : null}
+              {b.costUsd !== undefined ? (
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-background/60 border border-border tabular-nums">
+                  ${b.costUsd.toFixed(3)}
+                </span>
+              ) : null}
+              {b.cacheReadTokens ? (
+                <span className="text-[10px] px-1.5 py-0.5 rounded bg-background/60 border border-border tabular-nums text-emerald-300">
+                  cache {formatNum(b.cacheReadTokens)}
+                </span>
+              ) : null}
+            </div>
+            <span className="text-[11px] text-muted-foreground tabular-nums">{formatTime(b.ts)}</span>
+          </div>
+          {b.text ? (
+            <pre
+              dir={detectTextDirection(b.text)}
+              className="font-sans text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words"
+            >
+              {b.text}
+            </pre>
+          ) : null}
+        </div>
+      );
+    }
+
+    // Standard AEGIS event card
+    const e = b.rawEvent as SSEEvent;
+    const prevEv = b.flatIdx > 0 ? events[b.flatIdx - 1] : undefined;
+    const groupedTurn = isGroupedWithPrevious(
+      prevEv as { sender?: string; turn_id?: string } | undefined,
+      e as { sender?: string; turn_id?: string },
+    );
+    const curDay = e.ts ? e.ts.slice(0, 10) : '';
+    const prevDay = prevEv?.ts ? prevEv.ts.slice(0, 10) : '';
+    const showDayHeader = multiDay && curDay && curDay !== prevDay && curDay !== 'unknown';
+    const refs = extractLinkAndFileRefs(b.body);
+    const chartSpec = parseChatChartSpec((e as { chart?: unknown }).chart);
+    const cardHtml =
+      typeof (e as { visual_card_html?: unknown }).visual_card_html === 'string'
+        ? ((e as { visual_card_html?: string }).visual_card_html ?? '')
+        : '';
+
+    return (
+      <div
+        key={b.key}
+        className={`rounded-md border border-l-[3px] px-3 py-2 space-y-1 ${TONE_CARD[b.tone]}`}
+      >
+        {showDayHeader ? (
+          <div className="text-[10px] uppercase tracking-wider text-muted-foreground pb-1">{curDay}</div>
+        ) : null}
+        {!groupedTurn ? (
+          <div className="flex items-center justify-between gap-2">
+            <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${TONE_BADGE[b.tone]}`}>
+              {b.badge}
+            </span>
+            <span className="text-[11px] text-muted-foreground tabular-nums">{formatTime(b.ts)}</span>
+          </div>
+        ) : null}
+        <pre
+          dir={detectTextDirection(b.body)}
+          className="whitespace-pre-wrap break-words text-foreground/90 text-xs"
+        >
+          {b.body}
+        </pre>
+        {cardHtml ? (
+          isSafeVisualCardHTML(cardHtml) ? (
+            <div
+              data-slot="visual-card"
+              className="mt-1 rounded border border-border bg-background p-2 text-foreground"
+              dangerouslySetInnerHTML={{ __html: sanitizeVisualCardHTML(cardHtml) }}
+            />
+          ) : (
+            <span className="text-xs text-destructive">Blocked unsafe visual card HTML</span>
+          )
+        ) : null}
+        {chartSpec ? (
+          <div data-slot="chat-chart" className="mt-1 rounded border border-border bg-background p-2">
+            {chartSpec.title ? <div className="text-xs font-semibold mb-1">{chartSpec.title}</div> : null}
+            <div className="space-y-1">
+              {chartSpec.labels.map((lbl, idx) => {
+                const maxVal = Math.max(...chartSpec.values, 1);
+                const pct = Math.max(2, Math.round((chartSpec.values[idx] / maxVal) * 100));
+                return (
+                  <div key={`${lbl}-${idx}`} className="flex items-center gap-2 text-xs">
+                    <span className="w-20 truncate">{lbl}</span>
+                    <div className="flex-1 h-2 bg-muted rounded overflow-hidden">
+                      <div className="h-full bg-primary" style={{ width: `${pct}%` }} />
                     </div>
+                    <span>{chartSpec.values[idx]}</span>
                   </div>
-                ) : null}
-                {refs.length > 0 ? (
-                  <div className="ml-4 mt-1 flex flex-wrap gap-1">
-                    {refs.slice(0, 4).map((r, rIdx) => (
-                      <span
-                        key={`${r.kind}-${rIdx}`}
-                        className="rounded border border-border bg-background px-1.5 py-0.5 text-xs text-muted-foreground whitespace-nowrap"
-                      >
-                        {r.kind}: {r.value}
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            );
-          });
-        })
-      )}
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+        {refs.length > 0 ? (
+          <div className="mt-1 flex flex-wrap gap-1">
+            {refs.slice(0, 4).map((r, rIdx) => (
+              <span
+                key={`${r.kind}-${rIdx}`}
+                className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-muted-foreground whitespace-nowrap"
+              >
+                {r.kind}: {r.value}
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  return (
+    <div data-polarity={polarity} className="rounded-lg border border-border bg-muted/20 overflow-hidden">
+      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-border bg-card/60 text-xs">
+        <div className="flex items-center gap-2 text-muted-foreground tabular-nums">
+          <span>{blocks.length} blocks</span>
+          <span>·</span>
+          <span>{events.length} raw events</span>
+          {totalThinkingTokens > 0 ? (
+            <>
+              <span>·</span>
+              <span className="text-violet-300">{totalThinkingTokens.toLocaleString()} thinking tokens</span>
+            </>
+          ) : null}
+        </div>
+        <div className="inline-flex rounded-md border border-border overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setViewMode('pretty')}
+            className={`px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+              viewMode === 'pretty' ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-muted'
+            }`}
+          >
+            Pretty
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('raw')}
+            className={`px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+              viewMode === 'raw' ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-muted'
+            }`}
+          >
+            Raw
+          </button>
+        </div>
+      </div>
+
+      <div className="p-3 text-xs font-mono h-[28rem] overflow-y-auto space-y-2">
+        {events.length === 0 ? (
+          <p className="text-muted-foreground">Waiting for events…</p>
+        ) : viewMode === 'pretty' ? (
+          blocks.map(renderPrettyBlock)
+        ) : (
+          events.map((e, i) => (
+            <div key={e.seq ?? i} className="border-b border-border/40 pb-1.5">
+              <span className="text-muted-foreground">{formatTime(e.ts)}</span>{' '}
+              <span className="font-semibold text-foreground">{e.type}</span>
+              <pre className="ml-4 whitespace-pre-wrap break-words text-muted-foreground">
+                {renderEventBody(e)}
+              </pre>
+            </div>
+          ))
+        )}
+      </div>
     </div>
   );
 }
