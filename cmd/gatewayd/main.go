@@ -836,6 +836,7 @@ func main() {
 			Documents:      documentsFor(pool),
 			Hold:           prs.hold,
 			Quota:          workitem.PostgresQuota{Pool: pool},
+			QuotaProbe:     newQuotaProbe(pool),
 			Lessons:        prs.lessonsFor,
 			Memory:         memoryForItem(pool),
 			Decisions:      prs.decided.forRun,

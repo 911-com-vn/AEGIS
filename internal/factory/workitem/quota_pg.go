@@ -107,6 +107,17 @@ func (q PostgresQuota) Outages(ctx context.Context, workspaceID string) ([]Engin
 	return out, err
 }
 
+// HasUnknownReset reports whether the workspace currently has an active outage
+// for engine whose reset timestamp was not supplied by the provider.
+func (q PostgresQuota) HasUnknownReset(ctx context.Context, workspaceID, engine string, now time.Time) (bool, error) {
+	var unknown bool
+	err := q.runner(ctx).QueryRow(ctx, `SELECT EXISTS(
+		SELECT 1 FROM engine_quota_reports
+		WHERE workspace_id = $1 AND engine = $2 AND out_until > $3 AND NOT reset_known
+	)`, workspaceID, engine, now).Scan(&unknown)
+	return unknown, err
+}
+
 // Clear forgets that an engine is out. The next tick starts what waited for it.
 // It reports false when nothing was known.
 func (q PostgresQuota) Clear(ctx context.Context, workspaceID, engine string) (bool, error) {
