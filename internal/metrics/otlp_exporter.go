@@ -3,11 +3,15 @@ package metrics
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -245,7 +249,132 @@ func encodeOTLPValue(v any) map[string]any {
 	}
 }
 
-// OTLPExporter sends canonical GenAI span batches over OTLP/HTTP JSON.
+// BuildOTLPProtobufPayload encodes CanonicalSpans into standard OTLP/HTTP
+// protobuf wire format (ExportTraceServiceRequest, Content-Type:
+// application/x-protobuf) required by Arize Phoenix and supported by all OTLP
+// collectors (Langfuse, Grafana Tempo, OTel Collector, Datadog).
+func BuildOTLPProtobufPayload(serviceName string, spans []CanonicalSpan) ([]byte, error) {
+	if serviceName == "" {
+		serviceName = "aegis-gateway"
+	}
+	var scopeSpans []byte
+	// ScopeSpans.scope (field 1): InstrumentationScope{name=1, version=2}
+	var scope []byte
+	scope = pbAppendString(scope, 1, "aegis.canonical_trace")
+	scope = pbAppendString(scope, 2, "1.0")
+	scopeSpans = pbAppendBytes(scopeSpans, 1, scope)
+
+	for _, s := range spans {
+		var sp []byte
+		if tid, err := hex.DecodeString(s.TraceID); err == nil && len(tid) > 0 {
+			sp = pbAppendBytes(sp, 1, tid)
+		}
+		if sid, err := hex.DecodeString(s.SpanID); err == nil && len(sid) > 0 {
+			sp = pbAppendBytes(sp, 2, sid)
+		}
+		if s.ParentSpanID != "" {
+			if pid, err := hex.DecodeString(s.ParentSpanID); err == nil && len(pid) > 0 {
+				sp = pbAppendBytes(sp, 4, pid)
+			}
+		}
+		sp = pbAppendString(sp, 5, s.Name)
+		sp = pbAppendVarint(sp, 6, 1) // SPAN_KIND_INTERNAL
+		sp = pbAppendFixed64(sp, 7, uint64(s.StartedAt.UTC().UnixNano()))
+		sp = pbAppendFixed64(sp, 8, uint64(s.EndedAt.UTC().UnixNano()))
+
+		keys := make([]string, 0, len(s.Attributes))
+		hasOI := false
+		for k := range s.Attributes {
+			if k == "openinference.span.kind" {
+				hasOI = true
+			}
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			sp = pbAppendBytes(sp, 9, pbEncodeKeyValue(k, s.Attributes[k]))
+		}
+		if !hasOI && s.Kind != "" {
+			sp = pbAppendBytes(sp, 9, pbEncodeKeyValue("openinference.span.kind", string(s.Kind)))
+		}
+
+		statusCode := uint64(1) // STATUS_CODE_OK
+		if s.Status == "error" {
+			statusCode = 2 // STATUS_CODE_ERROR
+		}
+		var st []byte
+		st = pbAppendVarint(st, 3, statusCode)
+		sp = pbAppendBytes(sp, 15, st)
+
+		scopeSpans = pbAppendBytes(scopeSpans, 2, sp)
+	}
+
+	// Resource (field 1): attributes=[service.name]
+	var resource []byte
+	resource = pbAppendBytes(resource, 1, pbEncodeKeyValue("service.name", serviceName))
+
+	// ResourceSpans: resource=1, scope_spans=2
+	var resourceSpans []byte
+	resourceSpans = pbAppendBytes(resourceSpans, 1, resource)
+	resourceSpans = pbAppendBytes(resourceSpans, 2, scopeSpans)
+
+	// ExportTraceServiceRequest: resource_spans=1
+	var req []byte
+	req = pbAppendBytes(req, 1, resourceSpans)
+	return req, nil
+}
+
+func pbEncodeKeyValue(key string, val any) []byte {
+	var av []byte
+	switch x := val.(type) {
+	case string:
+		av = pbAppendString(av, 1, x)
+	case bool:
+		var b uint64
+		if x {
+			b = 1
+		}
+		av = pbAppendVarint(av, 2, b)
+	case int:
+		av = pbAppendVarint(av, 3, uint64(int64(x)))
+	case int64:
+		av = pbAppendVarint(av, 3, uint64(x))
+	case float64:
+		av = pbAppendFixed64(av, 4, math.Float64bits(x))
+	default:
+		av = pbAppendString(av, 1, fmt.Sprint(x))
+	}
+	var kv []byte
+	kv = pbAppendString(kv, 1, key)
+	kv = pbAppendBytes(kv, 2, av)
+	return kv
+}
+
+func pbAppendTag(dst []byte, fieldNum uint64, wireType uint64) []byte {
+	return binary.AppendUvarint(dst, (fieldNum<<3)|wireType)
+}
+
+func pbAppendVarint(dst []byte, fieldNum uint64, v uint64) []byte {
+	dst = pbAppendTag(dst, fieldNum, 0)
+	return binary.AppendUvarint(dst, v)
+}
+
+func pbAppendFixed64(dst []byte, fieldNum uint64, v uint64) []byte {
+	dst = pbAppendTag(dst, fieldNum, 1)
+	return binary.LittleEndian.AppendUint64(dst, v)
+}
+
+func pbAppendBytes(dst []byte, fieldNum uint64, b []byte) []byte {
+	dst = pbAppendTag(dst, fieldNum, 2)
+	dst = binary.AppendUvarint(dst, uint64(len(b)))
+	return append(dst, b...)
+}
+
+func pbAppendString(dst []byte, fieldNum uint64, s string) []byte {
+	return pbAppendBytes(dst, fieldNum, []byte(s))
+}
+
+// OTLPExporter sends canonical GenAI span batches over OTLP/HTTP protobuf.
 type OTLPExporter struct {
 	cfg    OTLPConfig
 	client *http.Client
@@ -270,7 +399,7 @@ func (e *OTLPExporter) ExportSpans(ctx context.Context, spans []CanonicalSpan) (
 	if !e.cfg.Enabled() {
 		return DeliveryFailed, errors.New("otlp endpoint not configured")
 	}
-	payload, err := BuildOTLPPayload(e.cfg.ServiceName, spans)
+	payload, err := BuildOTLPProtobufPayload(e.cfg.ServiceName, spans)
 	if err != nil {
 		return DeliveryFailed, err
 	}
@@ -280,7 +409,7 @@ func (e *OTLPExporter) ExportSpans(ctx context.Context, spans []CanonicalSpan) (
 	if err != nil {
 		return DeliveryFailed, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", "application/x-protobuf")
 	if e.cfg.AuthHeader != "" {
 		req.Header.Set("Authorization", e.cfg.AuthHeader)
 	}

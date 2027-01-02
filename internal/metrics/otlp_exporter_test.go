@@ -54,11 +54,12 @@ func TestBuildRunSpanTreeAndOTLPPayload(t *testing.T) {
 }
 
 func TestOTLPExporterDeliveryStatuses(t *testing.T) {
-	var gotAuth, gotBody string
+	var gotAuth, gotCT, gotBody string
 	statusToReturn := http.StatusOK
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		gotAuth = r.Header.Get("Authorization")
+		gotCT = r.Header.Get("Content-Type")
 		gotBody = string(b)
 		w.WriteHeader(statusToReturn)
 	}))
@@ -76,8 +77,8 @@ func TestOTLPExporterDeliveryStatuses(t *testing.T) {
 	if err != nil || st != DeliveryAcked {
 		t.Fatalf("got status=%q err=%v, want acked", st, err)
 	}
-	if gotAuth != "Bearer phoenix-key" || len(gotBody) == 0 {
-		t.Fatalf("unexpected auth=%q bodyLen=%d", gotAuth, len(gotBody))
+	if gotAuth != "Bearer phoenix-key" || gotCT != "application/x-protobuf" || len(gotBody) == 0 {
+		t.Fatalf("unexpected auth=%q ct=%q bodyLen=%d", gotAuth, gotCT, len(gotBody))
 	}
 
 	statusToReturn = http.StatusBadGateway
