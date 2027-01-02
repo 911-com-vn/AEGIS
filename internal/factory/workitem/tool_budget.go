@@ -10,7 +10,7 @@ import (
 const (
 	MinToolCallBudget          = 15
 	HardCeilingReadonlyToolCap = 120
-	HardCeilingWriteToolCap    = 200
+	HardCeilingWriteToolCap    = 250
 )
 
 // ToolBudgetInput carries the hierarchical inputs for resolving a run's tool-call cap.
@@ -73,11 +73,11 @@ func ResolveToolCallBudget(in ToolBudgetInput) ToolBudgetResult {
 	} else {
 		switch scope {
 		case decision.TaskScopeSmall:
-			maxCalls = 50
+			maxCalls = 80
 		case decision.TaskScopeLarge:
-			maxCalls = 120
+			maxCalls = 200
 		default:
-			maxCalls = 85
+			maxCalls = 150
 		}
 	}
 
