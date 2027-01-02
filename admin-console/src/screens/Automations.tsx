@@ -12,7 +12,9 @@ import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
+import { Select } from '~/components/ui/select';
 import { EmptyState } from '~/components/EmptyState';
+import { PaginationBar } from '~/components/PaginationBar';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
 import { ChatConnectorsPanel } from '~/components/ChatConnectorsPanel';
 import { emitToast } from '~/components/ToastHost';
@@ -35,6 +37,8 @@ export default function Automations() {
   const [tableSlug, setTableSlug] = useState('');
   const [dbOps, setDbOps] = useState<string[]>(['insert', 'update']);
   const [formError, setFormError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const toggleDbOp = (op: string) => {
     setDbOps((prev) => (prev.includes(op) ? prev.filter((x) => x !== op) : [...prev, op]));
@@ -95,6 +99,9 @@ export default function Automations() {
   });
 
   const items = listQuery.data?.items ?? [];
+  const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const pagedItems = items.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   return (
     <div className="w-full space-y-5">
@@ -151,9 +158,9 @@ export default function Automations() {
           </div>
           <div>
             <Label htmlFor="auto-engine" className="text-xs">Engine</Label>
-            <select
+            <Select
               id="auto-engine"
-              className="flex h-10 w-full rounded-md border border-border bg-background px-2 text-sm"
+              className="h-10 text-sm"
               value={engine}
               onChange={(e) => setEngine(e.target.value)}
             >
@@ -161,19 +168,19 @@ export default function Automations() {
               <option value="codex">codex</option>
               <option value="agy">agy</option>
               <option value="opencode">opencode</option>
-            </select>
+            </Select>
           </div>
           <div>
             <Label htmlFor="auto-trigger-kind" className="text-xs">Trigger</Label>
-            <select
+            <Select
               id="auto-trigger-kind"
-              className="flex h-10 w-full rounded-md border border-border bg-background px-2 text-sm"
+              className="h-10 text-sm"
               value={triggerKind}
               onChange={(e) => setTriggerKind(e.target.value as 'interval' | 'db_change')}
             >
               <option value="interval">interval</option>
               <option value="db_change">db_change</option>
-            </select>
+            </Select>
           </div>
         </div>
         {triggerKind === 'db_change' ? (
@@ -259,12 +266,12 @@ export default function Automations() {
               </tr>
             </thead>
             <tbody>
-              {items.map((a) => (
+              {pagedItems.map((a) => (
                 <tr key={a.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
                   <td className="px-3 py-2 font-mono text-xs">{a.id}</td>
                   <td className="px-3 py-2 text-xs">{a.workspace_id}</td>
                   <td className="px-3 py-2 text-xs max-w-sm truncate">{a.template?.prompt}</td>
-                  <td className="px-3 py-2 text-xs font-mono">
+                  <td className="px-3 py-2 text-xs font-mono tabular-nums">
                     {a.trigger?.kind === 'db_change' ? (
                       <span className="inline-flex items-center gap-1.5 flex-wrap">
                         <Badge variant="outline">db_change</Badge>
@@ -305,6 +312,20 @@ export default function Automations() {
           </table>
         </div>
       )}
+
+      {items.length > 0 ? (
+        <PaginationBar
+          total={items.length}
+          page={safePage}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+          locale={locale}
+        />
+      ) : null}
 
       <ChatConnectorsPanel />
     </div>

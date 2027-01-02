@@ -1,4 +1,5 @@
 import { Button } from '~/components/ui/button';
+import { Select } from '~/components/ui/select';
 
 export interface PaginationBarProps {
   total: number;
@@ -40,18 +41,18 @@ export function PaginationBar({
         </span>
         <label className="inline-flex items-center gap-1.5">
           <span>{locale === 'vi' ? 'Mỗi trang' : 'Per page'}</span>
-          <select
+          <Select
             aria-label={locale === 'vi' ? 'Số mục mỗi trang' : 'Items per page'}
             value={pageSize}
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
-            className="h-7 rounded-md border border-input bg-background px-2 text-xs text-foreground"
+            className="h-7 w-auto px-2 py-0 text-xs"
           >
             {pageSizeOptions.map((opt) => (
               <option key={opt} value={opt}>
                 {opt}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       </div>
       <div className="flex items-center gap-2">

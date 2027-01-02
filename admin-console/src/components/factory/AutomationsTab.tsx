@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   fireAutomation,
@@ -20,22 +20,15 @@ import { Button } from '~/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card';
 import { Input } from '~/components/ui/input';
 import { Label } from '~/components/ui/label';
+import { Select } from '~/components/ui/select';
+import { Textarea } from '~/components/ui/textarea';
+import { useFocusTrap } from '~/hooks/useFocusTrap';
 
 export interface AutomationsTabProps {
   factory: FactoryDetail;
 }
 
 const DELIVERY_KEY_REGEX = /^[A-Za-z0-9_.:-]{1,128}$/;
-
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
-  if (!container) return [];
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => !el.hasAttribute('disabled') && el.getAttribute('aria-hidden') !== 'true',
-  );
-}
 
 function generateDeliveryKey(): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -124,39 +117,7 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
   const [resumeFromStage, setResumeFromStage] = useState('');
   const [fireError, setFireError] = useState<string | null>(null);
   const [fireResult, setFireResult] = useState<FireAutomationResponse | null>(null);
-  const fireDialogRef = useRef<HTMLDivElement>(null);
-  const firePreviousFocusRef = useRef<HTMLElement | null>(null);
-  const fireWasOpenRef = useRef(false);
-  const isFireOpen = Boolean(firingTarget);
-
-  useEffect(() => {
-    const wasOpen = fireWasOpenRef.current;
-    fireWasOpenRef.current = isFireOpen;
-    if (isFireOpen && !wasOpen) {
-      firePreviousFocusRef.current = document.activeElement as HTMLElement | null;
-      const focusables = getFocusableElements(fireDialogRef.current);
-      if (focusables.length > 0) {
-        focusables[0].focus();
-      } else {
-        fireDialogRef.current?.focus();
-      }
-    } else if (!isFireOpen && wasOpen) {
-      if (firePreviousFocusRef.current?.isConnected) {
-        firePreviousFocusRef.current.focus();
-      }
-      firePreviousFocusRef.current = null;
-    }
-  }, [isFireOpen]);
-
-  useEffect(() => {
-    return () => {
-      if (fireWasOpenRef.current && firePreviousFocusRef.current?.isConnected) {
-        firePreviousFocusRef.current.focus();
-        firePreviousFocusRef.current = null;
-        fireWasOpenRef.current = false;
-      }
-    };
-  }, []);
+  const fireDialogRef = useFocusTrap<HTMLDivElement>(Boolean(firingTarget), () => setFiringTarget(null));
 
   const openFirePanel = (auto: FactoryAutomationDTO) => {
     setFiringTarget(auto);
@@ -287,23 +248,23 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
               hint="Khai báo automations/<name>/automation.md rồi Áp dụng trong tab Định nghĩa."
             />
           ) : (
-            <div className="rounded-md border border-border overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead className="bg-muted/50">
+            <div className="rounded-lg border border-border bg-card overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
                   <tr>
-                    <th className="text-left p-2">Automation</th>
-                    <th className="text-left p-2">Trigger</th>
-                    <th className="text-left p-2">Đích</th>
-                    <th className="text-left p-2">Trạng thái</th>
-                    <th className="text-left p-2">Lịch / Lần chạy</th>
-                    <th className="text-right p-2">Hành động</th>
+                    <th scope="col" className="text-left px-3 py-2.5 font-medium">Automation</th>
+                    <th scope="col" className="text-left px-3 py-2.5 font-medium">Trigger</th>
+                    <th scope="col" className="text-left px-3 py-2.5 font-medium">Đích</th>
+                    <th scope="col" className="text-left px-3 py-2.5 font-medium">Trạng thái</th>
+                    <th scope="col" className="text-left px-3 py-2.5 font-medium">Lịch / Lần chạy</th>
+                    <th scope="col" className="text-right px-3 py-2.5 font-medium">Hành động</th>
                   </tr>
                 </thead>
                 <tbody>
                   {automations.map((a) => {
                     const needsPublish = a.last_status === 'unpublished' || !a.enabled;
                     return (
-                      <tr key={a.automation_id} className="border-t border-border">
+                      <tr key={a.automation_id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
                         <td className="p-2">
                           <div className="font-medium">{a.display_name || a.name}</div>
                           <div className="font-mono text-muted-foreground">
@@ -376,36 +337,10 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
             <div
               ref={fireDialogRef}
               role="dialog"
+              aria-modal="true"
               aria-label={`Kích hoạt ${firingTarget.display_name || firingTarget.name}`}
               tabIndex={-1}
-              className="rounded-md border border-border bg-muted/30 p-4 space-y-3"
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  setFiringTarget(null);
-                  return;
-                }
-                if (e.key === 'Tab') {
-                  const focusables = getFocusableElements(fireDialogRef.current);
-                  e.preventDefault();
-                  if (focusables.length === 0) {
-                    fireDialogRef.current?.focus();
-                  } else if (focusables.length === 1) {
-                    focusables[0].focus();
-                  } else {
-                    const active = document.activeElement as HTMLElement | null;
-                    const idx = active ? focusables.indexOf(active) : -1;
-                    if (e.shiftKey) {
-                      const prev = idx <= 0 ? focusables[focusables.length - 1] : focusables[idx - 1];
-                      prev.focus();
-                    } else {
-                      const next = idx === -1 || idx >= focusables.length - 1 ? focusables[0] : focusables[idx + 1];
-                      next.focus();
-                    }
-                  }
-                }
-              }}
+              className="rounded-lg border border-border bg-card text-card-foreground p-4 space-y-3 shadow-sm"
             >
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -449,15 +384,15 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="fire-mode">Chế độ</Label>
-                    <select
+                    <Select
                       id="fire-mode"
-                      className="flex h-10 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                      className="h-10 text-sm"
                       value={fireMode}
                       onChange={(e) => setFireMode(e.target.value as 'live' | 'test')}
                     >
                       <option value="live">live (thực thi thật)</option>
                       <option value="test">test (chạy thử)</option>
-                    </select>
+                    </Select>
                   </div>
                   <div className="space-y-1">
                     <Label htmlFor="fire-resume-stage">Resume from stage (tùy chọn)</Label>
@@ -491,10 +426,10 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
                 {!useLastDelivery && (
                   <div className="space-y-1">
                     <Label htmlFor="fire-sample-payload">Sample Payload (JSON)</Label>
-                    <textarea
+                    <Textarea
                       id="fire-sample-payload"
                       rows={4}
-                      className="w-full rounded-md border border-border bg-background p-2 text-xs font-mono"
+                      className="p-2 text-xs font-mono"
                       value={samplePayloadText}
                       onChange={(e) => setSamplePayloadText(e.target.value)}
                     />
@@ -656,19 +591,19 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
           {customWebhooks.length > 0 && (
             <div className="space-y-1.5">
               <h3 className="text-sm font-semibold">Custom Webhooks</h3>
-              <div className="rounded-md border border-border overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead className="bg-muted/50">
+              <div className="rounded-lg border border-border bg-card overflow-x-auto">
+                <table className="w-full text-xs border-collapse">
+                  <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
                     <tr>
-                      <th className="text-left p-2">Tên</th>
-                      <th className="text-left p-2">Auth / Signature</th>
-                      <th className="text-left p-2">Trạng thái</th>
-                      <th className="text-left p-2">Đường dẫn</th>
+                      <th scope="col" className="text-left px-3 py-2.5 font-medium">Tên</th>
+                      <th scope="col" className="text-left px-3 py-2.5 font-medium">Auth / Signature</th>
+                      <th scope="col" className="text-left px-3 py-2.5 font-medium">Trạng thái</th>
+                      <th scope="col" className="text-left px-3 py-2.5 font-medium">Đường dẫn</th>
                     </tr>
                   </thead>
                   <tbody>
                     {customWebhooks.map((cw) => (
-                      <tr key={cw.name} className="border-t border-border">
+                      <tr key={cw.name} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
                         <td className="p-2 font-medium">{cw.name}</td>
                         <td className="p-2 font-mono">
                           {cw.auth_mode} / {cw.signature_scheme}
@@ -730,20 +665,20 @@ export function AutomationsTab({ factory }: AutomationsTabProps) {
             </label>
           </div>
 
-          <div className="rounded-md border border-border overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-muted/50">
+          <div className="rounded-lg border border-border bg-card overflow-x-auto">
+            <table className="w-full text-xs border-collapse">
+              <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
                 <tr>
-                  <th className="text-left p-2">Nguồn / Delivery ID</th>
-                  <th className="text-left p-2">Sự kiện</th>
-                  <th className="text-left p-2">Chữ ký &amp; Trạng thái</th>
-                  <th className="text-left p-2">Work Items</th>
-                  <th className="text-left p-2">Thời điểm</th>
+                  <th scope="col" className="text-left px-3 py-2.5 font-medium">Nguồn / Delivery ID</th>
+                  <th scope="col" className="text-left px-3 py-2.5 font-medium">Sự kiện</th>
+                  <th scope="col" className="text-left px-3 py-2.5 font-medium">Chữ ký &amp; Trạng thái</th>
+                  <th scope="col" className="text-left px-3 py-2.5 font-medium">Work Items</th>
+                  <th scope="col" className="text-left px-3 py-2.5 font-medium">Thời điểm</th>
                 </tr>
               </thead>
               <tbody>
                 {deliveries.map((d) => (
-                  <tr key={d.id} className="border-t border-border align-top">
+                  <tr key={d.id} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150 align-top">
                     <td className="p-2">
                       <div className="font-medium">{d.source}</div>
                       <div className="font-mono text-muted-foreground">{d.delivery_id}</div>
