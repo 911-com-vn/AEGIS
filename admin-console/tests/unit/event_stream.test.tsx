@@ -72,4 +72,52 @@ describe('EventStream component', () => {
     expect(screen.getByText('completed')).toBeInTheDocument();
     expect(screen.queryByText(/Invalid Date/)).not.toBeInTheDocument();
   });
+
+  it('coalesces consecutive thinking_tokens into 1 live-updating row and formats tool/result blocks', async () => {
+    const { container } = render(<EventStream url="/api/v1/runs/run_2/events?access_token=abc" />);
+    const es = FakeEventSource.instances[0];
+    act(() => {
+      es.emit('stdout', {
+        seq: 1,
+        type: 'stdout',
+        occurred_at: '2027-01-02T10:00:00Z',
+        line: '[claude-code:unrecognized_model] {"model":"MiniMax-M4[1m]","query_source":"sdk"}',
+      });
+      for (let i = 1; i <= 50; i += 1) {
+        es.emit('stdout', {
+          seq: i + 1,
+          type: 'stdout',
+          occurred_at: '2027-01-02T10:00:01Z',
+          line: JSON.stringify({
+            type: 'system',
+            subtype: 'thinking_tokens',
+            estimated_tokens: i * 5,
+            estimated_tokens_delta: 5,
+            session_id: 'sess-1',
+          }),
+        });
+      }
+      es.emit('stdout', {
+        seq: 60,
+        type: 'stdout',
+        occurred_at: '2027-01-02T10:00:05Z',
+        line: JSON.stringify({
+          type: 'assistant',
+          message: {
+            content: [
+              { type: 'tool_use', name: 'Bash', input: { command: 'node --test', description: 'Run unit tests' } },
+            ],
+          },
+        }),
+      });
+    });
+
+    // Wait for the 16ms status transaction batch flush; all 50 thinking_tokens collapse into 1 single DOM block
+    expect(await screen.findByText('250 tokens')).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-block="thinking"]').length).toBe(1);
+    expect(screen.getByText(/\+5 · 50 updates/)).toBeInTheDocument();
+    expect(screen.getByText(/Custom model active: MiniMax-M4\[1m\]/)).toBeInTheDocument();
+    expect(screen.getByText('Tool · Bash')).toBeInTheDocument();
+    expect(screen.getByText('Run unit tests')).toBeInTheDocument();
+  });
 });
