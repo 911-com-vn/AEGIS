@@ -104,6 +104,7 @@ type NodeMetricRecord struct {
 	RAMUsedPct            float64   `json:"ram_used_pct"`
 	DiskFreeBytes         int64     `json:"disk_free_bytes"`
 	ReapedContainersTotal int64     `json:"reaped_containers_total,omitempty"`
+	ActiveRuns            *int      `json:"active_runs,omitempty"`
 	RecordedAt            time.Time `json:"recorded_at"`
 }
 

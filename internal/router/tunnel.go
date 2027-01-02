@@ -207,6 +207,9 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 					}
 					if msg.MachineMetrics != nil {
 						reg.UpdateMetrics(nodeID, msg.MachineMetrics.CPUPct, msg.MachineMetrics.RAMUsedPct, msg.MachineMetrics.DiskFreeBytes)
+						if msg.MachineMetrics.ActiveRuns != nil {
+							reg.SetActiveLoad(nodeID, *msg.MachineMetrics.ActiveRuns)
+						}
 						if delta := reg.UpdateReapedContainers(nodeID, msg.MachineMetrics.ReapedContainersTotal); delta > 0 {
 							metrics.Default.OrphanContainersReaped.WithLabelValues(nodeID).Add(float64(delta))
 						}
@@ -224,6 +227,9 @@ func RegisterTunnelRoute(app *fiber.App, reg *cluster.Registry, nodeToken string
 						reg.TouchHeartbeat(nodeID, time.Now())
 						if msg.MachineMetrics != nil {
 							reg.UpdateMetrics(nodeID, msg.MachineMetrics.CPUPct, msg.MachineMetrics.RAMUsedPct, msg.MachineMetrics.DiskFreeBytes)
+							if msg.MachineMetrics.ActiveRuns != nil {
+								reg.SetActiveLoad(nodeID, *msg.MachineMetrics.ActiveRuns)
+							}
 							if delta := reg.UpdateReapedContainers(nodeID, msg.MachineMetrics.ReapedContainersTotal); delta > 0 {
 								metrics.Default.OrphanContainersReaped.WithLabelValues(nodeID).Add(float64(delta))
 							}
