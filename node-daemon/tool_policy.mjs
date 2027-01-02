@@ -31,6 +31,7 @@ export const RESTRICTED_PROFILES = Object.freeze(new Set(["readonly"]));
 // given what the engine declares it can do (toolRestriction).
 //
 import { engineCapabilities } from './executors/engine_matrix.mjs';
+import { evaluateReadOnlyShellCommand } from './readonly_shell_policy.mjs';
 
 //
 // Default tool names denied by the readonly profile. A write or destructive
@@ -40,6 +41,42 @@ import { engineCapabilities } from './executors/engine_matrix.mjs';
 export function readonlyDisallowedTools(env = process.env) {
   const raw = env.AEGIS_READONLY_DISALLOWED_TOOLS || "Edit,Write,MultiEdit,NotebookEdit";
   return raw.split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+// Tool names whose input is a shell command line; blocking Edit/Write alone leaves them able to mutate.
+const SHELL_TOOLS = new Set(['bash', 'shell', 'sh', 'run_shell_command', 'run_command', 'execute_command', 'exec', 'terminal', 'local_shell']);
+const COMMAND_KEYS = ['command', 'cmd', 'script', 'commandLine', 'command_line'];
+
+// The command line a shell tool would run, or null when none can be inspected. An argv
+// array is judged as a command line, so a wrapper is refused; only [shell, -c, script] is unwrapped.
+function shellCommandOf(toolInput) {
+  if (typeof toolInput === 'string') return toolInput;
+  if (!toolInput || typeof toolInput !== 'object') return null;
+  for (const key of COMMAND_KEYS) {
+    const v = toolInput[key];
+    if (typeof v === 'string') return v;
+    if (Array.isArray(v) && v.every((x) => typeof x === 'string')) {
+      return v.length >= 3 && /^-[a-z]*c$/.test(v[1]) ? v.slice(2).join(' ') : v.join(' ');
+    }
+  }
+  return null;
+}
+
+// Decide one tool call against a policy (null = no restriction): disallowedTools are denied
+// outright and every shell command goes through the 4-layer read-only evaluator, fail-closed. Pure.
+export function evaluateToolUse(policy, toolName, toolInput = {}, opts = {}) {
+  if (!policy) return { ok: true, reason: '' };
+  const name = String(toolName ?? '').trim();
+  if ((policy.disallowedTools ?? []).includes(name)) {
+    return { ok: false, reason: `tool "${name}" is not permitted by the restricted "${policy.profile}" profile` };
+  }
+  if (!SHELL_TOOLS.has(name.toLowerCase())) return { ok: true, reason: '' };
+  const command = shellCommandOf(toolInput);
+  if (command === null) {
+    return { ok: false, reason: `a shell tool with no inspectable command is not permitted by the restricted "${policy.profile}" profile` };
+  }
+  const r = evaluateReadOnlyShellCommand(command, opts);
+  return { ok: r.allowed, reason: r.reason };
 }
 
 //

@@ -2,6 +2,7 @@
 // agent container once per work item checkout.
 
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -16,10 +17,31 @@ function cleanSetupEnv(env) {
   return clean;
 }
 
+/** SHA-256 (hex) of the canonical setup commands - the approvedSetupHash. Canonical
+ *  form: the JSON array of the ordered command strings, verbatim. */
+export function computeApprovedSetupHash(commands) {
+  const canonical = JSON.stringify((Array.isArray(commands) ? commands : []).map((c) => String(c)));
+  return createHash('sha256').update(canonical, 'utf8').digest('hex');
+}
+
+// TOCTOU pin: setup commands come from the repository, so a PR may change them after
+// approval. A supplied pin must match, checked BEFORE anything runs; no pin = as before.
+function approvedSetupHashError(commands, expected) {
+  if (expected === undefined || expected === null || expected === '') return '';
+  const want = String(expected).trim().toLowerCase();
+  const got = computeApprovedSetupHash(commands);
+  if (!/^[0-9a-f]{64}$/.test(want) || want !== got) {
+    return `setup commands rejected: approvedSetupHash mismatch (expected ${want.slice(0, 12)}..., computed ${got.slice(0, 12)}...) - no setup command was run`;
+  }
+  return '';
+}
+
 /** @returns {string} '' on success, else what failed. */
 export function runSetupCommands(commands, cwd, {
-  env = process.env, timeoutMs = 600_000, wrap = (command, args) => ({ command, args }),
+  env = process.env, timeoutMs = 600_000, wrap = (command, args) => ({ command, args }), expectedApprovedSetupHash,
 } = {}) {
+  const hashError = approvedSetupHashError(commands, expectedApprovedSetupHash);
+  if (hashError) return hashError;
   if (!Array.isArray(commands) || commands.length === 0) return '';
   // Without a clone there is nowhere to remember it ran, and the directory is
   // shared by other work items.
@@ -69,8 +91,10 @@ function runOneCommandAsync(cmd, args, { cwd, env, timeoutMs }) {
  * @returns {Promise<string>} '' on success, else what failed.
  */
 export async function runSetupCommandsAsync(commands, cwd, {
-  env = process.env, timeoutMs = 600_000, wrap = (command, args) => ({ command, args }),
+  env = process.env, timeoutMs = 600_000, wrap = (command, args) => ({ command, args }), expectedApprovedSetupHash,
 } = {}) {
+  const hashError = approvedSetupHashError(commands, expectedApprovedSetupHash);
+  if (hashError) return hashError;
   if (!Array.isArray(commands) || commands.length === 0) return '';
   const gitDir = join(cwd, '.git');
   if (!existsSync(gitDir)) return '';
