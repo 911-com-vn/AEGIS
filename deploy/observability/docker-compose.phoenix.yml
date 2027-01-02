@@ -1,0 +1,28 @@
+# deploy/observability/docker-compose.phoenix.yml
+# Lightweight self-hosted Arize Phoenix trace UI for AEGIS OTLP GenAI spans (Issue #217, WS2).
+#
+# Quick start (on cs-turbo, interdata, or local Docker host):
+#   docker compose -f deploy/observability/docker-compose.phoenix.yml up -d
+#
+# Then set in AEGIS .env:
+#   AEGIS_OTLP_ENDPOINT=http://<phoenix-tailscale-ip>:6006/v1/traces
+#
+# Open UI: http://<phoenix-tailscale-ip>:6006
+
+services:
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    container_name: aegis-phoenix
+    restart: unless-stopped
+    ports:
+      - "6006:6006"
+      - "4317:4317"
+    environment:
+      - PHOENIX_WORKING_DIR=/phoenix-data
+      - PHOENIX_PORT=6006
+    volumes:
+      - phoenix_data:/phoenix-data
+    mem_limit: 512m
+
+volumes:
+  phoenix_data:
