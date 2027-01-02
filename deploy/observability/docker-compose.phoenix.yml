@@ -20,6 +20,9 @@ services:
     environment:
       - PHOENIX_WORKING_DIR=/phoenix-data
       - PHOENIX_PORT=6006
+      # Phoenix 23+ auto-enables auth when binding non-loopback (::) inside Docker.
+      # Default false for private Tailscale/loopback self-hosting; set true + PHOENIX_SECRET for public exposure.
+      - PHOENIX_ENABLE_AUTH=${PHOENIX_ENABLE_AUTH:-false}
     volumes:
       - phoenix_data:/phoenix-data
     mem_limit: 512m
