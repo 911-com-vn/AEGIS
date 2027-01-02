@@ -2,6 +2,16 @@
 // Windows/POSIX container command rewriting, and Codex TOML rendering.
 // Pure, zero external dependencies.
 
+// Changed-tool schema quarantine and subagent MCP inheritance, kept in their own module
+// and re-exported here so callers have one MCP entry point.
+export {
+  ERR_MCP_TOOL_QUARANTINED,
+  hashMcpToolSpec,
+  evaluateMcpToolQuarantine,
+  filterQuarantinedTools,
+  filterSubagentMcpTools,
+} from './mcp_quarantine.mjs';
+
 const WIN_ABS_PATH_RE = /^[A-Za-z]:[\\/]/;
 const WIN_EXT_RE = /\.(exe|cmd|bat)$/i;
 const TOML_BARE_KEY_RE = /^[A-Za-z0-9_-]+$/;
