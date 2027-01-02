@@ -45,6 +45,26 @@ func (q *memQuota) OutUntil(_ context.Context, ws, item, engine string, now time
 	return own, nil
 }
 
+func (q *memQuota) HasUnknownReset(_ context.Context, ws, engine string, now time.Time) (bool, error) {
+	for _, r := range q.reports {
+		if r.WorkspaceID == ws && r.Engine == engine && r.Until.After(now) && !r.ResetKnown {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (q *memQuota) Clear(_ context.Context, ws, engine string) (bool, error) {
+	cleared := false
+	for k, r := range q.reports {
+		if r.WorkspaceID == ws && r.Engine == engine {
+			delete(q.reports, k)
+			cleared = true
+		}
+	}
+	return cleared, nil
+}
+
 // workerEngines gives each worker an engine, and prepares like no resolver does.
 type workerEngines map[string]string
 
@@ -393,6 +413,62 @@ func TestPostgresQuota(t *testing.T) {
 	}
 	if len(enq.recorded()) != 5 {
 		t.Errorf("%d runs after the clearing, want 5", len(enq.recorded()))
+	}
+}
+
+func TestTickProbesUnknownResetAndResumesEarly(t *testing.T) {
+	h := newQuotaHarness(t, wifBlueprintFiles())
+	var probeCalls int
+	probeResult := false
+	h.svc.cfg.QuotaProbe = func(_ context.Context, ws, engine string) bool {
+		probeCalls++
+		return probeResult
+	}
+
+	// 1. reset_known=false (provider returned no resets_at) -> deferred 1h, NextLook in 10m.
+	h.outOfQuota("claude", "")
+	if h.runs() != 1 || h.item().Result["deferred"] != ReasonEngineQuota {
+		t.Fatalf("expected deferred after unknown-reset 429: runs=%d res=%v", h.runs(), h.item().Result)
+	}
+
+	// Before NextLook (9m59s): Tick must NOT probe.
+	h.now = h.now.Add(quotaLookEvery - time.Second)
+	if err := h.svc.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if probeCalls != 0 || h.runs() != 1 {
+		t.Fatalf("before NextLook: probeCalls=%d runs=%d, want 0 and 1", probeCalls, h.runs())
+	}
+
+	// At NextLook (10m) with probeResult=false: probe runs once, item stays deferred.
+	h.now = h.now.Add(2 * time.Second)
+	if err := h.svc.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if probeCalls != 1 || h.runs() != 1 {
+		t.Fatalf("first probe (still 429): probeCalls=%d runs=%d, want 1 and 1", probeCalls, h.runs())
+	}
+
+	// Next 10m window with probeResult=true (operator unlocked quota early!):
+	// Tick clears cooldown and immediately resumes the run ~40m before the 1h until.
+	probeResult = true
+	h.now = h.now.Add(quotaLookEvery + time.Second)
+	if err := h.svc.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if probeCalls != 2 || h.runs() != 2 {
+		t.Fatalf("recovered probe: probeCalls=%d runs=%d, want 2 and 2", probeCalls, h.runs())
+	}
+
+	// 2. reset_known=true (provider gave explicit resets_at): Tick must NOT probe.
+	probeCalls = 0
+	h.outOfQuota("claude", h.now.Add(2*time.Hour).Format(time.RFC3339))
+	h.now = h.now.Add(quotaLookEvery + time.Second)
+	if err := h.svc.Tick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if probeCalls != 0 || h.runs() != 2 {
+		t.Fatalf("reset_known=true must skip probe: probeCalls=%d runs=%d, want 0 and 2", probeCalls, h.runs())
 	}
 }
 

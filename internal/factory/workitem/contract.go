@@ -112,6 +112,10 @@ type Config struct {
 	// Quota, when set, remembers which engines are out of quota, and work waits
 	// for them. Without it such a run fails like any other.
 	Quota EngineQuota
+	// QuotaProbe, when set, performs a lightweight check every quotaLookEvery
+	// (10m) while an engine is deferred with reset_known=false. Returning true
+	// clears the workspace cooldown so waiting items resume immediately.
+	QuotaProbe func(ctx context.Context, workspaceID, engine string) bool
 	// Publish, when set, takes over the change of a finished item of a factory
 	// that publishes. It runs in the transaction of the item.
 	Publish func(ctx context.Context, p Publication) error

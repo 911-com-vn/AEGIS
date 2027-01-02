@@ -285,6 +285,59 @@ func (s *Service) StartHold(ctx context.Context, factoryID, startStage string) s
 	return fmt.Sprintf("%s is out of quota until %s", engine, until.UTC().Format(time.RFC3339))
 }
 
+// quotaProbeStore is an optional extension of EngineQuota that lets Tick()
+// probe engines whose reset time was unknown (reset_known = false) and clear
+// their cooldown early once recovered.
+type quotaProbeStore interface {
+	HasUnknownReset(ctx context.Context, workspaceID, engine string, now time.Time) (bool, error)
+	Clear(ctx context.Context, workspaceID, engine string) (bool, error)
+}
+
+// svcProbeUnknownQuota runs at most one lightweight probe per (workspace, engine)
+// per tick when a deferred item's NextLook (every 10m) is due and the outage has
+// reset_known=false. On success it clears the workspace cooldown so the current
+// tick immediately resumes all waiting items.
+func (s *Service) svcProbeUnknownQuota(ctx context.Context, items []WorkItem) {
+	if s.cfg.Quota == nil || s.cfg.QuotaProbe == nil {
+		return
+	}
+	store, ok := s.cfg.Quota.(quotaProbeStore)
+	if !ok {
+		return
+	}
+	now := s.cfg.Now().UTC()
+	seen := map[string]struct{}{}
+	for _, wi := range items {
+		if wi.Result["deferred"] != ReasonEngineQuota {
+			continue
+		}
+		p := svcPending(wi)
+		if p == nil || p.Engine == "" || p.NextLook == nil || now.Before(*p.NextLook) {
+			continue
+		}
+		key := wi.WorkspaceID + "\x00" + p.Engine
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		unknown, err := store.HasUnknownReset(ctx, wi.WorkspaceID, p.Engine, now)
+		if err != nil || !unknown {
+			continue
+		}
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		recovered := s.cfg.QuotaProbe(pctx, wi.WorkspaceID, p.Engine)
+		cancel()
+		if !recovered {
+			continue
+		}
+		if cleared, err := store.Clear(ctx, wi.WorkspaceID, p.Engine); err != nil {
+			log.Printf("workitem: quota probe clear %s/%s: %v", wi.WorkspaceID, p.Engine, err)
+		} else if cleared {
+			log.Printf("workitem: quota probe succeeded for %s in %s; cleared unknown-reset cooldown", p.Engine, wi.WorkspaceID)
+		}
+	}
+}
+
 func cutText(s string, limit int) string {
 	if len(s) > limit {
 		s = s[:limit]

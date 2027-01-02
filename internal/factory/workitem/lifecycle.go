@@ -511,6 +511,7 @@ func (s *Service) tick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	s.svcProbeUnknownQuota(ctx, items)
 	for _, wi := range items {
 		if err := s.advance(ctx, wi.ID); err != nil {
 			// One bad item must not stop the tick batch.
