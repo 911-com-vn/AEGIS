@@ -1616,6 +1616,7 @@ func main() {
 			defer anomCancel()
 			registerAnomalySurface(anomCtx, app.API, reg, selfProt, automationStore, runStore)
 			registerObservabilityAlerts(anomCtx, sharedPool, app.API, reg, selfProt, automationStore, runStore)
+			registerOTLPExporter(anomCtx, sharedPool, runStore)
 			registerBurstProvisioner(anomCtx, app.API, reg, auditLedger, func() int { return int(lastQueueDepth.Load()) })
 			workerUtilityMounted = true
 			applySnapshot := func(snap cluster.NonSecretStateSnapshot) {
