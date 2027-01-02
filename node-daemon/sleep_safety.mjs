@@ -12,3 +12,13 @@ export function evaluateSleepQualification({
   if (cleanupPending) blockers.push('cleanup_pending');
   return { safeToSleep: blockers.length === 0, blockers };
 }
+
+// 911-688: OS sleep jump detection for the worker-thread watchdog. While the
+// process is suspended the wall clock keeps running; on platforms whose
+// monotonic clock stops during suspend, a wall-clock gap would otherwise look
+// like a main-thread stall.
+export const DEFAULT_SLEEP_JUMP_MS = 1_000;
+
+export function isSleepJump({ wallDeltaMs = 0, monoDeltaMs = 0, thresholdMs = DEFAULT_SLEEP_JUMP_MS } = {}) {
+  return wallDeltaMs - monoDeltaMs >= thresholdMs;
+}
