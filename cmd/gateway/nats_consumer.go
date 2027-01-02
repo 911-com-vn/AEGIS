@@ -109,6 +109,67 @@ func (e wireRunEvent) assistantText() string {
 	return strings.Join(parts, "\n")
 }
 
+// extractClaudeStreamJSON unwraps Claude Code --output-format stream-json NDJSON
+// lines before they enter the F16 tap stdout buffer. Without this, escaped `\n`
+// inside JSON strings hides ```aegis-output / ```aegis-decision fences and
+// system/thinking_tokens lines overflow the 256 KiB tail buffer. Non-Claude-JSON
+// chunks return ("", false) so callers keep them verbatim.
+func extractClaudeStreamJSON(chunk string) (string, bool) {
+	trimmed := strings.TrimSpace(chunk)
+	if !strings.HasPrefix(trimmed, "{") {
+		return "", false
+	}
+	lines := strings.Split(trimmed, "\n")
+	var out []string
+	anyHandled := false
+	for _, line := range lines {
+		l := strings.TrimSpace(line)
+		if l == "" {
+			continue
+		}
+		if !strings.HasPrefix(l, "{") {
+			out = append(out, line)
+			continue
+		}
+		var frame struct {
+			Type    string `json:"type"`
+			Result  string `json:"result"`
+			Message struct {
+				Content []struct {
+					Type string `json:"type"`
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"message"`
+		}
+		if json.Unmarshal([]byte(l), &frame) != nil {
+			out = append(out, line)
+			continue
+		}
+		switch frame.Type {
+		case "system", "user", "stream_event":
+			anyHandled = true
+		case "assistant":
+			anyHandled = true
+			for _, block := range frame.Message.Content {
+				if block.Type == "text" && block.Text != "" {
+					out = append(out, block.Text)
+				}
+			}
+		case "result":
+			anyHandled = true
+			if frame.Result != "" {
+				out = append(out, frame.Result)
+			}
+		default:
+			out = append(out, line)
+		}
+	}
+	if !anyHandled {
+		return "", false
+	}
+	return strings.Join(out, "\n"), true
+}
+
 // RunEvent is the normalized view of one run event consumed from NATS and
 // handed to a RunEventListener. OutputText is the bounded stdout tail buffered
 // for that run (plus any result_text on the terminal event).
@@ -324,6 +385,13 @@ func (c *NatsConsumer) deliverTap(ev wireRunEvent, data []byte) {
 			chunk = ev.assistantText()
 		}
 		if chunk != "" {
+			if extracted, handled := extractClaudeStreamJSON(chunk); handled {
+				chunk = extracted
+				if chunk == "" {
+					return
+				}
+				raw = false
+			}
 			if !raw && !strings.HasSuffix(chunk, "\n") {
 				chunk += "\n"
 			}
