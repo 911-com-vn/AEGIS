@@ -36,7 +36,7 @@ import { createSubagentTracker, shouldDeferDoneForSubagent } from './executors/s
 import { scrubAgyEnvironment } from './agy_env_sanitizer.mjs';
 import { createRunTemp, defaultTempRoot, sweepProviderTemp } from './provider_temp.mjs';
 import { classifyProviderError, createQuotaWatch, diagnoseProviderOutput, lastErrorLines } from './diagnostics.mjs';
-import { startHeartbeatLoop } from './watchdog.mjs';
+import { startEventLoopWatchdog, startHeartbeatLoop } from './watchdog.mjs';
 import { createBreadcrumbRing } from './crash_breadcrumbs.mjs';
 import { createEventLoopDelayProbe } from './event_loop_probe.mjs';
 import { inspectWorkspaceKind } from './folder_workspace.mjs';
@@ -300,6 +300,9 @@ const initPromise = (async () => {
   console.log(`aegis-node: workspace kind=${wsInfo.kind}`);
   const hbPath = join(process.env.AEGIS_AGENT_SESSIONS || tmpdir(), `heartbeat-${argv['node-id']}.json`);
   startHeartbeatLoop({ filePath: hbPath, intervalMs: 30_000 });
+  // 911-688: worker-thread watchdog keeps detecting stalls while this thread is blocked.
+  const loopWatchdog = startEventLoopWatchdog({ breadcrumbs });
+  process.on('exit', () => loopWatchdog.stop());
   const daemonLog = createBoundedLogWriter(
     join(process.env.AEGIS_AGENT_SESSIONS || tmpdir(), `daemon-${argv['node-id']}.log`),
     { maxBytes: 2 * 1024 * 1024 },
