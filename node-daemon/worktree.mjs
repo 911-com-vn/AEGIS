@@ -33,6 +33,23 @@ export function serializeWorktreeOp(key, fn) {
   return worktreeSerializer(String(key || 'default'), fn);
 }
 
+/**
+ * runGitAsync(args, cwd) → Promise<string> — [911-687][M2.1]
+ *
+ * Single home for read-only git inspection from node-daemon top-level modules
+ * (R14 boundary: git, not an engine spawn). Resolves stdout and rejects on a
+ * non-zero exit or timeout so callers can fail closed.
+ */
+export async function runGitAsync(args, cwd) {
+  const { stdout } = await execFileAsync('git', args, {
+    cwd,
+    timeout: 30_000,
+    maxBuffer: 8 * 1024 * 1024,
+    windowsHide: true,
+  });
+  return String(stdout);
+}
+
 export function canRunWorktreeSetupHooks(repoDir, trustStore = defaultTrustStore) {
   return trustStore.canRunSetupHooks(resolve(repoDir));
 }

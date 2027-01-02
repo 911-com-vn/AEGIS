@@ -9,3 +9,26 @@ export function shouldIdleRestart({ activeRuns = 0, idleMs = 0, rssBytes = 0, ma
 export function shouldBurstIdleExit({ activeRuns = 0, idleMs = 0, maxIdleMs = 0 }) {
   return maxIdleMs > 0 && activeRuns === 0 && idleMs >= maxIdleMs;
 }
+
+// [911-687][M2.1] Pre-destroy guard: when an optional commitOracle(repoDir) is
+// supplied (e.g. checkVmCommitsOnRemotes), idle exit refuses destructive
+// teardown while unpushed commits or dirty files exist. Fail-closed: an oracle
+// error or a malformed verdict retains. Without a guard behaviour is unchanged.
+export async function evaluateBurstIdleExit({ activeRuns = 0, idleMs = 0, maxIdleMs = 0, commitOracle = null, repoDir = '' } = {}) {
+  if (!shouldBurstIdleExit({ activeRuns, idleMs, maxIdleMs })) {
+    return { exit: false, action: 'none', oracle: null, reason: 'not_idle' };
+  }
+  if (typeof commitOracle !== 'function') {
+    return { exit: true, action: 'destroy', oracle: null, reason: 'idle_no_oracle' };
+  }
+  let oracle;
+  try {
+    oracle = await commitOracle(repoDir);
+  } catch (err) {
+    oracle = { safeToDestroy: false, action: 'stop_and_retain', reason: `oracle_error: ${String(err && err.message ? err.message : err).slice(0, 200)}` };
+  }
+  if (!oracle || oracle.safeToDestroy !== true) {
+    return { exit: false, action: 'stop_and_retain', oracle, reason: (oracle && oracle.reason) || 'oracle_not_safe' };
+  }
+  return { exit: true, action: 'destroy', oracle, reason: oracle.reason || 'idle_clean' };
+}
