@@ -4,6 +4,8 @@ import { useParams } from 'react-router-dom';
 import { getFactoryMetrics } from '~/api/metrics';
 import { Badge } from '~/components/ui/badge';
 import { ChartSize } from '~/components/ChartSize';
+import { PaginationBar } from '~/components/PaginationBar';
+import { useLocale } from '~/hooks/useLocale';
 import { computeFunnelStages } from '~/components/charts/WaveGCharts';
 import { computeTrendBaseline } from '~/components/charts/WaveOCharts';
 import { FactoryQualityPanel } from '~/components/FactoryQualityPanel';
@@ -44,10 +46,13 @@ export function displayLocalized(value: unknown, embedded: boolean): string {
 }
 
 export default function FactoryMetrics({ factoryId: factoryIdProp, workspaceId: workspaceIdProp, embedded = false }: FactoryMetricsProps = {}) {
+  const locale = useLocale();
   const { id } = useParams<{ id: string }>();
   const factoryId = factoryIdProp ?? id ?? '';
   const [days, setDays] = useState(30);
   const [group, setGroup] = useState<Group>('spend');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const { data, isLoading, error } = useQuery({
     queryKey: ['factory-metrics', factoryId, days],
     queryFn: () => getFactoryMetrics(factoryId, days),
@@ -70,8 +75,12 @@ export default function FactoryMetrics({ factoryId: factoryIdProp, workspaceId: 
   }
 
   const section = data[group] as Record<string, unknown> | undefined;
+  const sectionEntries = Object.entries(section ?? {});
+  const totalPages = Math.max(1, Math.ceil(sectionEntries.length / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const pagedEntries = sectionEntries.slice((safePage - 1) * pageSize, safePage * pageSize);
   const notes = data.coverage?.notes ?? [];
-  const numericEntries = Object.entries(section ?? {}).filter(
+  const numericEntries = sectionEntries.filter(
     (entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]),
   );
   const funnelStages = computeFunnelStages(
@@ -83,33 +92,39 @@ export default function FactoryMetrics({ factoryId: factoryIdProp, workspaceId: 
   );
 
   return (
-    <div className={embedded ? 'space-y-3' : undefined}>
-      <div className={embedded ? 'flex items-center justify-between gap-2 flex-wrap' : 'flex items-center justify-between mb-4'}>
+    <div className={embedded ? 'space-y-3' : 'w-full space-y-5'}>
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         {embedded ? (
           <h2 className="text-lg font-semibold">Chỉ số nhà máy</h2>
         ) : (
-          <h1 className="text-2xl font-semibold">Factory metrics</h1>
+          <h1 className="font-mono text-2xl font-semibold tracking-tight">Factory metrics</h1>
         )}
         <div className="flex gap-2">
           {[7, 30, 90].map((d) => (
             <Badge
               key={d}
               variant={days === d ? 'default' : 'secondary'}
-              className="cursor-pointer tabular-nums"
-              onClick={() => setDays(d)}
+              className="cursor-pointer tabular-nums whitespace-nowrap"
+              onClick={() => {
+                setDays(d);
+                setPage(1);
+              }}
             >
               {embedded ? `${d} ngày` : `${d} days`}
             </Badge>
           ))}
         </div>
       </div>
-      <div className={embedded ? 'flex flex-wrap gap-2' : 'flex flex-wrap gap-2 mb-4'}>
+      <div className="flex flex-wrap gap-2">
         {GROUPS.map((g) => (
           <Badge
             key={g}
             variant={group === g ? 'default' : 'secondary'}
-            className="cursor-pointer"
-            onClick={() => setGroup(g)}
+            className="cursor-pointer whitespace-nowrap"
+            onClick={() => {
+              setGroup(g);
+              setPage(1);
+            }}
           >
             {embedded ? GROUP_LABELS_VI[g] : g.replace('_', ' ')}
           </Badge>
@@ -136,21 +151,34 @@ export default function FactoryMetrics({ factoryId: factoryIdProp, workspaceId: 
           <table className="w-full text-sm border-collapse">
             <thead className="bg-muted/60 text-left text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
-                <th className="text-left px-3 py-2.5 font-medium">{embedded ? 'Chỉ số' : 'Metric'}</th>
-                <th className="text-left px-3 py-2.5 font-medium">{embedded ? 'Giá trị' : 'Value'}</th>
+                <th scope="col" className="text-left px-3 py-2.5 font-medium">{embedded ? 'Chỉ số' : 'Metric'}</th>
+                <th scope="col" className="text-left px-3 py-2.5 font-medium">{embedded ? 'Giá trị' : 'Value'}</th>
               </tr>
             </thead>
             <tbody>
-              {Object.entries(section ?? {}).map(([key, value]) => (
+              {pagedEntries.map(([key, value]) => (
                 <tr key={key} className="border-t border-border/45 hover:bg-accent/50 transition-colors duration-150">
-                  <td className="p-2 font-medium">{key}</td>
-                  <td className="p-2 tabular-nums">{displayLocalized(value, embedded)}</td>
+                  <td className="px-3 py-2 font-medium">{key}</td>
+                  <td className="px-3 py-2 tabular-nums">{displayLocalized(value, embedded)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
       </ChartSize>
+      {sectionEntries.length > 0 ? (
+        <PaginationBar
+          total={sectionEntries.length}
+          page={safePage}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+          }}
+          locale={embedded ? 'vi' : locale}
+        />
+      ) : null}
       {notes.length > 0 && (
         <p className={embedded ? 'text-xs text-muted-foreground' : 'mt-3 text-xs text-muted-foreground'}>
           {embedded ? `Độ bao phủ: ${notes.join(', ')}` : `Coverage: ${notes.join(', ')}`}

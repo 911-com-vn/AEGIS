@@ -11,6 +11,7 @@ import { getCurrentPrincipal } from '~/api/approvals';
 import { Badge } from '~/components/ui/badge';
 import { Button } from '~/components/ui/button';
 import { Input } from '~/components/ui/input';
+import { Label } from '~/components/ui/label';
 import { EmptyState } from '~/components/EmptyState';
 import { PaginationBar } from '~/components/PaginationBar';
 import { QueryErrorBanner } from '~/components/QueryErrorBanner';
@@ -22,6 +23,7 @@ import { AuthzRulesPanel } from '~/components/AuthzRulesPanel';
 import { ServiceAccountsPanel } from '~/components/ServiceAccountsPanel';
 import { emitToast } from '~/components/ToastHost';
 import { describeFlag, FLAG_CATALOG, getFlagWarning, isHighRiskFlag } from '~/lib/flag_catalog';
+import { useFocusTrap } from '~/hooks/useFocusTrap';
 import { useLocale } from '~/hooks/useLocale';
 import { t } from '~/i18n/messages';
 import type { Principal } from '~/api/types';
@@ -43,6 +45,10 @@ export default function Principals() {
   const [suspendReason, setSuspendReason] = useState('');
   const [unsuspendTarget, setUnsuspendTarget] = useState<Principal | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<{ id: string; flag: string } | null>(null);
+  const suspendTrapRef = useFocusTrap<HTMLDivElement>(Boolean(suspendTarget), () => {
+    setSuspendTarget(null);
+    setSuspendReason('');
+  });
 
   const { data, isLoading, isFetching, error, dataUpdatedAt, refetch } = useQuery({
     queryKey: ['principals'],
@@ -431,30 +437,55 @@ export default function Principals() {
 
       {suspendTarget ? (
         <div
-          role="alertdialog"
-          aria-modal="true"
-          aria-label={t(locale, 'principals.dialog.suspend.title')}
-          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
-          onClick={() => setSuspendTarget(null)}
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => {
+            setSuspendTarget(null);
+            setSuspendReason('');
+          }}
         >
           <div
-            className="w-full max-w-md rounded-xl border border-border bg-background p-5 shadow-lg space-y-3"
+            ref={suspendTrapRef}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="suspend-principal-title"
+            tabIndex={-1}
+            className="w-full max-w-md rounded-xl border border-border bg-card text-card-foreground p-5 shadow-lg space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2 className="text-base font-semibold">{t(locale, 'principals.dialog.suspend.title')}</h2>
+            <h2 id="suspend-principal-title" className="text-base font-semibold">
+              {t(locale, 'principals.dialog.suspend.title')}
+            </h2>
             <p className="text-sm text-muted-foreground">
-              {t(locale, 'principals.dialog.suspend.desc')} (<code>{suspendTarget.id}</code>)
+              {t(locale, 'principals.dialog.suspend.desc')} (<code className="font-mono">{suspendTarget.id}</code>)
             </p>
-            <Input
-              autoFocus
-              aria-label="Suspend reason"
-              value={suspendReason}
-              onChange={(e) => setSuspendReason(e.target.value)}
-              placeholder="Reason (required)"
-              className="text-xs"
-            />
+            <div className="space-y-1.5">
+              <Label htmlFor="suspend-reason" className="text-xs">
+                {locale === 'vi' ? 'Lý do tạm khóa' : 'Suspend reason'}
+              </Label>
+              <Input
+                id="suspend-reason"
+                value={suspendReason}
+                onChange={(e) => setSuspendReason(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                  if (e.key === 'Enter' && suspendReason.trim() && !suspend.isPending) {
+                    e.preventDefault();
+                    suspend.mutate({ id: suspendTarget.id, reason: suspendReason.trim() });
+                  }
+                }}
+                placeholder={locale === 'vi' ? 'Nhập lý do tạm khóa (bắt buộc)…' : 'Reason (required)'}
+                className="text-xs"
+              />
+            </div>
             <div className="flex justify-end gap-2 pt-1">
-              <Button size="sm" variant="ghost" onClick={() => setSuspendTarget(null)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setSuspendTarget(null);
+                  setSuspendReason('');
+                }}
+              >
                 {t(locale, 'principals.action.cancel')}
               </Button>
               <Button
