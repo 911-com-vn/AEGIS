@@ -32,10 +32,16 @@ func TestResolveToolCallBudgetMatrixAndClamps(t *testing.T) {
 			wantSoft: 42,
 		},
 		{
+			name:     "fix medium",
+			in:       ToolBudgetInput{Profile: "coding", Stage: "fix", Scope: decision.TaskScopeMedium},
+			wantMax:  150,
+			wantSoft: 127,
+		},
+		{
 			name:     "fix large",
 			in:       ToolBudgetInput{Profile: "coding", Stage: "fix", Scope: decision.TaskScopeLarge},
-			wantMax:  120,
-			wantSoft: 102,
+			wantMax:  200,
+			wantSoft: 170,
 		},
 		{
 			name:     "explicit override clamped to readonly ceiling",

@@ -4,7 +4,7 @@
 
 export const MIN_TOOL_CALL_BUDGET = 15;
 export const HARD_CEILING_READONLY = 120;
-export const HARD_CEILING_WRITE = 200;
+export const HARD_CEILING_WRITE = 250;
 export const WIND_DOWN_GRACE_CALLS = 5;
 
 function positiveInt(raw) {
