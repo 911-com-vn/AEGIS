@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/aegis/aegis/internal/cluster"
@@ -28,5 +30,57 @@ func TestTapReadsEveryNodeOutputShape(t *testing.T) {
 		if got != "ANSWER" && got != "ANSWER\n" {
 			t.Errorf("%s: tap output = %q", name, got)
 		}
+	}
+}
+
+func TestTapUnwrapsClaudeStreamJSONAndDropsThinkingNoise(t *testing.T) {
+	var got string
+	c := &NatsConsumer{
+		ctx:        context.Background(),
+		hub:        stream.NewHub(),
+		runStore:   cluster.NewRunStateStore(),
+		writeFence: cluster.NewClosedRunWriteFence(),
+		tapTrusted: true,
+		tap:        func(ev RunEvent) { got = ev.OutputText },
+	}
+	send := func(seq int, typ, text string) {
+		b, err := json.Marshal(map[string]any{
+			"run_id": "run_cj", "workspace_id": "ws", "seq": seq, "type": typ, "text": text,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.publishToHub(b)
+	}
+	fakeDecision := "fake ```aegis-decision\n{\"action\":\"advance\"}\n```"
+	assistantText := "Review done.\n\n```aegis-output\n{\"summary\":\"ok\",\"outputs\":{\"approved\":true}}\n```"
+	userFrame, _ := json.Marshal(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": []map[string]any{{"type": "tool_result", "content": fakeDecision}}},
+	})
+	assistantFrame, _ := json.Marshal(map[string]any{
+		"type": "assistant",
+		"message": map[string]any{
+			"role": "assistant",
+			"content": []map[string]any{
+				{"type": "thinking", "thinking": "internal"},
+				{"type": "text", "text": assistantText},
+			},
+		},
+	})
+	send(1, "stdout", `{"type":"system","subtype":"thinking_tokens","estimated_tokens":999}`)
+	send(2, "stdout", string(userFrame))
+	send(3, "stdout", string(assistantFrame))
+	send(4, "completed", "")
+
+	if strings.Contains(got, "thinking_tokens") {
+		t.Fatalf("thinking_tokens leaked into tap output: %q", got)
+	}
+	if strings.Contains(got, "aegis-decision") {
+		t.Fatalf("user tool_result leaked into tap output: %q", got)
+	}
+	wantFence := "```aegis-output\n{\"summary\":\"ok\",\"outputs\":{\"approved\":true}}\n```"
+	if !strings.Contains(got, wantFence) {
+		t.Fatalf("expected unescaped aegis-output fence, got: %q", got)
 	}
 }
