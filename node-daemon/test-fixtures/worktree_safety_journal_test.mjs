@@ -31,14 +31,14 @@ test('refuseRemovalWithHiddenEdits blocks deletion when skip-worktree file is mo
     execFileSync('git', ['commit', '-m', 'init'], { cwd: tmp, stdio: 'pipe' });
 
     // Clean repo passes.
-    assert.equal(refuseRemovalWithHiddenEdits(tmp).ok, true);
+    assert.equal(refuseRemovalWithHiddenEdits(tmp, { runExec: execFileSync }).ok, true);
 
     // Mark skip-worktree and mutate file -> MUST refuse removal.
     execFileSync('git', ['update-index', '--skip-worktree', 'config.txt'], { cwd: tmp, stdio: 'pipe' });
     fs.writeFileSync(target, 'original=2-local-secret-edit\n');
 
     assert.throws(
-      () => refuseRemovalWithHiddenEdits(tmp),
+      () => refuseRemovalWithHiddenEdits(tmp, { runExec: execFileSync }),
       (err) => err instanceof HiddenEditsError && err.code === 'HIDDEN_EDITS_REFUSED' && err.entries.some((e) => e.path === 'config.txt'),
     );
   } finally {

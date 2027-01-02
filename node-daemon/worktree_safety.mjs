@@ -2,8 +2,10 @@
 // CoW Worktree Seeding (APFS clonefile / Linux Btrfs-XFS FICLONE with 100%
 // fallback to git worktree add) and Hidden skip-worktree / assume-unchanged
 // edit protection before worktree removal (Orca ORC-14 & ORC-17).
+//
+// R14 boundary: this module is pure/injectable — callers from allowlisted
+// execution modules (worktree/executors/agent-run) pass `runExec`.
 
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 
 export class HiddenEditsError extends Error {
@@ -22,7 +24,10 @@ export class HiddenEditsError extends Error {
  * via `git ls-files -v`. Returns entries that are flagged and (unless strict=true)
  * have local working-tree modifications compared to HEAD/index.
  */
-export function detectHiddenEdits(worktreePath, { runExec = execFileSync, strict = false } = {}) {
+export function detectHiddenEdits(worktreePath, { runExec, strict = false } = {}) {
+  if (typeof runExec !== 'function') {
+    throw new TypeError('detectHiddenEdits requires an injected runExec function (R14 boundary)');
+  }
   const raw = runExec('git', ['ls-files', '-v'], {
     cwd: worktreePath,
     encoding: 'utf8',
@@ -81,20 +86,20 @@ export function seedWorktreeWithCoW(
   dstDir,
   {
     platform = process.platform,
-    runExec = execFileSync,
+    runExec = null,
     fallbackFn = null,
     repoDir = srcDir,
     branch = 'HEAD',
   } = {},
 ) {
-  if (platform === 'darwin') {
+  if (platform === 'darwin' && typeof runExec === 'function') {
     try {
       runExec('cp', ['-c', '-R', srcDir, dstDir], { stdio: 'pipe' });
       return { strategy: 'cow_clonefile', ok: true };
     } catch {
       // Fall through to standard git worktree add.
     }
-  } else if (platform === 'linux') {
+  } else if (platform === 'linux' && typeof runExec === 'function') {
     try {
       runExec('cp', ['--reflink=auto', '-a', srcDir, dstDir], { stdio: 'pipe' });
       return { strategy: 'cow_ficlone', ok: true };
@@ -106,6 +111,9 @@ export function seedWorktreeWithCoW(
   if (typeof fallbackFn === 'function') {
     fallbackFn(srcDir, dstDir);
     return { strategy: 'git_worktree_fallback', ok: true };
+  }
+  if (typeof runExec !== 'function') {
+    throw new TypeError('seedWorktreeWithCoW requires runExec or fallbackFn (R14 boundary)');
   }
   runExec('git', ['worktree', 'add', '--detach', dstDir, branch], {
     cwd: repoDir,
