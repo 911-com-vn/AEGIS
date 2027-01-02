@@ -17,6 +17,7 @@ const Principals = lazy(() => import('~/screens/Principals'));
 const Workspaces = lazy(() => import('~/screens/Workspaces'));
 const Nodes = lazy(() => import('~/screens/Nodes'));
 const Audit = lazy(() => import('~/screens/Audit'));
+const Incidents = lazy(() => import('~/screens/Incidents'));
 const System = lazy(() => import('~/screens/System'));
 const Knowledge = lazy(() => import('~/screens/Knowledge'));
 const Automations = lazy(() => import('~/screens/Automations'));
@@ -54,6 +55,7 @@ export const appRoutes: RouteObject[] = [
       { path: 'workspaces', element: lazyPage(<Workspaces />) },
       { path: 'nodes', element: lazyPage(<Nodes />) },
       { path: 'audit', element: lazyPage(<Audit />) },
+      { path: 'incidents', element: lazyPage(<Incidents />) },
       { path: 'system', element: lazyPage(<System />) },
       { path: 'knowledge', element: lazyPage(<Knowledge />) },
       { path: 'automations', element: lazyPage(<Automations />) },
